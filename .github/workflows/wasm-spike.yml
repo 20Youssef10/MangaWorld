@@ -1,0 +1,341 @@
+name: WAMR size spike (Phase 0, measurement only)
+
+# Phase 0 of the approved WASM migration: measure upstream WAMR's Android
+# .so sizes — the key unconfirmed number from the Chicory-vs-WAMR research.
+# This is a MEASUREMENT spike, not a build of the app and not a gate:
+#   * workflow_dispatch ONLY. Never on push/PR/schedule, and it is in no
+#     other job's `needs:` — it can never block a merge or a release.
+#   * No secrets (permissions: contents: read), no caching (the NDK download
+#     cost is part of what a real spike run costs), and deliberately no
+#     error-swallowing anywhere: if the spike fails, it fails loudly.
+#   * Builds upstream product-mini/platforms/android unchanged (no patches,
+#     no vendored copies) for 4 ABIs x {classic interpreter, fast interpreter}
+#     and reports libiwasm.so byte sizes + ELF LOAD alignment (incl. the
+#     16 KB page-size check for 64-bit ABIs) to the step summary and to a
+#     sizes.txt artifact. See tmp/plan/wamr-ci-spike.md for pass/fail bands.
+#
+# Pins (all verified 2026-12-11, see the plan doc for sources):
+#   * WAMR tag WAMR-2.4.6 -> commit 0fa421193212b3fb45c7f59ec53662cc2851fcc7.
+#     NOTE: there is no bare `2.4.6` tag (GitHub API: 404); upstream tags are
+#     `WAMR-<version>` and this one is a lightweight tag pointing straight at
+#     that commit. The workflow clones the tag at depth 1 and then ASSERTS
+#     HEAD == the pinned SHA, so a moved tag fails the run instead of
+#     silently measuring something else.
+#   * NDK 27.0.12077973 — the documented default NDK for AGP 8.10 (the app
+#     pins AGP 8.10.1 in gradle/libs.versions.toml and sets no ndkVersion in
+#     app/build.gradle.kts, so it inherits that default). The step below
+#     re-checks the AGP/minSdk pins and fails loudly if they drift, so this
+#     rationale cannot go stale unnoticed.
+#   * Actions are pinned by full SHA with a major-version comment, copied
+#     from .github/workflows/build.yml (same SHAs).
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+env:
+  JAVA_VERSION: '17'
+  WAMR_TAG: 'WAMR-2.4.6'
+  WAMR_SHA: '0fa421193212b3fb45c7f59ec53662cc2851fcc7'
+  WAMR_REPO: 'https://github.com/wasm-micro-runtime/wasm-micro-runtime.git'
+  NDK_VERSION: '27.0.12077973'
+  EXPECTED_AGP: '8.10.1'
+  EXPECTED_MIN_SDK: '26'
+
+concurrency:
+  # Same grouping shape as build.yml, but a deliberate manual dispatch is
+  # never cancelled mid-measurement (cancel-in-progress: false).
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wamr-sizes:
+    name: WAMR .so sizes per ABI (classic + fast interpreter)
+    runs-on: ubuntu-latest
+    # Backstop only: NDK install dominates, the 8 C builds are small
+    # (JIT/AOT off => no LLVM libraries needed). 60 min is generous headroom
+    # that still bounds a wedged run instead of burning the 6h job limit.
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Verify AGP / minSdk pins this spike was designed against
+        # The NDK pin above is only the right pin while AGP stays 8.10.x and
+        # minSdk stays 26. Fail loudly on drift (with the fix named) instead
+        # of measuring with a toolchain the rationale no longer covers.
+        run: |
+          set -euo pipefail
+          agp=$(sed -nE 's/^agp = "([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)
+          min_sdk=$(sed -nE 's/.*minSdk[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)
+          echo "AGP in gradle/libs.versions.toml: ${agp:-<unparsed>} (expected ${EXPECTED_AGP})"
+          echo "minSdk in app/build.gradle.kts:    ${min_sdk:-<unparsed>} (expected ${EXPECTED_MIN_SDK})"
+          if [[ "$agp" != "$EXPECTED_AGP" || "$min_sdk" != "$EXPECTED_MIN_SDK" ]]; then
+            echo "::error::Spike pins are stale: AGP=${agp:-?} minSdk=${min_sdk:-?}. Re-derive NDK_VERSION from the AGP release-notes default table and ANDROID_PLATFORM from minSdk, then update .github/workflows/wasm-spike.yml and tmp/plan/wamr-ci-spike.md."
+            exit 1
+          fi
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        # Only for sdkmanager (it needs a JDK); the WAMR build itself is pure
+        # CMake/C and never touches Java. Same pin/version as build.yml.
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Configure Android SDK path
+        # Same discovery as build.yml's `Configure Android SDK path` step,
+        # minus local.properties (nothing here invokes Gradle).
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_DIR" ]]; then
+            for CANDIDATE in /usr/local/lib/android/sdk /opt/android-sdk /opt/hostedtoolcache/Android/Sdk; do
+              if [[ -d "$CANDIDATE" ]]; then
+                SDK_DIR="$CANDIDATE"
+                break
+              fi
+            done
+          fi
+          if [[ -z "$SDK_DIR" ]]; then
+            echo "::error::Android SDK directory could not be determined."
+            exit 1
+          fi
+          echo "Using Android SDK at: $SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install pinned NDK ${{ env.NDK_VERSION }} (no cache)
+        # sdkmanager directly, like build.yml's benchmark job — no third-party
+        # setup-ndk action enters the supply chain for a measurement. No
+        # actions/cache either: a cached NDK would hide the real setup cost
+        # and could serve a stale toolchain under a pinned key.
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            echo "::error::sdkmanager not found at $SDKMANAGER — cmdline-tools layout on this runner differs from build.yml's assumption:"
+            find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f 2>/dev/null || true
+            exit 1
+          fi
+          # `|| true`: with pipefail, `yes` dying on SIGPIPE after sdkmanager
+          # exits would abort the step after licenses were already accepted
+          # (same idiom as build.yml's benchmark job).
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;${NDK_VERSION}"
+          NDK_DIR="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          TOOLCHAIN="${NDK_DIR}/build/cmake/android.toolchain.cmake"
+          if [[ ! -f "$TOOLCHAIN" ]]; then
+            echo "::error::pinned NDK toolchain file missing: $TOOLCHAIN"
+            ls -la "${ANDROID_HOME}/ndk" || true
+            exit 1
+          fi
+          # CRITICAL (verified in upstream product-mini/platforms/android/
+          # CMakeLists.txt at the pinned SHA): it sets CMAKE_TOOLCHAIN_FILE
+          # itself from $ENV{ANDROID_NDK_LATEST_HOME}. Passing
+          # -DCMAKE_TOOLCHAIN_FILE on the cmake command line would be
+          # shadowed by that plain set(), and leaving the env var unset
+          # would point it at "/build/cmake/...". Export the PINNED NDK
+          # under that exact name so the build cannot drift to whatever
+          # "latest" the runner image happens to ship.
+          echo "ANDROID_NDK_LATEST_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$NDK_DIR" >> "$GITHUB_ENV"
+          LLVM_BIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [[ ! -x "${LLVM_BIN}/llvm-readelf" || ! -x "${LLVM_BIN}/clang" ]]; then
+            echo "::error::pinned NDK llvm bin missing under ${LLVM_BIN}:"
+            ls -la "${LLVM_BIN}" 2>/dev/null || ls -la "${NDK_DIR}/toolchains/llvm/prebuilt" || true
+            exit 1
+          fi
+          echo "${LLVM_BIN}" >> "$GITHUB_PATH"
+          echo "Pinned NDK: $NDK_DIR"
+          "${LLVM_BIN}/clang" --version | head -n 1
+
+      - name: Clone WAMR at pinned tag/SHA (depth 1)
+        run: |
+          set -euo pipefail
+          # Canonical org is wasm-micro-runtime/wasm-micro-runtime (the old
+          # bytecodealliance/ URL 301-redirects there; verified via the
+          # GitHub API, which follows the move to repositories/184654298).
+          git clone --depth 1 --branch "${WAMR_TAG}" "${WAMR_REPO}" "${RUNNER_TEMP}/wamr"
+          actual_sha=$(git -C "${RUNNER_TEMP}/wamr" rev-parse HEAD)
+          echo "WAMR HEAD: $actual_sha (pinned: ${WAMR_SHA})"
+          if [[ "$actual_sha" != "$WAMR_SHA" ]]; then
+            echo "::error::WAMR tag ${WAMR_TAG} no longer points at the pinned SHA (HEAD=$actual_sha, pinned=${WAMR_SHA}). The tag moved — re-verify the new commit before measuring anything."
+            exit 1
+          fi
+          test -f "${RUNNER_TEMP}/wamr/product-mini/platforms/android/CMakeLists.txt"
+
+      - name: Cross-compile libiwasm.so (4 ABIs x classic/fast interpreter)
+        run: |
+          set -euo pipefail
+          command -v cmake > /dev/null || { echo "::error::cmake not found on this runner"; exit 1; }
+          command -v make > /dev/null || { echo "::error::make not found on this runner"; exit 1; }
+          cmake --version | head -n 1
+          SRC="${RUNNER_TEMP}/wamr/product-mini/platforms/android"
+          # ABI -> WAMR_BUILD_TARGET mapping. Both vocabularies are verified
+          # at the pinned SHA: product-mini/platforms/android/CMakeLists.txt
+          # accepts X86_64 / X86_32 / AARCH64.* / ARM.* for WAMR_BUILD_TARGET
+          # (FATAL_ERROR otherwise) and derives ANDROID_ABI from it by the
+          # same table; doc/build_wamr.md documents ARMV7-style sub-arch
+          # names for the ARM target.
+          declare -A TARGET_OF=(
+            [armeabi-v7a]=ARMV7
+            [arm64-v8a]=AARCH64
+            [x86]=X86_32
+            [x86_64]=X86_64
+          )
+          # Mode flags are upstream's own CLASSIC_INTERP_BUILD_OPTIONS /
+          # FAST_INTERP_BUILD_OPTIONS, verbatim from
+          # .github/workflows/compilation_on_android_ubuntu.yml at the
+          # pinned SHA. Semantics per doc/build_wamr.md: INTERP=1 +
+          # FAST_INTERP=0 is the classic interpreter, +FAST_INTERP=1 is the
+          # fast interpreter; AOT/JIT off in both (the spike measures the
+          # interpreter runtime — Chicory's comparison class).
+          for mode in classic fast; do
+            if [[ "$mode" == "classic" ]]; then
+              MODE_FLAGS=(-DWAMR_BUILD_INTERP=1 -DWAMR_BUILD_FAST_INTERP=0 -DWAMR_BUILD_AOT=0 -DWAMR_BUILD_JIT=0 -DWAMR_BUILD_FAST_JIT=0 -DWAMR_BUILD_LAZY_JIT=0)
+            else
+              MODE_FLAGS=(-DWAMR_BUILD_INTERP=1 -DWAMR_BUILD_FAST_INTERP=1 -DWAMR_BUILD_AOT=0 -DWAMR_BUILD_JIT=0 -DWAMR_BUILD_FAST_JIT=0 -DWAMR_BUILD_LAZY_JIT=0)
+            fi
+            for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+              target="${TARGET_OF[$abi]}"
+              build_dir="${RUNNER_TEMP}/wamr-build/${mode}/${abi}"
+              echo "=== mode=${mode} abi=${abi} WAMR_BUILD_TARGET=${target} ==="
+              # No -DCMAKE_TOOLCHAIN_FILE here: upstream CMakeLists sets it
+              # from $ENV{ANDROID_NDK_LATEST_HOME} (see the NDK step).
+              # -DANDROID_ABI / -DANDROID_PLATFORM=android-<api> are the NDK
+              # CMake toolchain arguments documented at
+              # developer.android.com/ndk/guides/cmake, with <api> = minSdk.
+              cmake -S "$SRC" -B "$build_dir" \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DWAMR_BUILD_TARGET="$target" \
+                -DANDROID_ABI="$abi" \
+                -DANDROID_PLATFORM="android-${EXPECTED_MIN_SDK}" \
+                "${MODE_FLAGS[@]}"
+              cmake --build "$build_dir" --parallel
+              count=$(find "$build_dir" -name 'libiwasm.so' -type f | wc -l | tr -d ' ')
+              if [[ "$count" != "1" ]]; then
+                echo "::error::expected exactly 1 libiwasm.so for mode=${mode} abi=${abi}, found ${count}:"
+                find "$build_dir" -name '*.so' -type f || true
+                exit 1
+              fi
+            done
+          done
+
+      - name: Report sizes + LOAD alignment (16 KB check for 64-bit ABIs)
+        run: |
+          set -euo pipefail
+          # llvm-readelf from the PINNED NDK (not the host binutils): same
+          # toolchain that linked the .so, version recorded in sizes.txt.
+          READELF="${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if [[ ! -x "$READELF" ]]; then
+            echo "::error::llvm-readelf not executable at $READELF"
+            exit 1
+          fi
+          OUT_DIR="${GITHUB_WORKSPACE}/wasm-spike-out"
+          mkdir -p "$OUT_DIR"
+          SIZES="${OUT_DIR}/sizes.txt"
+          REVERSAL_BYTES=2097152
+          {
+            echo "WAMR size spike (Phase 0) - measurement only, not a shipping build"
+            echo "date(UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "WAMR: ${WAMR_TAG} ${WAMR_SHA} (${WAMR_REPO})"
+            echo "NDK: ${NDK_VERSION} at ${ANDROID_NDK_LATEST_HOME}"
+            echo "clang: $("${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version 2>/dev/null | head -n 1 || true)"
+            echo "llvm-readelf: $("$READELF" --version 2>/dev/null | head -n 1 || true)"
+            echo "cmake: $(cmake --version | head -n 1)"
+            echo "runner: $(uname -srm)"
+            echo "build type: Release (upstream CMakeLists links -s when Release, so .so files are already stripped)"
+            echo "modes: classic = INTERP=1 FAST_INTERP=0 AOT=0 JIT=0 FAST_JIT=0 LAZY_JIT=0"
+            echo "       fast    = INTERP=1 FAST_INTERP=1 AOT=0 JIT=0 FAST_JIT=0 LAZY_JIT=0"
+            echo "reversal trigger: > ${REVERSAL_BYTES} bytes (2 MiB) per ABI .so - flagged, not a workflow failure (see tmp/plan/wamr-ci-spike.md)"
+            echo
+            printf '%-8s %-12s %-8s %12s %10s %14s  %s\n' "mode" "abi" "target" "bytes" "KiB" "minLOADalign" "verdict"
+          } > "$SIZES"
+          {
+            echo "## WAMR size spike — libiwasm.so per ABI"
+            echo ""
+            echo "WAMR \`${WAMR_TAG}\` @ \`${WAMR_SHA}\` · NDK \`${NDK_VERSION}\` · Release, stripped (\`-s\`) · AOT/JIT off in both modes"
+            echo ""
+            echo "| mode | abi | WAMR target | bytes | KiB | min LOAD align | verdict |"
+            echo "|---|---|---|---:|---:|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          declare -A TARGET_OF=(
+            [armeabi-v7a]=ARMV7
+            [arm64-v8a]=AARCH64
+            [x86]=X86_32
+            [x86_64]=X86_64
+          )
+          fail16k=0
+          for mode in classic fast; do
+            for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+              target="${TARGET_OF[$abi]}"
+              build_dir="${RUNNER_TEMP}/wamr-build/${mode}/${abi}"
+              so=$(find "$build_dir" -name 'libiwasm.so' -type f | sort | head -n 1)
+              if [[ -z "$so" || ! -f "$so" ]]; then
+                echo "::error::missing libiwasm.so for mode=${mode} abi=${abi} under ${build_dir}"
+                exit 1
+              fi
+              bytes=$(stat -c%s "$so")
+              kib=$(awk -v b="$bytes" 'BEGIN{printf "%.1f", b/1024}')
+              # `llvm-readelf -lW`: one line per program header, last field
+              # is Align, e.g. `LOAD 0x000000 ... R E 0x4000`.
+              aligns=$("$READELF" -lW "$so" | awk '$1 == "LOAD" {print $NF}')
+              if [[ -z "$aligns" ]]; then
+                echo "::error::no LOAD segments reported by llvm-readelf for ${so}"
+                exit 1
+              fi
+              min_align=""
+              for a in $aligns; do
+                v=$((a))
+                if [[ -z "$min_align" || "$v" -lt "$min_align" ]]; then
+                  min_align="$v"
+                fi
+              done
+              case "$abi" in
+                arm64-v8a|x86_64)
+                  if [[ "$min_align" -ge 16384 ]]; then
+                    verdict="16K-OK"
+                  else
+                    verdict="16K-FAIL"
+                    fail16k=1
+                  fi
+                  ;;
+                *)
+                  verdict="16K-n/a (32-bit)"
+                  ;;
+              esac
+              if [[ "$bytes" -gt "$REVERSAL_BYTES" ]]; then
+                verdict="${verdict} REVERSAL-TRIGGER(>2MiB)"
+              fi
+              printf '%-8s %-12s %-8s %12s %10s %14s  %s\n' "$mode" "$abi" "$target" "$bytes" "$kib" "$(printf '0x%x' "$min_align")" "$verdict" >> "$SIZES"
+              echo "${so#${RUNNER_TEMP}/} mode=${mode} abi=${abi}" >> "$SIZES"
+              echo "| ${mode} | ${abi} | ${target} | ${bytes} | ${kib} | $(printf '0x%x' "$min_align") | ${verdict} |" >> "$GITHUB_STEP_SUMMARY"
+            done
+          done
+          {
+            echo ""
+            echo "Full detail (incl. .so paths and tool versions): the \`wamr-sizes\` artifact (sizes.txt)."
+            echo "Pass/fail bands vs the Chicory spike: tmp/plan/wamr-ci-spike.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$SIZES"
+          if [[ "$fail16k" == "1" ]]; then
+            echo "::error::16 KB check FAILED: a 64-bit libiwasm.so has a LOAD alignment below 0x4000 (16384) and would not load on 16 KB-page devices. sizes.txt and the step summary above carry the per-ABI numbers; this failure is deliberate (see tmp/plan/wamr-ci-spike.md)."
+            exit 1
+          fi
+
+      - name: Upload sizes.txt
+        # always(): a 16K-FAIL run exits the report step non-zero AFTER
+        # writing sizes.txt — the evidence must still upload. On a green run
+        # the file is guaranteed by the report step, hence error (not ignore)
+        # if it is somehow absent.
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wamr-sizes
+          path: wasm-spike-out/sizes.txt
+          if-no-files-found: error
+          retention-days: 30
