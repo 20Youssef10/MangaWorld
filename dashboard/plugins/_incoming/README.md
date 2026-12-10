@@ -8,8 +8,8 @@ over HTTP and the app never reads it — promotion is a deliberate human act.
 1. **Stage**: place the candidate `plugin.json` (+ `source.js` for script kinds)
    under `_incoming/<id>/v<version>/`, with captured fixtures.
 2. **CI validates**: schema + semantics, Ed25519 signature against the pinned
-   `official-1` key (signed OFFLINE with the private key from Vercel
-   `PLUGIN_SIGNING_PRIVATE_KEY_B64` — never committed), fixture smoke through
+   `official-1` key (signed OFFLINE with the private key, which is never
+   stored in any environment variable and never committed), fixture smoke through
    the real engine on JVM.
 3. **Human reviewer approves** (CI passing is necessary but NOT sufficient).
 4. **Sign (offline, human)**: `python3 dashboard/scripts/sign-plugin.py

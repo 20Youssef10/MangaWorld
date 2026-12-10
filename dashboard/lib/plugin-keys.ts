@@ -1,9 +1,10 @@
 /**
  * Source plugin trust pins (mirror of the app's `PluginTrust`).
  *
- * PUBLIC halves only — safe to commit. The private signing key lives in the
- * `PLUGIN_SIGNING_PRIVATE_KEY_B64` Vercel env var (production) plus the
- * gitignored `tmp/secrets/` local backup. Never add private key material here.
+ * PUBLIC halves only — safe to commit. Signing is offline: the private
+ * signing key is never stored in any environment variable (it was removed
+ * from Vercel on 2026-10-18) and lives only in the gitignored offline
+ * custody copy under `tmp/secrets/`. Never add private key material here.
  *
  * The publish pipeline (Phase 2B) signs canonical `plugin.json` bytes with the
  * private key, then independently verifies with the public pin below before

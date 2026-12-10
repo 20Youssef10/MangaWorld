@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-06T00:00:00Z",
+  "updatedAt": "2026-12-10T23:25:06Z",
   "entries": [
     {
       "id": "hijala",
-      "version": 2,
+      "version": 3,
       "kind": "descriptor",
       "minAppVersion": "8.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/hijala/v2/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/hijala/v3/plugin.json"
     },
     {
       "id": "lavascans",
-      "version": 2,
+      "version": 3,
       "kind": "descriptor",
       "minAppVersion": "8.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lavascans/v2/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lavascans/v3/plugin.json"
     },
     {
       "id": "manonga",
