@@ -25,6 +25,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicReference
+import java.util.stream.Collectors
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -562,7 +563,7 @@ class WasmRunnerFactory @Inject constructor(
         if (!allocOk) return "wasm module does not export mw_alloc (i32)->i32"
         if (!invokeOk) return "wasm module does not export mw_invoke (i32,i32,i32)->i64"
 
-        val imports = module.importSection().stream().toList()
+        val imports = module.importSection().stream().collect(Collectors.toList())
         for (imp in imports) {
             if (imp.importType() != ExternalType.FUNCTION ||
                 imp.module() != WasmContract.IMPORT_MODULE ||
