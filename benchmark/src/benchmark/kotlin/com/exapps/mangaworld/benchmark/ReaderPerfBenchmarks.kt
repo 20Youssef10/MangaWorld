@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +42,28 @@ class ReaderPerfBenchmarks {
 
     @get:Rule
     val benchmarkRule = MacrobenchmarkRule()
+
+    /**
+     * Creates the Perfetto output directory before any capture stops.
+     *
+     * `MacrobenchmarkRule`'s trace stop copies each finished trace into
+     * `additionalTestOutputDir` (`/sdcard/Android/data/<harness-pkg>/files`)
+     * from this harness process, and on API 30+ that directory can only be
+     * created by the owning app via `getExternalFilesDir()` — not by
+     * `adb shell mkdir` (EACCES on the package component) and not by the
+     * library's own raw-path `mkdirs()` (result ignored; see
+     * [Bench.ensureBenchmarkOutputDir]). `@Before` covers all six suite
+     * tests, including `harnessColdStartSmoke`, whose setup block contains
+     * no `Bench` call of its own. Creation is idempotent and log-only:
+     * fixture-unreachable tests still reach their `assumeTrue` skip.
+     *
+     * The exact MB-5 counter (`BrowseRequestBudgetTest`, debug pairing) has
+     * no `MacrobenchmarkRule` and needs no such directory.
+     */
+    @Before
+    fun createBenchmarkOutputDir() {
+        Bench.ensureBenchmarkOutputDir()
+    }
 
     /**
      * No `:baselineprofile` module exists in this repo and creating one is

@@ -1023,27 +1023,17 @@ jobs:
             exit 0
           fi
 
-      - name: Create the benchmark output directory on the emulator
-        if: env.BENCH_SKIP != '1'
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -uo pipefail
-          harness="${{ steps.install.outputs.harness }}"
-          # PerfettoCaptureWrapper.stop() copies each finished trace into
-          # additionalTestOutputDir (passed to `am instrument` below as
-          # "/sdcard/Android/data/$harness/files"); nothing created that
-          # directory on the emulator, so every trace move died ENOENT and
-          # no *benchmarkData.json was ever written (run 48703150136:
-          # mb5_browsePagesNetworkBudget + harnessColdStartSmoke). Create
-          # the exact directory the suite step below passes.
-          if [[ -z "$harness" ]]; then
-            echo "::warning::no harness package from the install step — cannot create the benchmark output directory"
-            exit 0
-          fi
-          adb shell mkdir -p "/sdcard/Android/data/$harness/files"
-          adb shell ls -ld "/sdcard/Android/data/$harness/files" || true
-
+      # NOTE: do NOT `adb shell mkdir -p` the additionalTestOutputDir here.
+      # On API 30+ (scoped storage/FUSE) shell cannot create
+      # /sdcard/Android/data/<pkg>/ at all
+      # (run 48873908665: `mkdir: '/sdcard/Android/data/com.exapps.
+      # mangaworld.benchmark': Permission denied`), and apps cannot
+      # raw-mkdirs their own app-specific directory either — the platform
+      # reserves that to getExternalFilesDir(). The harness creates the
+      # directory itself before every test
+      # (ReaderPerfBenchmarks.createBenchmarkOutputDir ->
+      # Bench.ensureBenchmarkOutputDir); its bench-probes.log lines prove
+      # the created path on each run.
       - name: Run the macrobenchmark suite
         id: bench
         if: env.BENCH_SKIP != '1'

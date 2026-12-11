@@ -88,6 +88,46 @@ object Bench {
 
     fun device(): UiDevice = UiDevice.getInstance(instrumentation)
 
+    /**
+     * Creates this harness's app-specific external files directory — the
+     * directory CI passes to the suite as `additionalTestOutputDir`
+     * (`/sdcard/Android/data/<harness-pkg>/files`) and into which
+     * `PerfettoCaptureWrapper.stop()` copies every finished trace.
+     *
+     * Only the owning app can create that directory, and only through this
+     * API: on Android 11 (API 30, the CI emulator image) and higher, apps
+     * cannot create their own app-specific directory on external storage by
+     * raw path — the platform docs state this outright, and scoped-storage
+     * FUSE enforces it. Both wrong-layer attempts are proven failures:
+     * `adb shell mkdir -p /sdcard/Android/data/<harness-pkg>/files` dies
+     * with `Permission denied` on the package component (run 48873908665,
+     * job log: `mkdir: '/sdcard/Android/data/com.exapps.mangaworld.benchmark':
+     * Permission denied`), and androidx.benchmark 1.3.3's own
+     * `outputDirectory.mkdirs()` in `Outputs.init` fails the same way,
+     * silently — its boolean result is ignored, so the suite only finds out
+     * later, as an `ENOENT` when `FileMover.moveTo`/`copyTo` opens the trace
+     * destination (mb5-macro + harnessColdStartSmoke, every run since the
+     * suite first executed). `getExternalFilesDir(null)` is the sanctioned
+     * creation path: StorageManager/vold create the directory with the
+     * harness uid's ownership, so the harness process — the same process
+     * that later writes the traces — can see and write it.
+     *
+     * Deliberately log-only, never throws: if creation still failed, the
+     * Perfetto stop must remain the visible failure, and fixture-unreachable
+     * tests must keep their honest `assumeTrue` skip instead of erroring in
+     * setup. The logged package/path/exists triple makes the next run's
+     * `bench-probes.log` self-proving either way.
+     */
+    fun ensureBenchmarkOutputDir() {
+        val context = instrumentation.context
+        val dir = runCatching { context.getExternalFilesDir(null) }.getOrNull()
+        Log.i(
+            TAG,
+            "benchmark output dir: package=${context.packageName} " +
+                "path=${dir?.absolutePath} exists=${dir?.exists()}"
+        )
+    }
+
     // ── shell ────────────────────────────────────────────────────────────────
 
     /**
