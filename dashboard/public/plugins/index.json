@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-10T23:25:06Z",
+  "updatedAt": "2026-12-11T11:40:46Z",
   "entries": [
     {
       "id": "hijala",
@@ -18,10 +18,10 @@
     },
     {
       "id": "manonga",
-      "version": 11,
-      "kind": "script",
-      "minAppVersion": "9.1.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/manonga/v11/plugin.json"
+      "version": 12,
+      "kind": "wasm",
+      "minAppVersion": "9.9.0",
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/manonga/v12/plugin.json"
     }
   ]
 }
