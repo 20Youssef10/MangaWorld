@@ -1,9 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import android.util.Log
 import com.exapps.mangaworld.core.di.IoDispatcher
 import com.exapps.mangaworld.core.source.script.ScriptCookieJar
-import com.exapps.mangaworld.core.source.script.ScriptLogger
 import com.exapps.mangaworld.core.source.sync.PluginSyncClient
 import dagger.Module
 import dagger.Provides
@@ -24,14 +22,18 @@ annotation class WasmDispatcher
 /**
  * Train A slice-1 Wasm bindings — the twin of `ScriptModule`, deliberately
  * separate: the two engines share contracts (quotas, fetcher discipline,
- * cookie store) but no execution state, dispatcher or logger tag.
+ * cookie store) but no execution state or dispatcher. Logging deliberately
+ * shares `ScriptModule`'s single `ScriptLogger` binding: the logger is a
+ * stateless (level, tag, msg) router, and the `wasm:<id>` vs `script:<id>`
+ * distinction is the tag supplied at call sites, not provider state — a
+ * second binding for the same type would be a Dagger duplicate.
  *
  * - One daemon pool of [WasmContract.WASM_THREADS] threads: a wedged guest
  *   thread can never outlive the process, and leaked threads cannot keep
  *   the JVM alive in tests. Interruption (not shutdown) stops a guest —
  *   see `WasmRunner.invoke`.
- * - Logging routes to logcat under the session's `wasm:<id>` tag; tests
- *   inject a recorder instead.
+ * - Logging routes via the shared `ScriptLogger` binding to logcat under
+ *   the session's `wasm:<id>` tag; tests inject a recorder instead.
  * - The production fetcher reuses the distribution OkHttp client
  *   (`@PluginSyncClient`, redirect-disabled) and the existing solver
  *   cookie jar, adapted through [WasmCookieJar] so resolve-per-hop order
@@ -50,17 +52,6 @@ object WasmModule {
         Executors.newFixedThreadPool(WasmContract.WASM_THREADS) { runnable ->
             Thread(runnable, "wasm-engine").apply { isDaemon = true }
         }.asCoroutineDispatcher()
-
-    @Provides
-    @Singleton
-    fun provideWasmLogger(): ScriptLogger = ScriptLogger { level, tag, msg ->
-        when (level) {
-            "warn" -> Log.w(tag, msg)
-            "error" -> Log.e(tag, msg)
-            "debug" -> Log.d(tag, msg)
-            else -> Log.i(tag, msg)
-        }
-    }
 
     @Provides
     @Singleton
