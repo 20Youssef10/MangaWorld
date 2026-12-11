@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-11T21:19:22Z",
+  "updatedAt": "2026-12-11T23:21:52Z",
   "entries": [
     {
       "id": "hijala",
@@ -120,6 +120,13 @@
       "kind": "wasm",
       "minAppVersion": "9.9.0",
       "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/starz/v1/plugin.json"
+    },
+    {
+      "id": "mangalionz",
+      "version": 1,
+      "kind": "descriptor",
+      "minAppVersion": "9.9.0",
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/mangalionz/v1/plugin.json"
     }
   ]
 }
