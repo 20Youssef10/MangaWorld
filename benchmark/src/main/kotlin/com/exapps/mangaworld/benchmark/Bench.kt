@@ -424,7 +424,7 @@ object Bench {
         runCatching { apply.click() }
         Thread.sleep(3_000)
         return if (waitForLargestCover(30_000) == null) {
-            "the filtered browse grid never rendered a cover"
+            "the filtered browse grid never rendered a cover${pollFailureSuffix()}"
         } else {
             null
         }
@@ -456,26 +456,63 @@ object Bench {
      * Both shapes are probed (described semantics nodes first, real
      * ImageViews as a fallback for a plain View based UI) and the largest
      * candidate wins.
+     *
+     * The whole poll body — find **and** bounds evaluation — runs inside one
+     * `runCatching`. UiAutomator nodes detach as the window churns (a grid
+     * still populating, covers still loading), and reading `visibleBounds`
+     * on a detached node throws `StaleObjectException`; that must abort only
+     * the current poll iteration, never escape to the caller. The callers
+     * turn a timeout into their reason string (see [openBrowse]), which is
+     * what the tests' `assumeTrue(...)` converts into an honest skip — an
+     * escaping exception would masquerade as a hard failure instead
+     * (run 48703150136: mb1/mb3/mb4 died exactly this way while mb2, whose
+     * poll happened not to touch a detached node, skipped cleanly). The
+     * last swallowed exception's simple name is kept in
+     * [lastCoverPollFailure] so the reason string stays diagnosable. Bounds
+     * are also snapshotted once per candidate instead of being re-read for
+     * the filter and again for the area maximum.
      */
     fun waitForLargestCover(timeoutMs: Long): UiObject2? {
         val device = device()
         val deadline = System.currentTimeMillis() + timeoutMs
+        lastCoverPollFailure = null
         while (System.currentTimeMillis() < deadline) {
-            val candidates = runCatching {
-                device.findObjects(By.desc(ANY_DESCRIPTION)) +
+            val largest = runCatching {
+                val candidates = device.findObjects(By.desc(ANY_DESCRIPTION)) +
                     device.findObjects(By.clazz("android.widget.ImageView"))
-            }.getOrDefault(emptyList())
-            val largest = candidates
-                .filter {
-                    it.visibleBounds.width() > MIN_COVER_EDGE_PX &&
-                        it.visibleBounds.height() > MIN_COVER_EDGE_PX
-                }
-                .maxByOrNull { it.visibleBounds.width() * it.visibleBounds.height() }
+                candidates
+                    .map { candidate -> candidate to candidate.visibleBounds }
+                    .filter { (_, bounds) ->
+                        bounds.width() > MIN_COVER_EDGE_PX &&
+                            bounds.height() > MIN_COVER_EDGE_PX
+                    }
+                    .maxByOrNull { (_, bounds) -> bounds.width() * bounds.height() }
+                    ?.first
+            }.onFailure { error ->
+                lastCoverPollFailure = error.javaClass.simpleName
+                Log.w(
+                    TAG,
+                    "waitForLargestCover poll failed ($lastCoverPollFailure): ${error.message}"
+                )
+            }.getOrNull()
             if (largest != null) return largest
             Thread.sleep(500)
         }
         return null
     }
+
+    /**
+     * Simple name of the last exception swallowed by the most recent
+     * [waitForLargestCover] poll (e.g. `StaleObjectException`), or null when
+     * that poll never threw. Cleared at the start of every poll; read by the
+     * reason-string helpers so a timeout caused by repeated poll failures
+     * says so instead of looking identical to a clean timeout.
+     */
+    private var lastCoverPollFailure: String? = null
+
+    /** "" normally; " (last poll failure: X)" when the last cover poll threw. */
+    private fun pollFailureSuffix(): String =
+        lastCoverPollFailure?.let { " (last poll failure: $it)" } ?: ""
 
     /**
      * Opens the browse screen of [sourceId] and waits for the grid to
@@ -485,7 +522,7 @@ object Bench {
         ensureAppReady()
         shell("am start -a android.intent.action.VIEW -d mangaworld://screen/source_browse/$sourceId")
         return if (waitForLargestCover(30_000) == null) {
-            "source browse screen for $sourceId never rendered a cover"
+            "source browse screen for $sourceId never rendered a cover${pollFailureSuffix()}"
         } else {
             null
         }
@@ -504,7 +541,7 @@ object Bench {
         val browseFailure = openBrowse(sourceId)
         if (browseFailure != null) return browseFailure
         val cover = waitForLargestCover(10_000)
-            ?: return "source browse screen for $sourceId lost its covers"
+            ?: return "source browse screen for $sourceId lost its covers${pollFailureSuffix()}"
         val openManga = runCatching { cover.click() }
         if (openManga.isFailure) {
             return "could not open the first manga: ${openManga.exceptionOrNull()?.message}"
@@ -525,16 +562,27 @@ object Bench {
      * reader is not on screen.
      */
     fun currentReaderPage(): Int {
-        val nodes = runCatching {
-            device().findObjects(By.descStartsWith(LABEL_PAGE))
-        }.getOrDefault(emptyList())
-        var max = -1
-        for (node in nodes) {
-            val desc = node.contentDescription ?: continue
-            val number = PAGE_NUMBER.find(desc)?.groupValues?.get(1)?.toIntOrNull() ?: continue
-            if (number > max) max = number
-        }
-        return max
+        // Same poll pattern as waitForLargestCover: find AND the per-node
+        // contentDescription reads must be guarded together — a node that
+        // detaches mid-scan (reader still settling) throws
+        // StaleObjectException on read, which here must degrade to -1
+        // ("reader not on screen yet"), not escape into waitForReader's
+        // poll loop or scrollReaderPages.
+        return runCatching {
+            val nodes = device().findObjects(By.descStartsWith(LABEL_PAGE))
+            var max = -1
+            for (node in nodes) {
+                val desc = node.contentDescription ?: continue
+                val number = PAGE_NUMBER.find(desc)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+                if (number > max) max = number
+            }
+            max
+        }.onFailure { error ->
+            Log.w(
+                TAG,
+                "currentReaderPage poll failed (${error.javaClass.simpleName}): ${error.message}"
+            )
+        }.getOrDefault(-1)
     }
 
     fun waitForReader(timeoutMs: Long): Boolean {
