@@ -1,6 +1,5 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.dylibso.chicory.runtime.ChicoryInterruptedException
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
@@ -49,7 +48,7 @@ import kotlinx.coroutines.CancellationException
  * absent-entry shape, so it degrades identically. Caller cancellation
  * still escapes (catch order below).
  */
-class WasmScraper internal constructor(
+class WasmScraper(
     override val sourceId: String,
     override val pluginDescriptor: PluginManifest,
     private val invoker: WasmEntryInvoker,
@@ -160,17 +159,6 @@ class WasmScraper internal constructor(
                 version = manifest.version
             )
             throw e
-        } catch (e: ChicoryInterruptedException) {
-            // Defensive: the runner converts interruption to cancellation;
-            // if a future seam leaks the raw type, it is still a cancellation
-            // of the awaiting call, never a swallowable failure.
-            telemetry.logScriptCall(
-                sourceId, entryName, success = false,
-                System.currentTimeMillis() - start,
-                failureClass = e.javaClass.simpleName,
-                version = manifest.version
-            )
-            throw CancellationException("wasm interrupted")
         } catch (e: Exception) {
             telemetry.logScriptCall(
                 sourceId, entryName, success = false,

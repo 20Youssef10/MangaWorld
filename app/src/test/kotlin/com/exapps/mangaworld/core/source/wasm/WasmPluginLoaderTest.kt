@@ -19,7 +19,8 @@ class WasmPluginLoaderTest {
         WasmRunnerFactory(
             Dispatchers.Unconfined,
             WasmTestSupport.FakeWasmFetcher(),
-            WasmTestSupport.logger
+            WasmTestSupport.logger,
+            ChicoryGuestEngineFactory()
         ),
         RecordingPluginTelemetry()
     )

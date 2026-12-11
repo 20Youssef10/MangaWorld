@@ -52,30 +52,11 @@
 -keep class org.mozilla.javascript.NativeContinuation { *; }
 -keep class org.mozilla.javascript.typedarrays.** { *; }
 
-# ── Chicory 1.7.5 (Train A Wasm runtime, spike-proven JVM interpreter) ─────────
-# Deliberately NO blanket keep of com.dylibso.chicory.**: the interpreter is
-# reached only through our direct references (Instance.Builder, Parser,
-# ImportFunction, MemoryLimits in core/source/wasm/WasmRunner.kt), so R8's
-# reachability keeps the executed code, exactly as with Rhino above.
-# The two rules below cover the one demonstrable reflective edge found in the
-# 1.7.5 sources (tmp/plan/chicory-spike-report.md §"Pending device gate"):
-# ByteBufferMemory.getAtomicFenceImpl() and OpcodeImpl's static fence init try
-# VarHandle.fullFence() first and fall back on NoSuchMethodError to
-# Class.forName("sun.misc.Unsafe") + reflective theUnsafe/fullFence access.
-# sun.misc.Unsafe is a platform (ART) class, never shipped in the APK, so it
-# cannot be kept — but R8 must not treat the string-referenced fallback as a
-# missing-class error or strip decisions around it. -dontwarn only silences
-# that analysis noise; it keeps no code. VarHandle.fullFence itself is a
-# direct compile-time reference and needs no rule. Whether the fallback is
-# ever REACHED on API 26 is the pending device gate (WasmChicoryDeviceTest);
-# if CI release-build warnings demand more (or none), adjust here with the
-# warning text as justification — do not widen speculatively.
--dontwarn sun.misc.Unsafe
-# Names retained for diagnostics only: if the fence static-init ever fails on
-# a device (ExceptionInInitializerError), the stack must name these classes
-# unobfuscated so the fleet trace is actionable without the mapping file.
--keepnames class com.dylibso.chicory.runtime.ByteBufferMemory
--keepnames class com.dylibso.chicory.runtime.OpcodeImpl
+# ── Chicory: intentionally NO rules (slice 7) ────────────────────────────────
+# Chicory is testImplementation-only now (JVM test engine); no Chicory class
+# ships in the APK, so the slice-1 rules for its reflective sun.misc.Unsafe
+# fence fallback were removed with the demotion. If a future Chicory release
+# runs on API 26 and is promoted again, re-derive rules from its sources then.
 
 # ── Kotlin coroutines ──────────────────────────────────────────────────────────
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}

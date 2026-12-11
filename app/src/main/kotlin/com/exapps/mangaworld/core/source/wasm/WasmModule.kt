@@ -30,8 +30,10 @@ annotation class WasmDispatcher
  *
  * - One daemon pool of [WasmContract.WASM_THREADS] threads: a wedged guest
  *   thread can never outlive the process, and leaked threads cannot keep
- *   the JVM alive in tests. Interruption (not shutdown) stops a guest —
+ *   the JVM alive in tests. Termination (not shutdown) stops a guest —
  *   see `WasmRunner.invoke`.
+ * - Production guest execution is [WamrGuestEngineFactory] (JNI/WAMR);
+ *   Chicory is test-only since slice 7 (API 26 cannot initialise it).
  * - Logging routes via the shared `ScriptLogger` binding to logcat under
  *   the session's `wasm:<id>` tag; tests inject a recorder instead.
  * - The production fetcher reuses the distribution OkHttp client
@@ -69,4 +71,9 @@ object WasmModule {
     @Provides
     @Singleton
     fun provideWasmFetcher(impl: OkHttpWasmFetcher): WasmFetcher = impl
+
+    /** Production guest backend: WAMR via JNI (slice 7). */
+    @Provides
+    @Singleton
+    fun provideGuestEngineFactory(): GuestEngineFactory = WamrGuestEngineFactory()
 }

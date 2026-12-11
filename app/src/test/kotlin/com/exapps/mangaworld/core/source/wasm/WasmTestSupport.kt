@@ -16,8 +16,10 @@ import kotlinx.coroutines.asCoroutineDispatcher
  * The guest fixture is the v2 contract guest (`wasm-contract-guest-lib.rs`
  * in test resources, rustc 1.100.0, `wasm32-unknown-unknown`; sha256 of the
  * shipped bytes is computed at runtime, never hardcoded). It supersedes the
- * Phase 0 spike guest on packing order (freeze §1.2 governs); the spike
- * fixture and `ChicorySpikeTest` are untouched and keep pinning spike gates.
+ * Phase 0 spike guest on packing order (freeze §1.2 governs). The raw-API
+ * `ChicorySpikeTest` was deleted in slice 7: its gate assertions (contract
+ * echo, interrupt behaviour) are covered through `ChicoryGuestEngine` by
+ * `WasmRunnerTest`, and Chicory is now test-engine-only.
  * The fixture's `engine` field below is SCRIPT only because the manifest
  * schema has no WASM engine yet (slice 2) — the slice-1 runner never reads
  * it; manifest here supplies baseUrl / effectiveHosts / quotas to the
@@ -118,7 +120,9 @@ object WasmTestSupport {
         fetcher: WasmFetcher,
         dispatcher: CoroutineDispatcher
     ): WasmRunner {
-        val factory = WasmRunnerFactory(dispatcher, fetcher, logger)
+        // JVM tests run the Chicory test engine (slice 7): identical bridge
+        // semantics, production backend is WAMR (device-proven only).
+        val factory = WasmRunnerFactory(dispatcher, fetcher, logger, ChicoryGuestEngineFactory())
         return factory.create(manifest, guestBytes(), guestSha256()).getOrThrow()
     }
 }

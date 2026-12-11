@@ -103,13 +103,15 @@ object WasmContract {
     const val MAX_HEADER_VALUE_CHARS = 4 * 1024
 
     /**
-     * Fuel (freeze Q2): **PROVISIONAL and NOT ENFORCED by Chicory in slice 1.**
-     * Chicory 1.7.5's interpreter API has no fuel counter in the surface the
-     * spike verified (`tmp/plan/chicory-spike-report.md` gate B); CPU is
-     * bounded by the wall-clock timeout plus thread interruption at
-     * backedges/host calls instead. Kept as the freeze's provisional number
-     * (100,000,000) so slice 2 can adopt listener metering if it is ever
-     * measured acceptable — do not treat this constant as a live limit.
+     * Fuel (freeze Q2): **PROVISIONAL, enforced by WAMR instruction metering
+     * since slice 7** (`WAMR_BUILD_INSTRUCTION_METERING=1`;
+     * `wasm_runtime_set_instruction_count_limit` per call). The count unit is
+     * executed fast-interpreter instructions — not Rhino instructions: the
+     * Rhino budget (1M) counts JS-level operations, while compiled guest
+     * glue (JSON encode/decode, string copying) executes many primitive ops
+     * per selector result, hence the freeze's ~100× provisional number.
+     * Wall-clock timeout (Q7) remains the primary CPU bound; this is the
+     * runaway backstop. The JVM Chicory test engine does not enforce fuel.
      */
     const val WASM_FUEL_BUDGET_PROVISIONAL = 100_000_000L
 

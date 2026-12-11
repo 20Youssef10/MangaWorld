@@ -142,7 +142,8 @@ class ManongaWasmTest {
         val bytes = guestBytes()
         val m = manifest(SourceEngine.WASM, wasmSha256 = sha256Hex(bytes))
         val factory = WasmRunnerFactory(
-            WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger
+            WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger,
+            ChicoryGuestEngineFactory()
         )
         val runner = factory.create(m, bytes, sha256Hex(bytes)).getOrThrow()
         val scraper = WasmScraper(
@@ -165,7 +166,8 @@ class ManongaWasmTest {
         )
         val fetcher = WasmTestSupport.FakeWasmFetcher()
         val factory = WasmRunnerFactory(
-            WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger
+            WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger,
+            ChicoryGuestEngineFactory()
         )
         val m = manifest(SourceEngine.WASM, wasmSha256 = sha256Hex(bytes))
         val result = factory.create(m, bytes, sha256Hex(bytes))

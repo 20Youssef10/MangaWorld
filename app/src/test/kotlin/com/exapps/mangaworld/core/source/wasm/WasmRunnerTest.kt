@@ -25,7 +25,10 @@ class WasmRunnerTest {
     fun clear() = WasmTestSupport.clearLogs()
 
     private fun factory(fetcher: WasmTestSupport.FakeWasmFetcher): WasmRunnerFactory =
-        WasmRunnerFactory(WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger)
+        WasmRunnerFactory(
+            WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger,
+            ChicoryGuestEngineFactory()
+        )
 
     // ─── factory load gate ───────────────────────────────────────────────────
 

@@ -60,6 +60,11 @@ android {
     // AGP 8.10+ is the minimum line whose documented max API covers 36.
     compileSdk = 36
 
+    // Train A slice 7: WAMR JNI backend (libmangaworld_wasm). NDK 27 pinned
+    // for the verified 16 KB alignment fix (ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES,
+    // run 48709252567) — do not bump without re-verifying 0x4000 LOAD alignment.
+    ndkVersion = "27.0.12077973"
+
     defaultConfig {
         applicationId = "com.exapps.mangaworld"
         minSdk        = 26
@@ -69,6 +74,22 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
+
+        ndk {
+            // Consistent with the abi splits below (one .so per ABI).
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
     }
 
     signingConfigs {
@@ -287,17 +308,14 @@ dependencies {
     // APK matrix is unaffected.
     implementation(libs.rhino)
     implementation(libs.play.services.base)
-    // Chicory 1.7.5 pure-JVM Wasm interpreter (Train A, 9.9.0 foundation):
-    // PRIMARY runtime behind core/source/wasm/WasmRunner.kt per the Phase 0
-    // spike (tmp/plan/chicory-spike-report.md, GO-conditional) and decision
-    // record (tmp/plan/phase0-decision-record.md). Promoted from the spike's
-    // testImplementation to implementation in slice 1; unit tests see
-    // implementation deps, so no separate testImplementation line is kept.
-    // Pending 9.9.0-tag gates (NOT proven by the JVM spike): API 26/ART
-    // execution (VarHandle.fullFence -> sun.misc.Unsafe fallback path) and
-    // the dexed/R8 APK-size delta (raw JAR delta measured: 365,040 bytes;
-    // dexed delta stays UNMEASURED until a CI release build).
-    implementation(libs.chicory.runtime)
+    // Chicory 1.7.5 — TEST-ONLY since slice 7 (see core/source/wasm/WasmModule.kt):
+    // production guest execution is WAMR JNI (libmangaworld_wasm). Chicory
+    // cannot initialise on API 26 (VarHandle resolution fails in three of its
+    // classes; tmp/plan/phase0-decision-record.md), so it serves only as the
+    // JVM test engine (ChicoryGuestEngine in test sources) exercising the
+    // identical bridge/session semantics. It must NOT return to
+    // implementation without an API 26-capable release.
+    testImplementation(libs.chicory.runtime)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
     // Image Loading
