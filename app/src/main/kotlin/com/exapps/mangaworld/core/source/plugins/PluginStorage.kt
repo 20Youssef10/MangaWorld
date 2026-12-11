@@ -39,6 +39,9 @@ object PluginStorage {
     fun scriptPath(baseDir: String, id: String, version: Int): String =
         "${versionDir(baseDir, id, version)}/source.js"
 
+    fun wasmPath(baseDir: String, id: String, version: Int): String =
+        "${versionDir(baseDir, id, version)}/source.wasm"
+
     fun stagingDir(baseDir: String, id: String): String {
         require(!id.contains("..") && !id.contains('/')) { "unsafe plugin id" }
         return "$baseDir/$id/.staging"

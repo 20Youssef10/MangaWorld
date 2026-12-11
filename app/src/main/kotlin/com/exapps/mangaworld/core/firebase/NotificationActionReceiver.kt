@@ -7,6 +7,8 @@ import android.content.Intent
 import android.util.Log
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
 import com.exapps.mangaworld.core.data.local.entity.FavoriteEntity
+import com.exapps.mangaworld.core.source.plugins.PluginDiagnosticsEntryPoint
+import dagger.hilt.EntryPointAccessors
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,14 +46,28 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     pendingResult.finish()
                     return
                 }
-                if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(sourceId)) {
-                    Log.w(TAG, "Unknown sourceId in intent: $sourceId")
-                    pendingResult.finish()
-                    return
-                }
 
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
+                        // Slice 4: known-online snapshot via the diagnostics
+                        // entry point (legacy ∪ registry ∪ index); any graph
+                        // failure degrades to the frozen legacy set — the
+                        // pre-slice-4 guard, never fail-open.
+                        val knownIds = runCatching {
+                            val entryPoint = EntryPointAccessors.fromApplication(
+                                context.applicationContext,
+                                PluginDiagnosticsEntryPoint::class.java
+                            )
+                            com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.knownOnlineIds(
+                                entryPoint.sourceRegistry(),
+                                entryPoint.pluginIndexStore()
+                            )
+                        }.getOrDefault(com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL)
+                        if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(sourceId, knownIds)) {
+                            Log.w(TAG, "Unknown sourceId in intent: $sourceId")
+                            pendingResult.finish()
+                            return@launch
+                        }
                         favoriteDao.insert(
                             FavoriteEntity(
                                 mangaId = mangaId,

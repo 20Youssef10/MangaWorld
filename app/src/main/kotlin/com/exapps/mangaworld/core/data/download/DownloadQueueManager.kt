@@ -57,7 +57,11 @@ class DownloadQueueManager @Inject constructor(
     // behind interfaces so the queue's state machine is executable on the JVM
     // (WorkManager.getInstance / NotificationCompat are stubs-only there).
     private val workScheduler: DownloadWorkScheduler,
-    private val notifier: DownloadNotifier
+    private val notifier: DownloadNotifier,
+    // Slice 4 known-online inputs (nullable-with-default: manual test
+    // constructions keep compiling; Hilt always supplies both).
+    private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry? = null,
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore? = null
 ) {
     private val queueMutex = Mutex()
 
@@ -590,7 +594,12 @@ class DownloadQueueManager @Inject constructor(
         // falling back to the cached list still beats an instant identical fail.
         suspend fun fetchFresh(): List<ChapterPage> {
             val rawId = task.sourceId.ifBlank { task.mangaId.substringBefore('_') }
-            if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(rawId)) return emptyList()
+            val knownIds = if (registry != null && indexStore != null) {
+                com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.knownOnlineIds(registry, indexStore)
+            } else {
+                com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL
+            }
+            if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(rawId, knownIds)) return emptyList()
             val source = com.exapps.mangaworld.core.source.plugins.SourceId(rawId)
             val slug = task.mangaSlug.ifBlank { task.mangaId.substringAfter("${source.value}_") }
             return mangaRepository.getChapterPages(slug, task.chapterUrl, source).getOrDefault(emptyList())

@@ -425,14 +425,35 @@ class LibraryRepositoryImpl @Inject constructor(
     private val progressDao: ReadingProgressDao,
     private val readerAnnotationDao: ReaderAnnotationDao,
     private val prefs: AppPreferences,
-    private val sessionManager: FirebaseSessionManager
+    private val sessionManager: FirebaseSessionManager,
+    // Slice 4 known-online snapshot inputs. Nullable-with-default so manual
+    // (test) constructions keep compiling; Hilt always supplies both. When
+    // absent the validity filter is exactly the frozen legacy set (today).
+    private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry? = null,
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore? = null
 ) : LibraryRepository {
+
+    /** Live known-online stream (legacy ∪ registry ∪ index); legacy-only when unwired. */
+    private fun knownIdsFlow(): kotlinx.coroutines.flow.Flow<Set<String>> =
+        if (registry != null && indexStore != null) {
+            com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.knownOnlineIdsFlow(registry, indexStore)
+        } else {
+            kotlinx.coroutines.flow.flowOf(com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL)
+        }
+
+    private suspend fun knownIdsSnapshot(): Set<String> =
+        if (registry != null && indexStore != null) {
+            com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.knownOnlineIds(registry, indexStore)
+        } else {
+            com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL
+        }
 
     override fun getFavorites(): Flow<List<FavoriteManga>> =
         // Dead sources (removed plugins, e.g. rockmanga) are hidden, never resurrected
-        // under another source via the AZORA fallback.
-        favoriteDao.getAllFavorites().map { list ->
-            list.filter { com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(it.sourceId) }.map { it.toDomain() }
+        // under another source via the AZORA fallback. Known = legacy ∪ installed
+        // remote (slice 4); the stream re-filters when a plugin installs/removes.
+        kotlinx.coroutines.flow.combine(favoriteDao.getAllFavorites(), knownIdsFlow()) { list, known ->
+            list.filter { it.sourceId in known }.map { it.toDomain() }
         }
 
     override suspend fun addFavorite(manga: FavoriteManga) {
@@ -463,10 +484,12 @@ class LibraryRepositoryImpl @Inject constructor(
         }
         prefs.clearSyncTombstone("favorites", manga.mangaId)
     }
-    override suspend fun getFavoritesByStatus(status: String): List<FavoriteManga> =
-        favoriteDao.getByStatus(status)
-            .filter { com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(it.sourceId) }
+    override suspend fun getFavoritesByStatus(status: String): List<FavoriteManga> {
+        val known = knownIdsSnapshot()
+        return favoriteDao.getByStatus(status)
+            .filter { it.sourceId in known }
             .map { it.toDomain() }
+    }
     override suspend fun updateReadingStatus(mangaId: String, status: String?) {
         // Metadata belongs to the caller that creates the entry through ensureLibraryEntry().
         // Avoid persisting an unusable placeholder record if that invariant is violated.
@@ -476,8 +499,8 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override fun getReadingHistory(): Flow<List<ReadingHistoryItem>> =
-        historyDao.getAllHistory().map { list ->
-            list.filter { com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(it.sourceId) }.map { it.toDomain() }
+        kotlinx.coroutines.flow.combine(historyDao.getAllHistory(), knownIdsFlow()) { list, known ->
+            list.filter { it.sourceId in known }.map { it.toDomain() }
         }
 
     override suspend fun updateReadingHistory(

@@ -3,6 +3,7 @@ package com.exapps.mangaworld.core.source.plugins
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import okhttp3.OkHttpClient
 import javax.inject.Inject
@@ -15,6 +16,8 @@ import javax.inject.Singleton
  *   selector deviations over the shared theme engines).
  * - SCRIPT → [ScriptPluginLoader]-built sandbox runner (needs the verified
  *   `source.js` bytes; hash re-checked at load).
+ * - WASM → [WasmPluginLoader]-built Chicory runner (needs the verified
+ *   `source.wasm` bytes; hash re-checked at load — Train A slice 2).
  * - ASTRO / API / CUSTOM → null. No generic runners exist for those engines
  *   (builtins there are bespoke Kotlin); remote payloads naming them stay
  *   retained-but-unregistered until runners land. Returning null (instead of
@@ -27,7 +30,14 @@ import javax.inject.Singleton
 class PluginRunnerFactory @Inject constructor(
     private val client: OkHttpClient,
     private val settingsRepo: SettingsRepository,
-    private val scriptLoader: ScriptPluginLoader
+    private val scriptLoader: ScriptPluginLoader,
+    /**
+     * Nullable-with-default so existing manual (test) constructions keep
+     * compiling unchanged; Hilt always supplies the real loader (its own
+     * `@Inject` constructor). When null, [createWasm] fails closed with a
+     * typed failure instead of pairing a runner it cannot build safely.
+     */
+    private val wasmLoader: WasmPluginLoader? = null
 ) {
 
     /** Descriptor runner, or null when the engine has no generic runner. */
@@ -51,6 +61,22 @@ class PluginRunnerFactory @Inject constructor(
             return Result.failure(IllegalStateException("script payload missing"))
         }
         return scriptLoader.load(manifest, scriptBytes)
+    }
+
+    /**
+     * Wasm runner (Train A slice 2, freeze §4.1). Same contract as
+     * [createScript]: null = wrong engine (deferral — consent holds and
+     * deferral paths upstream depend on this null, never an exception);
+     * failure = bytes rejected by the load gate (cap/pin/shape).
+     */
+    fun createWasm(manifest: PluginManifest, wasmBytes: ByteArray?): Result<MangaScraper>? {
+        if (manifest.engine != SourceEngine.WASM) return null
+        if (wasmBytes == null) {
+            return Result.failure(IllegalStateException("wasm payload missing"))
+        }
+        val loader = wasmLoader
+            ?: return Result.failure(IllegalStateException("wasm loader not configured"))
+        return loader.load(manifest, wasmBytes)
     }
 
     /**

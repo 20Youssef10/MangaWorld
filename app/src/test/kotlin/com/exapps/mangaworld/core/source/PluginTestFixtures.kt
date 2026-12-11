@@ -27,7 +27,10 @@ object PluginTestFixtures {
     val HOST = HostCapabilities(
         appVersion = "8.8.0",
         supportedEngines = SourceEngine.entries.associateWith { 1..3 },
-        supportedBridgeApi = 1
+        supportedBridgeApi = 1,
+        // Train A slice 2: fixture host speaks wasmApi 1 (entries already
+        // include WASM at 1..3 via associateWith).
+        supportedWasmApi = 1
     )
 
     private const val BASE_JSON = """{

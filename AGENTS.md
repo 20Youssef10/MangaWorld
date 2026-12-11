@@ -2,21 +2,20 @@
 
 ## System Instructions
 
-- every push & version bump, create a release tag.
-- For every fix do a patch; for every new feature, do a minor; for important high-impact features, do a major version update.
+- follow semantic versioning rules when bumping.
 - no version bumps for dashboard changes only.
 - Always use string resources. No hardcoded strings.
 - Never build the app locally. Always use CI/CD.
 - git, gh, vercel, Firebase, gcloud CLIs are already installed and authenticated — use them directly.
 - Always use skills, tools, and MCPs for better results.
 - Always update AGENTS.md
-- When doing code reviews, parallelize with sub-agents, each saving to its own MD file in `tmp/review/`. Sub-agents must not write over each other's results.
+- When doing code reviews, parallelise with sub-agents, each saving to its own MD file in `tmp/review/`. Sub-agents must not write over each other's results.
 
 ## Project Overview
 
 Arabic manga reader Android app (Kotlin + Jetpack Compose). Single-module `:app` project.
 - **Package**: `com.exapps.mangaworld`
-- **Current version**: 9.8.1 (versionCode 281)
+- **Current version**: 9.9.0 (versionCode 282)
 - **Min SDK**: 26 (Android 8.0) · **Target SDK**: 36 · **Compile SDK**: 36
 - **JDK**: 17 (required by CI and build)
 - **Typography**: Cairo Bold for display/headline/title; IBM Plex Sans Arabic for body/label/UI/button text. Fonts are bundled in `res/font`; Glance cannot use bundled custom fonts.
@@ -49,11 +48,11 @@ node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
 
 All Kotlin source is under `app/src/main/kotlin/com/exapps/mangaworld/`:
 - `core/data/remote/scraper/` — scraper classes per source + shared `ScraperText`/`ScraperTelemetry` helpers
-- `core/data/local/` — Room database (v14), DAOs, entities, AppPreferences (DataStore)
+- `core/data/local/` — Room database (v16), DAOs, entities, AppPreferences (DataStore)
 - `core/data/download/` — durable download queue (DownloadQueueManager, ChapterDownloadWorker, AutoDownloadWorker)
 - `core/di/Modules.kt` — Hilt modules (NetworkModule, DatabaseModule, ScraperModule, etc.)
 - `core/firebase/` — Firebase Auth, Firestore, sync, notifications, telemetry, community repository
-- `domain/model/Models.kt` — `MangaSource` enum (18 sources), all data classes
+- `domain/model/Models.kt` — all data classes (`MangaSource` enum removed in v9.0.0 Phase 3; source identity is `SourceId` + `SourceRegistry`/`BuiltinSourceIds`)
 - `domain/repository/Repositories.kt` — repository interfaces
 - `presentation/` — Compose UI screens + ViewModels, organized by feature
 - `widgets/` — Glance widget composables
@@ -67,6 +66,7 @@ Dashboard: `dashboard/src/` (Next.js App Router) with `dashboard/vercel.json`, `
 - **DI**: Hilt multibindings for source plugins (`@Binds @IntoMap @StringKey("sourceId")` in `SourcePluginModule`) — 17 sources, each a `SourcePlugin` (descriptor + display + scraper); `SourceRegistry` merges builtins with future remotes. Rockmanga removed (dead upstream).
 - **Base scrapers**: `BaseScraperImpl`, `MadaraBaseScraper` (Madara WordPress), `MangaReaderBaseScraper` (MangaReader theme), plus custom scrapers. Shared parsing: `ScraperText.firstChapterNumber()` / `.slugFromHref()` / `.extractViews()`
 - **Source plugins (Phase 0, v8.8.0 train)**: contract package `core/source/plugins/` — pure Kotlin, zero Android deps, JVM-CI-safe. Frozen schema v1 (`PluginManifest`), JCS (RFC 8785) canonicalization minus `signature`, strict duplicate-key rejection, closed engine vocab, literal-host allow-lists, compat-gate-before-schema. Deps: Tink 1.18.0 (raw Ed25519 verify), Jackson tree-model-only (no reflection/R8 rules), erdtman JCS 1.1. Contract tests: 11 suites under `core/source/` tests. `requiresPermission` flag (robots-gated APIs — never auto-enable), `SourceEngine.CUSTOM` is builtin-only (rejected for remote manifests). Full plan: `tmp/source-plugin-plan-v3.md`. Phase 1 (v8.8.0): `SourcePlugin`/`SourceRegistry`/`SourceDisplayResolver`, 17 builtin plugins, rockmanga removed. Phase 2A (v8.9.0): `PluginTrust` (pinned `official-1` key; RC cross-signed rotation; 90-day trust age on downloads only), `PluginStore` + `plugin_index` (staging → verify → immutable `files/plugins/<id>/versions/<n>/`, pointer activation/rollback, quota), verified official overrides in `SourceRegistry` (custom/local never shadow), bundled pilots hijala+lavascans (signed JSON + existing scrapers, behavior-identical), `MangaScraper.pluginDescriptor` hook, `MangaSource.fromId` deprecated (use `fromIdOrNull`). Private plugin key in dashboard secrets only — never in repo (live: Vercel `PLUGIN_SIGNING_*` production env on mangaworld-admin; local copy: `tmp/secrets/` gitignored; public pin mirrored in `dashboard/lib/plugin-keys.ts`). Phase 2-remaining (v8.10.0): `MangaSource` retired `@Deprecated(ERROR)` (removal v9.0.0); domain source fields + repository params are `SourceId`; scrapers take id/URL literals; UI resolves display via `SourceUiMapper`/`SourceUiEntry`; `BuiltinSourceIds` owns the shipped set; `MangaPagingSource`/workers/interceptor read the registry. Full migration + secrets backup recorded in `tmp/review/phase2-*.md`. Phase 2B (v8.11.0): `PluginSyncEngine` + `PluginSyncWorker` (24h ETag poll) + `PluginSyncScheduler`; `PluginIndexParser` (untrusted index, caps); `PluginDistribution` (same-host manifest rule, kind-skew tolerance); `PluginKillSwitch` (revoke/engine-cut/customs-off, remote payloads only); `OkHttpPluginFetcher` (manual redirect validation, per-hop cookies, caps); verify-before-activate via split `PluginStore.verify`/`persistVerified`; consent holds, new-source deferral, post-smoke rollback; boot resume of installed actives; dashboard `public/plugins/` + `_incoming`/`_archive` scaffolding. Phase 3 (v9.0.0): Rhino sandbox (`core/source/script/`, interpreter-locked `-1`, narrow bridge fetch/parse/select/log, quotas, dedicated dispatcher) + `ScriptRunner`/`ScriptPluginLoader` (cap + hash pin + compile gate) + `DescriptorScraper` (signed baseUrl/listPath/`chapterListSelector` over theme engines) + `PluginRunnerFactory` (new-id pairing; astro/api still runner-less → deferred); sync downloads + pins `source.js`, holds engine changes, honors `enabledByDefault`, schedules quota eviction (32 MB); `SCRIPT` enabled in production capabilities; boot resume rebuilds runners; `PluginUpgradeReconciler` revives `INCOMPATIBLE` on upgrade; backup v4 by reference; `SourceHealthMonitor` (5→degraded, 10→quarantine w/ 24h cooldown, search never counts); `MangaSource` physically removed; absolute logo URLs constrained to allow-list ∪ Cloudinary. Reviews in `tmp/review/phase3-*.md`. Stabilization (v9.0.1): `PluginTelemetry` port (`FirebasePluginTelemetry` → Crashlytics breadcrumbs; `RecordingPluginTelemetry` in tests) wired into sync sweeps (one aggregate report incl. 304 heartbeats + aborts), boot bootstrap aggregates, health transitions, and per-entry script samples; plan in `tmp/stabilization-plan-v9.md`. Consent surfaces (v9.1.0): `approveHeld` backend (re-verify + pair + enable + smoke, mirrors sync pairing) + Sources badges/sheet (`ManifestPreview` display-only parse, `PluginRowState`, index-held extras in `SourceUiMapper`) + approve/re-check actions with snackbar results.
+- **Train A — WASM engine foundation (v9.9.0, additive; dual-runtime — Rhino still serves manonga v11)**: `core/source/wasm/` Chicory 1.7.5 pure-JVM interpreter is the PRIMARY WASM runtime (slice 2 wires manifest/store/sync/runner-factory; device gate `WasmChicoryDeviceTest` exists) — the API 26/ART execution gate and the R8-dexed APK-size delta are CI gates for this tag and honestly PENDING at commit time (raw JAR delta measured: 365,040 bytes; dexed delta unmeasured until a CI release build). WAMR stays the measured fallback (344–460 KB/ABI `.so`, but the default NDK 27 build FAILS 16 KB page alignment (0x1000) on 64-bit ABIs and the fix is unverified — prove alignment and re-measure before any swap; see `tmp/plan/wamr-ci-spike.md`, `tmp/plan/phase0-decision-record.md`). Guest ABI is core-module only (host bridge functions; no WASI, no Component Model). Manifest schema stays v1 with additive `wasmApi`/`wasmSha256` fields (wasm-only; `source.wasm` sibling, hash-pinned at download/persist/load). Pre-WASM apps reject `wasm` manifests as `SCHEMA_VIOLATION` ("unknown engine"), NOT `INCOMPATIBLE` (freeze §3.2) — the previous serving version keeps serving untouched, so every wasm manifest MUST carry `minAppVersion` ≥ 9.9.0. Slice 3 threads the descriptor deviation axes (Madara chapter ladder, MangaReader `chapterOwnershipPrefix` — presence enables the builtin hijala ownership rule); `searchAction`/`pageSize` are verified-dead and deliberately not threaded. Slice 4 freezes `BuiltinSourceIds.ALL` forever as the legacy-known set (`isKnownOnline(id, knownIds)` = legacy ∪ registry ∪ index keeps stored rows valid after cutover); logos are consumed from the signed manifest (`logoUrl` via `SourceDisplayResolver`, letter-avatar fallback); the bundled floor loader is generalised beyond the pilots (APK assets still only hijala/lavascans v1 — and the hijala v1 asset LACKS `chapterOwnershipPrefix`, so its descriptor resume does not filter cross-series rows until the asset is re-signed with it in wave work); sync smoke failures retain the record as DISABLED (visible, never registered); app upgrade force-syncs via `etagStore.setUnresolved(LEGACY_ALL)`, bypassing the ETag 304 short-circuit. Slice 5 generalises the signer: `--wasm` (gate-for-gate mirror of `--js`), `sign-plugins-batch.py`, and the `EXPECTED_PUBLISHED_IDS` completeness floor in `--check-published` (grow the set only when a wave promotes the id). Manonga v12 (Rust guest, `minAppVersion` 9.9.0) is STAGED unpromoted in `dashboard/plugins/_incoming/manonga/v12` — archive the `_incoming/manonga/v10` staging before promoting or `resolve_staging_dir` refuses (ambiguous staging, two versioned candidates).
 - **Room v16**: schemas exported to `app/schemas/` via KSP `room.schemaLocation`. Migrations 8→16 hand-written in `MangaDatabase.kt`. `exportSchema = true`. v16 adds plugin_index (Phase 2A activation pointers: active/previous version, origin, status, manifest JSON).
 - **Favourites vs Reading List**: `FavoriteEntity.isFavorite` boolean separate from `readingStatus` string. `removeFavorite` sets `isFavorite=false` — does NOT delete entity row
 - **Public library intent (RA-7)**: the visitor library is the *reading-status* list, not favourites — `users/{uid}/favorites` public reads match `readingStatus in [...]` with no `isFavorite` check, so a deselected favourite that keeps a status still shows publicly until status-cleared. By design, not a leak.
@@ -107,6 +107,8 @@ Adding a source = **one plugin class + one `@Binds` line** in `SourcePluginModul
 3. Bind it in `SourcePluginModule` with `@Binds @IntoMap @StringKey("sourceId")`
 4. Ship a captured-style fixture under `app/src/test/resources/scrapers/` + a test driving the REAL parser (never re-implement selectors inline — tautological fixtures pass while prod breaks)
 5. Remote Config needs NO edit for APK-bundled source ids (kill-switch/domain keys derive from the registry). Dynamic remotes are different: `FirebaseRemoteConfigManager` seeds defaults once, so a later `source_<id>_enabled` lookup may default false after an RC refresh; see `tmp/review/remote-plugin-review-2026-10-02.md` before adding or debugging remote ids.
+
+**Signed-payload route (Train A, alongside the builtin route until cutover):** a new source may instead ship as a signed manifest with no APK code — either a descriptor engine (`madara`/`mangareader` axes) or a Rust wasm guest (`engine: wasm`, `wasmApi` 1, `source.wasm` signed via `sign-plugin.py --wasm` / `sign-plugins-batch.py`), staged under `dashboard/plugins/_incoming/<id>/v<n>/` with fixture parity against the real parser/runner, promoted via `--promote`, and added to `EXPECTED_PUBLISHED_IDS` only in the wave that promotes it. A wasm manifest MUST carry `minAppVersion` ≥ 9.9.0 (pre-WASM apps reject it as `SCHEMA_VIOLATION` and keep serving the previous version — freeze §3.2).
 
 **Remote plugin review (2026-10-02):** findings remediated in v9.2.0 (see below). Original report: `tmp/review/remote-plugin-review-2026-10-02.md`.
 
@@ -221,7 +223,7 @@ Adding a source = **one plugin class + one `@Binds` line** in `SourcePluginModul
 - **Freshness gates acquisition only.** Never `enforceFreshness = true` on stored/on-disk bytes (`approveHeld`, resume, reverify) — a stored payload older than the 90-day anchor must stay usable.
 - **`Repositories.scraper()` must return a failed `Result`, not `error(...)`.** A dead/removed source id crashes Home/Search/Browse; list screens filter by `enabledSources` **and** `rowState == SERVING` before touching the registry.
 - **Storage is transactional**: never activate a pointer unless the manifest (+ `source.js`) exist and hash-match; install and quota eviction are serialized per id.
-- **Every published trust anchor is a calendar item** (90-day window): hijala/lavascans expire 2026-12-23, manonga v1 archive 2026-12-25, manonga v2 2027-01-01. Re-issue = new `issuedAt` + **version bump** + re-sign (same-version bytes are immutable).
+- **Every published trust anchor is a calendar item** (90-day window): published hijala/lavascans are now v3 (issued 2026-12-10, expiring 2027-03-10), manonga v11 expires 2027-02-04. The archived v2 rollback stock trips the `--check-published` 30-day gate on 2026-12-17 — prune it then (~60-day archive prune cadence). Re-issue = new `issuedAt` + **version bump** + re-sign (same-version bytes are immutable).
 - **CI gate reality check**: `dashboard-checks` (plugin signature gate) must appear in the `needs:` of release jobs — verify before trusting it.
 
 **RegExp in the script sandbox (v9.2.2):** first touch of the lazy `RegExp` builtin runs `LazilyLoadedCtor.init` → `buildClassCtor` → a re-entrant read of the still-initializing slot, which throws `IllegalStateException("RegExp")` on R8 builds only (JVM never reproduces it). `ScriptBridge.install` therefore defines it eagerly via a **direct** `NativeRegExp.init` call (no string lookup → R8-proof) and reads it back like the host-root shadowing. When a device-only failure appears in a build that unit tests cannot reproduce, ship a class+stack logging line first, pull that build's mapping artifact, and decode frames from it.
@@ -234,9 +236,9 @@ Adding a source = **one plugin class + one `@Binds` line** in `SourcePluginModul
 
 Each scraper must:
 1. Extend `BaseScraperImpl`, `MadaraBaseScraper`, or `MangaReaderBaseScraper`
-2. Wrap it in a `SourcePlugin` (see above) — do NOT touch `MangaSource` beyond the enum entry, do NOT add a `Modules.kt` provider
-3. **Add the id to `BuiltinSourceIds.ALL`** — this set is the registry's ownership map AND the default value of `settings.enabledSources` (`AppPreferences`). An id that is bound but absent from it is a **bound-but-invisible source**: it never appears in any list (Home/Browse/Search/Sources filter on `enabledSources`), and the failure is silent. `BuiltinSourceIds.isBuiltin/isLocal` also branch on it.
-4. Add entry to `MangaSource` enum in `domain/model/Models.kt` (deprecated bridge until Phase 2)
+2. Wrap it in a `SourcePlugin` (see above) — do NOT add a `Modules.kt` provider (`MangaSource` was physically removed in v9.0.0)
+3. **Do NOT add new ids to `BuiltinSourceIds.ALL`** — frozen forever as the legacy-known set (Train A slice 4); it remains the `enabledSources` unset fallback in `AppPreferences`, and stored-row validity is `BuiltinSourceIds.isKnownOnline` (legacy ∪ registry ∪ index). An id that is bound/registered but absent from `enabledSources` is a **bound-but-invisible source**: it never appears in any list (Home/Browse/Search/Sources filter on `enabledSources`), and the failure is silent. `BuiltinSourceIds.isBuiltin/isLocal` also branch on it.
+4. No `MangaSource` entry — the enum was removed in v9.0.0; identity is the immutable `SourceId` literal (== stored sourceId, NEVER rename)
 5. Place logo PNG in `res/drawable/` (underscore naming)
 6. Ship a captured-style fixture under `app/src/test/resources/scrapers/` + a test driving the REAL parser (never re-implement selectors inline — tautological fixtures pass while prod breaks)
 
@@ -297,14 +299,14 @@ Each scraper must:
 - **`combine` max 5 flows**: Use nested combine for 6+
 - **Room migrations**: ALTER TABLE ADD COLUMN works for nullable/defaulted columns. Register in MangaDatabase companion + bump version. Schema JSON auto-exported
 - **Room DB < v8**: no upgrade path by decision (pre-8 DDL unrecoverable, negligible cohort) — missing migration must crash loudly, never wipe (no `fallbackToDestructiveMigration` on upgrade)
-- **Room schemas**: `app/schemas/` is not committed — schemas publish as CI `room-schemas` artifacts; commit the v15 JSONs from there when present
+- **Room schemas**: `app/schemas/` IS committed (8..16; 14..16 genuine KSP exports, 8..13 hand-derived — see provenance above). CI runs a drift step after the build: `git diff -- app/schemas` must be empty, so a hand-made or stale CURRENT schema is RED.
 - **DropdownMenuItem Material3 BOM 2025.01.00**: Use Text + Modifier.clickable inside DropdownMenu
 - **LazyColumn keys**: Composite unique keys (source_id + url/id) — never bare url or id alone
 - **Cloudflare**: `requiresVerification` triggers WebView solver; cookies expire
 - **Proguard/R8**: Models and scrapers have keep-rules in proguard-rules.pro
 - **Notification ID ranges**: progress [1001..10000], complete [20000..29999], fail [30000..39999], batch [40000+], firebase lane [90000..90999], per-manga [70000..89999], FCM [200000..300000). Don't overlap
 - **Parental PIN**: **removed in v9.8.1 — there is no such feature.** v9.8.0 shipped a `ParentalControlManager` (salted PBKDF2-SHA256, 120k iter, with a legacy `String.hashCode()` upgrade path) plus two strings and a unit test, for a plan item that assumed a PIN screen exists. It had **no caller, no UI, no Hilt binding** — the feature was never reachable, so the "legacy PIN retirement" protected nothing (and the release note that mentioned it would have been a lie). The whole feature was deleted rather than left as dead code: **if a parental PIN is ever built, it must start from PBKDF2 and never carry a `hashCode()` path** — a numeric PIN has at most 10^4 candidates.
-- **Backup schemaVersion**: currently v3; imports of older versions accepted; newer versions rejected
+- **Backup schemaVersion**: currently v4 (`LocalBackupManager.SCHEMA_VERSION`); imports of older versions accepted; newer versions rejected
 - **Favourites architecture**: `isFavorite` boolean separate from `readingStatus`. `removeFavorite` sets `isFavorite=false`, doesn't delete entity
 
 ## Domain Migrations (completed)

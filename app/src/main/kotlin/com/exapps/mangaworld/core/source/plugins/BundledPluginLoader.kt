@@ -3,7 +3,9 @@ package com.exapps.mangaworld.core.source.plugins
 import android.content.Context
 import android.util.Log
 import com.exapps.mangaworld.BuildConfig
+import com.exapps.mangaworld.core.source.sync.EtagStore
 import com.exapps.mangaworld.core.util.guarded
+import com.exapps.mangaworld.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -41,6 +43,8 @@ class BundledPluginLoader @Inject constructor(
     private val reconciler: PluginUpgradeReconciler,
     private val appVersionStore: PrefsAppVersionStore,
     private val telemetry: PluginTelemetry,
+    private val etagStore: EtagStore,
+    private val settingsRepo: SettingsRepository,
     @com.exapps.mangaworld.core.di.IoDispatcher private val io: kotlinx.coroutines.CoroutineDispatcher
 ) {
 
@@ -63,8 +67,11 @@ class BundledPluginLoader @Inject constructor(
         // with a bare `runCatching`, which swallowed the cancellation of a
         // cancelled boot and turned it into a skipped record. `guarded`
         // rethrows CancellationException and logs every other failure.
-        val pilots = PILOT_IDS.map { id ->
-            guarded("pilot $id", log) { bootstrapOne(id) }
+        // Slice 4 floor loader: attempt EVERY legacy id asset. Missing
+        // assets are the norm until the waves land theirs (15 of 17 today)
+        // and collapse to one bounded diagnostic below — never per-id spam.
+        val pilots = BuiltinSourceIds.LEGACY_ALL.map { id ->
+            guarded("floor $id", log) { bootstrapOne(id) }
                 .getOrElse { Outcome.Skipped(id, "exception") }
         }
         val installed = index.getAll()
@@ -107,14 +114,22 @@ class BundledPluginLoader @Inject constructor(
                     "prev=${rec.previousVersion} manifest=${rec.manifestJson != null}"
             )
         }
+        val missingAssets = outcomes.filterIsInstance<Outcome.Skipped>()
+            .count { it.reason == "asset missing" }
+        if (missingAssets > 0) {
+            log("boot floor assets: $missingAssets legacy ids have no bundled asset (quiet skip)")
+        }
         outcomes.forEach { outcome ->
             when (outcome) {
                 is Outcome.Activated -> log(
                     "boot ${outcome.id}: activated hostsExpanded=${outcome.hostsExpanded}"
                 )
-                is Outcome.Skipped -> log(
-                    "boot ${outcome.id}: skipped (${outcome.reason}) ${payloadProbe(outcome.id)}"
-                )
+                is Outcome.Skipped ->
+                    if (outcome.reason != "asset missing") {
+                        log(
+                            "boot ${outcome.id}: skipped (${outcome.reason}) ${payloadProbe(outcome.id)}"
+                        )
+                    }
             }
         }
         telemetry.logBootstrap(
@@ -137,18 +152,39 @@ class BundledPluginLoader @Inject constructor(
      */
     private suspend fun reconcileUpgrades(): Int {
         val current = BuildConfig.VERSION_NAME
-        if (appVersionStore.get() == current) return 0
-        val revived = reconciler.reconcile(current)
-        if (revived > 0) log("upgrade to $current revived $revived incompatible plugin(s)")
-        appVersionStore.set(current)
+        val versionChanged = appVersionStore.get() != current
+        var revived = 0
+        if (versionChanged) {
+            revived = reconciler.reconcile(current)
+            if (revived > 0) log("upgrade to $current revived $revived incompatible plugin(s)")
+            appVersionStore.set(current)
+        }
+        // Slice 4 force-sync: on version change (or on an empty index while
+        // stored enabled sources exist — a device whose first sweep never
+        // landed), seed every legacy id unresolved so the next sweep
+        // bypasses the ETag 304 short-circuit and re-reads the index.
+        // Reconciliation itself above stays version-change-only.
+        val forceSync = versionChanged ||
+            (index.getAll().isEmpty() && settingsRepo.getStoredEnabledSources().isNotEmpty())
+        if (forceSync) {
+            etagStore.setUnresolved(BuiltinSourceIds.LEGACY_ALL)
+        }
         return revived
     }
 
+    /**
+     * Floor bootstrap for one legacy id (slice 4 generalization of the pilot
+     * path): asset manifest → verify → payload asset by engine → persist →
+     * runner-build smoke via [buildResumeRunner]. A missing asset is the
+     * quiet norm for ids whose wave has not landed yet (see [bootstrap]).
+     * The safety guards below are preserved EXACTLY from the pilot path:
+     * QUARANTINED/REVOKED/DISABLED records are never re-activated, and a
+     * record pointing at a NEWER version than the bundled floor is never
+     * moved backwards.
+     */
     private suspend fun bootstrapOne(id: String): Outcome {
         val bytes = readAsset("plugins/$id/v1/plugin.json")
             ?: return Outcome.Skipped(id, "asset missing")
-        val builtin = registry.pluginFor(id)
-            ?: return Outcome.Skipped(id, "no builtin")
         // F4: safety/user-controlled states win over the APK asset — a
         // kill-switch REVOKED, quarantined, or explicitly DISABLED pilot must
         // not be re-activated (and re-enabled) by every process start.
@@ -177,24 +213,61 @@ class BundledPluginLoader @Inject constructor(
             }
         }
         val baseDir = File(context.filesDir, "plugins")
-        val result = store.install(
+        // Verify first (signature + compat + schema), then persistVerified
+        // with any payload bytes — the same two-step the sync engine uses,
+        // so pointer activation only ever follows landed, hash-pinned bytes.
+        val valid = when (
+            val v = store.verify(
+                manifestBytes = bytes,
+                trustedKeys = PluginTrust.pinnedKeys(),
+                host = PluginTrust.productionCapabilities(BuildConfig.VERSION_NAME),
+                // Bundled payloads trust via the APK signature, not trust age.
+                enforceFreshness = false
+            )
+        ) {
+            is ManifestResult.Invalid -> return Outcome.Skipped(id, "${v.reason}: ${v.message.take(80)}")
+            is ManifestResult.Valid -> v
+        }
+        val manifest = valid.manifest
+        val scriptBytes = if (manifest.engine == SourceEngine.SCRIPT) {
+            readAsset("plugins/$id/v1/source.js")
+        } else {
+            null
+        }
+        val wasmBytes = if (manifest.engine == SourceEngine.WASM) {
+            readAsset("plugins/$id/v1/source.wasm")
+        } else {
+            null
+        }
+        val result = store.persistVerified(
             baseDir = baseDir,
+            id = id,
+            manifest = manifest,
             manifestBytes = bytes,
             origin = PluginOrigin.OFFICIAL,
-            trustedKeys = PluginTrust.pinnedKeys(),
-            host = PluginTrust.productionCapabilities(BuildConfig.VERSION_NAME),
-            // Bundled payloads trust via the APK signature, not trust age.
-            enforceFreshness = false,
-            smoke = { manifest -> pilotSmoke(manifest, builtin.descriptor) }
+            scriptBytes = scriptBytes,
+            wasmBytes = wasmBytes
         )
         return when (result) {
             is PluginStore.InstallResult.Rejected ->
                 Outcome.Skipped(id, "${result.reason}: ${result.message.take(80)}")
             is PluginStore.InstallResult.Installed -> {
+                // Smoke = the runner actually builds from the landed payload
+                // (descriptor/script/wasm via the factory). No builtin
+                // comparison: the floor IS the runner now (slice 4) — note
+                // the hijala asset predates the ownership config key, so
+                // its descriptor resume does not filter cross-series rows
+                // until the asset is re-signed with it (decision record).
+                val versionDir = File(
+                    PluginStorage.versionDir(baseDir.path, id, manifest.version)
+                )
+                val runner = buildResumeRunner(manifest, versionDir)
+                val scraper = runner.scraperOrNull
+                    ?: return Outcome.Skipped(id, "no runner (${runner.failure("runner unavailable")})")
                 val plugin = object : SourcePlugin {
                     override val descriptor = result.manifest
-                    override val display = builtin.display
-                    override val scraper = builtin.scraper
+                    override val display = registry.pluginFor(id)?.display ?: runnerFactory.remoteDisplay()
+                    override val scraper = scraper
                 }
                 when (val reg = registry.registerVerified(plugin, PluginOrigin.OFFICIAL)) {
                     is SourceRegistry.RegisterOutcome.Refused -> {
@@ -216,18 +289,6 @@ class BundledPluginLoader @Inject constructor(
                 }
             }
         }
-    }
-
-    /**
-     * Pilot smoke: the signed descriptor must describe the same source the builtin
-     * serves (id, engine, base host). Anything else is a packaging error, not an
-     * update — refuse rather than rewire a source to a stranger.
-     */
-    internal fun pilotSmoke(manifest: PluginManifest, builtin: PluginManifest): Boolean {
-        if (manifest.id != builtin.id) return false
-        if (manifest.engine != builtin.engine) return false
-        if (HostPolicy.hostOf(manifest.baseUrl) != HostPolicy.hostOf(builtin.baseUrl)) return false
-        return true
     }
 
     /**
@@ -302,30 +363,21 @@ class BundledPluginLoader @Inject constructor(
             is ManifestResult.Invalid -> return DiskBuild.Unverified("${v.reason}")
             is ManifestResult.Valid -> v
         }
-        val builtin = registry.pluginFor(id)
-        if (builtin != null) {
-            if (valid.manifest.engine != builtin.descriptor.engine) {
-                return DiskBuild.Gated("engine changed")
-            }
-            if (!pilotSmoke(valid.manifest, builtin.descriptor)) {
-                return DiskBuild.Gated("smoke")
-            }
-            return DiskBuild.Ready(
-                object : SourcePlugin {
-                    override val descriptor = valid.manifest
-                    override val display = builtin.display
-                    override val scraper = builtin.scraper
-                },
-                isOverride = true
-            )
-        }
+        // Slice 4: no builtin branch — every engine (descriptor/script/wasm)
+        // rebuilds its runner from the verified on-disk payload. Engine
+        // changes vs a builtin are consent-holds at SYNC time (syncOverride),
+        // not a boot-time gate; resume only serves what verification passed.
+        // isOverride is now always false: resumeInstalled's DISABLED handling
+        // keys off the record-status guard above, not this flag.
         val runner = buildResumeRunner(valid.manifest, dir)
         val scraper = runner.scraperOrNull
             ?: return DiskBuild.NoRunner(runner.failure("runner unavailable"))
         return DiskBuild.Ready(
             object : SourcePlugin {
                 override val descriptor = valid.manifest
-                override val display = runnerFactory.remoteDisplay()
+                // Display only: a builtin's APK bindings still beat the
+                // generic remote fallback when one claims the id.
+                override val display = registry.pluginFor(id)?.display ?: runnerFactory.remoteDisplay()
                 override val scraper = scraper
             },
             isOverride = false
@@ -336,9 +388,11 @@ class BundledPluginLoader @Inject constructor(
      * Phase 2B resume (+ Phase 3 new-id runners): re-verify the on-disk active
      * version and re-register it.
      *
-     * - Overrides (a builtin claims the id): metadata supersede with the builtin
-     *   scraper; QUARANTINED/REVOKED/DISABLED records are never resurrected —
-     *   only INSTALLED/ENABLED actives resume (the builtin keeps serving).
+     * - Overrides (a builtin claims the id): the resumed runner rebuilds from
+     *   the verified payload (slice 4 — no builtin-scraper branch anymore);
+     *   QUARANTINED/REVOKED/DISABLED records are never resurrected —
+     *   only INSTALLED/ENABLED actives resume (the builtin keeps serving
+     *   while a DISABLED override stays opted out).
      * - New ids (no builtin): the registry would otherwise be empty until the
      *   next sync, so INSTALLED/ENABLED/DISABLED records all resume through the
      *   runner factory, preserving the recorded status (a fresh DISABLED stays
@@ -434,6 +488,20 @@ class BundledPluginLoader @Inject constructor(
                 else -> built.fold(
                     onSuccess = { RunnerBuild.Ok(it) },
                     onFailure = { RunnerBuild.Failed("script build: ${it.message?.take(100)}") }
+                )
+            }
+        }
+        // Train A slice 2: wasm resume mirrors the script branch over
+        // `source.wasm` (hash re-verified against the manifest pin at load).
+        SourceEngine.WASM -> {
+            val wasm = File(dir, "source.wasm").takeIf { it.isFile }
+                ?.let { runCatching { it.readBytes() }.getOrNull() }
+                ?: return RunnerBuild.Failed("source.wasm missing")
+            when (val built = runnerFactory.createWasm(manifest, wasm)) {
+                null -> RunnerBuild.Failed("wrong engine ${manifest.engine.serialName}")
+                else -> built.fold(
+                    onSuccess = { RunnerBuild.Ok(it) },
+                    onFailure = { RunnerBuild.Failed("wasm build: ${it.message?.take(100)}") }
                 )
             }
         }

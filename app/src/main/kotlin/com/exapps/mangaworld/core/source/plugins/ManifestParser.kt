@@ -92,7 +92,8 @@ class ManifestParser(
             engineApi = obj.get("engineApi")?.takeIf { it.isInt }?.asInt(),
             bridgeApi = obj.get("bridgeApi")?.takeIf { it.isInt }?.asInt(),
             minAppVersion = obj.get("minAppVersion")?.takeIf { it.isTextual }?.asText(),
-            host = host
+            host = host,
+            wasmApi = obj.get("wasmApi")?.takeIf { it.isInt }?.asInt()
         )
         if (compat is CompatibilityResult.Incompatible) {
             return ManifestResult.Invalid(ManifestInvalidReason.INCOMPATIBLE, compat.reason)
@@ -143,6 +144,16 @@ class ManifestParser(
             if (bridgeApi == null || bridgeApi < 1) return fail("script requires bridgeApi >= 1")
         } else if (obj.has("bridgeApi")) {
             return fail("bridgeApi is script-only")
+        }
+
+        // Wasm pairing (freeze §3.1), the exact mirror of the bridgeApi rule:
+        // required >= 1 on WASM, rejected on every other engine — bridgeApi on
+        // a wasm manifest is already rejected above as script-only.
+        val wasmApi = obj.get("wasmApi")?.takeIf { it.isInt }?.asInt()
+        if (engine == SourceEngine.WASM) {
+            if (wasmApi == null || wasmApi < 1) return fail("wasm requires wasmApi >= 1")
+        } else if (obj.has("wasmApi")) {
+            return fail("wasmApi is wasm-only")
         }
 
         val names = obj.get("names")?.takeIf { it.isObject }?.let { node ->
@@ -232,6 +243,15 @@ class ManifestParser(
             return fail("scriptSha256 is script-only")
         }
 
+        val wasmSha = text("wasmSha256")
+        if (engine == SourceEngine.WASM) {
+            if (wasmSha == null || !SHA256_HEX_REGEX.matches(wasmSha)) {
+                return fail("wasm requires wasmSha256")
+            }
+        } else if (wasmSha != null) {
+            return fail("wasmSha256 is wasm-only")
+        }
+
         return ManifestResult.Valid(
             manifest = PluginManifest(
                 id = SourceId(id),
@@ -253,6 +273,8 @@ class ManifestParser(
                 timeoutMs = timeoutMs,
                 maxResponseMb = maxResponseMb,
                 scriptSha256 = scriptSha?.lowercase(),
+                wasmApi = wasmApi,
+                wasmSha256 = wasmSha?.lowercase(),
                 signatureKeyId = keyId
             ),
             canonicalBytes = canonicalBytes,
@@ -310,7 +332,7 @@ class ManifestParser(
             "engine", "engineApi", "baseUrl", "requiresVerification", "enabledByDefault",
             "requiresPermission",
             "config", "paths", "allowedHosts", "timeoutMs", "maxResponseMb",
-            "scriptSha256", "signature"
+            "scriptSha256", "wasmApi", "wasmSha256", "signature"
         )
 
         /** Engine deviations only — anything else in `config` is a schema violation. */
@@ -321,7 +343,9 @@ class ManifestParser(
             // image-Referer policy, archive path, search action. Builtin descriptors
             // already carry these — remote manifests must accept the same set.
             "chapterListStrategy", "chapterAjaxPath", "chapterAction",
-            "listPath", "imageRefererPolicy", "searchAction"
+            "listPath", "imageRefererPolicy", "searchAction",
+            // Train A slice 3: hijala ownership gate (see PluginConfigKeys).
+            "chapterOwnershipPrefix"
         )
         private val API_CONFIG_KEYS = setOf(
             "homeEndpoint", "searchEndpoint", "detailEndpoint", "pagesEndpoint"
@@ -332,6 +356,7 @@ class ManifestParser(
             SourceEngine.ASTRO to THEME_CONFIG_KEYS,
             SourceEngine.API to API_CONFIG_KEYS,
             SourceEngine.SCRIPT to emptySet(),
+            SourceEngine.WASM to emptySet(),
             // Built-in custom scrapers take no remote config; present so the
             // whitelist lookup stays total over the enum.
             SourceEngine.CUSTOM to emptySet()

@@ -24,7 +24,9 @@ class AutoDownloadWorker @AssistedInject constructor(
     private val readChapterDao: ReadChapterDao,
     private val downloadQueueManager: DownloadQueueManager,
     private val mangaRepository: MangaRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
@@ -33,12 +35,15 @@ class AutoDownloadWorker @AssistedInject constructor(
         if (settings.downloadOnWifiOnly && isNetworkMetered()) return Result.success()
 
         val favorites = favoriteDao.getFavoritesList()
+        // Slice 4: installed remotes are known-online for auto-download too.
+        val knownIds = com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
+            .knownOnlineIds(registry, indexStore)
 
         for (favorite in favorites) {
             // Imported/local entries live on disk — no scraper to query.
             if (com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isLocal(favorite.sourceId) || favorite.mangaId.startsWith("imported_")) continue
             try {
-                if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(favorite.sourceId)) continue
+                if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(favorite.sourceId, knownIds)) continue
                 val source = com.exapps.mangaworld.core.source.plugins.SourceId(favorite.sourceId)
                 val detail = mangaRepository.getMangaDetail(favorite.slug, source).getOrNull() ?: continue
                 val readChapters = readChapterDao.getReadChapters(favorite.mangaId).first().toSet()

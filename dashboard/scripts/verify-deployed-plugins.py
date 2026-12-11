@@ -9,7 +9,7 @@ outage: promotion is a manual `vercel --prod` (`vercel.json` sets
 repository-side check stayed green.
 
 This script closes the gap. It fetches the live index and every manifest (plus the
-sibling `source.js` of script payloads) with curl, verifies each manifest's
+sibling `source.js` of script payloads and `source.wasm` of wasm payloads) with curl, verifies each manifest's
 Ed25519 signature against the PUBLIC PIN committed in
 `dashboard/lib/plugin-keys.ts` — reusing `sign-plugin.py`'s JCS canonicalizer and
 verifier, so the bytes are checked with the exact same code path the app and the
@@ -33,6 +33,7 @@ Read-only by construction: it only issues GETs to the public distribution host a
 writes a local mirror for forensics. It never deploys, and it needs no secrets —
 the deployed distribution is public and the trust pin is a committed public key.
 """
+
 import argparse
 import hashlib
 import importlib.util
@@ -56,6 +57,8 @@ APP_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 # PluginManifestParser.MAX_MANIFEST_BYTES; ScriptContract.SCRIPT_MAX_BYTES
 MAX_MANIFEST_BYTES = 64 * 1024
 SCRIPT_MAX_BYTES = 512 * 1024
+# WasmContract.WASM_MAX_BYTES (freeze Q1) — provisional twin of SCRIPT_MAX_BYTES.
+WASM_MAX_BYTES = 512 * 1024
 # PluginTrust.MAX_TRUST_AGE_DAYS (90). Re-issue = new issuedAt + version bump +
 # re-sign; the same-version bytes are immutable, so an expiring anchor can only be
 # fixed by publishing a new version. Warn early enough to actually do that.
@@ -71,10 +74,13 @@ PIN_RE = re.compile(r'PLUGIN_SIGNING_PUBLIC_KEY_B64\s*=\s*"([^"]+)"')
 KEY_ID_RE = re.compile(r'PLUGIN_SIGNING_KEY_ID\s*=\s*"([^"]+)"')
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
-REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+REPO = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+)
 
 
 # ── signer reuse: never re-implement JCS/Ed25519 ──────────────────────────────
+
 
 def load_signer():
     """Import `sign-plugin.py` (hyphenated filename → importlib)."""
@@ -101,11 +107,14 @@ def read_pin(pin_source):
     pin = PIN_RE.search(text)
     key_id = KEY_ID_RE.search(text)
     if not pin or not key_id:
-        raise SystemExit("could not read PLUGIN_SIGNING_PUBLIC_KEY_B64/KEY_ID from %s" % pin_source)
+        raise SystemExit(
+            "could not read PLUGIN_SIGNING_PUBLIC_KEY_B64/KEY_ID from %s" % pin_source
+        )
     return pin.group(1), key_id.group(1)
 
 
 # ── HTTP via curl ─────────────────────────────────────────────────────────────
+
 
 def fetch(url, cap):
     """GET `url` with curl. Returns (status, body, error, redirects, effective_url).
@@ -114,10 +123,15 @@ def fetch(url, cap):
     per-hop validation), so it is reported instead of silently resolved.
     """
     cmd = [
-        "curl", "--silent", "--show-error",
-        "--max-time", str(CURL_MAX_TIME),
-        "--max-filesize", str(SCRIPT_MAX_BYTES_CAP),
-        "--write-out", "\n%{http_code} %{num_redirects} %{url_effective}",
+        "curl",
+        "--silent",
+        "--show-error",
+        "--max-time",
+        str(CURL_MAX_TIME),
+        "--max-filesize",
+        str(SCRIPT_MAX_BYTES_CAP),
+        "--write-out",
+        "\n%{http_code} %{num_redirects} %{url_effective}",
         url,
     ]
     try:
@@ -139,7 +153,13 @@ def fetch(url, cap):
     # `--max-filesize` only fires on a declared Content-Length, so a chunked body
     # is still checked after the fact (same lesson as CappedBytes.read).
     if len(body) > cap:
-        return status, body, "body exceeds %d bytes (%d received)" % (cap, len(body)), redirects, effective
+        return (
+            status,
+            body,
+            "body exceeds %d bytes (%d received)" % (cap, len(body)),
+            redirects,
+            effective,
+        )
     return status, body, "", redirects, effective
 
 
@@ -158,6 +178,7 @@ def mirror_write(mirror, url, body):
 
 
 # ── JSON / time helpers ───────────────────────────────────────────────────────
+
 
 def strict_json(signer, body, label, problems):
     text = body.decode("utf-8", "replace")
@@ -187,7 +208,7 @@ def sibling_url(manifest_url, filename):
     """`…/plugin.json` → `…/source.js` (mirrors ScriptPluginLoader.payloadUrl)."""
     trimmed = manifest_url.strip()
     cut = trimmed.rfind("/")
-    return (trimmed[:cut + 1] + filename) if cut >= 0 else trimmed
+    return (trimmed[: cut + 1] + filename) if cut >= 0 else trimmed
 
 
 def host_ok(url, expected_host):
@@ -200,7 +221,10 @@ def host_ok(url, expected_host):
     if u.port not in ALLOWED_PORTS:
         return "manifestUrl must not carry a non-default port (%s)" % url
     if (u.hostname or "").lower() != expected_host.lower():
-        return "manifestUrl host %r is not the distribution host %r" % (u.hostname, expected_host)
+        return "manifestUrl host %r is not the distribution host %r" % (
+            u.hostname,
+            expected_host,
+        )
     return None
 
 
@@ -209,6 +233,7 @@ def engine_skew(kind, engine):
     hinted = {
         "descriptor": {"madara", "mangareader", "astro", "api"},
         "script": {"script"},
+        "wasm": {"wasm"},
         "builtin": {"custom"},
     }.get(str(kind).lower())
     if hinted is None:
@@ -218,35 +243,54 @@ def engine_skew(kind, engine):
 
 # ── verification ──────────────────────────────────────────────────────────────
 
-def verify_manifest(signer, pub, key_id, label, text, expect_id, expect_version,
-                    trust_window_days, warn_window_days, now, problems, rows,
-                    source_js_bytes=None):
+
+def verify_manifest(
+    signer,
+    pub,
+    key_id,
+    label,
+    text,
+    expect_id,
+    expect_version,
+    trust_window_days,
+    warn_window_days,
+    now,
+    problems,
+    rows,
+    source_js_bytes=None,
+    source_wasm_bytes=None,
+):
     """Signature + schema + trust calendar for one manifest. Returns engine."""
     raw = text.encode("utf-8") if isinstance(text, str) else text
     node = strict_json(signer, raw, label, problems)
     if node is None:
-        return None, None
+        return None, None, None
     try:
         sig_key, sig = signer.parse_sig_header(node.get("signature", ""))
     except ValueError as e:
         problems.append("%s: %s" % (label, e))
-        return None, None
+        return None, None, None
     if sig_key != key_id:
         problems.append("%s: signed by %r, expected %r" % (label, sig_key, key_id))
     try:
-        signer.verify_signature(pub, signer.canonical_manifest_bytes(raw.decode("utf-8")), sig)
+        signer.verify_signature(
+            pub, signer.canonical_manifest_bytes(raw.decode("utf-8")), sig
+        )
     except Exception as ex:
         problems.append("%s: SIGNATURE DOES NOT VERIFY (%s)" % (label, ex))
-        return None, None
+        return None, None, None
 
     pid, ver = node.get("id"), node.get("version")
     if expect_id is not None and pid != expect_id:
         problems.append("%s: manifest id %r != index id %r" % (label, pid, expect_id))
     if expect_version is not None and ver != expect_version:
-        problems.append("%s: manifest version %r != index version %r" % (label, ver, expect_version))
+        problems.append(
+            "%s: manifest version %r != index version %r" % (label, ver, expect_version)
+        )
 
     engine = node.get("engine", "")
     sha = node.get("scriptSha256")
+    wasm_sha = node.get("wasmSha256")
     if engine == "script":
         bridge = node.get("bridgeApi")
         if not isinstance(bridge, int) or isinstance(bridge, bool) or bridge < 1:
@@ -256,7 +300,31 @@ def verify_manifest(signer, pub, key_id, label, text, expect_id, expect_version,
         elif source_js_bytes is not None:
             actual = hashlib.sha256(source_js_bytes).hexdigest()
             if actual != sha:
-                problems.append("%s: source.js sha256 %s != scriptSha256 %s" % (label, actual, sha))
+                problems.append(
+                    "%s: source.js sha256 %s != scriptSha256 %s" % (label, actual, sha)
+                )
+        if "wasmApi" in node:
+            problems.append("%s: wasmApi is wasm-only" % label)
+        if "wasmSha256" in node:
+            problems.append("%s: wasmSha256 is wasm-only" % label)
+    elif engine == "wasm":
+        # Wasm pairing (freeze §3.1), twin of the script rule above.
+        wasm_api = node.get("wasmApi")
+        if not isinstance(wasm_api, int) or isinstance(wasm_api, bool) or wasm_api < 1:
+            problems.append("%s: wasm requires wasmApi >= 1" % label)
+        if not isinstance(wasm_sha, str) or not HEX64_RE.match(wasm_sha):
+            problems.append("%s: wasm requires a lowercase-hex wasmSha256" % label)
+        elif source_wasm_bytes is not None:
+            actual = hashlib.sha256(source_wasm_bytes).hexdigest()
+            if actual != wasm_sha:
+                problems.append(
+                    "%s: source.wasm sha256 %s != wasmSha256 %s"
+                    % (label, actual, wasm_sha)
+                )
+        if "bridgeApi" in node:
+            problems.append("%s: bridgeApi is script-only" % label)
+        if "scriptSha256" in node:
+            problems.append("%s: scriptSha256 is script-only" % label)
     else:
         # ManifestParser rejects these outright — a payload the app would refuse is
         # distribution drift even when its signature is valid.
@@ -264,6 +332,10 @@ def verify_manifest(signer, pub, key_id, label, text, expect_id, expect_version,
             problems.append("%s: bridgeApi is script-only" % label)
         if "scriptSha256" in node:
             problems.append("%s: scriptSha256 is script-only" % label)
+        if "wasmApi" in node:
+            problems.append("%s: wasmApi is wasm-only" % label)
+        if "wasmSha256" in node:
+            problems.append("%s: wasmSha256 is wasm-only" % label)
     if not isinstance(node.get("config", {}), dict):
         problems.append("%s: config must be an object" % label)
 
@@ -278,46 +350,83 @@ def verify_manifest(signer, pub, key_id, label, text, expect_id, expect_version,
     if issued is None:
         problems.append("%s: issuedAt missing/unparseable (%r)" % (label, issued_at))
     elif issued > now:
-        problems.append("%s: issuedAt %s is in the future (untrustworthy anchor)" % (label, issued_at))
+        problems.append(
+            "%s: issuedAt %s is in the future (untrustworthy anchor)"
+            % (label, issued_at)
+        )
     else:
         expiry = issued + timedelta(days=trust_window_days)
         days_left = (expiry - now).days
         if days_left < 0:
-            problems.append("%s: trust anchor EXPIRED %d day(s) ago (%s)" % (label, -days_left, issued_at))
+            problems.append(
+                "%s: trust anchor EXPIRED %d day(s) ago (%s)"
+                % (label, -days_left, issued_at)
+            )
         elif days_left < warn_window_days:
             problems.append(
                 "%s: trust anchor expires in %d day(s) (%s) — within the %d-day re-issue window; "
                 "publish a new version with a fresh issuedAt and re-sign"
-                % (label, days_left, expiry.date().isoformat(), warn_window_days))
-    rows.append((pid or "?", ver if ver is not None else "?", issued_at or "?",
-                 expiry.date().isoformat() if expiry is not None else "?",
-                 days_left if days_left is not None else "?", engine or "?"))
-    return engine, sha
+                % (label, days_left, expiry.date().isoformat(), warn_window_days)
+            )
+    rows.append(
+        (
+            pid or "?",
+            ver if ver is not None else "?",
+            issued_at or "?",
+            expiry.date().isoformat() if expiry is not None else "?",
+            days_left if days_left is not None else "?",
+            engine or "?",
+        )
+    )
+    return engine, sha, wasm_sha
 
 
 def print_table(rows, title):
     print("")
     print(title)
-    print("| id | version | issuedAt | expiry (+%dd) | days left | engine |" % TRUST_WINDOW_DAYS)
+    print(
+        "| id | version | issuedAt | expiry (+%dd) | days left | engine |"
+        % TRUST_WINDOW_DAYS
+    )
     print("|-----|---------|----------|--------------|-----------|--------|")
     for pid, ver, issued, expiry, left, engine in rows:
-        print("| %s | %s | %s | %s | %s | %s |" % (pid, ver, issued, expiry, left, engine))
+        print(
+            "| %s | %s | %s | %s | %s | %s |" % (pid, ver, issued, expiry, left, engine)
+        )
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Verify the deployed plugin distribution (read-only).")
-    ap.add_argument("--index-url", default=DEFAULT_INDEX_URL,
-                    help="deployed index URL (default: %(default)s)")
-    ap.add_argument("--pin-source", default="dashboard/lib/plugin-keys.ts",
-                    help="repo-relative file holding the committed PUBLIC pin")
-    ap.add_argument("--mirror", default="",
-                    help="directory to store the fetched bytes in (forensics)")
-    ap.add_argument("--archive-dir", default="dashboard/plugins/_archive",
-                    help="repo-relative rollback stock to verify for signature + trust "
-                         "calendar (NOT required to be deployed: it lives outside "
-                         "public/, so Vercel never serves it)")
-    ap.add_argument("--archive-url", action="append", default=[],
-                    help="extra archived manifest URL that MUST resolve (repeatable)")
+    ap = argparse.ArgumentParser(
+        description="Verify the deployed plugin distribution (read-only)."
+    )
+    ap.add_argument(
+        "--index-url",
+        default=DEFAULT_INDEX_URL,
+        help="deployed index URL (default: %(default)s)",
+    )
+    ap.add_argument(
+        "--pin-source",
+        default="dashboard/lib/plugin-keys.ts",
+        help="repo-relative file holding the committed PUBLIC pin",
+    )
+    ap.add_argument(
+        "--mirror",
+        default="",
+        help="directory to store the fetched bytes in (forensics)",
+    )
+    ap.add_argument(
+        "--archive-dir",
+        default="dashboard/plugins/_archive",
+        help="repo-relative rollback stock to verify for signature + trust "
+        "calendar (NOT required to be deployed: it lives outside "
+        "public/, so Vercel never serves it)",
+    )
+    ap.add_argument(
+        "--archive-url",
+        action="append",
+        default=[],
+        help="extra archived manifest URL that MUST resolve (repeatable)",
+    )
     ap.add_argument("--trust-window-days", type=int, default=TRUST_WINDOW_DAYS)
     ap.add_argument("--warn-window-days", type=int, default=WARN_WINDOW_DAYS)
     args = ap.parse_args(argv)
@@ -325,8 +434,9 @@ def main(argv=None):
     signer = load_signer()
     pin_b64, key_id = read_pin(args.pin_source)
     if pin_b64 != signer.DASH_PIN:
-        raise SystemExit("pin drift: %s (%s) != sign-plugin.py DASH_PIN"
-                         % (args.pin_source, key_id))
+        raise SystemExit(
+            "pin drift: %s (%s) != sign-plugin.py DASH_PIN" % (args.pin_source, key_id)
+        )
     try:
         pub = signer.load_public_key_b64(pin_b64)
     except Exception as ex:
@@ -350,11 +460,16 @@ def main(argv=None):
     status, body, err, redirects, effective = fetch(index_url, MAX_INDEX_BYTES)
     mirror_write(args.mirror, index_url, body)
     if status != 200:
-        problems.append("index %s: HTTP %s%s" % (index_url, status, (" — " + err) if err else ""))
+        problems.append(
+            "index %s: HTTP %s%s" % (index_url, status, (" — " + err) if err else "")
+        )
         print_table(rows, "| served (unavailable) |")
         return report(problems, 1)
     if redirects != "0":
-        problems.append("index redirected (%s hops → %s); a 200 is required" % (redirects, effective))
+        problems.append(
+            "index redirected (%s hops → %s); a 200 is required"
+            % (redirects, effective)
+        )
     print("index: HTTP 200, %d bytes" % len(body))
     index = strict_json(signer, body, "index", problems)
     if index is None:
@@ -363,9 +478,15 @@ def main(argv=None):
     schema = index.get("schemaVersion")
     if schema is None:
         problems.append("index: schemaVersion missing")
-    elif not isinstance(schema, int) or isinstance(schema, bool) or schema != SCHEMA_VERSION:
-        problems.append("index: schemaVersion %r unsupported (app requires %d)"
-                        % (schema, SCHEMA_VERSION))
+    elif (
+        not isinstance(schema, int)
+        or isinstance(schema, bool)
+        or schema != SCHEMA_VERSION
+    ):
+        problems.append(
+            "index: schemaVersion %r unsupported (app requires %d)"
+            % (schema, SCHEMA_VERSION)
+        )
     updated_at = index.get("updatedAt")
     if parse_instant(updated_at) is None:
         problems.append("index: updatedAt missing/unparseable (%r)" % (updated_at,))
@@ -374,7 +495,9 @@ def main(argv=None):
         problems.append("index: entries missing/empty")
         entries = []
     elif len(entries) > MAX_ENTRIES:
-        problems.append("index: %d entries exceeds the %d cap" % (len(entries), MAX_ENTRIES))
+        problems.append(
+            "index: %d entries exceeds the %d cap" % (len(entries), MAX_ENTRIES)
+        )
 
     # ── every served manifest (+ sibling source.js for script payloads) ──────
     seen = set()
@@ -409,23 +532,71 @@ def main(argv=None):
         if "/_archive/" in manifest_url:
             archived_urls.append(manifest_url)
 
-        m_status, m_body, m_err, m_redirects, m_effective = fetch(manifest_url, MAX_MANIFEST_BYTES)
+        m_status, m_body, m_err, m_redirects, m_effective = fetch(
+            manifest_url, MAX_MANIFEST_BYTES
+        )
         mirror_write(args.mirror, manifest_url, m_body)
         label = "%s v%s" % (pid, ver)
         if m_status != 200:
-            problems.append("%s manifest %s: HTTP %s%s"
-                            % (label, manifest_url, m_status, (" — " + m_err) if m_err else ""))
+            problems.append(
+                "%s manifest %s: HTTP %s%s"
+                % (label, manifest_url, m_status, (" — " + m_err) if m_err else "")
+            )
             continue
         if m_redirects != "0":
-            problems.append("%s manifest redirected (%s hops → %s); a 200 is required"
-                            % (label, m_redirects, m_effective))
-        engine, sha = verify_manifest(
-            signer, pub, key_id, label, m_body.decode("utf-8", "replace"), pid, ver,
-            args.trust_window_days, args.warn_window_days, now, problems, rows)
+            problems.append(
+                "%s manifest redirected (%s hops → %s); a 200 is required"
+                % (label, m_redirects, m_effective)
+            )
+        engine, sha, wasm_sha = verify_manifest(
+            signer,
+            pub,
+            key_id,
+            label,
+            m_body.decode("utf-8", "replace"),
+            pid,
+            ver,
+            args.trust_window_days,
+            args.warn_window_days,
+            now,
+            problems,
+            rows,
+        )
         kind = e.get("kind")
         if engine is not None and engine_skew(kind, engine):
-            print("note: %s index kind=%r vs signed engine=%r (manifest wins, app logs only)"
-                  % (label, kind, engine))
+            print(
+                "note: %s index kind=%r vs signed engine=%r (manifest wins, app logs only)"
+                % (label, kind, engine)
+            )
+        if engine == "wasm":
+            # Wasm payload: same host rule, WASM_MAX_BYTES cap, sha256 == wasmSha256.
+            wasm_url = sibling_url(manifest_url, "source.wasm")
+            wasm_problem = host_ok(wasm_url, expected_host)
+            if wasm_problem:
+                problems.append("%s source.wasm — %s" % (label, wasm_problem))
+                continue
+            w_status, w_body, w_err, w_redirects, w_effective = fetch(
+                wasm_url, WASM_MAX_BYTES
+            )
+            mirror_write(args.mirror, wasm_url, w_body)
+            if w_status != 200:
+                problems.append(
+                    "%s source.wasm %s: HTTP %s%s"
+                    % (label, wasm_url, w_status, (" — " + w_err) if w_err else "")
+                )
+                continue
+            if w_redirects != "0":
+                problems.append(
+                    "%s source.wasm redirected (%s hops → %s); a 200 is required"
+                    % (label, w_redirects, w_effective)
+                )
+            actual = hashlib.sha256(w_body).hexdigest()
+            if not isinstance(wasm_sha, str) or actual != wasm_sha:
+                problems.append(
+                    "%s source.wasm sha256 %s != wasmSha256 %r"
+                    % (label, actual, wasm_sha)
+                )
+            continue
         if engine != "script":
             continue
 
@@ -435,18 +606,26 @@ def main(argv=None):
         if js_problem:
             problems.append("%s source.js — %s" % (label, js_problem))
             continue
-        j_status, j_body, j_err, j_redirects, j_effective = fetch(js_url, SCRIPT_MAX_BYTES)
+        j_status, j_body, j_err, j_redirects, j_effective = fetch(
+            js_url, SCRIPT_MAX_BYTES
+        )
         mirror_write(args.mirror, js_url, j_body)
         if j_status != 200:
-            problems.append("%s source.js %s: HTTP %s%s"
-                            % (label, js_url, j_status, (" — " + j_err) if j_err else ""))
+            problems.append(
+                "%s source.js %s: HTTP %s%s"
+                % (label, js_url, j_status, (" — " + j_err) if j_err else "")
+            )
             continue
         if j_redirects != "0":
-            problems.append("%s source.js redirected (%s hops → %s); a 200 is required"
-                            % (label, j_redirects, j_effective))
+            problems.append(
+                "%s source.js redirected (%s hops → %s); a 200 is required"
+                % (label, j_redirects, j_effective)
+            )
         actual = hashlib.sha256(j_body).hexdigest()
         if not isinstance(sha, str) or actual != sha:
-            problems.append("%s source.js sha256 %s != scriptSha256 %r" % (label, actual, sha))
+            problems.append(
+                "%s source.js sha256 %s != scriptSha256 %r" % (label, actual, sha)
+            )
 
     # ── archived rollback stock ──────────────────────────────────────────────
     for url in archived_urls:
@@ -457,46 +636,97 @@ def main(argv=None):
         a_status, a_body, a_err, _, _ = fetch(url.strip(), MAX_MANIFEST_BYTES)
         mirror_write(args.mirror, url, a_body)
         if a_status != 200:
-            problems.append("archived manifest %s: HTTP %s%s"
-                            % (url, a_status, (" — " + a_err) if a_err else ""))
+            problems.append(
+                "archived manifest %s: HTTP %s%s"
+                % (url, a_status, (" — " + a_err) if a_err else "")
+            )
             continue
         label = "archive %s" % urlparse(url).path
-        engine, sha = verify_manifest(signer, pub, key_id, label,
-                                      a_body.decode("utf-8", "replace"),
-                                      None, None, args.trust_window_days,
-                                      args.warn_window_days, now, problems, rows)
+        engine, sha, wasm_sha = verify_manifest(
+            signer,
+            pub,
+            key_id,
+            label,
+            a_body.decode("utf-8", "replace"),
+            None,
+            None,
+            args.trust_window_days,
+            args.warn_window_days,
+            now,
+            problems,
+            rows,
+        )
         if engine == "script":
             js_url = sibling_url(url.strip(), "source.js")
             j_status, j_body, j_err, _, _ = fetch(js_url, SCRIPT_MAX_BYTES)
             if j_status != 200:
-                problems.append("%s source.js %s: HTTP %s%s"
-                                % (label, js_url, j_status, (" — " + j_err) if j_err else ""))
+                problems.append(
+                    "%s source.js %s: HTTP %s%s"
+                    % (label, js_url, j_status, (" — " + j_err) if j_err else "")
+                )
                 continue
             mirror_write(args.mirror, js_url, j_body)
             actual = hashlib.sha256(j_body).hexdigest()
             if not isinstance(sha, str) or actual != sha:
-                problems.append("%s source.js sha256 %s != scriptSha256 %r"
-                                % (label, actual, sha))
+                problems.append(
+                    "%s source.js sha256 %s != scriptSha256 %r" % (label, actual, sha)
+                )
+        elif engine == "wasm":
+            wasm_url = sibling_url(url.strip(), "source.wasm")
+            w_status, w_body, w_err, _, _ = fetch(wasm_url, WASM_MAX_BYTES)
+            if w_status != 200:
+                problems.append(
+                    "%s source.wasm %s: HTTP %s%s"
+                    % (label, wasm_url, w_status, (" — " + w_err) if w_err else "")
+                )
+                continue
+            mirror_write(args.mirror, wasm_url, w_body)
+            actual = hashlib.sha256(w_body).hexdigest()
+            if not isinstance(wasm_sha, str) or actual != wasm_sha:
+                problems.append(
+                    "%s source.wasm sha256 %s != wasmSha256 %r"
+                    % (label, actual, wasm_sha)
+                )
 
     archive_dir = os.path.join(REPO, args.archive_dir) if args.archive_dir else ""
     if archive_dir and os.path.isdir(archive_dir):
         print("")
-        print("rollback stock (%s) — publisher-side, outside public/, NOT required to be "
-              "deployed; signature + trust calendar only:" % args.archive_dir)
+        print(
+            "rollback stock (%s) — publisher-side, outside public/, NOT required to be "
+            "deployed; signature + trust calendar only:" % args.archive_dir
+        )
         for root, _dirs, files in os.walk(archive_dir):
             if "plugin.json" not in files:
                 continue
             path = os.path.join(root, "plugin.json")
             rel = os.path.relpath(path, REPO)
             js_path = os.path.join(root, "source.js")
-            verify_manifest(signer, pub, key_id, "archive %s" % rel,
-                            open(path, encoding="utf-8").read(), None, None,
-                            args.trust_window_days, args.warn_window_days,
-                            now, problems, rows,
-                            source_js_bytes=(open(js_path, "rb").read()
-                                             if os.path.isfile(js_path) else None))
+            wasm_path = os.path.join(root, "source.wasm")
+            verify_manifest(
+                signer,
+                pub,
+                key_id,
+                "archive %s" % rel,
+                open(path, encoding="utf-8").read(),
+                None,
+                None,
+                args.trust_window_days,
+                args.warn_window_days,
+                now,
+                problems,
+                rows,
+                source_js_bytes=(
+                    open(js_path, "rb").read() if os.path.isfile(js_path) else None
+                ),
+                source_wasm_bytes=(
+                    open(wasm_path, "rb").read() if os.path.isfile(wasm_path) else None
+                ),
+            )
     elif archive_dir:
-        print("note: rollback stock dir %s not present (nothing to verify)" % args.archive_dir)
+        print(
+            "note: rollback stock dir %s not present (nothing to verify)"
+            % args.archive_dir
+        )
 
     print_table(rows, "| served + archived payloads |")
     return report(problems, 0)

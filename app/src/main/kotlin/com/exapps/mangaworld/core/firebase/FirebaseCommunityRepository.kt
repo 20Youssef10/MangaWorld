@@ -75,8 +75,14 @@ class FirebaseCommunityRepository @Inject constructor(
     // swallow it; the worker re-drives whatever survived.
     private val communityWriteOutbox: com.exapps.mangaworld.core.firebase.work.CommunityWriteOutbox,
     private val communityWriteExecutor: com.exapps.mangaworld.core.firebase.work.CommunityWriteExecutor,
-    private val communityWriteScheduler: com.exapps.mangaworld.core.firebase.work.CommunityWriteScheduler
+    private val communityWriteScheduler: com.exapps.mangaworld.core.firebase.work.CommunityWriteScheduler,
+    private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 ) : CommunityRepository {
+
+    /** Slice 4 known-online snapshot for stored-row validity filters. */
+    private suspend fun knownIdsSnapshot(): Set<String> =
+        com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.knownOnlineIds(registry, indexStore)
 
     private val firestore = FirebaseFirestore.getInstance()
     private val realtimeDb = FirebaseDatabase.getInstance()
@@ -125,6 +131,7 @@ class FirebaseCommunityRepository @Inject constructor(
     override fun observePublicLibrary(userId: String): Flow<com.exapps.mangaworld.domain.repository.PublicLibraryState> = readOps.observePublicLibrary(userId)
 
     private suspend fun fetchPublicLibrary(userId: String): List<com.exapps.mangaworld.domain.model.FavoriteManga> {
+        val knownIds = knownIdsSnapshot()
         val statuses = listOf("reading", "completed", "plan_to_read", "on_hold", "dropped")
         return firestore.collection("users").document(userId).collection("favorites")
             .whereIn("readingStatus", statuses)
@@ -132,7 +139,7 @@ class FirebaseCommunityRepository @Inject constructor(
             .limit(200).get().await()
             .documents.mapNotNull { doc ->
                 FirebaseSyncMerge.favorite(doc)
-                    ?.takeIf { com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(it.sourceId) }
+                    ?.takeIf { com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(it.sourceId, knownIds) }
                     ?.toLibraryDomain()
             }
     }
@@ -962,13 +969,16 @@ class FirebaseCommunityRepository @Inject constructor(
                 close()
                 return@callbackFlow
             }
+            // Slice 4: snapshot at subscribe time for the toNotification
+            // validity gate (a later install refreshes on re-subscription).
+            val knownIds = knownIdsSnapshot()
             val reg = firestore.collection("users").document(uid)
                 .collection("notifications")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(limit.toLong())
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) { android.util.Log.w("CommunityRepo", "Snapshot listener failed: code=${error.code} message=${error.message}"); return@addSnapshotListener }
-                    trySend(snapshot?.documents.orEmpty().mapNotNull { it.toNotification() })
+                    trySend(snapshot?.documents.orEmpty().mapNotNull { it.toNotification(knownIds) })
                 }
             awaitClose { reg.remove() }
         }
@@ -1119,16 +1129,23 @@ class FirebaseCommunityRepository @Inject constructor(
                         return@addSnapshotListener
                     }
                     val docs = snapshot?.documents.orEmpty()
-                    trySend(
-                        com.exapps.mangaworld.domain.repository.PublicLibraryState.Ready(
-                            // Dead sources (removed plugins) stay hidden, never AZORA-fallback.
-                            docs.mapNotNull { doc ->
-                                FirebaseSyncMerge.favorite(doc)
-                                    ?.takeIf { com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(it.sourceId) }
-                                    ?.toLibraryDomain()
-                            }
+                    // Slice 4: known-online snapshot at emission time (the
+                    // listener callback itself is not a suspend context).
+                    launch {
+                        val knownIds = knownIdsSnapshot()
+                        trySend(
+                            com.exapps.mangaworld.domain.repository.PublicLibraryState.Ready(
+                                // Dead sources (removed plugins) stay hidden, never AZORA-fallback.
+                                docs.mapNotNull { doc ->
+                                    FirebaseSyncMerge.favorite(doc)
+                                        ?.takeIf {
+                                            com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(it.sourceId, knownIds)
+                                        }
+                                        ?.toLibraryDomain()
+                                }
+                            )
                         )
-                    )
+                    }
                 }
             awaitClose { reg.remove() }
         }.rescue("public-library", "favorites") {

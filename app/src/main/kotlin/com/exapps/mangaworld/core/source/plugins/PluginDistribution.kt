@@ -57,6 +57,7 @@ object PluginDistribution {
                 SourceEngine.ASTRO, SourceEngine.API
             )
             "script" -> setOf(SourceEngine.SCRIPT)
+            "wasm" -> setOf(SourceEngine.WASM)
             "builtin" -> setOf(SourceEngine.CUSTOM)
             else -> return true
         }

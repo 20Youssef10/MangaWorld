@@ -60,6 +60,8 @@ private fun builtinDescriptor(
     timeoutMs = 30_000,
     maxResponseMb = 10,
     scriptSha256 = null,
+    wasmApi = null,
+    wasmSha256 = null,
     signatureKeyId = "builtin"
 )
 

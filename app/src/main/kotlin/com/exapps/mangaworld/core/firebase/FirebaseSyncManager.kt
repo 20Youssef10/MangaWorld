@@ -51,7 +51,9 @@ class FirebaseSyncManager @Inject constructor(
     private val readingStatsStore: ReadingStatsStore,
     private val firebaseTelemetry: FirebaseTelemetry,
     private val achievementManager: AchievementManager,
-    private val positionSyncManager: ReadingPositionSyncManager
+    private val positionSyncManager: ReadingPositionSyncManager,
+    private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 ) {
     private val firestore = FirebaseFirestore.getInstance()
     private val syncMutex = Mutex()
@@ -592,8 +594,11 @@ class FirebaseSyncManager @Inject constructor(
             }
         }
         (profile.get("enabledSources") as? List<*>)?.mapNotNull { it?.toString() }?.toSet()?.let { sourceIds ->
-            // Drop unknown IDs (hijacked/corrupt docs must not plant phantom sources).
-            val known = com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL
+            // Drop unknown IDs (hijacked/corrupt docs must not plant phantom
+            // sources). Known = frozen legacy ∪ installed remote (slice 4),
+            // so a remote source enabled on this device survives a cloud pull.
+            val known = com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
+                .knownOnlineIds(registry, indexStore)
             settingsRepository.setEnabledSources(sourceIds.intersect(known))
         }
         profile.getBoolean("useDynamicColors")?.let { settingsRepository.setDynamicColors(it) }

@@ -202,7 +202,9 @@ abstract class BaseScraperImpl(
 
     protected suspend fun getCookiesForDomain(url: String): String? = resolveCookieForUrl(settingsRepo, url)
 
-    protected suspend fun buildImageHeaders(imageUrl: String, referer: String): Map<String, String> {
+    // open (Train A slice 3): DescriptorScraper overrides to apply the
+    // manifest imageRefererPolicy axis; every builtin keeps this body.
+    protected open suspend fun buildImageHeaders(imageUrl: String, referer: String): Map<String, String> {
         val headers = linkedMapOf<String, String>()
         val safeReferer = referer.encodeForHeader()
         if (safeReferer.isNotBlank()) headers["Referer"] = safeReferer

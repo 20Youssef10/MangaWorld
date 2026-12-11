@@ -64,8 +64,8 @@ android {
         applicationId = "com.exapps.mangaworld"
         minSdk        = 26
         targetSdk     = 36
-        versionCode   = 281
-        versionName   = "9.8.1"
+        versionCode   = 282
+        versionName   = "9.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -287,6 +287,17 @@ dependencies {
     // APK matrix is unaffected.
     implementation(libs.rhino)
     implementation(libs.play.services.base)
+    // Chicory 1.7.5 pure-JVM Wasm interpreter (Train A, 9.9.0 foundation):
+    // PRIMARY runtime behind core/source/wasm/WasmRunner.kt per the Phase 0
+    // spike (tmp/plan/chicory-spike-report.md, GO-conditional) and decision
+    // record (tmp/plan/phase0-decision-record.md). Promoted from the spike's
+    // testImplementation to implementation in slice 1; unit tests see
+    // implementation deps, so no separate testImplementation line is kept.
+    // Pending 9.9.0-tag gates (NOT proven by the JVM spike): API 26/ART
+    // execution (VarHandle.fullFence -> sun.misc.Unsafe fallback path) and
+    // the dexed/R8 APK-size delta (raw JAR delta measured: 365,040 bytes;
+    // dexed delta stays UNMEASURED until a CI release build).
+    implementation(libs.chicory.runtime)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
     // Image Loading

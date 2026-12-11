@@ -1,5 +1,7 @@
 package com.exapps.mangaworld.core.data.remote.scraper
 
+import com.exapps.mangaworld.core.source.plugins.ChapterListStrategy
+import com.exapps.mangaworld.core.source.plugins.ImageRefererPolicy
 import com.exapps.mangaworld.core.source.plugins.PluginConfigKeys
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
@@ -18,17 +20,24 @@ import okhttp3.OkHttpClient
  * manifest through the shared theme engines — the deferred-2B piece that lets
  * NEW source ids serve without an app release.
  *
- * Composition, not inheritance: the manifest picks the theme base, and only
- * three deviation axes are honored —
+ * Composition, not inheritance: the manifest picks the theme base, and the
+ * deviation axes threaded from `config` are honored —
  * - `baseUrl` (entry points, Referers, Jsoup base URIs),
  * - `config[listPath]` (archive path; validated shape, safe default),
  * - selector deviations via the manifest `config` map, consulted BEFORE the
- *   Remote Config override store (signed + versioned beats ambient).
+ *   Remote Config override store (signed + versioned beats ambient),
+ * - Madara chapter ladder: `chapterListStrategy` / `chapterAjaxPath` /
+ *   `chapterAction` (Train A slice 3; absent = today's ladder unchanged),
+ * - reader-image Referer policy (`imageRefererPolicy`; absent/`chapter` =
+ *   today's `buildImageHeaders` exactly),
+ * - MangaReader chapter ownership (`chapterOwnershipPrefix` presence enables
+ *   the builtin hijala rule; absent = accept every row).
  *
- * Deliberately NOT covered in v1: chapter-list strategy / ajax action / Referer
- * policy / search-action deviations (the theme bases resolve those internally
- * today; threading manifest config through them is engine work, not wiring —
- * tracked as future work). ASTRO/API have no generic theme implementation in
+ * Axes verified dead and deliberately NOT threaded (slice 3): `searchAction`
+ * (the theme bases never issue an admin-ajax search; `ajaxSearchAction` is
+ * declared-but-unread), MangaReader `pageSize`/`searchPageSize` (declared,
+ * passed by subclasses, never read), and `datePattern` (asq3's value IS the
+ * MadaraBase default — not a deviation). ASTRO/API have no generic theme implementation in
  * the app (builtins there are bespoke Kotlin), so remote manifests naming them
  * stay retained-but-unregistered until runners exist.
  */
@@ -65,8 +74,13 @@ class DescriptorScraper(
             pluginDescriptor = manifest
         ) {
             override val listPath: String = manifest.listPath()
+            override val chapterListStrategy: String? = manifest.chapterListStrategy()
+            override val chapterAjaxPath: String = manifest.chapterAjaxPath()
+            override val chapterAction: String? = manifest.chapterAction()
             override fun remoteSelector(key: String, default: String): String =
                 manifest.selector(key) ?: super.remoteSelector(key, default)
+            override suspend fun buildImageHeaders(imageUrl: String, referer: String): Map<String, String> =
+                applyRefererPolicy(manifest, imageUrl, referer) { img, ref -> super.buildImageHeaders(img, ref) }
         }
         SourceEngine.MANGAREADER -> object : MangaReaderBaseScraper(
             client = gatedClient,
@@ -78,6 +92,18 @@ class DescriptorScraper(
             override val listPath: String = manifest.listPath()
             override fun remoteSelector(key: String, default: String): String =
                 manifest.selector(key) ?: super.remoteSelector(key, default)
+            override suspend fun buildImageHeaders(imageUrl: String, referer: String): Map<String, String> =
+                applyRefererPolicy(manifest, imageUrl, referer) { img, ref -> super.buildImageHeaders(img, ref) }
+
+            // Slice 3: hijala ownership gate, sharing the builtin rule
+            // (hijalaOwnsChapter, MangaReaderSourceScrapers.kt) rather than
+            // restating it. Absent key = super (accept all), lavascans parity.
+            override fun isValidChapterUrl(seriesSlug: String, chapterUrl: String): Boolean =
+                if (manifest.chapterOwnershipEnabled()) {
+                    hijalaOwnsChapter(seriesSlug, chapterUrl)
+                } else {
+                    super.isValidChapterUrl(seriesSlug, chapterUrl)
+                }
         }
         else -> throw IllegalArgumentException("no descriptor runner for ${manifest.engine.serialName}")
     }
@@ -120,5 +146,56 @@ class DescriptorScraper(
         }
 
         private const val MAX_SELECTOR_CHARS = 500
+
+        /** Validated strategy value, or null (= today's full ladder). */
+        internal fun PluginManifest.chapterListStrategy(): String? =
+            config[PluginConfigKeys.CHAPTER_LIST_STRATEGY]?.takeIf {
+                it == ChapterListStrategy.EMBEDDED ||
+                    it == ChapterListStrategy.SLUG_AJAX ||
+                    it == ChapterListStrategy.NUMERIC_ACTION
+            }
+
+        /** Slug-ajax chapter path; strict shape like [listPath], safe default. */
+        internal fun PluginManifest.chapterAjaxPath(): String {
+            val raw = config[PluginConfigKeys.CHAPTER_AJAX_PATH] ?: return "/ajax/chapters/"
+            if (!raw.startsWith("/") || raw.length > 64 || raw.any { it.isWhitespace() }) {
+                return "/ajax/chapters/"
+            }
+            return raw
+        }
+
+        /** Preferred numeric action; blank/oversize/whitespace reads as absent. */
+        internal fun PluginManifest.chapterAction(): String? =
+            config[PluginConfigKeys.CHAPTER_ACTION]?.takeIf {
+                it.isNotBlank() && it.length <= 64 && it.none(Char::isWhitespace)
+            }
+
+        /** Validated Referer policy; absent/invalid reads as `chapter` (today). */
+        internal fun PluginManifest.imageRefererPolicy(): String =
+            config[PluginConfigKeys.IMAGE_REFERER_POLICY]?.takeIf {
+                it == ImageRefererPolicy.CHAPTER ||
+                    it == ImageRefererPolicy.SITE ||
+                    it == ImageRefererPolicy.NONE
+            } ?: ImageRefererPolicy.CHAPTER
+
+        /** Hijala ownership gate: key presence (non-blank) enables the rule. */
+        internal fun PluginManifest.chapterOwnershipEnabled(): Boolean =
+            !config[PluginConfigKeys.CHAPTER_OWNERSHIP_PREFIX].isNullOrBlank()
+
+        /**
+         * Applies the Referer policy by delegating to the theme's own
+         * `buildImageHeaders` (cookie resolution included) with the policy's
+         * referer: `chapter` = unchanged, `site` = origin root, `none` = "".
+         */
+        internal suspend fun applyRefererPolicy(
+            manifest: PluginManifest,
+            imageUrl: String,
+            referer: String,
+            superBuild: suspend (String, String) -> Map<String, String>
+        ): Map<String, String> = when (manifest.imageRefererPolicy()) {
+            ImageRefererPolicy.SITE -> superBuild(imageUrl, manifest.baseUrl.trimEnd('/') + "/")
+            ImageRefererPolicy.NONE -> superBuild(imageUrl, "")
+            else -> superBuild(imageUrl, referer)
+        }
     }
 }

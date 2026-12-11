@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import coil.compose.AsyncImage
 import com.exapps.mangaworld.core.source.plugins.ManifestPreview
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
 import com.exapps.mangaworld.presentation.theme.MangaColors
@@ -60,7 +62,14 @@ fun SourceSettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (source.logoRes != 0) {
+                if (source.logoUrl != null) {
+                    AsyncImage(
+                        model = source.logoUrl,
+                        contentDescription = source.name,
+                        modifier = Modifier.size(36.dp).padding(end = 12.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                    )
+                } else if (source.logoRes != 0) {
                     androidx.compose.foundation.Image(
                         painter = androidx.compose.ui.res.painterResource(id = source.logoRes),
                         contentDescription = source.name,
@@ -368,29 +377,53 @@ private fun SourceSettingAction(
 }
 
 private fun createSourceShortcut(context: Context, source: SourceUiEntry) {
-    try {
-        val shortcutIntent = Intent(Intent.ACTION_VIEW).apply {
-            data = Uri.parse("mangaworld://screen/source_browse/${source.id}")
-            component = android.content.ComponentName(context, "com.exapps.mangaworld.MainActivity")
-            putExtra("sourceId", source.id)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
+    val shortcutIntent = Intent(Intent.ACTION_VIEW).apply {
+        data = Uri.parse("mangaworld://screen/source_browse/${source.id}")
+        component = android.content.ComponentName(context, "com.exapps.mangaworld.MainActivity")
+        putExtra("sourceId", source.id)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
 
-        val icon = if (source.logoRes != 0) {
-            androidx.core.graphics.drawable.IconCompat.createWithResource(context, source.logoRes)
-        } else {
-            androidx.core.graphics.drawable.IconCompat.createWithResource(context, android.R.drawable.ic_menu_search)
-        }
+    fun resourceIcon() = androidx.core.graphics.drawable.IconCompat.createWithResource(
+        context,
+        if (source.logoRes != 0) source.logoRes else android.R.drawable.ic_menu_search
+    )
 
+    fun pinWith(icon: androidx.core.graphics.drawable.IconCompat) {
         val shortcut = androidx.core.content.pm.ShortcutInfoCompat.Builder(context, "source_${source.id}")
             .setShortLabel(source.name)
             .setLongLabel(source.name)
             .setIcon(icon)
             .setIntent(shortcutIntent)
             .build()
-
         androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
-    } catch (_: Exception) {
-        // Silently fail — shortcut creation is best-effort
+    }
+
+    val logoUrl = source.logoUrl
+    val app = context.applicationContext as? com.exapps.mangaworld.MangaWorldApp
+    if (logoUrl == null || app == null) {
+        try { pinWith(resourceIcon()) } catch (_: Exception) { /* best-effort */ }
+        return
+    }
+    // Logo-as-data shortcut (slice 4): bounded Coil bitmap on IO; ANY failure
+    // falls back to the resource/generic icon. Silent by design (best-effort).
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        val bitmap = try {
+            val request = coil.request.ImageRequest.Builder(context)
+                .data(logoUrl)
+                .size(192)
+                .build()
+            val drawable = app.sharedImageLoader.execute(request).drawable
+            drawable?.toBitmap()
+        } catch (_: Exception) {
+            null
+        }
+        try {
+            if (bitmap != null) {
+                pinWith(androidx.core.graphics.drawable.IconCompat.createWithBitmap(bitmap))
+            } else {
+                pinWith(resourceIcon())
+            }
+        } catch (_: Exception) { /* best-effort */ }
     }
 }

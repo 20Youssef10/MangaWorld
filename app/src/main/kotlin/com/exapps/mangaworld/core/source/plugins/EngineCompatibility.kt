@@ -20,7 +20,8 @@ object EngineCompatibility {
         engineApi: Int?,
         bridgeApi: Int?,
         minAppVersion: String?,
-        host: HostCapabilities
+        host: HostCapabilities,
+        wasmApi: Int? = null
     ): CompatibilityResult {
         if (engine == null) return CompatibilityResult.Incompatible("unknown engine")
         val supportedRange = host.supportedEngines[engine]
@@ -33,6 +34,11 @@ object EngineCompatibility {
         if (engine == SourceEngine.SCRIPT) {
             if (bridgeApi == null || bridgeApi < 1 || bridgeApi > host.supportedBridgeApi) {
                 return CompatibilityResult.Incompatible("bridge api $bridgeApi not supported")
+            }
+        }
+        if (engine == SourceEngine.WASM) {
+            if (wasmApi == null || wasmApi < 1 || wasmApi > host.supportedWasmApi) {
+                return CompatibilityResult.Incompatible("wasm api $wasmApi not supported")
             }
         }
         if (minAppVersion == null || compareVersions(host.appVersion, minAppVersion) < 0) {

@@ -15,8 +15,9 @@ payload, and gates what is already published. Usage:
 
   python3 sign-plugin.py --check-published
       CI gate: index schema + manifest URLs, per-entry signature verification
-      against the pin, scriptSha256 agreement, trust-anchor expiry (audit C4), and
-      the same pin/hash checks for the archived rollback stock under `_archive/`.
+      against the pin, scriptSha256/wasmSha256 agreement, the expected-id
+      completeness floor (EXPECTED_PUBLISHED_IDS), trust-anchor expiry (audit C4),
+      and the same pin/hash checks for the archived rollback stock under `_archive/`.
 
   python3 sign-plugin.py --manifest <unsigned plugin.json> --js <source.js|none>
       --key <PRIVATE_KEY.b64> --out <signed plugin.json>
@@ -26,10 +27,18 @@ payload, and gates what is already published. Usage:
       + independently re-verifies the output with the public pin
       (dashboard/lib/plugin-keys.ts value). A failed gate writes nothing.
 
+  python3 sign-plugin.py --manifest <unsigned plugin.json> --wasm <source.wasm|none>
+      --key <PRIVATE_KEY.b64> --out <signed plugin.json>
+      The wasm twin of the --js form, gate-for-gate: computes wasmSha256 (when
+      --wasm is given), injects it, and applies the same schema, engine<->--wasm
+      pairing, future-issuedAt, hash-agreement and byte-level self-check gates
+      before writing anything.
+
   python3 sign-plugin.py --promote <id> [--dry-run]
       Lands an already-signed staged payload in the publish path: copies
       `dashboard/plugins/_incoming/<id>/plugin.json` (+ `source.js` for script
-      kinds) into `dashboard/public/plugins/<id>/v<version>/` after re-verifying
+      kinds, + `source.wasm` for wasm kinds) into
+      `dashboard/public/plugins/<id>/v<version>/` after re-verifying
       its signature with the pin read from `dashboard/lib/plugin-keys.ts`. Refuses
       to overwrite an existing version dir — versions are immutable on device, so a
       correction is a new version, never a re-sign. `index.json` is NOT edited;
@@ -41,6 +50,7 @@ duplicate keys are a hard error (strict parse); numbers are integer-exact with
 ECMAScript-corrected float fallback (manifest numerics are ints in practice).
 Requires: python3 + `cryptography` package (Ed25519).
 """
+
 import base64
 import hashlib
 import json
@@ -52,8 +62,15 @@ from datetime import datetime, timedelta, timezone
 
 # ---------------------------------------------------------------- JCS (RFC 8785)
 
-_ESCAPES = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\f": "\\f",
-            "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+_ESCAPES = {
+    '"': '\\"',
+    "\\": "\\\\",
+    "\b": "\\b",
+    "\f": "\\f",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+}
 
 
 def _jcs_str(s):
@@ -76,6 +93,7 @@ def _jcs_num(n):
         return str(n)
     if isinstance(n, float):
         import math
+
         if math.isnan(n) or math.isinf(n):
             raise ValueError("non-finite number")
         r = repr(n)
@@ -98,7 +116,7 @@ def _jcs_num(n):
 def re_split_exp(r):
     r = r.replace("E", "e")
     i = r.index("e")
-    return r[:i], r[i + 1:]
+    return r[:i], r[i + 1 :]
 
 
 def _jcs(node):
@@ -161,8 +179,10 @@ def canonical_manifest_bytes(manifest_text):
 
 # ---------------------------------------------------------------- Ed25519
 
+
 def load_private_key(path):
     from cryptography.hazmat.primitives.asymmetric import ed25519
+
     seed = base64.b64decode(open(path).read().strip())
     if len(seed) != 32:
         raise ValueError("private key must decode to 32 bytes")
@@ -171,6 +191,7 @@ def load_private_key(path):
 
 def load_public_key_b64(b64):
     from cryptography.hazmat.primitives.asymmetric import ed25519
+
     raw = base64.b64decode(b64.strip())
     if len(raw) != 32:
         raise ValueError("public key must decode to 32 bytes")
@@ -190,7 +211,9 @@ def parse_sig_header(header):
 
 # ---------------------------------------------------------------- constants
 
-REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+REPO = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+)
 DASH_PIN = "o01gRyLfjV9Zxuo8rOxYB/kdMvPt9mLHbv/tKN9k9FM="
 SIGNING_KEY_ID = "official-1"
 
@@ -198,34 +221,70 @@ SIGNING_KEY_ID = "official-1"
 # ScriptContract.kt). WHY duplicated here: this tool is the last cheap place to
 # refuse a payload the app would refuse — after signing, the only remaining
 # reviewer is a device that has already downloaded it.
-MAX_TRUST_AGE_DAYS = 90            # PluginTrust.MAX_TRUST_AGE_DAYS
-EXPIRY_WARN_DAYS = 30              # audit C4: fail this long BEFORE an anchor dies
-CLOCK_SKEW_SECONDS = 600           # issuedAt may be a hair ahead (publisher's clock)
-SCRIPT_MAX_BYTES = 512 * 1024      # ScriptContract.SCRIPT_MAX_BYTES
-MAX_MANIFEST_BYTES = 64 * 1024     # ManifestParser.MAX_MANIFEST_BYTES
+MAX_TRUST_AGE_DAYS = 90  # PluginTrust.MAX_TRUST_AGE_DAYS
+EXPIRY_WARN_DAYS = 30  # audit C4: fail this long BEFORE an anchor dies
+CLOCK_SKEW_SECONDS = 600  # issuedAt may be a hair ahead (publisher's clock)
+SCRIPT_MAX_BYTES = 512 * 1024  # ScriptContract.SCRIPT_MAX_BYTES
+# WasmContract.WASM_MAX_BYTES (freeze Q1) — PROVISIONAL cap, the deliberate twin
+# of SCRIPT_MAX_BYTES; raise/lower it here and in WasmContract together.
+WASM_MAX_BYTES = 512 * 1024
+MAX_MANIFEST_BYTES = 64 * 1024  # ManifestParser.MAX_MANIFEST_BYTES
 MAX_HOSTS = 16
 MIN_TIMEOUT_MS, MAX_TIMEOUT_MS = 1_000, 120_000
 MIN_RESPONSE_MB, MAX_RESPONSE_MB = 1, 50
 
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")               # ManifestParser.ID_REGEX
-APP_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")                 # APP_VERSION_REGEX
-SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")                # SHA256_HEX_REGEX
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # ManifestParser.ID_REGEX
+APP_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")  # APP_VERSION_REGEX
+SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")  # SHA256_HEX_REGEX
 LOCALE_KEY_RE = re.compile(r"^[A-Za-z]{2,8}(-[A-Za-z]{2,8})?$")
-HOST_ENTRY_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
-                           r"(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")  # HostPolicy
+HOST_ENTRY_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+    r"(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+)  # HostPolicy
 VERSION_DIR_RE = re.compile(r"^v(\d+)$")
 PIN_CONST_RE = re.compile(r"PLUGIN_SIGNING_PUBLIC_KEY_B64\s*=\s*\"([A-Za-z0-9+/=]+)\"")
 
 # Closed engine vocabulary (SourceEngine). `custom` is builtin-only (Phase 3), so
 # it is deliberately absent: signing one would produce a payload the app rejects.
-REMOTE_ENGINES = ("madara", "mangareader", "astro", "api", "script")
+REMOTE_ENGINES = ("madara", "mangareader", "astro", "api", "script", "wasm")
 
-KNOWN_FIELDS = frozenset((
-    "id", "version", "minAppVersion", "issuedAt", "bridgeApi", "names", "logo",
-    "engine", "engineApi", "baseUrl", "requiresVerification", "enabledByDefault",
-    "requiresPermission", "config", "paths", "allowedHosts", "timeoutMs",
-    "maxResponseMb", "scriptSha256", "signature",
-))
+# Exact mirror of ManifestParser.KNOWN_FIELDS (app schema v1) — keep the two in
+# lockstep or the signer would mint signatures over fields the app rejects (or
+# refuse fields it takes). Diffed set-for-set in the slice-5 report.
+KNOWN_FIELDS = frozenset(
+    (
+        "id",
+        "version",
+        "minAppVersion",
+        "issuedAt",
+        "bridgeApi",
+        "names",
+        "logo",
+        "engine",
+        "engineApi",
+        "baseUrl",
+        "requiresVerification",
+        "enabledByDefault",
+        "requiresPermission",
+        "config",
+        "paths",
+        "allowedHosts",
+        "timeoutMs",
+        "maxResponseMb",
+        "scriptSha256",
+        "wasmApi",
+        "wasmSha256",
+        "signature",
+    )
+)
+
+# Completeness floor for the published index (see cmd_check_published): ids
+# that MUST be present in public/plugins/index.json or the gate fails. Waves
+# grow this set as sources move from APK-bundled descriptors to the remote
+# distribution. Deliberately NOT all builtin sources — most ship bundled-only
+# today, so asserting the full builtin set would red the gate for the wrong
+# reason (a missing remote entry is not yet a defect for a bundled source).
+EXPECTED_PUBLISHED_IDS = frozenset(("hijala", "lavascans", "manonga"))
 
 DIST_DIR = "dashboard/public/plugins"
 STAGING_DIR = "dashboard/plugins/_incoming"
@@ -249,11 +308,12 @@ def rel(path):
     """Repo-relative path for messages — absolute sandbox/tmp paths are noise."""
     try:
         return os.path.relpath(path, REPO)
-    except ValueError:      # different drive on Windows; keep whatever we have
+    except ValueError:  # different drive on Windows; keep whatever we have
         return path
 
 
 # ---------------------------------------------------------------- time / trust calendar
+
 
 def now_utc():
     return datetime.now(timezone.utc)
@@ -267,7 +327,8 @@ def parse_instant(value, what="issuedAt"):
         refuse("%s must be a string (got %r)" % (what, value))
     try:
         dt = datetime.fromisoformat(
-            value[:-1] + "+00:00" if value.endswith("Z") else value)
+            value[:-1] + "+00:00" if value.endswith("Z") else value
+        )
     except ValueError:
         refuse("%s is not a valid ISO-8601 instant: %r" % (what, value))
     if dt.tzinfo is None:
@@ -294,9 +355,15 @@ def days_left(expiry, now=None):
 def anchor_row(pid, ver, kind, issued_iso, expiry, left):
     """One line of the trust calendar printed by --check-published."""
     return {
-        "id": pid, "version": ver, "kind": kind, "issued": issued_iso,
-        "expiry": expiry.strftime("%Y-%m-%dT%H:%M:%SZ"), "days": left,
-        "status": "EXPIRED" if left < 0 else ("EXPIRING" if left <= EXPIRY_WARN_DAYS else "ok"),
+        "id": pid,
+        "version": ver,
+        "kind": kind,
+        "issued": issued_iso,
+        "expiry": expiry.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "days": left,
+        "status": "EXPIRED"
+        if left < 0
+        else ("EXPIRING" if left <= EXPIRY_WARN_DAYS else "ok"),
     }
 
 
@@ -305,16 +372,35 @@ def print_anchor_table(title, rows):
         print("\n%s: none" % title)
         return
     print("\n%s" % title)
-    print("  %-14s %-4s %-11s %-21s %-21s %5s  %s"
-          % ("id", "ver", "kind", "issuedAt", "expires (+%dd)" % MAX_TRUST_AGE_DAYS,
-             "days", "status"))
+    print(
+        "  %-14s %-4s %-11s %-21s %-21s %5s  %s"
+        % (
+            "id",
+            "ver",
+            "kind",
+            "issuedAt",
+            "expires (+%dd)" % MAX_TRUST_AGE_DAYS,
+            "days",
+            "status",
+        )
+    )
     for r in rows:
-        print("  %-14s %-4s %-11s %-21s %-21s %5d  %s"
-              % (r["id"], r["version"], r["kind"], r["issued"], r["expiry"],
-                 r["days"], r["status"]))
+        print(
+            "  %-14s %-4s %-11s %-21s %-21s %5d  %s"
+            % (
+                r["id"],
+                r["version"],
+                r["kind"],
+                r["issued"],
+                r["expiry"],
+                r["days"],
+                r["status"],
+            )
+        )
 
 
 # ---------------------------------------------------------------- reading / verifying payloads
+
 
 def parse_strict(text, where):
     """Strict parse of manifest text (duplicate keys rejected, like the app)."""
@@ -365,7 +451,9 @@ def verify_payload(manifest_path, pub, where):
     except ValueError as ex:
         refuse("%s: %s" % (where, ex))
     if key_id != SIGNING_KEY_ID:
-        refuse("%s: unexpected key id %r (expected %r)" % (where, key_id, SIGNING_KEY_ID))
+        refuse(
+            "%s: unexpected key id %r (expected %r)" % (where, key_id, SIGNING_KEY_ID)
+        )
     try:
         verify_signature(pub, canonical, sig)
     except Exception as ex:
@@ -389,13 +477,50 @@ def check_script_pin(node, payload_dir, where):
             refuse("%s: source.js exceeds the %d byte cap" % (where, SCRIPT_MAX_BYTES))
         actual = sha256_file(jsp)
         if actual != pin.lower():
-            refuse("%s: scriptSha256 mismatch (manifest pins %s, source.js hashes to %s)"
-                   % (where, pin.lower(), actual))
+            refuse(
+                "%s: scriptSha256 mismatch (manifest pins %s, source.js hashes to %s)"
+                % (where, pin.lower(), actual)
+            )
         return actual
     if pin is not None:
         refuse("%s: scriptSha256 is script-only (engine=%r)" % (where, engine))
     if os.path.exists(jsp):
-        refuse("%s: source.js present but engine is %r — refusing to move unpayloaded bytes" % (where, engine))
+        refuse(
+            "%s: source.js present but engine is %r — refusing to move unpayloaded bytes"
+            % (where, engine)
+        )
+    return None
+
+
+def check_wasm_pin(node, payload_dir, where):
+    """wasmSha256 <-> source.wasm agreement — the exact twin of check_script_pin
+    (freeze §3.1): the app refuses a wasm manifest without pinned bytes AND
+    refuses an unexpected wasm payload on a non-wasm manifest, so a promoted
+    payload can never end up half-pinned. Cap is WASM_MAX_BYTES (freeze Q1,
+    provisional twin of SCRIPT_MAX_BYTES)."""
+    engine, pin = node.get("engine"), node.get("wasmSha256")
+    wp = os.path.join(payload_dir, "source.wasm")
+    if engine == "wasm":
+        if not isinstance(pin, str) or not SHA256_HEX_RE.fullmatch(pin):
+            refuse("%s: wasm requires a 64-hex wasmSha256 (got %r)" % (where, pin))
+        if not os.path.isfile(wp):
+            refuse("%s: wasm payload is missing %s" % (where, rel(wp)))
+        if os.path.getsize(wp) > WASM_MAX_BYTES:
+            refuse("%s: source.wasm exceeds the %d byte cap" % (where, WASM_MAX_BYTES))
+        actual = sha256_file(wp)
+        if actual != pin.lower():
+            refuse(
+                "%s: wasmSha256 mismatch (manifest pins %s, source.wasm hashes to %s)"
+                % (where, pin.lower(), actual)
+            )
+        return actual
+    if pin is not None:
+        refuse("%s: wasmSha256 is wasm-only (engine=%r)" % (where, engine))
+    if os.path.exists(wp):
+        refuse(
+            "%s: source.wasm present but engine is %r — refusing to move unpayloaded bytes"
+            % (where, engine)
+        )
     return None
 
 
@@ -404,7 +529,9 @@ def dashboard_pin_b64():
     so `--promote` verifies with the same constant the app pins; None when the
     file is unreadable, which the caller reports instead of failing silently."""
     try:
-        with open(os.path.join(REPO, "dashboard/lib/plugin-keys.ts"), encoding="utf-8") as f:
+        with open(
+            os.path.join(REPO, "dashboard/lib/plugin-keys.ts"), encoding="utf-8"
+        ) as f:
             text = f.read()
     except OSError:
         return None
@@ -413,6 +540,7 @@ def dashboard_pin_b64():
 
 
 # ---------------------------------------------------------------- authoring schema gate
+
 
 def _refuse_floats(node, where, path="value"):
     """U-31: manifest numerics are integers — hard-refuse any float at SIGNING
@@ -423,7 +551,10 @@ def _refuse_floats(node, where, path="value"):
     verifier could canonicalize differently. Walks the whole tree (nested
     config floats count too)."""
     if isinstance(node, float):
-        refuse("%s: non-integer number at %s (%r) — manifest numerics are int-only" % (where, path, node))
+        refuse(
+            "%s: non-integer number at %s (%r) — manifest numerics are int-only"
+            % (where, path, node)
+        )
     if isinstance(node, dict):
         for k, v in node.items():
             _refuse_floats(v, where, "%s.%s" % (path, k))
@@ -446,8 +577,10 @@ def validate_manifest_schema(node, where):
     _refuse_floats(node, where)
     unknown = sorted(k for k in node if k not in KNOWN_FIELDS)
     if unknown:
-        refuse("%s: unknown field(s) %s — the app fails closed on these (app schema v1)"
-               % (where, ", ".join(repr(u) for u in unknown)))
+        refuse(
+            "%s: unknown field(s) %s — the app fails closed on these (app schema v1)"
+            % (where, ", ".join(repr(u) for u in unknown))
+        )
     pid = node.get("id")
     if not isinstance(pid, str) or not ID_RE.fullmatch(pid):
         refuse("%s: bad id %r (expected [a-z0-9][a-z0-9_-]{0,63})" % (where, pid))
@@ -460,21 +593,40 @@ def validate_manifest_schema(node, where):
     issued = parse_instant(node.get("issuedAt"), "%s: issuedAt" % where)
     engine = node.get("engine")
     if engine not in REMOTE_ENGINES:
-        refuse("%s: unknown engine %r (closed set: %s; 'custom' is builtin-only)"
-               % (where, engine, ", ".join(REMOTE_ENGINES)))
+        refuse(
+            "%s: unknown engine %r (closed set: %s; 'custom' is builtin-only)"
+            % (where, engine, ", ".join(REMOTE_ENGINES))
+        )
     bridge = node.get("bridgeApi")
     if engine == "script":
         if isinstance(bridge, bool) or not isinstance(bridge, int) or bridge < 1:
             refuse("%s: script requires bridgeApi >= 1" % where)
     elif bridge is not None:
         refuse("%s: bridgeApi is script-only" % where)
+    # Wasm pairing (freeze §3.1), the exact mirror of the bridgeApi rule above:
+    # wasmApi >= 1 required on wasm, rejected on every other engine.
+    wasm_api = node.get("wasmApi")
+    if engine == "wasm":
+        if isinstance(wasm_api, bool) or not isinstance(wasm_api, int) or wasm_api < 1:
+            refuse("%s: wasm requires wasmApi >= 1" % where)
+    elif wasm_api is not None:
+        refuse("%s: wasmApi is wasm-only" % where)
     # Mirror of ManifestParser's "scriptSha256 is script-only": a leftover pin on a
     # theme-engine manifest is refused on device, so never mint a signature over one.
     # (For `script` the pin is injected/validated by the caller, which owns the bytes.)
     if engine != "script" and node.get("scriptSha256") is not None:
         refuse("%s: scriptSha256 is script-only (engine=%r)" % (where, engine))
+    # Twin rule for wasmSha256 (ManifestParser): a leftover pin on a non-wasm
+    # manifest is refused on device, so never mint a signature over one. (For
+    # `wasm` the pin is injected/validated by the caller, which owns the bytes.)
+    if engine != "wasm" and node.get("wasmSha256") is not None:
+        refuse("%s: wasmSha256 is wasm-only (engine=%r)" % (where, engine))
     engine_api = node.get("engineApi")
-    if isinstance(engine_api, bool) or not isinstance(engine_api, int) or engine_api < 1:
+    if (
+        isinstance(engine_api, bool)
+        or not isinstance(engine_api, int)
+        or engine_api < 1
+    ):
         refuse("%s: bad engineApi %r (expected int >= 1)" % (where, engine_api))
     if not isinstance(node.get("baseUrl"), str) or not node["baseUrl"]:
         refuse("%s: missing baseUrl" % where)
@@ -488,38 +640,61 @@ def validate_manifest_schema(node, where):
     if not isinstance(names, dict) or not names:
         refuse("%s: missing/empty names" % where)
     for locale, label in names.items():
-        if not LOCALE_KEY_RE.fullmatch(locale) or not isinstance(label, str) \
-                or not label.strip() or len(label) > 100:
+        if (
+            not LOCALE_KEY_RE.fullmatch(locale)
+            or not isinstance(label, str)
+            or not label.strip()
+            or len(label) > 100
+        ):
             refuse("%s: bad names entry %r" % (where, locale))
     hosts = node.get("allowedHosts")
     if not isinstance(hosts, list) or not hosts or len(hosts) > MAX_HOSTS:
         refuse("%s: bad allowedHosts size (expected 1..%d)" % (where, MAX_HOSTS))
     for host in hosts:
-        if not isinstance(host, str) or len(host) > 253 or any(
-                bad in host for bad in "*/:@") or any(ch.isspace() for ch in host) \
-                or not HOST_ENTRY_RE.fullmatch(host.lower()):
-            refuse("%s: bad allowedHosts entry %r (literal hostnames only)" % (where, host))
+        if (
+            not isinstance(host, str)
+            or len(host) > 253
+            or any(bad in host for bad in "*/:@")
+            or any(ch.isspace() for ch in host)
+            or not HOST_ENTRY_RE.fullmatch(host.lower())
+        ):
+            refuse(
+                "%s: bad allowedHosts entry %r (literal hostnames only)" % (where, host)
+            )
     timeout = node.get("timeoutMs")
-    if isinstance(timeout, bool) or not isinstance(timeout, int) \
-            or not MIN_TIMEOUT_MS <= timeout <= MAX_TIMEOUT_MS:
-        refuse("%s: bad timeoutMs %r (expected %d..%d)"
-               % (where, timeout, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS))
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int)
+        or not MIN_TIMEOUT_MS <= timeout <= MAX_TIMEOUT_MS
+    ):
+        refuse(
+            "%s: bad timeoutMs %r (expected %d..%d)"
+            % (where, timeout, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)
+        )
     resp = node.get("maxResponseMb")
-    if isinstance(resp, bool) or not isinstance(resp, int) \
-            or not MIN_RESPONSE_MB <= resp <= MAX_RESPONSE_MB:
-        refuse("%s: bad maxResponseMb %r (expected %d..%d)"
-               % (where, resp, MIN_RESPONSE_MB, MAX_RESPONSE_MB))
+    if (
+        isinstance(resp, bool)
+        or not isinstance(resp, int)
+        or not MIN_RESPONSE_MB <= resp <= MAX_RESPONSE_MB
+    ):
+        refuse(
+            "%s: bad maxResponseMb %r (expected %d..%d)"
+            % (where, resp, MIN_RESPONSE_MB, MAX_RESPONSE_MB)
+        )
     return issued
 
 
 # ---------------------------------------------------------------- commands
+
 
 def cmd_selftest():
     pub = load_public_key_b64(DASH_PIN)
     # 1. promoted manifests verify (oracle: our JCS == the original signer's
     # bytes). Follows the index (versions move; v1 lives in _archive).
     index = json.loads(
-        open(os.path.join(REPO, "dashboard/public/plugins/index.json"), encoding="utf-8").read(),
+        open(
+            os.path.join(REPO, "dashboard/public/plugins/index.json"), encoding="utf-8"
+        ).read(),
         object_pairs_hook=_no_dupes,
     )
     entries = index.get("entries")
@@ -528,7 +703,9 @@ def cmd_selftest():
     published = []
     for e in entries:
         pid, ver = e["id"], e["version"]
-        path = os.path.join(REPO, "dashboard/public/plugins/%s/v%d/plugin.json" % (pid, ver))
+        path = os.path.join(
+            REPO, "dashboard/public/plugins/%s/v%d/plugin.json" % (pid, ver)
+        )
         text = open(path, encoding="utf-8").read()
         node = json.loads(text, object_pairs_hook=_no_dupes)
         key_id, sig = parse_sig_header(node["signature"])
@@ -537,8 +714,9 @@ def cmd_selftest():
         verify_signature(pub, canonical, sig)
         # 1b. canonicalization is stable/idempotent on the shipped bytes — the
         # property the device relies on when it re-canonicalizes a download.
-        assert canonical_json_bytes(canonical.decode("utf-8")) == canonical, \
+        assert canonical_json_bytes(canonical.decode("utf-8")) == canonical, (
             "canonicalization not idempotent for %s v%d" % (pid, ver)
+        )
         published.append((pid, path, text, sig))
         print("oracle %s: signature VERIFIES (JCS byte-exact)" % pid)
     # 2. tamper fails — on a REAL published entry taken from the index (never a
@@ -557,7 +735,9 @@ def cmd_selftest():
     node = json.loads(text, object_pairs_hook=_no_dupes)
     node["baseUrl"] = "https://evil.example"
     try:
-        verify_signature(pub, canonical_json_bytes(json.dumps(node, ensure_ascii=False)), sig)
+        verify_signature(
+            pub, canonical_json_bytes(json.dumps(node, ensure_ascii=False)), sig
+        )
     except Exception:
         print("tamper check (%s): edited field REJECTED as expected" % pid)
     else:
@@ -570,11 +750,16 @@ def cmd_selftest():
     else:
         raise SystemExit("duplicate check FAILED")
     # 4. local keypair consistency (no secrets printed)
-    seed_path = os.path.join(REPO, "tmp/secrets/plugin-signing-official-1/PRIVATE_KEY.b64")
-    pub_path = os.path.join(REPO, "tmp/secrets/plugin-signing-official-1/PUBLIC_KEY.b64")
+    seed_path = os.path.join(
+        REPO, "tmp/secrets/plugin-signing-official-1/PRIVATE_KEY.b64"
+    )
+    pub_path = os.path.join(
+        REPO, "tmp/secrets/plugin-signing-official-1/PUBLIC_KEY.b64"
+    )
     if os.path.exists(seed_path):
         priv = load_private_key(seed_path)
         from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
         derived = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         # The backup public half must be PRESENT for this check to mean anything;
         # a half-present custody dir must skip, not crash with a traceback.
@@ -583,12 +768,42 @@ def cmd_selftest():
         else:
             stored = base64.b64decode(open(pub_path).read().strip())
             assert derived == stored, "local keypair mismatch"
-            assert derived == base64.b64decode(DASH_PIN), "local keypair != pinned dashboard key"
+            assert derived == base64.b64decode(DASH_PIN), (
+                "local keypair != pinned dashboard key"
+            )
             print("keypair check: private derives the pinned public key")
     print("SELFTEST PASS")
 
 
-def cmd_sign(manifest_path, js_path, key_path, out_path):
+def _inject_payload_pin(node, field, payload, flag):
+    """Gate 3 shared by --js and --wasm: the declared pin must agree with the
+    payload bytes about to be pinned. A staged manifest may carry the documented
+    placeholder (replaced here, as the publish flow has always done) but NEVER a
+    pin that disagrees with the actual bytes: that is drift between two files a
+    reviewer would have had to catch by eye. Injects/validates `field` in place."""
+    actual = hashlib.sha256(payload).hexdigest()
+    declared = node.get(field)
+    if declared is None:
+        print("%s: absent in the manifest, injecting the computed pin" % field)
+    elif isinstance(declared, str) and SHA256_HEX_RE.fullmatch(declared):
+        if declared.lower() != actual:
+            refuse(
+                "%s mismatch: manifest pins %s but %s bytes hash to %s — "
+                "refusing to sign a payload whose pin and bytes disagree"
+                % (field, declared.lower(), flag, actual)
+            )
+    elif declared == STAGING_PIN_PLACEHOLDER:
+        print("%s: staging placeholder replaced with the computed pin" % field)
+    else:
+        refuse(
+            "%s %r is neither a 64-hex pin nor the documented staging "
+            "placeholder %r" % (field, declared, STAGING_PIN_PLACEHOLDER)
+        )
+    node[field] = actual
+    print("%s:" % field, node[field])
+
+
+def cmd_sign(manifest_path, js_path, key_path, out_path, wasm_path="none"):
     text = open(manifest_path, encoding="utf-8").read()
     node = parse_strict(text, "manifest")
     has_js = js_path != "none"
@@ -597,53 +812,58 @@ def cmd_sign(manifest_path, js_path, key_path, out_path):
         js = open(js_path, "rb").read()
         if len(js) > SCRIPT_MAX_BYTES:
             raise SystemExit("source.js exceeds 512 KiB cap")
+    has_wasm = wasm_path != "none"
+    wasm = None
+    if has_wasm:
+        wasm = open(wasm_path, "rb").read()
+        if len(wasm) > WASM_MAX_BYTES:
+            raise SystemExit("source.wasm exceeds 512 KiB cap (WASM_MAX_BYTES)")
 
     # ── validate-before-write (audit C9). Every gate below runs BEFORE the out
     # file is touched: an invalid manifest that reaches the publish path is only
     # caught on device, after `vercel --prod`, with no way to un-ring the bell.
     issued = validate_manifest_schema(node, "manifest")
 
-    # Gate 1 — engine <-> --js pairing. A descriptor signed with --js gets a
-    # scriptSha256 the app rejects; a script signed without --js never pins its
-    # bytes. Both were only ever caught by ManifestParser on a real device.
+    # Gate 1 — engine <-> payload pairing (--js for script, --wasm for wasm).
+    # A descriptor signed with a payload flag gets a pin the app rejects; a
+    # script/wasm signed without its payload never pins its bytes. Both were
+    # only ever caught by ManifestParser on a real device.
     engine = node["engine"]
+    if has_js and has_wasm:
+        refuse("--js and --wasm are mutually exclusive — pass exactly one payload flag")
     if engine == "script" and not has_js:
-        refuse("engine 'script' requires --js <source.js> — a script manifest without "
-               "pinned bytes is refused on install")
+        refuse(
+            "engine 'script' requires --js <source.js> — a script manifest without "
+            "pinned bytes is refused on install"
+        )
     if engine != "script" and has_js:
         refuse("--js given but engine is %r — scriptSha256 is script-only" % (engine,))
+    if engine == "wasm" and not has_wasm:
+        refuse(
+            "engine 'wasm' requires --wasm <source.wasm> — a wasm manifest without "
+            "pinned bytes is refused on install"
+        )
+    if engine != "wasm" and has_wasm:
+        refuse("--wasm given but engine is %r — wasmSha256 is wasm-only" % (engine,))
 
     # Gate 2 — issuedAt may not be in the future. PluginTrust.isFresh rejects
     # `anchor > now`, so a clock-skewed publisher would ship a payload that
     # verifies in CI and installs nowhere.
     now = now_utc()
     if issued > now + timedelta(seconds=CLOCK_SKEW_SECONDS):
-        refuse("issuedAt %s is in the future (now %s, %ds tolerance) — PluginTrust.isFresh "
-               "rejects an anchor after now, so every device would refuse this payload"
-               % (node["issuedAt"], now.strftime("%Y-%m-%dT%H:%M:%SZ"), CLOCK_SKEW_SECONDS))
+        refuse(
+            "issuedAt %s is in the future (now %s, %ds tolerance) — PluginTrust.isFresh "
+            "rejects an anchor after now, so every device would refuse this payload"
+            % (node["issuedAt"], now.strftime("%Y-%m-%dT%H:%M:%SZ"), CLOCK_SKEW_SECONDS)
+        )
 
-    # Gate 3 — the declared scriptSha256 must agree with the bytes we are about
-    # to pin. A staged manifest may carry the documented placeholder (replaced
-    # here, as the publish flow has always done) but NEVER a pin that disagrees
-    # with the actual source.js: that is drift between two files a reviewer would
-    # have had to catch by eye.
+    # Gate 3 — the declared pin must agree with the bytes we are about to pin
+    # (scriptSha256 via _inject_payload_pin for --js, wasmSha256 for --wasm;
+    # identical discipline, see the helper).
     if has_js:
-        actual = hashlib.sha256(js).hexdigest()
-        declared = node.get("scriptSha256")
-        if declared is None:
-            print("scriptSha256: absent in the manifest, injecting the computed pin")
-        elif isinstance(declared, str) and SHA256_HEX_RE.fullmatch(declared):
-            if declared.lower() != actual:
-                refuse("scriptSha256 mismatch: manifest pins %s but --js bytes hash to %s — "
-                       "refusing to sign a payload whose pin and bytes disagree"
-                       % (declared.lower(), actual))
-        elif declared == STAGING_PIN_PLACEHOLDER:
-            print("scriptSha256: staging placeholder replaced with the computed pin")
-        else:
-            refuse("scriptSha256 %r is neither a 64-hex pin nor the documented staging "
-                   "placeholder %r" % (declared, STAGING_PIN_PLACEHOLDER))
-        node["scriptSha256"] = actual
-        print("scriptSha256:", node["scriptSha256"])
+        _inject_payload_pin(node, "scriptSha256", js, "--js")
+    if has_wasm:
+        _inject_payload_pin(node, "wasmSha256", wasm, "--wasm")
 
     # re-serialize WITHOUT signature for canonicalization (placeholder dropped)
     node.pop("signature", None)
@@ -651,14 +871,17 @@ def cmd_sign(manifest_path, js_path, key_path, out_path):
     canonical = canonical_json_bytes(unsigned)
     priv = load_private_key(key_path)
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
     derived_pub = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     # Gate 4 — the key we sign with must be the key the devices pin. A mismatch is
     # either a wrong --key file or an undocumented rotation; either way the bytes
     # would be distributed signed by a key no APK trusts.
     if derived_pub != base64.b64decode(DASH_PIN):
-        refuse("private key does not derive the pinned %s public key — a rotated key must "
-               "be pinned in PluginTrust.kt + plugin-keys.ts + this tool first"
-               % SIGNING_KEY_ID)
+        refuse(
+            "private key does not derive the pinned %s public key — a rotated key must "
+            "be pinned in PluginTrust.kt + plugin-keys.ts + this tool first"
+            % SIGNING_KEY_ID
+        )
     sig = base64.b64encode(priv.sign(canonical)).decode()
     node["signature"] = "ed25519:%s:%s" % (SIGNING_KEY_ID, sig)
 
@@ -671,17 +894,26 @@ def cmd_sign(manifest_path, js_path, key_path, out_path):
     written_node = parse_strict(payload, "signed manifest")
     written_canonical = canonical_manifest_bytes(payload)
     if written_canonical != canonical:
-        refuse("canonicalization changed the bytes after signing (serialization is not stable)")
+        refuse(
+            "canonicalization changed the bytes after signing (serialization is not stable)"
+        )
     if canonical_json_bytes(written_canonical.decode("utf-8")) != written_canonical:
-        refuse("canonicalization is not idempotent — the app would re-canonicalize differently")
+        refuse(
+            "canonicalization is not idempotent — the app would re-canonicalize differently"
+        )
     written_key, written_sig = parse_sig_header(written_node["signature"])
     if written_key != SIGNING_KEY_ID:
         refuse("signature header names %r, expected %r" % (written_key, SIGNING_KEY_ID))
     try:
-        verify_signature(load_public_key_b64(base64.b64encode(derived_pub).decode()),
-                         written_canonical, written_sig)
+        verify_signature(
+            load_public_key_b64(base64.b64encode(derived_pub).decode()),
+            written_canonical,
+            written_sig,
+        )
     except Exception as ex:
-        refuse("self-check failed: the bytes about to be written do not verify (%s)" % ex)
+        refuse(
+            "self-check failed: the bytes about to be written do not verify (%s)" % ex
+        )
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(payload)
@@ -710,21 +942,29 @@ def resolve_staging_dir(pid):
     versioned = []
     if os.path.isdir(base):
         versioned = sorted(
-            d for d in os.listdir(base)
-            if VERSION_DIR_RE.match(d) and os.path.isfile(os.path.join(base, d, "plugin.json"))
+            d
+            for d in os.listdir(base)
+            if VERSION_DIR_RE.match(d)
+            and os.path.isfile(os.path.join(base, d, "plugin.json"))
         )
     if len(versioned) > 1:
-        refuse("ambiguous staging: %s contains %s — keep ONE candidate there"
-               % (os.path.join(STAGING_DIR, pid), ", ".join(versioned)))
+        refuse(
+            "ambiguous staging: %s contains %s — keep ONE candidate there"
+            % (os.path.join(STAGING_DIR, pid), ", ".join(versioned))
+        )
     if len(versioned) == 1:
         if os.path.isfile(os.path.join(base, "plugin.json")):
-            print("note: ignoring the stale flat candidate at %s/%s/plugin.json"
-                  % (STAGING_DIR, pid))
+            print(
+                "note: ignoring the stale flat candidate at %s/%s/plugin.json"
+                % (STAGING_DIR, pid)
+            )
         return os.path.join(base, versioned[0])
     if os.path.isfile(os.path.join(base, "plugin.json")):
         return base
-    refuse("no staged payload for '%s' (expected %s/%s/plugin.json)"
-           % (pid, STAGING_DIR, pid))
+    refuse(
+        "no staged payload for '%s' (expected %s/%s/plugin.json)"
+        % (pid, STAGING_DIR, pid)
+    )
 
 
 def cmd_promote(pid, dry_run=False):
@@ -744,43 +984,84 @@ def cmd_promote(pid, dry_run=False):
     src = resolve_staging_dir(pid)
     pin = dashboard_pin_b64()
     if pin is None:
-        print("note: dashboard/lib/plugin-keys.ts unreadable — signature checked with this "
-              "tool's pin only")
+        print(
+            "note: dashboard/lib/plugin-keys.ts unreadable — signature checked with this "
+            "tool's pin only"
+        )
     elif pin != DASH_PIN:
-        refuse("dashboard pin drift: lib/plugin-keys.ts pins %s but this tool pins %s"
-               % (pin, DASH_PIN))
-    node, _canonical = verify_payload(os.path.join(src, "plugin.json"),
-                                      load_public_key_b64(pin or DASH_PIN), "staged payload")
+        refuse(
+            "dashboard pin drift: lib/plugin-keys.ts pins %s but this tool pins %s"
+            % (pin, DASH_PIN)
+        )
+    node, _canonical = verify_payload(
+        os.path.join(src, "plugin.json"),
+        load_public_key_b64(pin or DASH_PIN),
+        "staged payload",
+    )
     # The manifest's own id must be the source we were asked to promote: promoting
     # `<other-id>`'s bytes into `public/plugins/<pid>/v<n>/` would make the index
     # name a source the payload does not claim (id is immutable and == stored
     # sourceId on device — see _incoming/README.md).
     if node["id"] != pid:
-        refuse("staged manifest declares id %r but it is staged as %r — ids are immutable; "
-               "re-stage under the right directory" % (node["id"], pid))
+        refuse(
+            "staged manifest declares id %r but it is staged as %r — ids are immutable; "
+            "re-stage under the right directory" % (node["id"], pid)
+        )
     ver = node["version"]
 
-    # Both directions of the script rule, against the STAGED bytes.
+    # Both directions of the script and wasm pin rules, against the STAGED bytes.
     check_script_pin(node, src, "staged payload")
+    check_wasm_pin(node, src, "staged payload")
 
     dst_dir = os.path.join(REPO, DIST_DIR, pid, "v%d" % ver)
     if os.path.exists(dst_dir):
-        refuse("target %s already exists — versions are immutable (the app refuses a "
-               "same-version re-sign as 'version immutable: bytes differ'); ship v%d instead"
-               % (rel(dst_dir), ver + 1))
+        refuse(
+            "target %s already exists — versions are immutable (the app refuses a "
+            "same-version re-sign as 'version immutable: bytes differ'); ship v%d instead"
+            % (rel(dst_dir), ver + 1)
+        )
 
-    moves = [("plugin.json", os.path.join(src, "plugin.json"), os.path.join(dst_dir, "plugin.json"))]
+    moves = [
+        (
+            "plugin.json",
+            os.path.join(src, "plugin.json"),
+            os.path.join(dst_dir, "plugin.json"),
+        )
+    ]
     if node.get("engine") == "script":
-        moves.append(("source.js", os.path.join(src, "source.js"), os.path.join(dst_dir, "source.js")))
+        moves.append(
+            (
+                "source.js",
+                os.path.join(src, "source.js"),
+                os.path.join(dst_dir, "source.js"),
+            )
+        )
+    if node.get("engine") == "wasm":
+        moves.append(
+            (
+                "source.wasm",
+                os.path.join(src, "source.wasm"),
+                os.path.join(dst_dir, "source.wasm"),
+            )
+        )
 
-    print("promote %s v%d: %s -> %s%s"
-          % (pid, ver, rel(src), rel(dst_dir),
-             "  [DRY RUN — nothing written]" if dry_run else ""))
+    print(
+        "promote %s v%d: %s -> %s%s"
+        % (
+            pid,
+            ver,
+            rel(src),
+            rel(dst_dir),
+            "  [DRY RUN — nothing written]" if dry_run else "",
+        )
+    )
     for label, s, d in moves:
         print("  %-12s %s  ->  %s" % (label, rel(s), rel(d)))
     if dry_run:
-        print("next: bump %s/%s (version + updatedAt), archive the superseded version, "
-              "then `vercel --prod`" % (DIST_DIR, "index.json"))
+        print(
+            "next: bump %s/%s (version + updatedAt), archive the superseded version, "
+            "then `vercel --prod`" % (DIST_DIR, "index.json")
+        )
         return
 
     os.makedirs(dst_dir, exist_ok=False)
@@ -789,15 +1070,25 @@ def cmd_promote(pid, dry_run=False):
         # Read-back comparison, mirroring the app's activation post-condition
         # (v9.3.0: a record can never claim a version whose bytes are absent).
         if sha256_file(s) != sha256_file(d):
-            refuse("%s did not land byte-identical at %s — remove the partial %s"
-                   % (label, rel(d), rel(dst_dir)))
+            refuse(
+                "%s did not land byte-identical at %s — remove the partial %s"
+                % (label, rel(d), rel(dst_dir))
+            )
     # Re-verify the PROMOTED file from disk, not the staged object we just read.
-    promoted, _ = verify_payload(os.path.join(dst_dir, "plugin.json"),
-                                 load_public_key_b64(pin or DASH_PIN), "promoted payload")
+    promoted, _ = verify_payload(
+        os.path.join(dst_dir, "plugin.json"),
+        load_public_key_b64(pin or DASH_PIN),
+        "promoted payload",
+    )
     check_script_pin(promoted, dst_dir, "promoted payload")
-    print("promoted %s v%d: signature re-verified from disk" % (pid, promoted["version"]))
-    print("next: bump %s/index.json (version + updatedAt), archive the superseded version "
-          "under %s, then `vercel --prod`" % (DIST_DIR, "dashboard/plugins/_archive"))
+    check_wasm_pin(promoted, dst_dir, "promoted payload")
+    print(
+        "promoted %s v%d: signature re-verified from disk" % (pid, promoted["version"])
+    )
+    print(
+        "next: bump %s/index.json (version + updatedAt), archive the superseded version "
+        "under %s, then `vercel --prod`" % (DIST_DIR, "dashboard/plugins/_archive")
+    )
 
 
 def scan_archive(pub, published_hashes):
@@ -825,24 +1116,41 @@ def scan_archive(pub, published_hashes):
                 pid, ver = node["id"], node["version"]
                 vdir = VERSION_DIR_RE.match(os.path.basename(dirpath))
                 if vdir and int(vdir.group(1)) != ver:
-                    refuse("archived %s: manifest version %d does not match directory '%s'"
-                           % (rel_path, ver, os.path.basename(dirpath)))
+                    refuse(
+                        "archived %s: manifest version %d does not match directory '%s'"
+                        % (rel_path, ver, os.path.basename(dirpath))
+                    )
                 check_script_pin(node, dirpath, "archived %s" % rel_path)
-                issued = parse_instant(node.get("issuedAt"), "archived %s: issuedAt" % rel_path)
+                check_wasm_pin(node, dirpath, "archived %s" % rel_path)
+                issued = parse_instant(
+                    node.get("issuedAt"), "archived %s: issuedAt" % rel_path
+                )
             except SystemExit as ex:
                 issues.append(str(ex))
                 continue
             key = (pid, ver)
             if key in seen:
-                issues.append("duplicate archived %s v%d (%s and %s)"
-                              % (pid, ver, seen[key], rel_path))
+                issues.append(
+                    "duplicate archived %s v%d (%s and %s)"
+                    % (pid, ver, seen[key], rel_path)
+                )
             seen[key] = rel_path
             live = published_hashes.get(key)
             if live is not None and live != sha256_file(mpath):
-                issues.append("archived %s: %s v%d is ALSO published with different bytes "
-                              "(versions are immutable)" % (rel_path, pid, ver))
-            rows.append(anchor_row(pid, ver, "archived", node["issuedAt"],
-                                   anchor_expiry(issued), days_left(anchor_expiry(issued))))
+                issues.append(
+                    "archived %s: %s v%d is ALSO published with different bytes "
+                    "(versions are immutable)" % (rel_path, pid, ver)
+                )
+            rows.append(
+                anchor_row(
+                    pid,
+                    ver,
+                    "archived",
+                    node["issuedAt"],
+                    anchor_expiry(issued),
+                    days_left(anchor_expiry(issued)),
+                )
+            )
             print("archived %s v%d OK" % (pid, ver))
     return rows, issues
 
@@ -861,16 +1169,22 @@ def cmd_check_published():
     pub = load_public_key_b64(DASH_PIN)
     # 4.3: the same base64 pin must live in all three files (substring
     # presence, not first-match — those files contain other base64).
-    for label, rel in (("PluginTrust.kt",
-                        "app/src/main/kotlin/com/exapps/mangaworld/core/source/plugins/PluginTrust.kt"),
-                       ("plugin-keys.ts", "dashboard/lib/plugin-keys.ts")):
+    for label, rel in (
+        (
+            "PluginTrust.kt",
+            "app/src/main/kotlin/com/exapps/mangaworld/core/source/plugins/PluginTrust.kt",
+        ),
+        ("plugin-keys.ts", "dashboard/lib/plugin-keys.ts"),
+    ):
         text = open(os.path.join(REPO, rel), encoding="utf-8").read()
         if DASH_PIN not in text:
             fail("pinned key drift in %s" % label)
     print("key pins agree across signer/dashboard/app")
 
     index_path = os.path.join(REPO, "dashboard/public/plugins/index.json")
-    index = json.loads(open(index_path, encoding="utf-8").read(), object_pairs_hook=_no_dupes)
+    index = json.loads(
+        open(index_path, encoding="utf-8").read(), object_pairs_hook=_no_dupes
+    )
     if index.get("schemaVersion") != 1:
         fail("index schemaVersion != 1")
     entries = index.get("entries")
@@ -878,7 +1192,9 @@ def cmd_check_published():
         fail("index entries missing/empty")
     if len(entries) > 1000:
         fail("index exceeds entry cap")
-    index_host = urlparse("https://mangaworld-admin.vercel.app/plugins/index.json").hostname
+    index_host = urlparse(
+        "https://mangaworld-admin.vercel.app/plugins/index.json"
+    ).hostname
     seen = set()
     published_hashes = {}
     rows = []
@@ -892,7 +1208,7 @@ def cmd_check_published():
         ver = e.get("version")
         if not isinstance(ver, int) or ver < 1:
             fail("bad version for %s" % pid)
-        if e.get("kind") not in ("descriptor", "script"):
+        if e.get("kind") not in ("descriptor", "script", "wasm"):
             fail("bad kind for %s" % pid)
         murl = e.get("manifestUrl", "")
         u = urlparse(murl)
@@ -916,26 +1232,52 @@ def cmd_check_published():
         # index `kind` must agree with the manifest engine, and vice versa —
         # otherwise the app's install path and the index's copy of the truth
         # describe different payloads.
-        expect_kind = "script" if engine == "script" else "descriptor"
+        expect_kind = (
+            "script"
+            if engine == "script"
+            else ("wasm" if engine == "wasm" else "descriptor")
+        )
         if e.get("kind") != expect_kind:
-            fail("index kind %r disagrees with manifest engine %r for %s"
-                 % (e.get("kind"), engine, pid))
+            fail(
+                "index kind %r disagrees with manifest engine %r for %s"
+                % (e.get("kind"), engine, pid)
+            )
         try:
             check_script_pin(node, payload_dir, "published %s v%d" % (pid, ver))
+            check_wasm_pin(node, payload_dir, "published %s v%d" % (pid, ver))
         except SystemExit as ex:
             fail(str(ex).replace("sign-plugin REFUSED: ", ""))
-        issued = parse_instant(node.get("issuedAt"), "published %s v%d: issuedAt" % (pid, ver))
+        issued = parse_instant(
+            node.get("issuedAt"), "published %s v%d: issuedAt" % (pid, ver)
+        )
         expiry = anchor_expiry(issued)
-        rows.append(anchor_row(pid, ver, e.get("kind"), node["issuedAt"], expiry, days_left(expiry)))
+        rows.append(
+            anchor_row(
+                pid, ver, e.get("kind"), node["issuedAt"], expiry, days_left(expiry)
+            )
+        )
         published_hashes[(pid, ver)] = sha256_file(mp)
         print("published %s v%d OK" % (pid, ver))
 
     archived_rows, archive_issues = scan_archive(pub, published_hashes)
     print_anchor_table("trust-anchor calendar — published", rows)
-    print_anchor_table("trust-anchor calendar — archived (rollback stock)", archived_rows)
-    print("\ntrust window: issuedAt + %d days (PluginTrust.MAX_TRUST_AGE_DAYS); "
-          "a payload is refused on download once the anchor expires"
-          % MAX_TRUST_AGE_DAYS)
+    print_anchor_table(
+        "trust-anchor calendar — archived (rollback stock)", archived_rows
+    )
+    print(
+        "\ntrust window: issuedAt + %d days (PluginTrust.MAX_TRUST_AGE_DAYS); "
+        "a payload is refused on download once the anchor expires" % MAX_TRUST_AGE_DAYS
+    )
+    # Completeness floor: every expected id must be in the index. Checked after
+    # the tables print so a missing entry still shows the full calendar; the
+    # set grows by deliberate wave additions (see EXPECTED_PUBLISHED_IDS).
+    missing_ids = sorted(EXPECTED_PUBLISHED_IDS - seen)
+    if missing_ids:
+        fail(
+            "index missing expected published id(s) %s — completeness floor "
+            "EXPECTED_PUBLISHED_IDS=%s; add the id only when its wave promotes it"
+            % (", ".join(missing_ids), ", ".join(sorted(EXPECTED_PUBLISHED_IDS)))
+        )
     if archive_issues:
         for i in archive_issues:
             print("  ! " + i)
@@ -947,11 +1289,15 @@ def cmd_check_published():
     expiring = [r for r in rows + archived_rows if r["days"] <= EXPIRY_WARN_DAYS]
     if expiring:
         for r in expiring:
-            print("  ! %s v%s: issuedAt %s expires %s (%d days left) — re-issue now"
-                  % (r["id"], r["version"], r["issued"], r["expiry"], r["days"]))
-        fail("%d trust anchor(s) within %d days of expiry (anchor = issuedAt + %d days); "
-             "re-issue = new issuedAt + version bump + re-sign, never a same-version re-sign"
-             % (len(expiring), EXPIRY_WARN_DAYS, MAX_TRUST_AGE_DAYS))
+            print(
+                "  ! %s v%s: issuedAt %s expires %s (%d days left) — re-issue now"
+                % (r["id"], r["version"], r["issued"], r["expiry"], r["days"])
+            )
+        fail(
+            "%d trust anchor(s) within %d days of expiry (anchor = issuedAt + %d days); "
+            "re-issue = new issuedAt + version bump + re-sign, never a same-version re-sign"
+            % (len(expiring), EXPIRY_WARN_DAYS, MAX_TRUST_AGE_DAYS)
+        )
     print("CHECK-PUBLISHED PASS")
 
 
@@ -963,8 +1309,22 @@ if __name__ == "__main__":
         cmd_check_published()
     elif len(args) >= 2 and args[0] == "--promote" and set(args[2:]) <= {"--dry-run"}:
         cmd_promote(args[1], dry_run="--dry-run" in args)
-    elif len(args) == 8 and args[0] == "--manifest" and args[2] == "--js" and args[4] == "--key" and args[6] == "--out":
+    elif (
+        len(args) == 8
+        and args[0] == "--manifest"
+        and args[2] == "--js"
+        and args[4] == "--key"
+        and args[6] == "--out"
+    ):
         cmd_sign(args[1], args[3], args[5], args[7])
+    elif (
+        len(args) == 8
+        and args[0] == "--manifest"
+        and args[2] == "--wasm"
+        and args[4] == "--key"
+        and args[6] == "--out"
+    ):
+        cmd_sign(args[1], "none", args[5], args[7], wasm_path=args[3])
     else:
         print(__doc__)
         sys.exit(2)

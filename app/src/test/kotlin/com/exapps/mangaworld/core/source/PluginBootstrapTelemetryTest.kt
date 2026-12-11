@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.AssetManager
 import com.exapps.mangaworld.BuildConfig
+import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
 import com.exapps.mangaworld.core.source.plugins.BundledPluginLoader
+import com.exapps.mangaworld.core.source.sync.EtagStore
 import com.exapps.mangaworld.core.source.plugins.PluginIndexRecord
 import com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
@@ -30,16 +32,25 @@ import java.io.File
  * reconciler count) instead of logcat-only lines.
  *
  * Pilots verify against the REAL pinned key and on-disk pilot assets (same
- * proof as `BundledPilotTest`); the fixture registry intentionally mismatches
- * pilot engines (MADARA fixtures vs MANGAREADER pilots), so both pilots land
- * in `skipped` — which is exactly the aggregate the fleet view must show for
- * a packaging mismatch.
+ * proof as `BundledPilotTest`). Slice 4 semantics: the floor loader attempts
+ * every LEGACY_ALL id — hijala/lavascans assets exist and now ACTIVATE via
+ * runner-build (no builtin-engine comparison anymore), the other 15 ids
+ * collapse into one bounded `asset missing` skip count.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PluginBootstrapTelemetryTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
+
+    private class FakeEtag : EtagStore {
+        private var value: String? = null
+        private var unresolved: Set<String> = emptySet()
+        override fun get(): String? = value
+        override fun set(etag: String?) { value = etag }
+        override fun getUnresolved(): Set<String> = unresolved
+        override fun setUnresolved(ids: Set<String>) { unresolved = ids }
+    }
 
     private class FakeIndex : PluginIndexStore {
         val map = mutableMapOf<String, PluginIndexRecord>()
@@ -99,6 +110,8 @@ class PluginBootstrapTelemetryTest {
             ),
             appVersionStore = PrefsAppVersionStore(context),
             telemetry = telemetry,
+            etagStore = FakeEtag(),
+            settingsRepo = mockk(relaxed = true),
             io = kotlinx.coroutines.Dispatchers.Unconfined
         )
         // v9.2.4: boot emits per-record lines through a replaceable sink;
@@ -265,12 +278,13 @@ class PluginBootstrapTelemetryTest {
     fun bootstrapEmitsAggregateReport() = runTest {
         val telemetry = RecordingPluginTelemetry()
         val outcomes = loader(telemetry).bootstrap()
-        assertEquals(2, outcomes.size)
-        // Both pilots skip (engine mismatch vs fixture registry) — the report
-        // must show the skips collapsed by reason, not silence.
+        // Slice 4 floor: one outcome per legacy id. The two real assets
+        // activate via runner-build (relaxed-mock factory); the other 15
+        // ids have no asset yet and collapse into the bounded skip count.
+        assertEquals(BuiltinSourceIds.LEGACY_ALL.size, outcomes.size)
         val report = telemetry.bootstraps.single()
-        assertTrue(report.activatedIds.isEmpty())
-        assertTrue(report.skippedByReason.isNotEmpty())
+        assertEquals(setOf("hijala", "lavascans"), report.activatedIds.toSet())
+        assertEquals(15, report.skippedByReason["asset missing"])
         assertEquals(0, report.reconciled)
         assertEquals(BuildConfig.VERSION_NAME, report.appVersion)
     }

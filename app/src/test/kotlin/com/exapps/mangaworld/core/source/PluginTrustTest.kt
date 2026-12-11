@@ -178,12 +178,14 @@ class PluginTrustTest {
             com.exapps.mangaworld.core.source.plugins.ManifestInvalidReason.INCOMPATIBLE,
             (futureResult as ManifestResult.Invalid).reason
         )
-        // Supported engines map covers the theme/API set plus scripts.
+        // Supported engines map covers the theme/API set plus scripts and
+        // wasm (Train A slice 2: WASM at engineApi 1..1 / wasmApi 1).
         assertEquals(
-            setOf(SourceEngine.MADARA, SourceEngine.MANGAREADER, SourceEngine.ASTRO, SourceEngine.API, SourceEngine.SCRIPT),
+            setOf(SourceEngine.MADARA, SourceEngine.MANGAREADER, SourceEngine.ASTRO, SourceEngine.API, SourceEngine.SCRIPT, SourceEngine.WASM),
             host.supportedEngines.keys
         )
         assertEquals(1, host.supportedBridgeApi)
+        assertEquals(1, host.supportedWasmApi)
     }
 
     @Test

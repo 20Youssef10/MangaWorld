@@ -55,7 +55,9 @@ class ChapterUpdateCheckerCore @Inject constructor(
     private val favoriteDao: FavoriteDao,
     private val historyDao: ReadingHistoryDao,
     private val mangaRepository: MangaRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 ) {
 
     private val notificationManager =
@@ -90,6 +92,9 @@ class ChapterUpdateCheckerCore @Inject constructor(
             if (now - lastCheck < 2 * 60 * 60 * 1000L) return@withContext ListenableWorker.Result.success()
 
             val favorites = favoriteDao.getFavoritesList()
+            // Slice 4: installed remotes are known-online for update checks too.
+            val knownIds = com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
+                .knownOnlineIds(registry, indexStore)
             pruneStaleMaxChapterKeys(prefs, favorites.map { it.mangaId }.toSet())
             if (favorites.isEmpty()) return@withContext ListenableWorker.Result.success()
 
@@ -106,7 +111,7 @@ class ChapterUpdateCheckerCore @Inject constructor(
                 if (sourceId !in settings.enabledSources) continue
 
                 try {
-                    if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(sourceId)) continue
+                    if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(sourceId, knownIds)) continue
                     val source = com.exapps.mangaworld.core.source.plugins.SourceId(sourceId)
                     val homeData = mangaRepository.getHomeData(source).getOrDefault(
                         com.exapps.mangaworld.domain.model.HomeData()

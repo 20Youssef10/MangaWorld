@@ -99,4 +99,15 @@ class SettingsGuardTest {
         val stored = cloudClaim.toSet().intersect(BuiltinSourceIds.ALL)
         assertEquals(setOf("azora"), stored)
     }
+
+    @Test
+    fun pullKeepsInstalledRemoteIdsViaKnownOnlineSnapshot() {
+        // Slice 4 semantics: the pull intersect is against the known-online
+        // snapshot (legacy ∪ registry ∪ index), not ALL alone — an installed
+        // remote enabled on this device survives a cloud pull, phantoms don't.
+        val known = BuiltinSourceIds.ALL + "manonga"
+        val cloudClaim = listOf("azora", "manonga", "hijacked-source", "")
+        val stored = cloudClaim.toSet().intersect(known)
+        assertEquals(setOf("azora", "manonga"), stored)
+    }
 }

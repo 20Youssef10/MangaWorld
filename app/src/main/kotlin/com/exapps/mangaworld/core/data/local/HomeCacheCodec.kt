@@ -27,12 +27,17 @@ object HomeCacheCodec {
             .put("trending", JSONArray(data.trending.take(MAX_ITEMS_PER_SECTION).map { it.toJson() }))
             .toString()
 
-    fun decode(raw: String): HomeData? = runCatching {
+    /**
+     * @param knownIds extra known-online ids beyond the frozen legacy set
+     *   (registry ∪ index snapshot from the caller, slice 4). Default is the
+     *   legacy set alone — byte-identical to the pre-slice-4 filter.
+     */
+    fun decode(raw: String, knownIds: Set<String> = BuiltinSourceIds.ALL): HomeData? = runCatching {
         val root = JSONObject(raw)
         HomeData(
-            featured = root.optJSONArray("featured")?.toMangaItems().orEmpty(),
-            latestChapters = root.optJSONArray("latest")?.toLatestItems().orEmpty(),
-            trending = root.optJSONArray("trending")?.toMangaItems().orEmpty()
+            featured = root.optJSONArray("featured")?.toMangaItems(knownIds).orEmpty(),
+            latestChapters = root.optJSONArray("latest")?.toLatestItems(knownIds).orEmpty(),
+            trending = root.optJSONArray("trending")?.toMangaItems(knownIds).orEmpty()
         )
     }.getOrNull()
 
@@ -65,11 +70,11 @@ object HomeCacheCodec {
         .put("sourceId", source.value)
         .put("isNew", isNew)
 
-    private fun JSONArray.toMangaItems(): List<MangaItem> =
+    private fun JSONArray.toMangaItems(knownIds: Set<String>): List<MangaItem> =
         (0 until length()).mapNotNull { i ->
             val o = optJSONObject(i) ?: return@mapNotNull null
             val rawId = o.optString("sourceId").ifBlank { return@mapNotNull null }
-            if (!BuiltinSourceIds.isBuiltin(rawId) && !BuiltinSourceIds.isLocal(rawId)) return@mapNotNull null
+            if (!BuiltinSourceIds.isKnownOnline(rawId, knownIds) && !BuiltinSourceIds.isLocal(rawId)) return@mapNotNull null
             val source = SourceId(rawId)
             MangaItem(
                 id = o.optString("id"),
@@ -89,11 +94,11 @@ object HomeCacheCodec {
             )
         }
 
-    private fun JSONArray.toLatestItems(): List<LatestChapterItem> =
+    private fun JSONArray.toLatestItems(knownIds: Set<String>): List<LatestChapterItem> =
         (0 until length()).mapNotNull { i ->
             val o = optJSONObject(i) ?: return@mapNotNull null
             val rawId = o.optString("sourceId").ifBlank { return@mapNotNull null }
-            if (!BuiltinSourceIds.isBuiltin(rawId) && !BuiltinSourceIds.isLocal(rawId)) return@mapNotNull null
+            if (!BuiltinSourceIds.isKnownOnline(rawId, knownIds) && !BuiltinSourceIds.isLocal(rawId)) return@mapNotNull null
             val source = SourceId(rawId)
             LatestChapterItem(
                 mangaId = o.optString("mangaId"),

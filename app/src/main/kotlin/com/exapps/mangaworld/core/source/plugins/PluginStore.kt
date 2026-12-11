@@ -82,6 +82,10 @@ class PluginStore @Inject constructor(
      * @param scriptBytes required for SCRIPT manifests (hash re-checked against
      *   the manifest pin — the bytes that execute are always the bytes the
      *   signature pinned); must be null for every other engine.
+     * @param wasmBytes required for WASM manifests (Train A slice 2, freeze
+     *   §3.3 site 2: same pin discipline over `source.wasm`); must be null for
+     *   every other engine. Exactly one payload kind may be present, and it
+     *   must match the manifest engine — enforced here at the store boundary.
      */
     suspend fun persistVerified(
         baseDir: File,
@@ -89,7 +93,8 @@ class PluginStore @Inject constructor(
         manifest: PluginManifest,
         manifestBytes: ByteArray,
         origin: PluginOrigin,
-        scriptBytes: ByteArray? = null
+        scriptBytes: ByteArray? = null,
+        wasmBytes: ByteArray? = null
     ): InstallResult = withContext(io) {
         // v9.3.0 (audit B3): serialize against quota eviction so a version dir
         // cannot be deleted between the immutability check and pointer activation.
@@ -117,6 +122,36 @@ class PluginStore @Inject constructor(
                 ManifestInvalidReason.SCHEMA_VIOLATION, "unexpected script payload"
             )
         }
+        // Wasm payload-kind gate (Train A slice 2): mirror of the script block
+        // above over `source.wasm` / `wasmSha256` / WASM_MAX_BYTES (freeze Q1).
+        if (manifest.engine == SourceEngine.WASM) {
+            if (wasmBytes == null) {
+                return@withLock InstallResult.Rejected(
+                    ManifestInvalidReason.SCHEMA_VIOLATION, "wasm payload missing"
+                )
+            }
+            if (scriptBytes != null) {
+                return@withLock InstallResult.Rejected(
+                    ManifestInvalidReason.SCHEMA_VIOLATION, "unexpected script payload"
+                )
+            }
+            if (wasmBytes.size > com.exapps.mangaworld.core.source.wasm.WasmContract.WASM_MAX_BYTES) {
+                return@withLock InstallResult.Rejected(
+                    ManifestInvalidReason.SCHEMA_VIOLATION, "source.wasm exceeds byte cap"
+                )
+            }
+            val expected = manifest.wasmSha256
+            val actual = ScriptPluginLoader.sha256Hex(wasmBytes)
+            if (expected == null || !actual.equals(expected, ignoreCase = true)) {
+                return@withLock InstallResult.Rejected(
+                    ManifestInvalidReason.SCHEMA_VIOLATION, "wasm hash mismatch"
+                )
+            }
+        } else if (wasmBytes != null) {
+            return@withLock InstallResult.Rejected(
+                ManifestInvalidReason.SCHEMA_VIOLATION, "unexpected wasm payload"
+            )
+        }
         val versionDir = File(PluginStorage.versionDir(baseDir.path, id, manifest.version))
         // Stage → move, ALWAYS. A present-but-incomplete version dir (torn
         // install, or eviction racing an install) previously fell through the
@@ -132,6 +167,9 @@ class PluginStore @Inject constructor(
         staged.writeBytes(manifestBytes)
         if (scriptBytes != null) {
             File(staging, "source.js").writeBytes(scriptBytes)
+        }
+        if (wasmBytes != null) {
+            File(staging, "source.wasm").writeBytes(wasmBytes)
         }
         if (versionDir.isDirectory) {
             // Immutable versions: same bytes = idempotent, different bytes = refuse.
@@ -153,6 +191,16 @@ class PluginStore @Inject constructor(
                     )
                 }
             }
+            if (wasmBytes != null) {
+                val existingWasm = File(versionDir, "source.wasm").takeIf { it.isFile }?.readBytes()
+                // Same repair rule as script (v9.2.5): missing is repairable,
+                // present-and-differing is an immutability violation.
+                if (existingWasm != null && !existingWasm.contentEquals(wasmBytes)) {
+                    return@withLock InstallResult.Rejected(
+                        ManifestInvalidReason.SCHEMA_VIOLATION, "version immutable: wasm bytes differ"
+                    )
+                }
+            }
         }
         // Partial/corrupt staging never becomes visible: move only complete files.
         // v9.3.0: a filesystem-level failure here (unwritable dir, full disk,
@@ -164,6 +212,9 @@ class PluginStore @Inject constructor(
             moveInto(staged, File(versionDir, "plugin.json"))
             if (scriptBytes != null) {
                 moveInto(File(staging, "source.js"), File(versionDir, "source.js"))
+            }
+            if (wasmBytes != null) {
+                moveInto(File(staging, "source.wasm"), File(versionDir, "source.wasm"))
             }
         }
         runCatching { deleteRecursively(staging) }
@@ -188,6 +239,14 @@ class PluginStore @Inject constructor(
             if (scriptBytes == null || landedJs == null || !landedJs.contentEquals(scriptBytes)) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "script payload did not land"
+                )
+            }
+        }
+        if (manifest.engine == SourceEngine.WASM) {
+            val landedWasm = File(versionDir, "source.wasm").takeIf { it.isFile }?.readBytes()
+            if (wasmBytes == null || landedWasm == null || !landedWasm.contentEquals(wasmBytes)) {
+                return@withLock InstallResult.Rejected(
+                    ManifestInvalidReason.SCHEMA_VIOLATION, "wasm payload did not land"
                 )
             }
         }

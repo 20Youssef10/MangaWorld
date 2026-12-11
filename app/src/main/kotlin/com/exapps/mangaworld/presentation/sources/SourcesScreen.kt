@@ -4,6 +4,7 @@ import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import coil.compose.AsyncImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -212,7 +213,20 @@ private fun SourceGridCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (source.logoRes != 0) {
+                if (source.logoUrl != null) {
+                    // Logo-as-data (slice 4): Coil loads the manifest logo on
+                    // the shared client; on error it draws nothing and the
+                    // letter avatar beneath remains. Host-gate NOT widened.
+                    AsyncImage(
+                        model = source.logoUrl,
+                        contentDescription = source.name,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(if (!isEnabled) Modifier.background(Color.Black.copy(alpha = 0.3f)) else Modifier),
+                        contentScale = ContentScale.Fit
+                    )
+                } else if (source.logoRes != 0) {
                     Image(
                         painter = painterResource(id = source.logoRes),
                         contentDescription = source.name,
@@ -333,4 +347,7 @@ private fun getSourceColor(source: SourceUiEntry): Color = when (source.engine) 
     SourceEngine.API -> MangaColors.Green
     SourceEngine.CUSTOM -> MangaColors.Yellow
     SourceEngine.SCRIPT -> MangaColors.Orange
+    // Train A slice 2: compile completion for the new WASM engine value;
+    // a distinct design token is a UI-slice decision, not this change.
+    SourceEngine.WASM -> MangaColors.Primary
 }

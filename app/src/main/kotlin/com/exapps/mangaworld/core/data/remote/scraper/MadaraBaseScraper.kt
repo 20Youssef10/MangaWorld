@@ -35,6 +35,21 @@ open class MadaraBaseScraper(
 
     protected open val listPath: String = "/manga/"
 
+    // ─── Descriptor config axes (Train A slice 3) ────────────────────────────
+    // Null/absent defaults reproduce today's ladder byte-for-byte; only an
+    // explicit manifest value (threaded by DescriptorScraper) changes a step.
+    // Builtin subclasses override none of these, so builtin behavior is
+    // unchanged by construction.
+
+    /** Chapter-list strategy (`ChapterListStrategy.*`); null = full ladder. */
+    protected open val chapterListStrategy: String? = null
+
+    /** Slug-ajax chapter path (ladder step 2); default is today's hardcode. */
+    protected open val chapterAjaxPath: String = "/ajax/chapters/"
+
+    /** Preferred numeric admin-ajax action (ladder step 3); tried first. */
+    protected open val chapterAction: String? = null
+
     protected fun parseArabicDate(text: String): Long? =
         ScraperText.parseArabicDate(text) ?: runCatching {
             java.text.SimpleDateFormat(datePattern, java.util.Locale("ar")).parse(text.trim())?.time
@@ -424,9 +439,15 @@ open class MadaraBaseScraper(
         }
 
         // Try AJAX for full chapter list — use the /ajax/chapters/ pattern
-        // (which is the standard Madara endpoint used by kotatsu parsers)
+        // (which is the standard Madara endpoint used by kotatsu parsers).
+        // Strategy axis (slice 3): EMBEDDED means the inline rows above are
+        // the complete list by site contract, so both ajax steps are skipped;
+        // every other/absent value runs today's ladder unchanged.
+        if (chapterListStrategy == com.exapps.mangaworld.core.source.plugins.ChapterListStrategy.EMBEDDED) {
+            return allChapters.distinctBy { it.url }.sortedByDescending { it.number }
+        }
         try {
-            val ajaxUrl = "${pageUrl.trimEnd('/')}/ajax/chapters/"
+            val ajaxUrl = "${pageUrl.trimEnd('/')}$chapterAjaxPath"
             // Cookie: clearance must reach AJAX (review 2026-11-07).
             val ajaxCookies = getCookiesForDomain(ajaxUrl)
             val ajaxRequest = Request.Builder()
@@ -472,7 +493,11 @@ open class MadaraBaseScraper(
                     }
 
                 if (!postId.isNullOrBlank()) {
-                    for (action in listOf("manga_get_chapters", "wp_manga_get_chapters", "wp-manga-get-chapters", "manga-get-chapters")) {
+                    // Configured action first (slice 3); absent config keeps
+                    // today's exact list and order (manga_get_chapters first).
+                    val actions = listOfNotNull(chapterAction) +
+                        NUMERIC_CHAPTER_ACTIONS.filter { it != chapterAction }
+                    for (action in actions) {
                         val formBody = FormBody.Builder()
                             .add("action", action)
                             .add("manga", postId)
@@ -520,6 +545,14 @@ open class MadaraBaseScraper(
         }
 
         return allChapters.distinctBy { it.url }.sortedByDescending { it.number }
+    }
+
+    private companion object {
+        /** Numeric admin-ajax actions in today's trial order (ladder step 3). */
+        val NUMERIC_CHAPTER_ACTIONS = listOf(
+            "manga_get_chapters", "wp_manga_get_chapters",
+            "wp-manga-get-chapters", "manga-get-chapters"
+        )
     }
 
     // internal (not private) so fixture tests drive the real parser (F1).

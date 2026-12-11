@@ -22,6 +22,8 @@ import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourcePlugin
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import com.exapps.mangaworld.core.source.script.ScriptContract
+import com.exapps.mangaworld.core.source.wasm.WasmContract
+import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
 import com.exapps.mangaworld.core.util.guarded
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.repository.SettingsRepository
@@ -696,23 +698,35 @@ class PluginSyncEngine @Inject constructor(
                 is ScriptDownload.Terminal -> return s.outcome
             }
         }
+        // Wasm payloads download through the identical discipline (Train A
+        // slice 2, freeze §3.3): same-host sibling, chunked cap, hash pin,
+        // before any consent hold so held records are approvable from disk.
+        var wasmBytes: ByteArray? = null
+        if (manifest.engine == SourceEngine.WASM) {
+            when (val w = downloadWasm(entry, indexUrl, indexHost, allowInsecure, manifest)) {
+                is ScriptDownload.Ready -> wasmBytes = w.bytes
+                is ScriptDownload.Terminal -> return w.outcome
+            }
+        }
         if (manifest.requiresPermission) {
             // Never auto-install consent-gated payloads: persist verified bytes
             // for review, keep serving the current version.
-            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes)
+            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes, wasmBytes = wasmBytes)
             return EntryOutcome.HeldForConsent
         }
         val existing = registry.pluginFor(entry.id)
         if (existing != null && registry.isBuiltin(entry.id)) {
             return syncOverride(
-                entry, record, existing, manifest, manifestBytes, scriptBytes, postSmoke, baseDir
+                entry, record, existing, manifest, manifestBytes, scriptBytes, postSmoke, baseDir,
+                wasmBytes = wasmBytes
             )
         }
         if (existing != null) {
             // Installed REMOTE id (override or new id): never the builtin
             // path — the runner must be rebuilt from the candidate payload.
             return syncRemoteUpdate(
-                entry, record, existing, manifest, manifestBytes, scriptBytes, postSmoke, baseDir
+                entry, record, existing, manifest, manifestBytes, scriptBytes, postSmoke, baseDir,
+                wasmBytes = wasmBytes
             )
         }
         // New id: pair a runner (Phase 3). Engines without a generic runner
@@ -723,6 +737,13 @@ class PluginSyncEngine @Inject constructor(
                 null -> null
                 else -> r.getOrElse {
                     return EntryOutcome.Rejected("script build: ${it.message?.take(120)}")
+                }
+            }
+        } else if (manifest.engine == SourceEngine.WASM) {
+            when (val r = runnerFactory.createWasm(manifest, wasmBytes)) {
+                null -> null
+                else -> r.getOrElse {
+                    return EntryOutcome.Rejected("wasm build: ${it.message?.take(120)}")
                 }
             }
         } else {
@@ -743,7 +764,8 @@ class PluginSyncEngine @Inject constructor(
                 manifest = manifest,
                 manifestBytes = manifestBytes,
                 origin = PluginOrigin.OFFICIAL,
-                scriptBytes = scriptBytes
+                scriptBytes = scriptBytes,
+                wasmBytes = wasmBytes
             )
         ) {
             is PluginStore.InstallResult.Rejected ->
@@ -777,15 +799,22 @@ class PluginSyncEngine @Inject constructor(
         if (!runPostSmoke(plugin, postSmoke)) {
             // New ids have no previous version to roll back TO (rollback() is a
             // no-op without one, which would wedge the record at INSTALLED and
-            // read UpToDate forever). Remove the record instead: the next sweep
-            // re-runs the full flow and self-heals when the payload is fixed.
-            // Orphaned bytes are quota-collected (no record protects them).
+            // read UpToDate forever). Slice 4 retention: keep the record as
+            // DISABLED (persistQuietly pattern) so the row stays visible with
+            // its re-sync action instead of vanishing silently; registration
+            // is still cleared, so nothing serves traffic, and the next sweep
+            // re-drives the install (record claims a version, registry has no
+            // plugin — the UNRESOLVED re-drive) and self-heals when fixed.
             // Undo our own settings flip so a rolled-back id is not left
             // phantom-enabled with nothing registered behind it.
             if (toggled) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
             registry.clearOverride(entry.id)
-            guarded("sync ${entry.id}: remove record", log) { indexStore.remove(entry.id) }
-            log("sync ${entry.id}: post-activation smoke failed — rolled back")
+            guarded("sync ${entry.id}: retain disabled record", log) {
+                indexStore.get(entry.id)?.let { rec ->
+                    indexStore.put(rec.copy(status = PluginStatus.DISABLED))
+                }
+            }
+            log("sync ${entry.id}: post-activation smoke failed — rolled back (record retained DISABLED)")
             return EntryOutcome.RolledBack
         }
         return EntryOutcome.Updated(hostsExpanded = expanded)
@@ -796,7 +825,7 @@ class PluginSyncEngine @Inject constructor(
      * (behavior-identical by construction — same guarantee as the 2A pilots).
      * An engine change rewires what the metadata CLAIMS the scraper does, so it
      * is held for explicit consent instead of serving a mismatched pair (same
-     * rule as `BundledPluginLoader.pilotSmoke`).
+     * boot floor's engine-consistency hold).
      */
     private suspend fun syncOverride(
         entry: PluginIndexEntry,
@@ -806,10 +835,11 @@ class PluginSyncEngine @Inject constructor(
         manifestBytes: ByteArray,
         scriptBytes: ByteArray?,
         postSmoke: PostSmoke,
-        baseDir: File
+        baseDir: File,
+        wasmBytes: ByteArray? = null
     ): EntryOutcome {
         if (manifest.engine != builtin.descriptor.engine) {
-            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes)
+            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes, wasmBytes = wasmBytes)
             log(
                 "sync ${entry.id}: engine ${builtin.descriptor.engine.serialName} → " +
                     "${manifest.engine.serialName} held for consent"
@@ -893,14 +923,15 @@ class PluginSyncEngine @Inject constructor(
         manifestBytes: ByteArray,
         scriptBytes: ByteArray?,
         postSmoke: PostSmoke,
-        baseDir: File
+        baseDir: File,
+        wasmBytes: ByteArray? = null
     ): EntryOutcome {
         if (manifest.requiresPermission) {
-            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes)
+            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes, wasmBytes = wasmBytes)
             return EntryOutcome.HeldForConsent
         }
         if (manifest.engine != existing.descriptor.engine) {
-            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes)
+            persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes, wasmBytes = wasmBytes)
             log(
                 "sync ${entry.id}: engine ${existing.descriptor.engine.serialName} → " +
                     "${manifest.engine.serialName} held for consent"
@@ -912,6 +943,13 @@ class PluginSyncEngine @Inject constructor(
                 null -> null
                 else -> r.getOrElse {
                     return EntryOutcome.Rejected("script build: ${it.message?.take(120)}")
+                }
+            }
+        } else if (manifest.engine == SourceEngine.WASM) {
+            when (val r = runnerFactory.createWasm(manifest, wasmBytes)) {
+                null -> null
+                else -> r.getOrElse {
+                    return EntryOutcome.Rejected("wasm build: ${it.message?.take(120)}")
                 }
             }
         } else {
@@ -934,7 +972,8 @@ class PluginSyncEngine @Inject constructor(
                 manifest = manifest,
                 manifestBytes = manifestBytes,
                 origin = PluginOrigin.OFFICIAL,
-                scriptBytes = scriptBytes
+                scriptBytes = scriptBytes,
+                wasmBytes = wasmBytes
             )
         ) {
             is PluginStore.InstallResult.Rejected ->
@@ -1034,6 +1073,45 @@ class PluginSyncEngine @Inject constructor(
         return ScriptDownload.Ready(bytes)
     }
 
+    /**
+     * Wasm sibling download + hash pin (Train A slice 2) — the
+     * [downloadScript] discipline over `source.wasm`: same-host sibling via
+     * [WasmPluginLoader.siblingWasmUrl], chunked cap at the fetcher,
+     * pin re-checked here and again at persist + load.
+     */
+    private suspend fun downloadWasm(
+        entry: PluginIndexEntry,
+        indexUrl: String,
+        indexHost: String,
+        allowInsecure: Boolean,
+        manifest: PluginManifest
+    ): ScriptDownload {
+        val wasmUrl = WasmPluginLoader.siblingWasmUrl(entry.manifestUrl)
+            ?: return ScriptDownload.Terminal(EntryOutcome.Rejected("no wasm url"))
+        PluginDistribution.checkManifestUrl(wasmUrl, indexUrl, allowInsecure)?.let {
+            return ScriptDownload.Terminal(EntryOutcome.Rejected("wasm url: $it"))
+        }
+        val bytes = try {
+            fetcher.get(
+                url = wasmUrl,
+                allowedHosts = setOf(indexHost),
+                maxBytes = WasmContract.WASM_MAX_BYTES.toLong()
+            ).body
+        } catch (e: PluginFetcher.FetchFailure) {
+            return ScriptDownload.Terminal(EntryOutcome.Failed("wasm fetch: ${e.message}"))
+        }
+        if (bytes.isEmpty()) {
+            return ScriptDownload.Terminal(EntryOutcome.Rejected("empty wasm"))
+        }
+        val expected = manifest.wasmSha256
+        if (expected == null ||
+            !WasmPluginLoader.sha256Hex(bytes).equals(expected, ignoreCase = true)
+        ) {
+            return ScriptDownload.Terminal(EntryOutcome.Rejected("wasm hash mismatch"))
+        }
+        return ScriptDownload.Ready(bytes)
+    }
+
     /** Verified persist without activation (consent holds, future runners). */
     private suspend fun persistQuietly(
         baseDir: File,
@@ -1041,10 +1119,12 @@ class PluginSyncEngine @Inject constructor(
         manifest: PluginManifest,
         manifestBytes: ByteArray,
         enabled: Boolean = false,
-        scriptBytes: ByteArray? = null
+        scriptBytes: ByteArray? = null,
+        wasmBytes: ByteArray? = null
     ) {
         val persisted = pluginStore.persistVerified(
-            baseDir, entry.id, manifest, manifestBytes, PluginOrigin.OFFICIAL, scriptBytes
+            baseDir, entry.id, manifest, manifestBytes, PluginOrigin.OFFICIAL,
+            scriptBytes = scriptBytes, wasmBytes = wasmBytes
         )
         when (persisted) {
             is PluginStore.InstallResult.Installed -> {
@@ -1260,6 +1340,21 @@ class PluginSyncEngine @Inject constructor(
             }
             scriptBytes = js
         }
+        var wasmBytes: ByteArray? = null
+        if (manifest.engine == SourceEngine.WASM) {
+            val wasm = File(manifestFile.parent, "source.wasm").takeIf { it.isFile }
+                ?.let { runCatching { it.readBytes() }.getOrNull() }
+            if (wasm == null || wasm.isEmpty()) {
+                return@withContext ApproveOutcome.Failed("wasm payload missing — re-sync")
+            }
+            val expected = manifest.wasmSha256
+            if (expected == null ||
+                !WasmPluginLoader.sha256Hex(wasm).equals(expected, ignoreCase = true)
+            ) {
+                return@withContext ApproveOutcome.Failed("wasm hash mismatch")
+            }
+            wasmBytes = wasm
+        }
         val builtin = registry.pluginFor(id)?.takeIf { registry.isBuiltin(id) }
         val scraper: MangaScraper
         val display: com.exapps.mangaworld.core.source.plugins.SourceDisplay
@@ -1272,6 +1367,13 @@ class PluginSyncEngine @Inject constructor(
                     null -> null
                     else -> r.getOrElse {
                         return@withContext ApproveOutcome.Failed("script build: ${it.message?.take(120)}")
+                    }
+                }
+            } else if (manifest.engine == SourceEngine.WASM) {
+                when (val r = runnerFactory.createWasm(manifest, wasmBytes)) {
+                    null -> null
+                    else -> r.getOrElse {
+                        return@withContext ApproveOutcome.Failed("wasm build: ${it.message?.take(120)}")
                     }
                 }
             } else {
@@ -1287,7 +1389,8 @@ class PluginSyncEngine @Inject constructor(
                 manifest = manifest,
                 manifestBytes = manifestBytes,
                 origin = PluginOrigin.OFFICIAL,
-                scriptBytes = scriptBytes
+                scriptBytes = scriptBytes,
+                wasmBytes = wasmBytes
             )
         ) {
             is PluginStore.InstallResult.Rejected ->

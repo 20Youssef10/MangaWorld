@@ -389,7 +389,11 @@ class PluginScriptSyncTest {
         )
         assertEquals(PluginSyncEngine.EntryOutcome.RolledBack, result.outcomes["fragile"])
         assertTrue(!registry.isKnown("fragile"))
-        assertTrue(index.get("fragile") == null)
+        // Slice 4 retention: the record is RETAINED as DISABLED (row renders
+        // with its re-sync action) instead of being removed — while the
+        // registration is still cleared so nothing serves traffic.
+        assertEquals(PluginStatus.DISABLED, index.get("fragile")?.status)
+        assertEquals(1, index.get("fragile")?.activeVersion)
     }
 
     @Test

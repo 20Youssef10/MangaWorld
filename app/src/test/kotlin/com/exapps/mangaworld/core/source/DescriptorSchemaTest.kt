@@ -35,6 +35,24 @@ class DescriptorSchemaTest {
     }
 
     @Test
+    fun chapterOwnershipPrefixWhitelistedForThemeEngines() {
+        // Train A slice 3: the hijala ownership axis is part of the theme
+        // vocabulary (PluginConfigKeys.CHAPTER_OWNERSHIP_PREFIX).
+        val result = verify {
+            it.put("engine", "mangareader")
+            it.withObject("/config").put("chapterOwnershipPrefix", "slug")
+        }
+        assertTrue(result is ManifestResult.Valid)
+    }
+
+    @Test
+    fun nearMissOwnershipKeyRejected() {
+        expectViolation {
+            it.withObject("/config").put("chapterOwnership", "slug")
+        }
+    }
+
+    @Test
     fun unknownTopLevelFieldRejected() {
         expectViolation { it.put("engin", "madara") }
     }

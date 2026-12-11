@@ -258,7 +258,9 @@ class HomeViewModel @Inject constructor(
             // Show the cached snapshot instantly (if any) so offline launches
             // still render content; the network refresh replaces it below.
             val cached = suspendRunCatching { homeCacheDao.get(source.value) }.getOrNull()
-            val cachedData = cached?.payloadJson?.let { HomeCacheCodec.decode(it) }
+            val cachedData = cached?.payloadJson?.let {
+                HomeCacheCodec.decode(it, sourceUiMapper.knownOnlineIds())
+            }
             if (cachedData != null && _state.value.featured.isEmpty()) {
                 if (seq == homeLoadSeq) applyHomeData(source, cachedData, blockedKeywords, offline = true, seq = seq)
             }

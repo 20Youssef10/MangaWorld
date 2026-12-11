@@ -216,7 +216,7 @@ class ScriptScraper internal constructor(
         }
         val ctxObj = cx.newObject(scope)
         ctx.forEach { (k, v) -> ScriptableObject.putProperty(ctxObj, k, v) }
-        return toKotlin(fn.call(cx, scope, scope, arrayOf(ctxObj)), depth = 0, budget = intArrayOf(MAX_RESULT_NODES))
+        return toKotlin(fn.call(cx, scope, scope, arrayOf(ctxObj)), depth = 0, budget = intArrayOf(ScriptResultMapping.MAX_RESULT_NODES))
     }
 
     /**
@@ -233,8 +233,8 @@ class ScriptScraper internal constructor(
 
     // ─── JS → Kotlin conversion (plain data only) ────────────────────────────
 
-    internal fun toKotlin(value: Any?, depth: Int, budget: IntArray = intArrayOf(MAX_RESULT_NODES)): Any? {
-        if (depth > MAX_DEPTH) throw ScriptResultException("result too deep")
+    internal fun toKotlin(value: Any?, depth: Int, budget: IntArray = intArrayOf(ScriptResultMapping.MAX_RESULT_NODES)): Any? {
+        if (depth > ScriptResultMapping.MAX_DEPTH) throw ScriptResultException("result too deep")
         // Breadth the depth cap misses: every node spends from one budget.
         budget[0]--
         if (budget[0] < 0) throw ScriptResultException("result too large")
@@ -249,13 +249,13 @@ class ScriptScraper internal constructor(
             value is Number -> value
             value is NativeArray -> {
                 val n = value.length
-                if (n > MAX_ARRAY) throw ScriptResultException("result array too large")
+                if (n > ScriptResultMapping.MAX_ARRAY) throw ScriptResultException("result array too large")
                 (0 until n).map { toKotlin(value.get(it.toInt(), value), depth + 1, budget) }
             }
             value is NativeObject -> {
                 value.ids.associate { id ->
                     val key = id.toString()
-                    if (key.length > MAX_KEY_CHARS) throw ScriptResultException("result key too long")
+                    if (key.length > ScriptResultMapping.MAX_KEY_CHARS) throw ScriptResultException("result key too long")
                     @Suppress("UNCHECKED_CAST")
                     val prop: Any? = when (id) {
                         is Int -> value.get(id, value)
@@ -273,261 +273,26 @@ class ScriptScraper internal constructor(
     }
 
     // ─── Result validators (engine-owned mapping) ────────────────────────────
+    // Moved verbatim to ScriptResultMapping (Train A slice 2, freeze §1.6):
+    // one shared implementation serves this Rhino adapter (toKotlin output)
+    // and WasmScraper (JSON-decoded tree). These delegations keep every
+    // adapter call site below byte-identical to the pre-extraction code.
 
-    @Suppress("UNCHECKED_CAST")
-    private fun asMap(raw: Any?, what: String): Map<String, Any?> =
-        (raw as? Map<String, Any?>) ?: throw ScriptResultException("$what must be an object")
+    private fun mapHome(raw: Any?): HomeData = ScriptResultMapping.mapHome(raw, manifest)
 
-    private fun Map<String, Any?>.reqString(key: String): String =
-        (this[key] as? String)?.takeIf { it.isNotBlank() }
-            ?: throw ScriptResultException("'$key' must be a non-blank string")
+    private fun mapDetail(raw: Any?): MangaDetail = ScriptResultMapping.mapDetail(raw, manifest)
 
-    private fun Map<String, Any?>.optString(key: String, max: Int = 2_048): String? =
-        (this[key] as? String)?.take(max)
+    private fun mapPages(raw: Any?): List<ChapterPage> = ScriptResultMapping.mapPages(raw, manifest)
 
-    private fun Map<String, Any?>.reqFinite(key: String): Double {
-        val n = (this[key] as? Number)?.toDouble()
-            ?: throw ScriptResultException("'$key' must be a number")
-        if (!n.isFinite()) throw ScriptResultException("'$key' must be finite")
-        return n
-    }
+    private fun mapMangaList(raw: Any?): List<MangaItem> = ScriptResultMapping.mapMangaList(raw, manifest)
 
-    private fun Map<String, Any?>.optFinite(key: String): Double? =
-        (this[key] as? Number)?.toDouble()?.also {
-            if (!it.isFinite()) throw ScriptResultException("'$key' must be finite")
-        }
-
-    private fun Map<String, Any?>.optBool(key: String): Boolean = this[key] as? Boolean ?: false
-
-    @Suppress("UNCHECKED_CAST")
-    private fun Map<String, Any?>.reqList(key: String): List<Any?> =
-        (this[key] as? List<Any?>) ?: throw ScriptResultException("'$key' must be an array")
-
-    @Suppress("UNCHECKED_CAST")
-    private fun Map<String, Any?>.optList(key: String): List<Any?> =
-        (this[key] as? List<Any?>) ?: emptyList()
-
-    private fun httpsOrBlank(url: String?, what: String): String {
-        if (url.isNullOrBlank()) return ""
-        if (!url.startsWith("https://")) throw ScriptResultException("$what must be https")
-        if (url.any { it < ' ' }) throw ScriptResultException("$what carries control chars")
-        confineToAllowlist(url, what)
-        return url.take(MAX_URL)
-    }
-
-    private fun httpsRequired(url: Any?, what: String): String {
-        val s = (url as? String)?.takeIf { it.isNotBlank() }
-            ?: throw ScriptResultException("$what must be a non-blank string")
-        if (!s.startsWith("https://")) throw ScriptResultException("$what must be https")
-        if (s.any { it < ' ' }) throw ScriptResultException("$what carries control chars")
-        confineToAllowlist(s, what)
-        return s.take(MAX_URL)
-    }
-
-    /**
-     * Result-URL confinement (S-review): fetched content (pages, chapters,
-     * covers) may only point at the manifest's own host set. The manifest MUST
-     * list every image CDN (plan §4) — an off-allowlist URL is a packaging
-     * error (or a compromised script), and failing loudly at smoke keeps it
-     * out of distribution instead of pointing the reader at a stranger.
-     * Opaque navigation strings (slugs, detail urls) are NOT confined here —
-     * they re-enter through the bridge, which gates every fetch.
-     */
-    private fun confineToAllowlist(url: String, what: String) {
-        val host = runCatching { java.net.URI(url).host }
-            .getOrNull()?.lowercase()?.trimEnd('.').orEmpty()
-        if (!HostPolicy.isHostAllowed(host, manifest.effectiveHosts)) {
-            throw ScriptResultException("$what host not allowed")
-        }
-    }
-
-    private fun mapManga(m: Map<String, Any?>): MangaItem {
-        val id = m.reqString("id").take(MAX_ID)
-        val title = m.reqString("title").take(MAX_TITLE)
-        return MangaItem(
-            id = id,
-            slug = (m.optString("slug", MAX_ID))?.takeIf { it.isNotBlank() } ?: id,
-            title = title,
-            coverUrl = httpsOrBlank(m.optString("coverUrl"), "coverUrl"),
-            source = source,
-            genres = m.optStringList("genres", MAX_GENRES),
-            status = MangaStatus.from(m.optString("status")),
-            type = MangaType.from(m.optString("type")),
-            rating = m.optFinite("rating")?.toFloat(),
-            latestChapter = m.optFinite("latestChapter")?.toInt(),
-            totalChapters = m.optFinite("totalChapters")?.toInt(),
-            lastUpdated = m.optFinite("lastUpdated")?.toLong(),
-            isNew = m.optBool("isNew"),
-            url = (m.optString("url", MAX_URL)).orEmpty(),
-            description = (m.optString("description", MAX_DESC)).orEmpty()
-        )
-    }
-
-    private fun Map<String, Any?>.optStringList(key: String, cap: Int): List<String> =
-        optList(key).take(cap).map {
-            (it as? String)?.take(MAX_GENRE)?.takeIf { s -> s.isNotBlank() }
-                ?: throw ScriptResultException("'$key' must be strings")
-        }
-
-    private fun mapMangaList(raw: Any?): List<MangaItem> {
-        val list = (raw as? List<Any?>) ?: throw ScriptResultException("expected an array")
-        return list.take(MAX_ITEMS).map {
-            mapManga(asMap(it, "manga"))
-        }
-    }
-
-    private fun mapHome(raw: Any?): HomeData {
-        val m = asMap(raw, "home")
-        val featured = m.optList("featured").take(MAX_ITEMS).map { mapManga(asMap(it, "manga")) }
-        // v9.5.4 (Finding 5): scripts may omit latest.coverUrl (manonga v10 does).
-        // Backfill from featured covers by slug so the Latest section is never
-        // cover-less when the script knows the cover.
-        val coverBySlug = featured.associate { it.slug to it.coverUrl }
-        val latest = m.optList("latest").take(MAX_ITEMS).map { raw ->
-            val lc = mapLatest(asMap(raw, "chapter"))
-            if (lc.coverUrl.isBlank()) {
-                val c = coverBySlug[lc.mangaSlug]
-                if (!c.isNullOrBlank()) lc.copy(coverUrl = c) else lc
-            } else lc
-        }
-        return HomeData(
-            featured = featured,
-            latestChapters = latest,
-            trending = m.optList("trending").take(MAX_ITEMS).map { mapManga(asMap(it, "manga")) }
-        )
-    }
-
-    private fun mapLatest(m: Map<String, Any?>): LatestChapterItem {
-        val slug = m.reqString("mangaSlug").take(MAX_ID)
-        return LatestChapterItem(
-            mangaId = (m.optString("mangaId", MAX_ID))?.takeIf { it.isNotBlank() } ?: slug,
-            mangaSlug = slug,
-            mangaTitle = m.reqString("mangaTitle").take(MAX_TITLE),
-            coverUrl = httpsOrBlank(m.optString("coverUrl"), "coverUrl"),
-            chapterNumber = m.reqFinite("chapterNumber").toFloat(),
-            chapterTitle = m.optString("chapterTitle", MAX_TITLE),
-            chapterUrl = httpsRequired(m["chapterUrl"], "chapterUrl"),
-            timeAgo = (m.optString("timeAgo", 64)).orEmpty(),
-            publishedAt = m.optFinite("publishedAt")?.toLong(),
-            source = source,
-            isNew = m.optBool("isNew")
-        )
-    }
-
-    private fun mapDetail(raw: Any?): MangaDetail {
-        val m = asMap(raw, "detail")
-        val slug = (m.optString("slug", MAX_ID))?.takeIf { it.isNotBlank() }
-            ?: m.reqString("id").take(MAX_ID)
-        val id = (m.optString("id", MAX_ID))?.takeIf { it.isNotBlank() } ?: slug
-        val mangaId = "${source.value}_$slug"
-        return MangaDetail(
-            id = id,
-            slug = slug,
-            title = m.reqString("title").take(MAX_TITLE),
-            coverUrl = httpsOrBlank(m.optString("coverUrl"), "coverUrl"),
-            source = source,
-            alternativeTitles = m.optStringList("alternativeTitles", MAX_GENRES),
-            authorName = m.optString("authorName", MAX_TITLE),
-            artistName = m.optString("artistName", MAX_TITLE),
-            description = (m.optString("description", MAX_DESC)).orEmpty(),
-            genres = m.optStringList("genres", MAX_GENRES),
-            tags = m.optStringList("tags", MAX_GENRES),
-            status = MangaStatus.from(m.optString("status")),
-            type = MangaType.from(m.optString("type")),
-            rating = m.optFinite("rating")?.toFloat(),
-            // v9.5.4 (Finding 5): scripts return chapters[] without totalChapters
-            // (manonga v10). Derive it — otherwise the detail header always shows 0.
-            totalChapters = m.optFinite("totalChapters")?.toInt()
-                ?: m.optList("chapters").size,
-            views = m.optString("views", 64),
-            lastUpdated = m.optString("lastUpdated", 64),
-            chapters = m.optList("chapters").take(MAX_ITEMS).map { mapChapter(asMap(it, "chapter"), mangaId) },
-            relatedManga = m.optList("relatedManga").take(MAX_ITEMS).map { mapManga(asMap(it, "manga")) },
-            url = (m.optString("url", MAX_URL)).orEmpty()
-        )
-    }
-
-    private fun mapChapter(m: Map<String, Any?>, mangaId: String): Chapter {
-        val number = m.reqFinite("number").toFloat()
-        return Chapter(
-            id = (m.optString("id", MAX_ID))?.takeIf { it.isNotBlank() } ?: "$mangaId#$number",
-            mangaId = mangaId,
-            number = number,
-            title = m.optString("title", MAX_TITLE),
-            url = httpsRequired(m["url"], "chapter url"),
-            coverUrl = httpsOrBlank(m.optString("coverUrl"), "coverUrl"),
-            date = m.optFinite("date")?.toLong(),
-            dateText = m.optString("dateText", 64),
-            views = m.optFinite("views")?.toInt()
-        )
-    }
-
-    private fun mapPages(raw: Any?): List<ChapterPage> {
-        val list = (raw as? List<Any?>) ?: throw ScriptResultException("pages must be an array")
-        return list.take(MAX_ITEMS).mapIndexed { index, item ->
-            val m = asMap(item, "page")
-            ChapterPage(
-                index = index,
-                url = httpsRequired(m["url"], "page url"),
-                headers = pageHeaders(m)
-            )
-        }
-    }
-
-    private fun pageHeaders(m: Map<String, Any?>): Map<String, String> {
-        val raw = m["headers"] ?: return emptyMap()
-        @Suppress("UNCHECKED_CAST")
-        val map = (raw as? Map<String, Any?>) ?: throw ScriptResultException("headers must be an object")
-        if (map.size > MAX_PAGE_HEADERS) throw ScriptResultException("too many page headers")
-        return map.entries.associate { (k, v) ->
-            if (k.length > MAX_HEADER || '\r' in k || '\n' in k) {
-                throw ScriptResultException("bad page header name")
-            }
-            // Credential/transport headers stay bridge-managed: a script may set
-            // Referer/User-Agent-shaped literals, never identity or framing.
-            if (k.lowercase() in DENIED_PAGE_HEADERS) {
-                throw ScriptResultException("page header not allowed: $k")
-            }
-            val value = (v as? String) ?: throw ScriptResultException("page header must be strings")
-            if (value.length > MAX_HEADER || '\r' in value || '\n' in value) {
-                throw ScriptResultException("bad page header value")
-            }
-            k to value
-        }
-    }
-
-    private fun mapGenres(raw: Any?): List<String> {
-        val list = (raw as? List<Any?>) ?: throw ScriptResultException("genres must be an array")
-        return list.take(MAX_GENRES).map {
-            (it as? String)?.take(MAX_GENRE)?.takeIf { s -> s.isNotBlank() }
-                ?: throw ScriptResultException("genres must be strings")
-        }
-    }
+    private fun mapGenres(raw: Any?): List<String> = ScriptResultMapping.mapGenres(raw)
 
     companion object {
         private const val ARG_BASE = "baseUrl"
-        private const val MAX_DEPTH = 25
-        private const val MAX_ARRAY = 10_000
-        private const val MAX_KEY_CHARS = 128
-        private const val MAX_ITEMS = 500
-        private const val MAX_ID = 256
-        private const val MAX_TITLE = 500
-        private const val MAX_URL = 2_048
-        private const val MAX_DESC = 20_000
-        private const val MAX_GENRE = 64
-        private const val MAX_GENRES = 100
-        private const val MAX_HEADER = 1_024
-        private const val MAX_PAGE_HEADERS = 20
-        private const val MAX_RESULT_NODES = 200_000
-
-        /**
-         * Never script-settable on result page headers: identity stays with the
-         * solver store, framing with the HTTP stack.
-         */
-        private val DENIED_PAGE_HEADERS = setOf(
-            "cookie", "authorization", "proxy-authenticate", "proxy-authorization",
-            "host", "content-length", "transfer-encoding", "connection"
-        )
+        // Validation budgets/constants moved with the mappers to
+        // ScriptResultMapping (Train A slice 2); the converter below
+        // references them qualified so there is exactly one definition.
 
         /** Local mirror of the loader's pin helper (see create()). */
         internal fun sha256Hex(bytes: ByteArray): String {

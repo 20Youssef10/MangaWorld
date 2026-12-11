@@ -179,7 +179,9 @@ object PluginTrust {
 
     /**
      * Production compatibility surface: every theme/API engine at contract v1,
-     * plus SCRIPT at bridge v1 (Phase 3: Rhino sandbox + blocking review landed).
+     * plus SCRIPT at bridge v1 (Phase 3: Rhino sandbox + blocking review landed)
+     * and WASM at wasmApi 1 (Train A slice 2: Chicory runtime per the Phase 0
+     * decision record; the API 26/R8 gates for the 9.9.0 tag are recorded there).
      */
     fun productionCapabilities(appVersion: String): HostCapabilities = HostCapabilities(
         appVersion = appVersion,
@@ -188,8 +190,10 @@ object PluginTrust {
             SourceEngine.MANGAREADER to 1..1,
             SourceEngine.ASTRO to 1..1,
             SourceEngine.API to 1..1,
-            SourceEngine.SCRIPT to 1..1
+            SourceEngine.SCRIPT to 1..1,
+            SourceEngine.WASM to 1..1
         ),
-        supportedBridgeApi = 1
+        supportedBridgeApi = 1,
+        supportedWasmApi = 1
     )
 }

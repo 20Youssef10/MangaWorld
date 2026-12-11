@@ -235,7 +235,23 @@ internal fun DocumentSnapshot.toReaction(): ReaderReaction? = runCatching {
     )
 }.getOrNull()
 
-internal fun DocumentSnapshot.toNotification(): CommunityNotification? = runCatching {
+/**
+ * Fallback source for a notification whose sourceId is missing/unknown:
+ * "azora" when it is known (every legacy-era call — byte-identical to the
+ * pre-slice-4 hardcode), else the first known id deterministically, else
+ * "azora" (empty known set degrades to the historical literal).
+ */
+internal fun knownFallbackSourceId(knownIds: Set<String>): String =
+    if ("azora" in knownIds) "azora" else knownIds.sorted().firstOrNull() ?: "azora"
+
+/**
+ * @param knownIds known-online snapshot for the sourceId validity gate
+ *   (slice 4). Default is the frozen legacy set — identical to the
+ *   pre-slice-4 `isBuiltin` filter for unmigrated callers.
+ */
+internal fun DocumentSnapshot.toNotification(
+    knownIds: Set<String> = com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL
+): CommunityNotification? = runCatching {
     CommunityNotification(
         id = getString("id") ?: id,
         type = getString("type")?.let { raw ->
@@ -245,7 +261,9 @@ internal fun DocumentSnapshot.toNotification(): CommunityNotification? = runCatc
         body = getString("body") ?: return null,
         mangaId = getString("mangaId") ?: return null,
         slug = getString("slug") ?: "",
-        sourceId = getString("sourceId")?.takeIf { id -> com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isBuiltin(id) } ?: "azora",
+        sourceId = getString("sourceId")?.takeIf { id ->
+            com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(id, knownIds)
+        } ?: knownFallbackSourceId(knownIds),
         chapterUrl = getString("chapterUrl"),
         commentId = getString("commentId"),
         targetUid = getString("targetUid"),

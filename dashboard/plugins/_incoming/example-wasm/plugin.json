@@ -1,0 +1,21 @@
+{
+  "id": "example-wasm",
+  "version": 1,
+  "minAppVersion": "9.0.0",
+  "issuedAt": "2026-12-11T00:00:00Z",
+  "wasmApi": 1,
+  "names": { "ar": "مثال واسم", "en": "Example Wasm" },
+  "logo": null,
+  "engine": "wasm",
+  "engineApi": 1,
+  "baseUrl": "https://example.com",
+  "requiresVerification": false,
+  "enabledByDefault": false,
+  "requiresPermission": false,
+  "config": {},
+  "allowedHosts": ["example.com", "cdn.example.com"],
+  "timeoutMs": 15000,
+  "maxResponseMb": 10,
+  "wasmSha256": "COMPUTE_AT_PROMOTE_SEE_README",
+  "signature": "ADDED_AT_SIGN_STEP_SEE_README"
+}

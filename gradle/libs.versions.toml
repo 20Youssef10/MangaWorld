@@ -22,6 +22,14 @@ tink = "1.18.0"
 jackson = "2.18.3"
 jcs = "1.1"
 rhino = "1.7.15"
+# Chicory pure-JVM Wasm interpreter, pinned. PRIMARY runtime for Train A
+# (9.9.0 foundation): Phase 0 spike verdict GO-conditional in
+# tmp/plan/chicory-spike-report.md + decision record
+# tmp/plan/phase0-decision-record.md. WAMR remains the documented fallback
+# behind WasmRunner if a reversal trigger fires. API 26/ART behaviour and
+# the dexed/R8 size delta are UNMEASURED gates for the 9.9.0 tag (raw JAR
+# delta measured at spike time: 365,040 bytes for runtime+wasm).
+chicory = "1.7.5"
 glance = "1.1.1"
 biometric = "1.1.0"
 palette = "1.0.0"
@@ -92,6 +100,11 @@ jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 tink = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 jackson-databind = { group = "com.fasterxml.jackson.core", name = "jackson-databind", version.ref = "jackson" }
 rhino = { group = "org.mozilla", name = "rhino", version.ref = "rhino" }
+# Chicory runtime + wasm parser (its only compile dependency). Pure-Java
+# interpreter; default machine is InterpreterMachine (no codegen, no
+# native code). Production use is core/source/wasm/WasmRunner.kt;
+# ChicorySpikeTest continues to pin the Phase 0 gate evidence.
+chicory-runtime = { group = "com.dylibso.chicory", name = "runtime", version.ref = "chicory" }
 json-canonicalization = { group = "io.github.erdtman", name = "java-json-canonicalization", version.ref = "jcs" }
 play-services-base = { group = "com.google.android.gms", name = "play-services-base", version.ref = "play-services-base" }
 

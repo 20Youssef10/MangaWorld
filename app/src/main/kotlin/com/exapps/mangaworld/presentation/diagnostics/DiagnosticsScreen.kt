@@ -492,7 +492,16 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
                     .background(brandColor),
                 contentAlignment = Alignment.Center
             ) {
-                if (status.source.logoRes != 0) {
+                if (status.source.logoUrl != null) {
+                    coil.compose.AsyncImage(
+                        model = status.source.logoUrl,
+                        contentDescription = status.source.name,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Fit
+                    )
+                } else if (status.source.logoRes != 0) {
                     androidx.compose.foundation.Image(
                         painter = painterResource(status.source.logoRes),
                         contentDescription = status.source.name,

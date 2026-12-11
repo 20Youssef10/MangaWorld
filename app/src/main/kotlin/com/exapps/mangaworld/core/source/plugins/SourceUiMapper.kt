@@ -24,6 +24,8 @@ data class SourceUiEntry(
     val id: String,
     val name: String,
     val logoRes: Int,
+    /** Absolute logo URL when the manifest supplies one (slice 4 logo-as-data); null = use [logoRes]. */
+    val logoUrl: String? = null,
     val engine: SourceEngine,
     /** Cloudflare solver gate (descriptor policy, ex-enum flag). */
     val requiresVerification: Boolean,
@@ -135,6 +137,7 @@ class SourceUiMapper @Inject constructor(
                 id = id,
                 name = name,
                 logoRes = resolver.logoRes(plugin),
+                logoUrl = resolver.logoUrl(plugin),
                 engine = descriptor.engine,
                 requiresVerification = descriptor.requiresVerification,
                 hostHint = HostPolicy.hostOf(
@@ -177,6 +180,15 @@ class SourceUiMapper @Inject constructor(
     fun displayName(id: String, locale: String = Locale.getDefault().language): String? =
         entry(id, locale)?.name
 
+    /**
+     * Known-online id snapshot for stored-row validity filters (slice 4):
+     * frozen legacy set ∪ live registry ∪ index records. Delegates to
+     * [BuiltinSourceIds.knownOnlineIds] so pure callers and injected
+     * callers share one definition.
+     */
+    suspend fun knownOnlineIds(): Set<String> =
+        BuiltinSourceIds.knownOnlineIds(registry, indexStore)
+
     private fun entriesWith(snap: Snapshot, locale: String): List<SourceUiEntry> {
         val registryRows = registry.all().mapNotNull { entry(it.descriptor.id.value, locale, snap) }
         // Dedupe case-insensitively by id AND by display name (Finding 2): a held
@@ -213,6 +225,7 @@ class SourceUiMapper @Inject constructor(
             id = id,
             name = displayName(Locale.getDefault().language),
             logoRes = 0,
+            logoUrl = SourceDisplayResolver.resolveLogoUrl(logo),
             engine = engine,
             requiresVerification = false,
             hostHint = HostPolicy.hostOf(baseUrl).takeIf { it.isNotBlank() } ?: id,

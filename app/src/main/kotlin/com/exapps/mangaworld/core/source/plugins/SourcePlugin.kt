@@ -56,6 +56,17 @@ object PluginConfigKeys {
 
     /** Live-search admin-ajax action override (default `wp-manga-search-manga`). */
     const val SEARCH_ACTION = "searchAction"
+
+    /**
+     * Chapter-ownership gate (Train A slice 3): presence (non-blank value)
+     * enables the hijala ownership rule (`hijalaOwnsChapter`) on the
+     * MangaReader base — a chapter row is accepted only when its final URL
+     * segment equals the series slug or starts with `<slug>-`. Sites that
+     * serve cross-series chapter rows (hijala audit 2026-09-24) declare it;
+     * absent = accept every row (lavascans parity). The value itself is not
+     * interpreted beyond presence; the rule is the builtin HijalaScraper's.
+     */
+    const val CHAPTER_OWNERSHIP_PREFIX = "chapterOwnershipPrefix"
 }
 
 /** Allowed [PluginConfigKeys.CHAPTER_LIST_STRATEGY] values. */

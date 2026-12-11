@@ -89,7 +89,7 @@ fun SourceBrowseScreen(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AsyncImage(
-                            model = uiState.sourceEntry?.logoRes ?: 0,
+                            model = uiState.sourceEntry?.logoUrl ?: uiState.sourceEntry?.logoRes ?: 0,
                             contentDescription = uiState.sourceEntry?.name ?: uiState.source.value,
                             modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)),
                             contentScale = ContentScale.Crop

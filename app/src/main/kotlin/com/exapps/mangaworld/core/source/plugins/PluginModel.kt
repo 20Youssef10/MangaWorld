@@ -24,6 +24,8 @@ enum class SourceEngine(val serialName: String) {
     ASTRO("astro"),
     API("api"),
     SCRIPT("script"),
+    /** Wasm guest engine (Train A, freeze §3.1): sibling `source.wasm` payload. */
+    WASM("wasm"),
 
     /**
      * Built-in Kotlin scrapers with site-specific logic (no remote equivalent).
@@ -92,6 +94,10 @@ data class PluginManifest(
     val maxResponseMb: Int,
     /** Lowercase hex sha256 of `source.js`; SCRIPT only. */
     val scriptSha256: String?,
+    /** Required contract version for WASM (`wasmApi`); WASM only, null elsewhere. */
+    val wasmApi: Int? = null,
+    /** Lowercase hex sha256 of `source.wasm`; WASM only, null elsewhere. */
+    val wasmSha256: String? = null,
     /** Key id that signed this manifest (audit trail). */
     val signatureKeyId: String
 ) {
@@ -157,7 +163,12 @@ data class HostCapabilities(
     val appVersion: String,
     /** Supported contract range per engine; absent engine = unsupported. */
     val supportedEngines: Map<SourceEngine, IntRange>,
-    val supportedBridgeApi: Int
+    val supportedBridgeApi: Int,
+    /**
+     * Supported Wasm contract level (freeze §3.2). Defaulted to 0 = "no Wasm
+     * support" so existing constructors keep compiling; production sets 1.
+     */
+    val supportedWasmApi: Int = 0
 )
 
 /** Outcome of the compatibility gate (runs after signature verification). */
@@ -181,7 +192,9 @@ data class ManifestPreview(
     val baseUrl: String,
     val names: Map<String, String>,
     val hosts: List<String>,
-    val requiresPermission: Boolean
+    val requiresPermission: Boolean,
+    /** Raw manifest `logo` ref (relative or absolute), for logo-as-data rendering. */
+    val logo: String? = null
 )
 
 private val previewMapper = com.fasterxml.jackson.databind.ObjectMapper()
@@ -212,6 +225,7 @@ fun parseManifestPreview(manifestJson: String?): ManifestPreview? {
             version = root.get("version")?.takeIf { it.isInt }?.asInt()?.takeIf { it >= 0 } ?: 0,
             engineName = text("engine").orEmpty(),
             baseUrl = text("baseUrl").orEmpty(),
+            logo = text("logo"),
             names = names,
             hosts = hosts,
             requiresPermission = root.get("requiresPermission")?.takeIf { it.isBoolean }?.asBoolean()
