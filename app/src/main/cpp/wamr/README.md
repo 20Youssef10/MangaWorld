@@ -16,6 +16,7 @@ The dependency closure actually referenced by
 | `core/config.h`, `core/version.h(.in)`, `core/deps/` | Build configuration + version macros |
 | `core/iwasm/include/` | Public embedding API (`wasm_export.h`) |
 | `core/iwasm/common/` | Runtime common (load/instantiate/exec-env, opcode helpers) |
+| `core/iwasm/aot/aot_runtime.h`, `core/iwasm/compilation/aot.h` | Header-only deps pulled in by common sources even with AOT off (found by the slice-7 CI build failure + compile sweep; see `tmp/plan/wamr-closure-fix.md`) |
 | `core/iwasm/interpreter/` | Classic + fast interpreter, loader |
 | `core/shared/` (whole) | Platform (android/posix/common), mem-alloc, utils — selected by `shared_platform.cmake` |
 
