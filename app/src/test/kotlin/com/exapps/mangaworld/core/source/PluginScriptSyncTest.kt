@@ -351,10 +351,12 @@ class PluginScriptSyncTest {
     }
 
     @Test
-    fun newIdSmokeFailureRemovesRecord() = runTest {
-        // New ids have no previous version to roll back TO: the record is
-        // removed so the next sweep re-runs the full flow (self-healing)
-        // instead of wedging on UpToDate.
+    fun newIdSmokeFailureRetainsDisabledRecord() = runTest {
+        // New ids have no previous version to roll back TO. Slice 4
+        // retention: the record is kept as DISABLED (visible row with its
+        // re-sync action) while registration is cleared, so the next sweep
+        // re-drives the install via the UNRESOLVED path (record claims a
+        // version, registry has no plugin) instead of wedging on UpToDate.
         val manifestUrl = "https://cdn.example/plugins/fragile/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
@@ -388,7 +390,7 @@ class PluginScriptSyncTest {
             postSmoke = PostSmoke.Custom({ false }), baseDir = tmp.root
         )
         assertEquals(PluginSyncEngine.EntryOutcome.RolledBack, result.outcomes["fragile"])
-        assertTrue(!registry.isKnown("fragile"))
+        assertTrue(registry.scraperFor("fragile") == null)
         // Slice 4 retention: the record is RETAINED as DISABLED (row renders
         // with its re-sync action) instead of being removed — while the
         // registration is still cleared so nothing serves traffic.
@@ -788,8 +790,16 @@ class PluginScriptSyncTest {
             postSmoke = PostSmoke.Network(),
             baseDir = tmp.root
         )
-        assertTrue(result.outcomes["emptyhome"] is PluginSyncEngine.EntryOutcome.RolledBack)
-        assertTrue(index.get("emptyhome") == null)
+        assertEquals(PluginSyncEngine.EntryOutcome.RolledBack, result.outcomes["emptyhome"])
+        // Slice 4 retention (same story as newIdSmokeFailureRetainsDisabledRecord
+        // above): a new-id smoke failure keeps the record DISABLED so the row
+        // stays visible with its re-sync action, registration is cleared so
+        // nothing serves traffic, and the settings flip this attempt made is
+        // undone so the id is not phantom-enabled.
+        assertEquals(PluginStatus.DISABLED, index.get("emptyhome")?.status)
+        assertEquals(1, index.get("emptyhome")?.activeVersion)
+        assertTrue(registry.scraperFor("emptyhome") == null)
+        coVerify { settings.toggleSource("emptyhome", false) }
     }
 
     @Test

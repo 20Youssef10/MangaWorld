@@ -47,6 +47,7 @@ object SourceUiTestFixtures {
         every { m.displayName(any()) } answers { firstArg<String>() }
         every { m.displayName(any(), any()) } answers { firstArg<String>() }
         coEvery { m.refresh() } returns Unit
+        coEvery { m.knownOnlineIds() } returns ids.toSet()
         every { m.heldDetails() } returns emptyMap()
         // v9.2.3: VMs read the observable variants. Stubs return the same fixed
         // set, so existing VM assertions keep their meaning; the reactive

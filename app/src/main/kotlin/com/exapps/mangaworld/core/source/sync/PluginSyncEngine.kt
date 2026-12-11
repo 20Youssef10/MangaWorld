@@ -806,8 +806,12 @@ class PluginSyncEngine @Inject constructor(
             // re-drives the install (record claims a version, registry has no
             // plugin — the UNRESOLVED re-drive) and self-heals when fixed.
             // Undo our own settings flip so a rolled-back id is not left
-            // phantom-enabled with nothing registered behind it.
-            if (toggled) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
+            // phantom-enabled with nothing registered behind it. `enable`
+            // also covers the re-drive of a pre-existing ENABLED record
+            // (registry lost the plugin, index kept the posture): no flip
+            // happened this attempt, but enabledSources still carries the
+            // id, and a DISABLED unregistered record must not stay enabled.
+            if (toggled || enable) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
             registry.clearOverride(entry.id)
             guarded("sync ${entry.id}: retain disabled record", log) {
                 indexStore.get(entry.id)?.let { rec ->

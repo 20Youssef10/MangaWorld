@@ -67,6 +67,14 @@ class BundledPluginLoader @Inject constructor(
         // with a bare `runCatching`, which swallowed the cancellation of a
         // cancelled boot and turned it into a skipped record. `guarded`
         // rethrows CancellationException and logs every other failure.
+        // Snapshot the pre-existing OFFICIAL records BEFORE the floor loop:
+        // bootstrapOne persists a record for every activated legacy id, so
+        // re-reading the index afterwards would resume (and double-count in
+        // telemetry) ids this same boot has just activated. Only records
+        // that pre-date this boot are resumed below; the D10 missed loop
+        // still catches anything a concurrent sweep persisted meanwhile.
+        val preExisting = index.getAll()
+            .filter { it.origin == PluginOrigin.OFFICIAL && it.activeVersion != null }
         // Slice 4 floor loader: attempt EVERY legacy id asset. Missing
         // assets are the norm until the waves land theirs (15 of 17 today)
         // and collapse to one bounded diagnostic below — never per-id spam.
@@ -74,8 +82,7 @@ class BundledPluginLoader @Inject constructor(
             guarded("floor $id", log) { bootstrapOne(id) }
                 .getOrElse { Outcome.Skipped(id, "exception") }
         }
-        val installed = index.getAll()
-            .filter { it.origin == PluginOrigin.OFFICIAL && it.activeVersion != null }
+        val installed = preExisting
             .map { record ->
                 guarded("resume ${record.id}", log) { resumeInstalled(record) }
                     .getOrElse { Outcome.Skipped(record.id, "exception") }
