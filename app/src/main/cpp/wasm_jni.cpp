@@ -604,7 +604,7 @@ Java_com_exapps_mangaworld_core_source_wasm_WamrNative_invoke(
         if (failCode == 0) {
             uint32_t invokeArgv[4] = {static_cast<uint32_t>(entryId), ctxPtr,
                                       static_cast<uint32_t>(ctxLen), 0};
-            if (!wasm_runtime_call_wasm(execEnv, invokeFn, 4, invokeArgv)) {
+            if (!wasm_runtime_call_wasm(execEnv, invokeFn, 3, invokeArgv)) {
                 std::string ex = exceptionText(inst);
                 if (ex.find("instruction") != std::string::npos) {
                     failCode = kCodeTrapFuel;
@@ -614,8 +614,13 @@ Java_com_exapps_mangaworld_core_source_wasm_WamrNative_invoke(
                     failMessage = std::string("wasm guest trapped: ") + ex;
                 }
             } else {
-                uint64_t packed = static_cast<uint64_t>(invokeArgv[2]) |
-                    (static_cast<uint64_t>(invokeArgv[3]) << 32);
+                // wasm_runtime_call_wasm writes results into argv[0..]
+                // (first two slots for an i64 result — wasm_export.h), NOT
+                // after the parameters. Reading argv[2]/argv[3] here was
+                // the CI run 48763590763 bug: len decoded as the untouched
+                // spare slot (0), so every result read back empty.
+                uint64_t packed = static_cast<uint64_t>(invokeArgv[0]) |
+                    (static_cast<uint64_t>(invokeArgv[1]) << 32);
                 uint32_t outPtr = static_cast<uint32_t>(packed & 0xFFFFFFFFULL);
                 uint32_t outLen = static_cast<uint32_t>(packed >> 32);
                 if (outPtr == 0) {

@@ -134,7 +134,14 @@ class WasmRunner internal constructor(
     private fun validateJson(text: String) {
         try {
             val factory = JsonFactory().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
-            ObjectMapper(factory).readTree(text)
+            val node = ObjectMapper(factory).readTree(text)
+            // Jackson returns MissingNode (not an exception) for empty input;
+            // an empty/whitespace result is not valid JSON either (freeze §1.6).
+            if (node == null || node.isMissingNode) {
+                throw ScriptResultException("wasm result is not valid JSON")
+            }
+        } catch (e: ScriptResultException) {
+            throw e
         } catch (e: Exception) {
             throw ScriptResultException("wasm result is not valid JSON")
         }
