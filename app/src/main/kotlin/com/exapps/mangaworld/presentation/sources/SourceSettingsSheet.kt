@@ -21,6 +21,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.exapps.mangaworld.core.source.plugins.ManifestPreview
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
 import com.exapps.mangaworld.presentation.theme.MangaColors
@@ -407,7 +410,7 @@ private fun createSourceShortcut(context: Context, source: SourceUiEntry) {
     }
     // Logo-as-data shortcut (slice 4): bounded Coil bitmap on IO; ANY failure
     // falls back to the resource/generic icon. Silent by design (best-effort).
-    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+    CoroutineScope(Dispatchers.IO).launch {
         val bitmap = try {
             val request = coil.request.ImageRequest.Builder(context)
                 .data(logoUrl)

@@ -1362,7 +1362,7 @@ class PluginSyncEngine @Inject constructor(
             scraper = builtin.scraper
             display = builtin.display
         } else {
-            val runner = if (manifest.engine == SourceEngine.SCRIPT) {
+            val runner = (if (manifest.engine == SourceEngine.SCRIPT) {
                 when (val r = runnerFactory.createScript(manifest, scriptBytes)) {
                     null -> null
                     else -> r.getOrElse {
@@ -1378,7 +1378,7 @@ class PluginSyncEngine @Inject constructor(
                 }
             } else {
                 runnerFactory.createDescriptor(manifest)
-            } ?: return@withContext ApproveOutcome.Held("no runner for ${manifest.engine.serialName}")
+            }) ?: return@withContext ApproveOutcome.Held("no runner for ${manifest.engine.serialName}")
             scraper = runner
             display = builtin?.display ?: runnerFactory.remoteDisplay()
         }
