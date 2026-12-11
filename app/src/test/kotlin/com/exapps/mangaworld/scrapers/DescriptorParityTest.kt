@@ -93,6 +93,17 @@ class DescriptorParityTest {
     }
 
     /**
+     * Fixture bodies are served byte-identical to the captures — no
+     * sanitising. The asq3 pages carry a passive Turnstile embed
+     * (`challenges.cloudflare.com` script/link in `<head>`); production
+     * `isCloudflareChallenge` now strips passive embed constructs before
+     * that substring scan (BaseScraper.kt), so the asq3 case doubles as
+     * the end-to-end regression proof for that fix (previously a
+     * test-only sanitiser masked the false positive here — CI
+     * 48831334385). Matcher-level cases: CloudflareDetectorTest.
+     */
+
+    /**
      * Interceptor-stubbed HTTP serving the captured fixtures by request
      * shape. Probe paths that are not the captured detail/chapter paths
      * answer 404, exactly like the live sites answer wrong-path probes,

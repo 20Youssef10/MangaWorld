@@ -131,7 +131,9 @@ abstract class BaseScraperImpl(
                 // / cf-turnstile, bot cookie __cf_bm, ordinary JS word "orchestrate").
                 // A challenge gates content: the cf-mitigated header (strongest), an
                 // interstitial title, or the live challenge marker __cf_chl_ that
-                // only appears in the interstitial body.
+                // only appears in the interstitial body. The challenges-host
+                // substring is scanned only after passive embed constructs
+                // (script/link/comments) are stripped — see isCloudflareChallenge.
                 // U-22: 403/503 is a WEAK signal alone — a non-CF 403 (IP ban,
                 // rate-limit) must not route to the solver. It counts only with
                 // a CF marker (header/title/body).
@@ -250,9 +252,38 @@ abstract class BaseScraperImpl(
         return null
     }
 
+    // Passive-embed constructs stripped before the challenges.cloudflare.com
+    // scan: ordinary pages ship Turnstile via a script src / dns-prefetch
+    // link / comment, none of which gates content (CI 48831334385: live
+    // 3asq.online pages routed to the solver by embed alone).
+    private val htmlCommentRegex = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+    private val scriptBlockRegex =
+        Regex("<script\\b[^>]*>.*?</script\\s*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val linkTagRegex = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
+
+    private fun stripPassiveEmbeds(body: String): String = body
+        .replace(htmlCommentRegex, "")
+        .replace(scriptBlockRegex, "")
+        .replace(linkTagRegex, "")
+
     /**
      * U-22 helper — single CF heuristic site. `code` alone never triggers;
      * status 403/503 counts only together with a CF marker.
+     *
+     * Signal discipline (each pre-existing true-positive path preserved):
+     * - `cf-mitigated: challenge` header (strongest);
+     * - interstitial TITLE phrases (title-scoped, as before);
+     * - `__cf_chl_` anywhere in the RAW body — the live challenge runtime
+     *   token. It appears in the interstitial's inline scripts and never
+     *   in passive embeds, so it is scanned before any stripping (stripping
+     *   scripts first would delete exactly this signal);
+     * - `challenges.cloudflare.com` in the body AFTER passive embed
+     *   constructs (script blocks, link tags, HTML comments) are stripped.
+     *   A bare host substring must not fire: normal pages embed Turnstile
+     *   passively. A genuine interstitial still references the host
+     *   outside those constructs (iframe/form), on top of the signals
+     *   above — and the stripped scan keeps the historical
+     *   body-marker-only true positive for host references in content.
      */
     internal fun isCloudflareChallenge(
         code: Int,
@@ -262,12 +293,17 @@ abstract class BaseScraperImpl(
     ): Boolean {
         val cfMitigated = cfMitigatedHeader?.lowercase() == "challenge"
         val t = title.lowercase()
-        val hasMarker = cfMitigated ||
+        if (cfMitigated ||
             t.contains("just a moment") ||
             t.contains("attention required") ||
-            t.contains("access denied") ||
-            body.contains("__cf_chl_", ignoreCase = true) ||
-            body.contains("challenges.cloudflare.com", ignoreCase = true)
-        return hasMarker
+            t.contains("access denied")
+        ) {
+            return true
+        }
+        if (body.contains("__cf_chl_", ignoreCase = true)) return true
+        if (!body.contains(challengesHost, ignoreCase = true)) return false
+        return stripPassiveEmbeds(body).contains(challengesHost, ignoreCase = true)
     }
+
+    private const val challengesHost = "challenges.cloudflare.com"
 }
