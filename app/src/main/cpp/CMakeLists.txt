@@ -46,6 +46,18 @@ set(WAMR_BUILD_LIB_PTHREAD 0)
 set(WAMR_BUILD_LIB_WASI_THREADS 0)
 set(WAMR_BUILD_GC 0)
 set(WAMR_BUILD_SIMD 0)
+# Disable WAMR's hardware native-stack guard (config_common.cmake maps this
+# to -DWASM_DISABLE_STACK_HW_BOUND_CHECK=1): os_thread_signal_init() computes
+# the calling thread's stack boundary via pthread_getattr_np and then
+# dereferences its first page (touch_pages) and mprotects guard pages there.
+# On ART the instrumentation/app thread stacks are not plain pthread stacks
+# (ART installs its own guards), so that computed boundary lands in a
+# PROT_NONE page and init faults SEGV_ACCERR (CI run 48745454657, all APIs,
+# pc in touch_pages via wasm_runtime_init <- JNI_OnLoad). With this off,
+# signal init skips guard pages + altstack entirely; wasm linear-memory
+# hardware bound checks (separate mechanism) stay enabled, and interp keeps
+# its software native-stack-boundary detection. See decision record.
+set(WAMR_DISABLE_STACK_HW_BOUND_CHECK 1)
 # Instruction metering backs the freeze Q2 fuel backstop (see WasmContract):
 # without it wasm_runtime_set_instruction_count_limit is a no-op stub.
 set(WAMR_BUILD_INSTRUCTION_METERING 1)
