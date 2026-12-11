@@ -163,12 +163,15 @@ confines page URLs to the declared hosts.
 - **Remote Config (host):** base-URL override arrives via ctx
   `baseUrl`; there are no remote selector overrides in this builtin.
 - **Alignment:** host `mw_select_*` is document-wide (no scoped
-  sub-select). Card fields align by index over parallel lists; chapter
-  rows consume inner anchors / `.chap-num` texts with cursors in row
-  order; `.info-row` values strip the first-child label prefix from
-  the row text. Uniform markup (live-shaped fixtures) holds the
-  alignment; a row missing its anchor/chap-num can shift later rows —
-  the builtin's scoped reads don't have this mode. Documented.
+  sub-select), so card parsing now re-parses each card's outerHTML as a
+  fragment document and selects inside that scope — mirroring the
+  builtin's card-scoped reads exactly (doc-wide parallel lists misalign
+  whenever a card has two `/manga/` anchors or a missing h3/meta span).
+  Fragments count against the per-call 100-document quota, so pages
+  with >99 cards fall back to the parallel-list path (alignment limits
+  apply there). Chapter rows still consume inner anchors / `.chap-num`
+  texts with cursors in row order; `.info-row` values strip the
+  first-child label prefix from the row text.
 - **Strategy-3 indices:** the builtin keeps original `ts_reader`
   array indices on filtered entries; the shared validator reindexes
   pages by list position on the WASM route (contiguous on the

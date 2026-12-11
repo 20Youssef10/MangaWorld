@@ -1,9 +1,10 @@
 // `div.manga-card` parsing shared by home/browse/search/genre/popular
-// (the builtin's `parseMangaCards`). Per-card fields come from doc-wide
-// parallel lists aligned by index (see README.md "Alignment").
+// (the builtin's `parseMangaCards`). Primary path re-parses each card
+// fragment and selects card-scoped (builtin-faithful); the doc-wide
+// parallel-list variant below is the >99-card fallback (see README).
 
 use crate::helpers::{clean_text, preferred_at, slug_from_href};
-use crate::host::{select_attr, select_text};
+use crate::host::{parse_doc, select_attr, select_html, select_text};
 use crate::json::{StrList, Writer};
 use crate::{arena_concat, arena_copy};
 
@@ -32,7 +33,88 @@ pub(crate) fn seen_push(seen: &mut StrList, v: &str) -> bool {
     true
 }
 
-pub(crate) fn parse_manga_cards(doc: i32) -> Cards {
+pub(crate) fn parse_manga_cards(doc: i32, base: &str) -> Cards {
+    // Builtin-faithful scoped path: the builtin reads each card with
+    // card-scoped selects (parseMangaCards), whose per-card fallback
+    // chains (wrap link else any /manga/ link; h3 title else img alt;
+    // first .manga-meta span) cannot be reproduced by indexing
+    // doc-wide parallel lists when cards are non-uniform (a card with
+    // two /manga/ anchors, a missing h3, or a missing meta span shifts
+    // every later index). So each card's outerHTML is re-parsed as its
+    // own fragment document and selected inside that scope — the host
+    // parser does the work, the guest only orchestrates. Fragment
+    // documents count against the per-call 100-doc quota (main doc +
+    // fragments), so pages with >99 cards fall back to the parallel
+    // path below (documented alignment limits apply there).
+    let card_htmls = select_html(doc, "div.manga-card");
+    if card_htmls.len() > 99 {
+        return parse_manga_cards_parallel(doc);
+    }
+    let mut cards = Cards {
+        slugs: StrList::new(card_htmls.len()),
+        titles: StrList::new(card_htmls.len()),
+        covers: StrList::new(card_htmls.len()),
+        urls: StrList::new(card_htmls.len()),
+        types: StrList::new(card_htmls.len()),
+    };
+    let mut seen_ids = StrList::new(card_htmls.len());
+    for i in 0..card_htmls.len() {
+        let frag = parse_doc(card_htmls.get_str(i).as_bytes(), Some(base));
+        // Link: a.card-link-wrap[href*='/manga/'] else first a[href*='/manga/'].
+        let wrap = select_attr(frag, "a.card-link-wrap[href*='/manga/']", "href");
+        let href: &'static str = if !wrap.is_empty() {
+            wrap.get_str(0)
+        } else {
+            let any = select_attr(frag, "a[href*='/manga/']", "href");
+            if any.is_empty() {
+                continue;
+            }
+            any.get_str(0)
+        };
+        let slug = match slug_from_href(href) {
+            Some(s) => s,
+            None => continue,
+        };
+        if !seen_push(&mut seen_ids, slug) {
+            continue;
+        }
+        // Title: first h3.manga-title a / h3.manga-title (union, doc
+        // order — the builtin's selectFirst), else first img alt, else slug.
+        let ht = select_text(frag, "h3.manga-title a, h3.manga-title");
+        let title: &'static str = if !ht.is_empty() {
+            clean_text(ht.get_str(0))
+        } else {
+            let alts = select_attr(frag, "img", "alt");
+            if !alts.is_empty() {
+                clean_text(alts.get_str(0))
+            } else {
+                slug
+            }
+        };
+        // Cover: first img's preferred slots (host absolutises URL attrs).
+        let img_ds = select_attr(frag, "img", "data-src");
+        let img_lz = select_attr(frag, "img", "data-lazy-src");
+        let img_srcs = select_attr(frag, "img", "src");
+        let cover = preferred_at(0, (&img_ds, &img_lz, &img_srcs));
+        // Type: first .manga-meta span:first-child text.
+        let types = select_text(frag, ".manga-meta span:first-child");
+        let type_raw: &'static str = if !types.is_empty() {
+            clean_text(types.get_str(0))
+        } else {
+            ""
+        };
+        cards.slugs.push(arena_copy(slug.as_bytes()));
+        cards.titles.push(arena_copy(title.as_bytes()));
+        cards.covers.push(arena_copy(cover.as_bytes()));
+        cards.urls.push(arena_copy(href.as_bytes()));
+        cards.types.push(arena_copy(type_raw.as_bytes()));
+    }
+    cards
+}
+
+/// Doc-wide parallel-list variant (fallback for >99-card pages; see the
+/// scoped path above for why alignment here is best-effort).
+fn parse_manga_cards_parallel(doc: i32) -> Cards {
     // Builtin per card: link = a.card-link-wrap[href*='/manga/'] else
     // a[href*='/manga/']. The wrap anchor also matches the wider selector,
     // so the wider list is the aligned primary (see README).

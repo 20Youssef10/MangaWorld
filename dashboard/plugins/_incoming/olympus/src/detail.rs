@@ -329,6 +329,18 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
             Some(b) => b,
             None => break,
         };
+        // Builtin tolerance (fetchDocument failures are caught and break
+        // the loop): an empty/whitespace probe body must end pagination
+        // the same way. The host mw_parse refuses blank HTML as a bridge
+        // error, which would trap the whole detail call — so treat a
+        // blank body as the empty page it is (0 chapters -> break below
+        // would never be reached through parse_doc).
+        if body
+            .iter()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            break;
+        }
         let page_doc = parse_doc(body, Some(page_url));
         let (raw, added) = collect_chapters(page_doc, &mut chapters);
         if raw == 0 || added == 0 {

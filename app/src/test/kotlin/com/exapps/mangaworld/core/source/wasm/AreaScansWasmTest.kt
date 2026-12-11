@@ -426,8 +426,11 @@ class AreaScansWasmTest {
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getGenres().getOrThrow()
 
-        // فريق العمل is filtered by the builtin's contains("فريق") rule.
-        assertEquals(listOf("رومانسي", "أكشن", "دراما"), actual)
+        // The builtin's getGenres filter is length-only (2..20, distinct);
+        // the contains("فريق") exclusion exists solely in its DETAIL
+        // genres rule (AreaScansScraper.kt:83 vs getGenres at :304-310),
+        // so فريق العمل legitimately appears here.
+        assertEquals(listOf("رومانسي", "أكشن", "فريق العمل", "دراما"), actual)
         assertEquals(expected, actual)
     }
 }

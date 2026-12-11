@@ -78,8 +78,11 @@ adapter's browse route, genres from `a.subtitle[href*="genre"]` on
 `martial-peak/3862`, search `martial`, series list, genre أكشن page).
 The domain now redirects olympustaff.com → fareeqx.com (same Team-X
 site/markup); covers and chapter pages are served from
-`cdn.fareeqx.com`. The staging manifest therefore keeps the descriptor
-host verbatim AND adds the two audited live hosts — without them the
+`cdn.fareeqx.com`, and one genuine `.reading-content` page image on the
+live chapter capture is served from `i.ibb.co` (the builtin cascade
+returns it; without the declaration the shared validator rejects the
+whole pages result). The staging manifest therefore keeps the descriptor
+host verbatim AND adds the audited live hosts — without them the
 bridge would refuse the redirect hop and the shared validator would
 confine out every cover/page/chapter URL. The base URL stays
 `https://olympustaff.com` per the builtin descriptor.

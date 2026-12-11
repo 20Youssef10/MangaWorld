@@ -58,7 +58,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let url = arena_concat(&[base, "/browse/"]);
     let doc = parse_doc(fetch_get(url), Some(base));
-    let cards = parse_manga_cards(doc);
+    let cards = parse_manga_cards(doc, base);
     let mut w = Writer::new(32 * 1024);
     w.s("{\"featured\":[");
     let featured = core::cmp::min(cards.len(), 8);
@@ -87,7 +87,7 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
         }
     }
     let doc = parse_doc(fetch_get(url), Some(base));
-    let cards = parse_manga_cards(doc);
+    let cards = parse_manga_cards(doc, base);
     let mut w = Writer::new(32 * 1024);
     w.push(b'[');
     write_cards(&mut w, &cards, 0, cards.len());
@@ -109,7 +109,7 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
         arena_concat(&[base, "/page/", page_s, "/?s=", encoded])
     };
     let doc = parse_doc(fetch_get(url), Some(base));
-    let cards = parse_manga_cards(doc);
+    let cards = parse_manga_cards(doc, base);
     if cards.len() > 0 {
         let mut w = Writer::new(16 * 1024);
         w.push(b'[');

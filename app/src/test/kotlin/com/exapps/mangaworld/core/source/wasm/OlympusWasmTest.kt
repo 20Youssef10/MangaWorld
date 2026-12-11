@@ -152,8 +152,11 @@ class OlympusWasmTest {
         // Descriptor verbatim (olympustaff.com) + the audited live hosts:
         // the site 301s to fareeqx.com and serves covers/pages/covers from
         // cdn.fareeqx.com (2026-12-11 capture). Without them the shared
-        // validator confines every cover/page/chapter URL out.
-        allowedHosts = setOf("olympustaff.com", "fareeqx.com", "cdn.fareeqx.com"),
+        // validator confines every cover/page/chapter URL out. i.ibb.co
+        // also serves one genuine .reading-content page image on the live
+        // chapter fixture (the builtin cascade returns it); the host must
+        // be declared or the validator rejects the whole pages result.
+        allowedHosts = setOf("olympustaff.com", "fareeqx.com", "cdn.fareeqx.com", "i.ibb.co"),
         timeoutMs = 30_000,
         maxResponseMb = 10,
         scriptSha256 = null,
