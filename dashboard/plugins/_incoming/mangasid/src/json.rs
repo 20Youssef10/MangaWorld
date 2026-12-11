@@ -148,20 +148,22 @@ impl Writer {
             self.push(b'-');
         }
         let a = v.abs();
-        let int_part = a.trunc();
-        if int_part > 9.0e15 {
+        // Core float->int casts truncate toward zero (f64::trunc is
+        // std-only and unavailable in this no_std guest).
+        let int_part = a as u64;
+        if int_part > 9_000_000_000_000_000 {
             self.num_u64(u64::MAX);
             return;
         }
-        self.num_u64(int_part as u64);
-        let mut frac = a - int_part;
+        self.num_u64(int_part);
+        let mut frac = a - int_part as f64;
         if frac > 0.0 {
             self.push(b'.');
             let mut digits = 0;
             while frac > 1e-12 && digits < 10 {
                 frac *= 10.0;
-                let d = frac.trunc();
-                let db = d as u32;
+                let db = frac as u32; // trunc toward zero (core cast)
+                let d = db as f64;
                 if db > 9 {
                     break;
                 }

@@ -52,7 +52,7 @@ fn normalize_chapter_path(text: &str, num: f64) -> &'static str {
     if all_digit_form {
         return raw;
     }
-    if num == num.trunc() && num.abs() < 9.0e15 {
+    if num == num as i64 as f64 && num.abs() < 9.0e15 {
         let mut w = Writer::new(24);
         w.num_i64(num as i64);
         str_of(unsafe { core::slice::from_raw_parts(w.ptr, w.len) })

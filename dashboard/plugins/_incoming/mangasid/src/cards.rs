@@ -58,7 +58,7 @@ struct ARef {
 
 fn collect_anchors(frag: &str, prefix: &str) -> VecArena {
     // Anchor opening tags with href starting with prefix, in doc order.
-    let mut out: Vec<ARef> = VecArena::new();
+    let mut out: VecArena = VecArena::new();
     let mut pos = 0usize;
     let h3_open = find_tag_start(frag, 0, "h3");
     let h3_close = byte_find(frag.as_bytes(), b"</h3", 0).unwrap_or(usize::MAX);

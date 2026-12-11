@@ -89,8 +89,8 @@ pub(crate) struct ChapterRow<'a> {
 }
 
 /// Kotlin "${slug}_$num" (Float.toString) for ordinary chapter numbers.
-fn float_id(slug: &str, num: f64, num_tok: &str) -> &'static str {
-    let suffix = if num == num.trunc() && num.abs() < 9.0e15 {
+pub(crate) fn float_id(slug: &str, num: f64, num_tok: &str) -> &'static str {
+    let suffix = if num == num as i64 as f64 && num.abs() < 9.0e15 {
         arena_concat(&[f64_token(num), ".0"])
     } else {
         let _ = num_tok;

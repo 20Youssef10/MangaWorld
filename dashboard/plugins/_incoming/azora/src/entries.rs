@@ -298,7 +298,7 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
         urls.push(arena_copy(encode_for_url(raw).as_bytes()));
     }
 
-    if urls.is_empty() {
+    if urls.len() == 0 {
         // Fallback: any img with storage.azorafly.com, minus logo/avatar.
         let sel2 = "img[src*='storage.azorafly.com']";
         let srcs2 = select_attr(doc, sel2, "src");

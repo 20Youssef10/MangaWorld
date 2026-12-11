@@ -269,7 +269,7 @@ fn detail_from_island(
         };
         let cslug_raw = dec_str(props, &dec_field(props, &obj, "slug"));
         let cslug = if cslug_raw.is_empty() {
-            arena_concat(&["chapter-", &f64_token(num.trunc())])
+            arena_concat(&["chapter-", &f64_token(num as i64 as f64)])
         } else {
             cslug_raw
         };
