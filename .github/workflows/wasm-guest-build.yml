@@ -1,0 +1,217 @@
+name: WASM guest builds (Wave 3 Rust guests)
+
+# CI build for the six Wave 3 Rust WASM guests (meshmanga, procomic,
+# olympus, areascans, azora, mangasid). Guest sources are committed at
+# dashboard/plugins/_incoming/<id>/src/ but were never built (the repo
+# rule is no local builds — CI only), and the resulting binaries are
+# needed at app/src/test/resources/wasm/<id>/source.wasm (parity tests)
+# and dashboard/plugins/_incoming/<id>/v1/source.wasm (signer input).
+# This workflow only BUILDS and stages them as an artifact; placing the
+# binaries into the tree and signing is a separate, reviewed step.
+#
+#   * workflow_dispatch ONLY — never on push/PR/schedule.
+#   * Toolchain follows each guest's rust-toolchain.toml (channel
+#     1.100.0, target wasm32-unknown-unknown, profile minimal), read
+#     from the files at runtime and asserted identical across all six
+#     — not hardcoded from memory. No Rust setup action is used
+#     anywhere in this repo (grep-verified), so rustup is driven
+#     directly. No caching: these are small crates and a cache would
+#     only hide the real build cost.
+#   * Build command per guest is the README-documented one:
+#     cargo build --release --locked --target wasm32-unknown-unknown
+#     (no wasm-opt, matching the guests' reproducibility contract).
+#     A failed guest fails the JOB: the loop continues only to collect
+#     every guest's log for one complete report, then exits non-zero
+#     naming the failures. Nothing is swept anywhere.
+#   * Manonga is excluded: its guest is already built and promoted.
+#     A reproducibility rebuild is not included — it is not trivial
+#     (signer/pin bookkeeping lives outside this repo's CI), and it
+#     would muddy this run's single question.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+env:
+  GUEST_IDS: meshmanga procomic olympus areascans azora mangasid
+
+concurrency:
+  # Manual dispatch only; never cancel a build mid-flight.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-guests:
+    name: Build six Wave 3 WASM guests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install pinned Rust toolchain (from guest rust-toolchain.toml)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Read the channel from the guests' own pins; assert all six
+          # agree and every pin names the wasm32 target. A drifted pin
+          # must fail here, loudly, not silently build with a mix.
+          CHANNEL=""
+          for id in ${GUEST_IDS}; do
+            f="dashboard/plugins/_incoming/${id}/src/rust-toolchain.toml"
+            if [[ ! -f "$f" ]]; then
+              echo "::error::missing toolchain pin: $f"
+              exit 1
+            fi
+            ch=$(sed -nE 's/^channel = "([^"]+)".*/\1/p' "$f" | head -n 1)
+            if [[ -z "$ch" ]]; then
+              echo "::error::could not parse channel from $f"
+              exit 1
+            fi
+            if ! grep -q 'wasm32-unknown-unknown' "$f"; then
+              echo "::error::$f does not pin target wasm32-unknown-unknown"
+              exit 1
+            fi
+            if [[ -z "$CHANNEL" ]]; then
+              CHANNEL="$ch"
+            elif [[ "$ch" != "$CHANNEL" ]]; then
+              echo "::error::guest toolchain channels disagree: ${id} pins ${ch}, earlier guests pin ${CHANNEL}"
+              exit 1
+            fi
+          done
+          echo "RUST_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          echo "pinned Rust channel (from rust-toolchain.toml files): $CHANNEL"
+          if ! command -v rustup > /dev/null 2>&1; then
+            echo "rustup not on PATH — installing via sh.rustup.rs"
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain "$CHANNEL"
+          rustup default "$CHANNEL"
+          rustc --version
+          cargo --version
+          rustup target list --installed --toolchain "$CHANNEL"
+
+      - name: Build all six guests (fail loudly, collect every log)
+        shell: bash
+        run: |
+          set -uo pipefail
+          CHANNEL="${RUST_CHANNEL:?toolchain step did not set RUST_CHANNEL}"
+          mkdir -p wasm-out wasm-out/logs
+          # Created up front so the artifact upload (if: always()) always
+          # has files even if every guest fails to compile.
+          : > wasm-out/SHA256SUMS.txt
+          : > wasm-out/BUILD-RESULTS.txt
+          any_fail=0
+          for id in ${GUEST_IDS}; do
+            src_dir="dashboard/plugins/_incoming/${id}/src"
+            log="wasm-out/logs/build-${id}.log"
+            echo "=== guest ${id} (src=${src_dir}) ==="
+            # The crate's [lib] name predicts the cdylib artefact name
+            # (<name>.wasm); verified against the glob below — exactly
+            # one .wasm must exist in the release dir and it must be
+            # the predicted one.
+            expected_lib=$(awk '/^\[lib\]/{f=1;next} /^\[/{f=0} f && /^name[[:space:]]*=/{gsub(/"/,"",$3); print $3; exit}' "${src_dir}/Cargo.toml")
+            if [[ -z "${expected_lib:-}" ]]; then
+              echo "::error::guest ${id}: could not parse [lib] name from ${src_dir}/Cargo.toml"
+              echo "${id} FAIL could-not-parse-lib-name" >> wasm-out/BUILD-RESULTS.txt
+              any_fail=1
+              continue
+            fi
+            # Per-guest build, log captured verbatim. The loop continues
+            # after a failure ONLY to collect the remaining guests' logs
+            # for one complete report; the step still exits non-zero at
+            # the end if any guest failed (see below).
+            status=0
+            ( cd "$src_dir" && cargo +"$CHANNEL" build --release --locked --target wasm32-unknown-unknown ) 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+            if [[ "$status" -ne 0 ]]; then
+              echo "::error::guest ${id} FAILED to build (cargo exit ${status}) — see wasm-out/logs/build-${id}.log"
+              echo "${id} FAIL cargo-exit-${status}" >> wasm-out/BUILD-RESULTS.txt
+              any_fail=1
+              continue
+            fi
+            rel_dir="${src_dir}/target/wasm32-unknown-unknown/release"
+            count=$(find "$rel_dir" -maxdepth 1 -name '*.wasm' -type f | wc -l | tr -d ' ')
+            if [[ "$count" != "1" ]]; then
+              echo "::error::guest ${id}: expected exactly 1 .wasm in ${rel_dir}, found ${count}:"
+              find "$rel_dir" -maxdepth 1 -name '*.wasm' -type f || true
+              echo "${id} FAIL wasm-count=${count}" >> wasm-out/BUILD-RESULTS.txt
+              any_fail=1
+              continue
+            fi
+            built=$(find "$rel_dir" -maxdepth 1 -name '*.wasm' -type f | head -n 1)
+            if [[ "$(basename "$built")" != "${expected_lib}.wasm" ]]; then
+              echo "::error::guest ${id}: built artefact $(basename "$built") != Cargo.toml [lib] name ${expected_lib}.wasm"
+              echo "${id} FAIL artefact-name-mismatch" >> wasm-out/BUILD-RESULTS.txt
+              any_fail=1
+              continue
+            fi
+            mkdir -p "wasm-out/${id}"
+            cp "$built" "wasm-out/${id}/source.wasm"
+            size=$(stat -c%s "wasm-out/${id}/source.wasm")
+            sha=$(sha256sum "wasm-out/${id}/source.wasm" | cut -d' ' -f1)
+            echo "${sha}  ${id}/source.wasm" >> wasm-out/SHA256SUMS.txt
+            echo "${id} PASS bytes=${size} sha256=${sha}" >> wasm-out/BUILD-RESULTS.txt
+            echo "guest ${id}: PASS bytes=${size} sha256=${sha}"
+          done
+          echo "--- BUILD-RESULTS ---"; cat wasm-out/BUILD-RESULTS.txt
+          echo "--- SHA256SUMS ---"; cat wasm-out/SHA256SUMS.txt
+          if [[ "$any_fail" -ne 0 ]]; then
+            echo "::error::one or more guests failed to build — see per-guest logs in the wasm-guests artifact (this step is red on purpose)"
+            exit 1
+          fi
+          echo "all six guests built and staged"
+
+      - name: Upload wasm-guests artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasm-guests
+          path: wasm-out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Step summary (per-guest size + sha256)
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          {
+            echo "## Wave 3 WASM guest builds"
+            echo ""
+            if [[ "${RUST_CHANNEL:-}" != "" ]]; then
+              echo "Rust channel: \`${RUST_CHANNEL}\` (from guest rust-toolchain.toml pins) · target \`wasm32-unknown-unknown\` · \`cargo build --release --locked\`"
+              echo ""
+            fi
+            echo "| guest | result | bytes | sha256 |"
+            echo "|---|---|---:|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f wasm-out/BUILD-RESULTS.txt ]]; then
+            while IFS= read -r line; do
+              # BUILD-RESULTS rows: "<id> PASS bytes=<n> sha256=<hex>" | "<id> FAIL <reason>"
+              id=$(echo "$line" | cut -d' ' -f1)
+              rest=$(echo "$line" | cut -d' ' -f2-)
+              case "$rest" in
+                PASS*)
+                  bytes=$(echo "$rest" | sed -nE 's/.*bytes=([0-9]+).*/\1/p')
+                  sha=$(echo "$rest" | sed -nE 's/.*sha256=([0-9a-f]+).*/\1/p')
+                  echo "| ${id} | PASS | ${bytes:-?} | \`${sha:-?}\` |" >> "$GITHUB_STEP_SUMMARY"
+                  ;;
+                *)
+                  echo "| ${id} | **FAIL** (${rest}) | — | — |" >> "$GITHUB_STEP_SUMMARY"
+                  ;;
+              esac
+            done < wasm-out/BUILD-RESULTS.txt
+          else
+            echo "| (no results — build step did not run) | **FAIL** | — | — |" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo ""
+            echo "Artifact \`wasm-guests\` (wasm-out/): each guest's source.wasm, SHA256SUMS.txt, BUILD-RESULTS.txt, and logs/build-<id>.log."
+            echo "Next steps (separate, reviewed): place binaries at app/src/test/resources/wasm/<id>/source.wasm and dashboard/plugins/_incoming/<id>/v1/source.wasm, then signer --wasm."
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY" | tail -n 20
