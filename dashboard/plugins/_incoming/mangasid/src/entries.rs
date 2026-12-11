@@ -1,0 +1,241 @@
+// List-like entries: home, search, browse, pages, genres.
+// Ported from MangaSidScraper.kt (parseCards lives in cards.rs).
+
+use crate::cards::{parse_cards, write_card_item, Cards};
+use crate::ctx::Ctx;
+use crate::helpers::{
+    clean_text, encode_for_header, encode_for_url, form_encode, from_status, push_distinct,
+    starts_with_data_ci, trim,
+};
+use crate::host::{fetch_get, fetch_get_headers, parse_doc, select_attr, select_text};
+use crate::json::{StrList, Writer};
+use crate::{arena_concat, arena_copy, str_of};
+
+fn int_token(v: i64) -> &'static str {
+    let mut w = Writer::new(24);
+    w.num_i64(v);
+    str_of(unsafe { core::slice::from_raw_parts(w.ptr, w.len) })
+}
+
+fn write_items(w: &mut Writer, cards: &Cards, base: &str, limit: usize) {
+    let mut first = true;
+    let n = core::cmp::min(cards.len(), limit);
+    for i in 0..n {
+        write_card_item(w, &mut first, cards, i, base);
+    }
+}
+
+pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let url = arena_concat(&[base, "/manga-list"]);
+    let doc = parse_doc(fetch_get(url), Some(base));
+    let cards = parse_cards(doc, base);
+
+    let mut w = Writer::new(32 * 1024);
+    w.s("{\"featured\":[");
+    write_items(&mut w, &cards, base, 8);
+    w.s("],\"latest\":[");
+    let mut first = true;
+    let mut taken = 0usize;
+    for i in 0..cards.len() {
+        if taken >= 24 {
+            break;
+        }
+        if !cards.has_latest(i) {
+            continue;
+        }
+        taken += 1;
+        if !first {
+            w.push(b',');
+        }
+        first = false;
+        let slug = cards.slugs.get_str(i);
+        w.s("{\"mangaId\":");
+        w.quoted(arena_concat(&["mangasid_", slug]));
+        w.s(",\"mangaSlug\":");
+        w.quoted(slug);
+        w.s(",\"mangaTitle\":");
+        w.quoted(cards.titles.get_str(i));
+        w.s(",\"coverUrl\":");
+        w.quoted(cards.covers.get_str(i));
+        w.s(",\"chapterNumber\":");
+        w.num_token(cards.latest_num_toks.get_str(i));
+        let lt = cards.latest_texts.get_str(i);
+        if !lt.is_empty() {
+            w.s(",\"chapterTitle\":");
+            w.quoted(lt);
+        }
+        w.s(",\"chapterUrl\":");
+        w.quoted(cards.latest_urls.get_str(i));
+        w.s(",\"timeAgo\":\"\"}");
+    }
+    w.s("],\"trending\":[");
+    write_items(&mut w, &cards, base, 20);
+    w.s("]}");
+    w.packed()
+}
+
+pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let enc = form_encode(trim(ctx.query()));
+    let page = int_token(ctx.page_int());
+    let url = arena_concat(&[base, "/manga-list?search=", enc, "&page=", page]);
+    let doc = parse_doc(fetch_get(url), Some(base));
+    let cards = parse_cards(doc, base);
+    let mut w = Writer::new(16 * 1024);
+    w.push(b'[');
+    write_items(&mut w, &cards, base, usize::MAX);
+    w.push(b']');
+    w.packed()
+}
+
+pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let page = int_token(ctx.page_int());
+    let sort_param: &str = match ctx.sort {
+        Some("POPULARITY") => "views",
+        // No rating sort on the site API — views, explicitly (L-review).
+        Some("RATING") => "views",
+        Some("OLDEST") => "title&sortOrder=ASC",
+        _ => "latest",
+    };
+    let mut url = arena_concat(&[base, "/manga-list?page=", page, "&sort=", sort_param]);
+    if let Some(g) = ctx.genre {
+        if !trim(g).is_empty() {
+            url = arena_concat(&[url, "&genres=", form_encode(g)]);
+        }
+    }
+    let doc = parse_doc(fetch_get(url), Some(base));
+    let cards = parse_cards(doc, base);
+    let mut w = Writer::new(16 * 1024);
+    w.push(b'[');
+    let mut first = true;
+    for i in 0..cards.len() {
+        // Builtin items carry type UNKNOWN always (never set), so the type
+        // filter passes everything; status filters on the card status.
+        let st = from_status(cards.statuses.get_str(i));
+        if let Some(want) = ctx.status {
+            if !want.is_empty() && st != want && st != "UNKNOWN" {
+                continue;
+            }
+        }
+        write_card_item(&mut w, &mut first, &cards, i, base);
+    }
+    w.push(b']');
+    w.packed()
+}
+
+pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let chapter_url = ctx.chapter_url();
+    let headers = arena_concat(&[
+        "{\"Referer\":\"",
+        base,
+        "/\",\"Accept\":\"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8\",\"Sec-Fetch-Dest\":\"document\",\"Sec-Fetch-Mode\":\"navigate\",\"Sec-Fetch-Site\":\"same-origin\"}",
+    ]);
+    let body = fetch_get_headers(chapter_url, headers);
+    let doc = parse_doc(body, Some(chapter_url));
+    let sel =
+        ".manga-page img[src], .manga-page img[data-src], img.block.relative.z-20.w-full.h-auto";
+    let data_urls = select_attr(doc, sel, "data-url");
+    let datas = select_attr(doc, sel, "data-src");
+    let lazys = select_attr(doc, sel, "data-lazy-src");
+    let srcs = select_attr(doc, sel, "src");
+
+    let mut seen = StrList::new(srcs.len().max(1));
+    let mut urls = StrList::new(srcs.len().max(1));
+    for i in 0..srcs.len() {
+        // reader data-url first (hashed path), else preferredImageUrl slots.
+        let mut raw: &'static str = trim(data_urls.get_str(i));
+        if raw.is_empty() || starts_with_data_ci(raw) {
+            let mut cand = trim(datas.get_str(i));
+            if cand.is_empty() || starts_with_data_ci(cand) {
+                cand = trim(lazys.get_str(i));
+            }
+            if cand.is_empty() || starts_with_data_ci(cand) {
+                cand = trim(srcs.get_str(i));
+            }
+            raw = cand;
+        }
+        if raw.is_empty() || starts_with_data_ci(raw) {
+            continue;
+        }
+        let src: &'static str = if raw.starts_with("http") {
+            raw
+        } else if let Some(rest) = raw.strip_prefix("//") {
+            arena_concat(&["https://", rest])
+        } else {
+            let api = "https://api.mangasid.com";
+            if raw.starts_with('/') {
+                arena_concat(&[api, raw])
+            } else {
+                arena_concat(&[api, "/", raw])
+            }
+        };
+        let src = encode_for_url(src);
+        if src.is_empty() || crate::helpers::list_contains(&seen, src) {
+            continue;
+        }
+        seen.push(arena_copy(src.as_bytes()));
+        urls.push(arena_copy(src.as_bytes()));
+    }
+
+    let referer = encode_for_header(chapter_url);
+    let mut w = Writer::new(16 * 1024);
+    w.push(b'[');
+    for i in 0..urls.len() {
+        if i > 0 {
+            w.push(b',');
+        }
+        w.s("{\"url\":");
+        w.quoted(urls.get_str(i));
+        w.s(",\"headers\":{\"Referer\":");
+        w.quoted(referer);
+        w.s("}}");
+    }
+    w.push(b']');
+    w.packed()
+}
+
+fn remove_suffix<'a>(s: &'a str, suffix: &str) -> &'a str {
+    match s.strip_suffix(suffix) {
+        Some(p) => p,
+        None => s,
+    }
+}
+
+pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let url = arena_concat(&[base, "/genres"]);
+    let doc = parse_doc(fetch_get(url), Some(base));
+    let names = select_text(doc, "a[href*='genres=']");
+    let mut out = StrList::new(names.len().max(1));
+    for i in 0..names.len() {
+        let t = clean_text(remove_suffix(names.get_str(i), " مانجا تصفح"));
+        if !t.is_empty() {
+            push_distinct(&mut out, t);
+        }
+    }
+    // Kotlin .sorted(): lexicographic (UTF-16 code-unit order; byte order
+    // agrees on BMP text such as Arabic genre names).
+    for i in 1..out.len() {
+        let key = arena_copy(out.get_str(i).as_bytes());
+        let mut j = i;
+        while j > 0 && out.get_str(j - 1).as_bytes() > key {
+            let moved = arena_copy(out.get_str(j - 1).as_bytes());
+            out.set(j, moved);
+            j -= 1;
+        }
+        out.set(j, key);
+    }
+    let mut w = Writer::new(8 * 1024);
+    w.push(b'[');
+    for i in 0..out.len() {
+        if i > 0 {
+            w.push(b',');
+        }
+        w.quoted(out.get_str(i));
+    }
+    w.push(b']');
+    w.packed()
+}
