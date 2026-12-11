@@ -1,0 +1,470 @@
+name: WAMR device tests on Actions emulator (Phase 0 gate)
+
+# Actions-emulator replacement for the quota-blocked Firebase Test Lab
+# API 26 gate: proves core/source/wasm WAMR execution on an Android
+# emulator by running the existing instrumented suite
+# com.exapps.mangaworld.device.WasmDeviceTest (4 tests: contract guest
+# detail, spin termination + pool reuse, memory-cap refusal, manonga
+# home smoke) against the debug app APK.
+#
+#   * workflow_dispatch ONLY — never on push/PR/schedule, in no job's
+#     `needs:`. It gates nothing automatically; a human dispatches it
+#     and reads the verdict.
+#   * Emulator boot/install/instrument patterns are copied from the
+#     proven `benchmark` job in .github/workflows/build.yml (KVM fix,
+#     SDKMANAGER/AVDMANAGER discovery, AVD --path, bounded boot poll +
+#     emulator-process watch, `am instrument -w -r -e class ...` pair
+#     syntax, status-code counting). The deliberate difference: the
+#     benchmark device phase SKIPS (exit 0) when no device is available,
+#     because a perf gate must never block a release. This is a
+#     pass/fail GATE — every infrastructure failure here is a loud
+#     ::error:: + exit 1. A run that executed nothing must be red.
+#   * API level: tries system-images;android-26;google_apis;x86_64
+#     first (minSdk). If that image is unavailable, falls back to the
+#     benchmark-proven android-30 image with a ::warning:: AND a
+#     step-summary/verdict line stating the ACTUAL API level used
+#     (cross-checked against the device's own ro.build.version.sdk).
+#     It never silently claims 26.
+#   * Gate logic: `am instrument` exits 0 even when tests fail, so the
+#     exit code is recorded but is NOT proof. The job passes only if
+#     the full instrumentation output contains `OK (4 tests)`, contains
+#     no FAILURES banner, reports zero failed/errored tests and zero
+#     skipped tests in the INSTRUMENTATION_STATUS_CODE protocol (this
+#     suite has no assumption-skips by design), and at least 4 tests
+#     finished OK. Anything else is a red run with the log attached.
+#   * WasmDeviceTest only (the gate). PluginLifecycleDeviceTest is
+#     deliberately not run here: its invariants are already covered by
+#     the Test Lab matrix, and a second suite would muddy this run's
+#     single question — does WAMR execute on device? — with failures
+#     that could be unrelated to the WASM runtime.
+#   * The only secret touched is GOOGLE_SERVICES_JSON, materialised by
+#     the same step pattern build-debug uses (required for
+#     assembleDebug). Never printed.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+env:
+  JAVA_VERSION: '17'
+  GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+  AVD_NAME: manga-wasm
+  PRIMARY_IMAGE: system-images;android-26;google_apis;x86_64
+  PRIMARY_API: '26'
+  FALLBACK_IMAGE: system-images;android-30;google_apis;x86_64
+  FALLBACK_API: '30'
+
+concurrency:
+  # Manual dispatch only; never cancel a measurement mid-run.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  wasm-device-emulator:
+    name: WasmDeviceTest on Actions emulator (API 26 preferred)
+    runs-on: ubuntu-latest
+    # Backstop: build + image install + boot + tests bounded well inside
+    # this (benchmark job uses the same bound for the same phases).
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Create google-services.json from secret
+        # Copied from build-debug: assembleDebug fails config without the
+        # file. Dispatch-only workflow, so the PR guard is always true.
+        if: github.event_name != 'pull_request' && env.GOOGLE_SERVICES_JSON != ''
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+
+      - name: Configure Android SDK path
+        # Same discovery as build.yml's `Configure Android SDK path` step.
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_DIR" ]]; then
+            for CANDIDATE in /usr/local/lib/android/sdk /opt/android-sdk /opt/hostedtoolcache/Android/Sdk; do
+              if [[ -d "$CANDIDATE" ]]; then
+                SDK_DIR="$CANDIDATE"
+                break
+              fi
+            done
+          fi
+          if [[ -z "$SDK_DIR" ]]; then
+            echo "::error::Android SDK directory could not be determined."
+            exit 1
+          fi
+          echo "Using Android SDK at: $SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_DIR" > local.properties
+
+      - name: Cache the emulator system image
+        # Copied from the benchmark job: the image is ~1 GB and the runner
+        # does not ship it. Key includes the primary image name; a fallback
+        # to API 30 simply downloads uncached and says so in its warning.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/system-images
+            /opt/android-sdk/system-images
+            /opt/hostedtoolcache/Android/Sdk/system-images
+          key: wasm-emulator-${{ runner.os }}-${{ env.PRIMARY_IMAGE }}
+
+      - name: Setup Gradle
+        # Same action/SHA as build.yml's build-debug job. cache-read-only
+        # is false here (build-debug sets true for PR safety): this
+        # workflow is dispatch-only from main, so writing the shared
+        # Gradle cache carries no PR-poisoning surface.
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: wrapper
+          cache-read-only: false
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Build debug + androidTest APKs
+        # Fatal on purpose (no error-swallowing): a gate whose test APK
+        # never compiled must be red, not skipped. APK paths follow the
+        # firebase-test-lab job's discovery: universal debug APK first,
+        # androidTest APK by the *androidTest* name under androidTest/debug.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f app/google-services.json ]]; then
+            echo "::error::app/google-services.json missing — the from-secret step did not materialise it (is the GOOGLE_SERVICES_JSON secret set on this repo?). assembleDebug cannot configure without it."
+            exit 1
+          fi
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+          echo "apk outputs:"; find app/build/outputs/apk -name "*.apk" || true
+          app_apk=$(find app/build/outputs/apk/debug -name "app-universal-debug.apk" -type f | head -n 1)
+          if [[ -z "$app_apk" ]]; then
+            app_apk=$(find app/build/outputs/apk/debug -name "*universal*.apk" -type f | head -n 1)
+          fi
+          if [[ -z "$app_apk" ]]; then
+            app_apk=$(find app/build/outputs/apk/debug -name "*.apk" ! -name "*androidTest*" -type f | head -n 1)
+          fi
+          test_apk=$(find app/build/outputs/apk/androidTest/debug -name "app-debug-androidTest.apk" -type f | head -n 1)
+          if [[ -z "$test_apk" ]]; then
+            test_apk=$(find app/build/outputs/apk/androidTest -name "*androidTest*.apk" -type f | head -n 1)
+          fi
+          if [[ -z "$app_apk" || ! -f "$app_apk" || -z "$test_apk" || ! -f "$test_apk" ]]; then
+            echo "::error::could not locate both APKs (app='${app_apk:-missing}' test='${test_apk:-missing}') — the gate cannot run without them."
+            find app/build/outputs/apk -name "*.apk" -type f || true
+            exit 1
+          fi
+          echo "app_apk=$app_apk"
+          echo "test_apk=$test_apk"
+
+      - name: Boot the emulator (API 26 preferred, loud fallback to 30)
+        shell: bash
+        run: |
+          set -uo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          fail() {
+            echo "::error::$1"
+            tail -n 40 /tmp/emulator.log 2>/dev/null || true
+            exit 1
+          }
+          if [[ -z "$SDK" ]]; then
+            fail "no Android SDK on this runner — the device gate cannot run"
+          fi
+          if [[ ! -e /dev/kvm ]]; then
+            fail "no /dev/kvm on this runner — x86_64 emulation has no software fallback, so the device gate cannot run"
+          fi
+          # /dev/kvm EXISTING is not enough: the runner user is not in the
+          # `kvm` group, and x86_64 emulation has NO software fallback —
+          # the emulator dies instantly with "x86_64 emulation currently
+          # requires hardware acceleration!" while any boot probe waits
+          # for a device that can never appear. Copied from the benchmark
+          # job: make the node usable (udev rule + chmod), then VERIFY.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null 2>&1 || true
+          sudo udevadm control --reload-rules > /dev/null 2>&1 || true
+          sudo udevadm trigger --name-match=kvm > /dev/null 2>&1 || true
+          sudo chmod 0666 /dev/kvm 2>/dev/null || true
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            fail "/dev/kvm exists but is not usable by this user — the device gate cannot run"
+          fi
+          echo "KVM is usable by $(id -un)"
+          # PATH: the runner image ships the SDK but NOT its bin
+          # directories, so `adb` was "command not found" in the benchmark
+          # job's first device phase. Put the SDK bin dirs on PATH once.
+          for BIN in "$SDK/platform-tools" "$SDK/emulator" "$SDK/cmdline-tools/latest/bin"; do
+            if [[ -d "$BIN" ]]; then
+              echo "$BIN" >> "$GITHUB_PATH"
+              export PATH="$BIN:$PATH"
+            fi
+          done
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -1 || true)
+          fi
+          if [[ -z "${SDKMANAGER:-}" || ! -x "$SDKMANAGER" ]]; then
+            fail "sdkmanager not found under $SDK/cmdline-tools"
+          fi
+          AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
+          if [[ ! -x "$AVDMANAGER" ]]; then
+            AVDMANAGER=$(find "$SDK/cmdline-tools" -name avdmanager -type f 2>/dev/null | sort | tail -1 || true)
+          fi
+          if [[ -z "${AVDMANAGER:-}" || ! -x "$AVDMANAGER" ]]; then
+            fail "avdmanager not found under $SDK/cmdline-tools"
+          fi
+          # `|| true`: with pipefail, `yes` dying on SIGPIPE after
+          # sdkmanager exits would abort the step (benchmark idiom).
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          status=0
+          "$SDKMANAGER" "emulator" "platform-tools" || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            fail "sdkmanager could not install emulator/platform-tools (exit $status) — the device gate cannot run"
+          fi
+          # API 26 first; loud fallback to the benchmark-proven API 30
+          # image. Availability is judged by the installed sysroot
+          # directory, not sdkmanager's exit code alone. The fallback
+          # is announced here, in the step summary, and again in the
+          # final verdict — the actual level is never silently claimed.
+          image_dir() { echo "$SDK/system-images/$(echo "$1" | sed 's/^system-images;//; s#;#/#g')"; }
+          status=0
+          "$SDKMANAGER" "$PRIMARY_IMAGE" || status=$?
+          if [[ "$status" -eq 0 && -d "$(image_dir "$PRIMARY_IMAGE")" ]]; then
+            ACTUAL_API="$PRIMARY_API"
+            USED_IMAGE="$PRIMARY_IMAGE"
+            echo "emulator image: primary API $PRIMARY_API installed ($USED_IMAGE)"
+          else
+            echo "::warning::primary emulator image $PRIMARY_IMAGE unavailable (sdkmanager exit $status, sysroot $(image_dir "$PRIMARY_IMAGE") $([[ -d "$(image_dir "$PRIMARY_IMAGE")" ]] && echo present || echo missing)) — falling back to $FALLBACK_IMAGE. The ACTUAL API level used will be reported as $FALLBACK_API, never $PRIMARY_API."
+            {
+              echo "## WAMR device emulator gate"
+              echo ""
+              echo "> ::warning:: API $PRIMARY_API image unavailable — fell back to **API $FALLBACK_API** (\`$FALLBACK_IMAGE\`). Results below are from API $FALLBACK_API, not $PRIMARY_API."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "EMULATOR_FALLBACK=1" >> "$GITHUB_ENV"
+            status=0
+            "$SDKMANAGER" "$FALLBACK_IMAGE" || status=$?
+            if [[ "$status" -ne 0 || ! -d "$(image_dir "$FALLBACK_IMAGE")" ]]; then
+              fail "fallback emulator image $FALLBACK_IMAGE also unavailable (sdkmanager exit $status) — the device gate cannot run"
+            fi
+            ACTUAL_API="$FALLBACK_API"
+            USED_IMAGE="$FALLBACK_IMAGE"
+          fi
+          echo "ACTUAL_API=$ACTUAL_API" >> "$GITHUB_ENV"
+          echo "AVD_IMAGE_USED=$USED_IMAGE" >> "$GITHUB_ENV"
+          # The AVD must land where the emulator LOOKS for it: without an
+          # explicit --path, `avdmanager create` can exit 0 while writing
+          # the .avd somewhere else and the emulator dies with
+          # "Unknown AVD name" (benchmark job, first device phase).
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          # `|| create_status=$?` — under `bash -eo pipefail` a failing
+          # avdmanager would abort the step at the assignment (benchmark
+          # idiom); here the failure must be reported, then exit 1.
+          create_status=0
+          create_log="$(echo no | "$AVDMANAGER" create avd -n "$AVD_NAME" -k "$USED_IMAGE" --force --path "$ANDROID_AVD_HOME/$AVD_NAME.avd" 2>&1)" || create_status=$?
+          if [[ "$create_status" -ne 0 ]]; then
+            echo "$create_log" | head -20
+            fail "avdmanager could not create the AVD (exit $create_status)"
+          fi
+          if ! "$SDK/emulator/emulator" -list-avds 2>/dev/null | grep -qx "$AVD_NAME"; then
+            echo "::warning::emulator -list-avds said:"; "$SDK/emulator/emulator" -list-avds 2>&1 | head -10
+            fail "the AVD '$AVD_NAME' is not visible to the emulator"
+          fi
+          nohup "$SDK/emulator/emulator" -avd "$AVD_NAME" \
+            -no-window -no-audio -no-boot-anim -no-snapshot -no-snapshot-save \
+            -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
+          EMU_PID=$!
+          echo "EMULATOR_PID=$EMU_PID" >> "$GITHUB_ENV"
+          # Bounded wait-for-device (the benchmark job avoids the
+          # unbounded form entirely — it once held a runner for an
+          # hour): external `timeout` caps it, and the poll loop below
+          # with its emulator-process watch is the real boot probe.
+          timeout 60 adb wait-for-device || true
+          booted=0
+          for _ in $(seq 1 120); do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]]; then
+              booted=1
+              break
+            fi
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              fail "the emulator process exited before boot completed"
+            fi
+            sleep 5
+          done
+          if [[ "$booted" != "1" ]]; then
+            fail "the emulator did not boot within the bounded wait"
+          fi
+          # The device's own API level is authoritative for reporting.
+          DEVICE_API=$(adb shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r' || true)
+          echo "DEVICE_API=${DEVICE_API:-unknown}" >> "$GITHUB_ENV"
+          echo "emulator booted: image=$USED_IMAGE expected_api=$ACTUAL_API device_api=${DEVICE_API:-unknown}"
+          if [[ -n "${DEVICE_API:-}" && "$DEVICE_API" != "$ACTUAL_API" ]]; then
+            echo "::warning::device reports API ${DEVICE_API}, expected ${ACTUAL_API} from image $USED_IMAGE — reporting the device value (${DEVICE_API}) as actual in the verdict"
+          fi
+          adb shell input keyevent 82 || true
+
+      - name: Install app + test APKs
+        id: install
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Same discovery as the firebase-test-lab job: universal app APK
+          # preferred, androidTest APK by the *androidTest* name.
+          app_apk=$(find app/build/outputs/apk/debug -name "app-universal-debug.apk" -type f | head -n 1)
+          if [[ -z "$app_apk" ]]; then
+            app_apk=$(find app/build/outputs/apk/debug -name "*universal*.apk" -type f | head -n 1)
+          fi
+          if [[ -z "$app_apk" ]]; then
+            app_apk=$(find app/build/outputs/apk/debug -name "*.apk" ! -name "*androidTest*" -type f | head -n 1)
+          fi
+          test_apk=$(find app/build/outputs/apk/androidTest/debug -name "app-debug-androidTest.apk" -type f | head -n 1)
+          if [[ -z "$test_apk" ]]; then
+            test_apk=$(find app/build/outputs/apk/androidTest -name "*androidTest*.apk" -type f | head -n 1)
+          fi
+          echo "app_apk=${app_apk:-missing}"
+          echo "test_apk=${test_apk:-missing}"
+          if [[ -z "$app_apk" || ! -f "$app_apk" || -z "$test_apk" || ! -f "$test_apk" ]]; then
+            echo "::error::could not locate both APKs — the gate cannot run without them."
+            find app/build/outputs/apk -name "*.apk" -type f || true
+            exit 1
+          fi
+          adb install -r -t "$app_apk"
+          adb install -r -t "$test_apk"
+          adb shell pm grant com.exapps.mangaworld android.permission.READ_EXTERNAL_STORAGE || true
+          adb shell pm grant com.exapps.mangaworld android.permission.READ_MEDIA_IMAGES || true
+          for pkg in com.exapps.mangaworld com.exapps.mangaworld.test; do
+            if ! adb shell pm list packages | tr -d '\r' | grep -qx "package:$pkg"; then
+              echo "::error::package $pkg not present after install — instrumentation would target nothing."
+              adb shell pm list packages | tr -d '\r' | grep -i mangaworld || true
+              exit 1
+            fi
+          done
+          # Test package id discovered from the device (benchmark idiom),
+          # expected com.exapps.mangaworld.test (applicationId + ".test");
+          # the runner class is app/build.gradle.kts's
+          # testInstrumentationRunner: androidx.test.runner.AndroidJUnitRunner
+          # — the same coordinates the benchmark suite invokes.
+          test_pkg=$(adb shell pm list packages | tr -d '\r' | sed -n 's/^package://p' \
+            | grep -E '^com\.exapps\.mangaworld\.test$' | head -n 1 || true)
+          if [[ -z "$test_pkg" ]]; then
+            echo "::error::test package com.exapps.mangaworld.test not found on device after install."
+            exit 1
+          fi
+          echo "test_pkg=$test_pkg" >> "$GITHUB_OUTPUT"
+          echo "installed: app + androidTest (test_pkg=$test_pkg)"
+
+      - name: Run WasmDeviceTest (the gate)
+        shell: bash
+        run: |
+          set -uo pipefail
+          test_pkg="${{ steps.install.outputs.test_pkg }}"
+          mkdir -p wasm-device-logs
+          LOG="wasm-device-logs/instrumentation-wasm.log"
+          # `-r` (raw) prints the per-test INSTRUMENTATION_STATUS protocol
+          # AND the JUnit text summary (incl. `OK (4 tests)`) inside the
+          # result stream (benchmark idiom). Every -e is a NAME/VALUE
+          # PAIR: `am` consumes two arguments per -e. Bounded by timeout.
+          # `|| status=${PIPESTATUS[0]}` — under `bash -e`+pipefail the
+          # failing pipeline would abort before $? could be read; the
+          # exit code is recorded but, per the gate design above, is
+          # NOT proof on its own (`am instrument` exits 0 on failure).
+          status=0
+          timeout 900 adb shell am instrument -w -r \
+            -e class com.exapps.mangaworld.device.WasmDeviceTest \
+            "$test_pkg/androidx.test.runner.AndroidJUnitRunner" 2>&1 | tee "$LOG" || status=${PIPESTATUS[0]}
+          # Counts, straight from the instrumentation protocol:
+          #   0 = finished OK, -2 = FAILED, -1 = ERRORED,
+          #  -3 = @Ignore'd, -4 = assumption failure (JUnit SKIP)
+          passes=$(grep -cE 'INSTRUMENTATION_STATUS_CODE:[[:space:]]*0[[:space:]]*$' "$LOG" || true)
+          failures=$(grep -cE 'INSTRUMENTATION_STATUS_CODE:[[:space:]]*-2[[:space:]]*$' "$LOG" || true)
+          errors=$(grep -cE 'INSTRUMENTATION_STATUS_CODE:[[:space:]]*-1[[:space:]]*$' "$LOG" || true)
+          skipped=$(grep -cE 'INSTRUMENTATION_STATUS_CODE:[[:space:]]*(-3|-4)[[:space:]]*$' "$LOG" || true)
+          ok_line=$(grep -E 'OK \(4 tests\)' "$LOG" | head -n 1 || true)
+          fail_banner=$(grep -E 'FAILURES!!!|Failures: [1-9]' "$LOG" | head -n 1 || true)
+          echo "INSTRUMENT_EXIT=$status" >> "$GITHUB_ENV"
+          echo "WASM_PASSES=$passes" >> "$GITHUB_ENV"
+          echo "WASM_FAILURES=$((failures + errors))" >> "$GITHUB_ENV"
+          echo "WASM_SKIPPED=$skipped" >> "$GITHUB_ENV"
+          echo "WASM_OK_LINE=${ok_line:-<none>}" >> "$GITHUB_ENV"
+          verdict=PASS
+          reasons=""
+          if [[ "$status" -ne 0 ]]; then verdict=FAIL; reasons="${reasons} am-instrument-exit=${status};"; fi
+          if [[ -z "$ok_line" ]]; then verdict=FAIL; reasons="${reasons} missing 'OK (4 tests)' summary;"; fi
+          if [[ -n "$fail_banner" ]]; then verdict=FAIL; reasons="${reasons} failure-banner: ${fail_banner};"; fi
+          if [[ $((failures + errors)) -ne 0 ]]; then verdict=FAIL; reasons="${reasons} failures+errors=$((failures + errors));"; fi
+          if [[ "$skipped" -ne 0 ]]; then verdict=FAIL; reasons="${reasons} skipped=${skipped} (suite has no assumption-skips by design);"; fi
+          if [[ "$passes" -lt 4 ]]; then verdict=FAIL; reasons="${reasons} passes=${passes} (<4);"; fi
+          echo "WASM_VERDICT=$verdict" >> "$GITHUB_ENV"
+          {
+            echo "## WasmDeviceTest gate — parsed counts"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| am instrument exit | \`$status\` |"
+            echo "| OK summary line | \`${ok_line:-<none>}\` |"
+            echo "| passed (status 0) | $passes |"
+            echo "| failed+errored (-2/-1) | $((failures + errors)) |"
+            echo "| skipped (-3/-4) | $skipped |"
+            echo "| verdict | **$verdict**${reasons:+ —$reasons} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "WasmDeviceTest: passes=$passes failed=$((failures + errors)) skipped=$skipped exit=$status ok='${ok_line:-<none>}' verdict=$verdict"
+          if [[ "$verdict" != "PASS" ]]; then
+            echo "::error::WasmDeviceTest gate FAILED ($reasons) — full instrumentation output is in the wasm-device-emulator-logs artifact."
+            exit 1
+          fi
+
+      - name: Collect evidence (logcat + emulator log)
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p wasm-device-logs
+          timeout 60 adb logcat -d -t 3000 > wasm-device-logs/logcat-tail.txt 2>&1 || true
+          tail -n 500 /tmp/emulator.log > wasm-device-logs/emulator.log 2>/dev/null || echo "(emulator log unavailable)" > wasm-device-logs/emulator.log
+          ls -la wasm-device-logs/ || true
+          echo "evidence collected (logcat tail + emulator log + instrumentation log)"
+
+      - name: Upload logs artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wasm-device-emulator-logs
+          path: wasm-device-logs/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Report verdict
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          actual_api="${DEVICE_API:-${ACTUAL_API:-unknown}}"
+          verdict="${WASM_VERDICT:-FAIL}"
+          {
+            echo ""
+            echo "## WAMR device emulator gate — verdict"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| emulator image | \`${AVD_IMAGE_USED:-unknown}\` |"
+            echo "| actual API level (device-reported) | **$actual_api** |"
+            echo "| fallback used | ${EMULATOR_FALLBACK:-no} |"
+            echo "| WasmDeviceTest | passes=${WASM_PASSES:-?} failed=${WASM_FAILURES:-?} skipped=${WASM_SKIPPED:-?} |"
+            echo "| OK summary | \`${WASM_OK_LINE:-<none>}\` |"
+            echo "| verdict | **$verdict** |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "ACTUAL_API_USED=$actual_api WasmDeviceTest verdict=$verdict (passes=${WASM_PASSES:-?} failed=${WASM_FAILURES:-?} skipped=${WASM_SKIPPED:-?} ok='${WASM_OK_LINE:-<none>}')"
+          if [[ "$verdict" != "PASS" ]]; then
+            echo "::error::WAMR device emulator gate verdict: FAIL (actual API $actual_api) — see parsed counts above and the wasm-device-emulator-logs artifact."
+            exit 1
+          fi
+          echo "::notice::WAMR device emulator gate verdict: PASS on API $actual_api — WasmDeviceTest ${WASM_OK_LINE:-OK (4 tests)}."
