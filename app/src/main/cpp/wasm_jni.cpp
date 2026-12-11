@@ -554,10 +554,28 @@ Java_com_exapps_mangaworld_core_source_wasm_WamrNative_invoke(
     int32_t failCode = 0;
     std::string failMessage;
 
+    // Per-thread signal env (slice 7 follow-up): thread_signal_inited is
+    // TLS in the vendored posix platform, and wasm_runtime_init() in
+    // JNI_OnLoad only initialised the LOADING thread. Embedder-created
+    // pool threads must init their own env before first call_wasm or the
+    // HW-bound-check path traps "thread signal env not inited"
+    // (wasm_runtime.c call_wasm_with_hw_bound_check). Public API per
+    // wasm_export.h; idempotent per thread (os_thread_signal_init
+    // early-returns once inited), so calling it on every invoke is a
+    // TLS check after the first. Deliberately never destroyed per call:
+    // handlers are process-global sigaction state, pool threads are
+    // long-lived, and destroy/re-init per call would churn them.
+    if (!wasm_runtime_init_thread_env()) {
+        failCode = kCodeTrapGeneric;
+        failMessage = "thread signal env init failed";
+    }
+
     if (allocFn == nullptr || invokeFn == nullptr) {
-        failCode = kCodeInstantiateFailed;
-        failMessage = "wasm exports missing at invoke";
-    } else {
+        if (failCode == 0) {
+            failCode = kCodeInstantiateFailed;
+            failMessage = "wasm exports missing at invoke";
+        }
+    } else if (failCode == 0) {
         uint32_t allocArgv[1] = {static_cast<uint32_t>(ctxLen)};
         uint32_t ctxPtr = 0;
         if (!wasm_runtime_call_wasm(execEnv, allocFn, 1, allocArgv)) {

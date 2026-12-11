@@ -109,11 +109,17 @@ object WasmContract {
      * executed fast-interpreter instructions — not Rhino instructions: the
      * Rhino budget (1M) counts JS-level operations, while compiled guest
      * glue (JSON encode/decode, string copying) executes many primitive ops
-     * per selector result, hence the freeze's ~100× provisional number.
-     * Wall-clock timeout (Q7) remains the primary CPU bound; this is the
-     * runaway backstop. The JVM Chicory test engine does not enforce fuel.
+     * per selector result. The freeze's provisional 100M was recalibrated
+     * in the slice-7 follow-up: at device fast-interp speeds a tight loop
+     * reaches 100M instructions inside a normal manifest timeout, which
+     * would make FUEL (quota) race the wall-clock watchdog nondeterministically
+     * on timing-out calls. The limit is therefore the int32 backstop
+     * (2,147,483,647 ≈ several seconds of pure spinning at device speeds):
+     * wall-clock (Q7) is the primary CPU bound per the freeze; fuel only
+     * trips as a runaway guard on very long timeouts. The JVM Chicory test
+     * engine does not enforce fuel.
      */
-    const val WASM_FUEL_BUDGET_PROVISIONAL = 100_000_000L
+    const val WASM_FUEL_BUDGET_PROVISIONAL = 2_147_483_647L
 
     /**
      * Guest linear-memory cap in pages (freeze Q15): 2,048 pages = 128 MiB.

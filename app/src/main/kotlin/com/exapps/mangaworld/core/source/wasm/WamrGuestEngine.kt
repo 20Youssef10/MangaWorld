@@ -122,9 +122,16 @@ internal class WamrGuestEngine(
             )
         } catch (e: WasmNativeException) {
             return when (e.code) {
-                WasmNativeException.CODE_TRAP_FUEL -> throw ScriptQuotaExceededException(
-                    e.message ?: "wasm instruction limit exceeded"
-                )
+                WasmNativeException.CODE_TRAP_FUEL ->
+                    if (terminateRequested) {
+                        // Watchdog fired concurrently with the fuel trap: the
+                        // caller's timeout/cancellation is the outcome.
+                        throw CancellationException("wasm terminated")
+                    } else {
+                        throw ScriptQuotaExceededException(
+                            e.message ?: "wasm instruction limit exceeded"
+                        )
+                    }
                 WasmNativeException.CODE_ALLOC_CTX -> throw ScriptQuotaExceededException(
                     "wasm guest memory cap reached allocating ctx (${ctxBytes.size} bytes)"
                 )
