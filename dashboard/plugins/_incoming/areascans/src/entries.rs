@@ -7,7 +7,7 @@ use crate::ajax::{chapter_id_of, parse_ajax_search, parse_secure, ts_reader_imag
 use crate::ctx::Ctx;
 use crate::grid::{parse_manga_cards, seen_push, write_card, Cards};
 use crate::helpers::{
-    char_len, clean_text, encode_for_url, encode_header_url, form_encode, USER_AGENT,
+    char_len, clean_text, encode_for_url, encode_header_url, form_encode, to_static, USER_AGENT,
 };
 use crate::host::{
     fetch_get, fetch_get_h, parse_doc, select_attr, select_html, select_text, try_fetch_get_h,

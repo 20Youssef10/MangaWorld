@@ -176,6 +176,10 @@ impl StrList {
         self.count
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
     pub(crate) fn get_bytes(&self, i: usize) -> &'static [u8] {
         if i >= self.count {
             return &[];
@@ -454,4 +458,3 @@ pub(crate) fn parse_string_array(input: &'static [u8]) -> StrList {
     }
     list
 }
-

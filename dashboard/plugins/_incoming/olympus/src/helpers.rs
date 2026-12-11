@@ -254,7 +254,7 @@ pub(crate) fn parse_full_num(
             j += 1;
         }
         if j > fs {
-            frac_part = Some(&rest[fs..j]);
+            frac_part = Some(to_static(&rest[fs..j]));
             for &b in &bytes[fs..j] {
                 frac_val = frac_val * 10.0 + (b - b'0') as f64;
                 frac_scale *= 10.0;
