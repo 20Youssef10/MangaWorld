@@ -1,0 +1,25 @@
+{
+  "allowedHosts": [
+    "lavascans.com"
+  ],
+  "baseUrl": "https://lavascans.com",
+  "config": {
+    "listPath": "/browse-manga/"
+  },
+  "enabledByDefault": true,
+  "engine": "mangareader",
+  "engineApi": 1,
+  "id": "lavascans",
+  "issuedAt": "2026-12-11T16:17:55Z",
+  "logo": "lavascans/v4/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "8.9.0",
+  "names": {
+    "ar": "لاڤا سكانز",
+    "en": "LavaScans"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 4,
+  "signature": "ed25519:official-1:307akItyWEcUz3bQQzNpazfa90ElUEvU2lxhE2ZlcrJI7PaQ4zMdUxoEVTBS6y9CKdH0DEHloN+vLW0qyh8fAQ=="
+}

@@ -293,8 +293,14 @@ class PluginBootstrapTelemetryTest {
      * A bundled APK pilot must never move a synced pointer BACKWARDS
      * (2026-10-19, found on a 2-device cohort). The safety-status guard only
      * covered QUARANTINED/REVOKED/DISABLED, so an ENABLED record at a newer
-     * version was overwritten by the bundled v1 on every cold start: the sync
-     * engine reported `Updated`, and the next boot reverted it.
+     * version was overwritten by the bundled asset on every cold start: the
+     * sync engine reported `Updated`, and the next boot reverted it.
+     *
+     * Wave 2 raised the hijala floor asset to the signed v4 manifest
+     * (version field 4, shipped at the fixed `v1/` asset path), so the
+     * "synced newer record" premise is now seeded at v5: a v2 record would
+     * legitimately UPGRADE to the bundled v4 and would no longer exercise
+     * the never-backwards guard at all (CI run 48827680822 group 3).
      */
     @Test
     fun bootstrapKeepsPointerNewerThanBundledAsset() = runTest {
@@ -302,7 +308,7 @@ class PluginBootstrapTelemetryTest {
         val index = FakeIndex()
         index.put(
             PluginIndexRecord(
-                "hijala", 2, 1,
+                "hijala", 5, 4,
                 com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL,
                 com.exapps.mangaworld.core.source.plugins.PluginStatus.ENABLED, null
             )
@@ -310,7 +316,7 @@ class PluginBootstrapTelemetryTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index).bootstrap()
         assertTrue(
-            "bundled v1 must not overwrite a synced v2: $outcomes",
+            "bundled v4 must not overwrite a synced v5: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Skipped &&
                     it.id == "hijala" && it.reason.contains("newer than bundled")
@@ -320,7 +326,7 @@ class PluginBootstrapTelemetryTest {
         // and Kotlin will not implicitly widen Int to the (long, long, String) form.
         assertEquals(
             "pointer must stay at the synced version",
-            2L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
+            5L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
         )
     }
 

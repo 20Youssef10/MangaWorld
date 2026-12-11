@@ -31,13 +31,27 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * Device repro (v9.1.4 fleet diagnosis): the promoted `manonga` payload fails
- * the REAL sync install path on-device (`sync manonga failed: null`) while the
- * [ScriptCanaryTest] fixture-execution gate stays green. This test drives the
- * exact production pieces the canary skips — real [PluginStore.verify],
- * [ScriptPluginLoader.load] via [PluginRunnerFactory.createScript], real
- * persist + [registerVerified] — with the byte-identical promoted payload, so
- * a JVM failure prints the full (unminified) stack CI-side.
+ * Device repro (v9.1.4 fleet diagnosis): the promoted `manonga` script
+ * payload failed the REAL sync install path on-device
+ * (`sync manonga failed: null`) while the [ScriptCanaryTest] fixture-
+ * execution gate stayed green. This test drives the exact production
+ * pieces the canary skips — real [PluginStore.verify] together with the
+ * real sync engine's fetch/persist/register flow, [ScriptPluginLoader.load]
+ * via [PluginRunnerFactory.createScript], real persist +
+ * [registerVerified] — with byte-identical payload bytes, so a JVM failure
+ * prints the full (unminified) stack CI-side.
+ *
+ * Retargeted by the manonga v12 WASM promotion (7cdd92a): the promoted
+ * public payload is now a WASM guest, but this repro's named subject is
+ * the SCRIPT sync-install path (`createScript` + `ScriptPluginLoader`),
+ * so it now drives the ARCHIVED v11 payload
+ * (`dashboard/plugins/_archive/manonga/v11/`) — the formerly promoted
+ * stock the Rhino engine still serves to pre-9.9.0 apps, byte-identical
+ * to the `_incoming` staging copy. Every production piece and the
+ * `Updated` outcome assertion are unchanged; only the bytes' provenance
+ * label moved (archive ≠ silently different mechanics). The promoted
+ * v12 WASM payload's own execution is gated by `ManongaWasmTest` /
+ * `WasmDeviceTest`, and its loader gate by `WasmPluginLoaderTest`.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ManongaSyncReproTest {
@@ -87,24 +101,21 @@ class ManongaSyncReproTest {
         }
     }
 
-    /** Promoted version follows `public/plugins/index.json` (see ScriptCanaryTest). */
-    private fun promotedVersion(): Int {
-        val text = dashboardFile("public", "plugins", "index.json").readText()
-        val entries = org.json.JSONObject(text).getJSONArray("entries")
-        for (i in 0 until entries.length()) {
-            val e = entries.getJSONObject(i)
-            if (e.getString("id") == "manonga") return e.getInt("version")
-        }
-        error("manonga entry missing from promoted index")
-    }
+    /**
+     * Last Rhino-served manonga stock, pinned deliberately (mirrors
+     * ScriptCanaryTest): the public promotion now follows `index.json` to
+     * the v12 WASM guest, which the script sync path must never be driven
+     * with. Bump only when the Rhino-served stock itself is superseded.
+     */
+    private val archivedVersion = 11
 
     @Test
-    fun promotedManongaInstallsThroughRealSyncPath() = runTest {
-        val v = promotedVersion()
-        val manifestBytes = dashboardFile("public", "plugins", "manonga", "v$v", "plugin.json").readBytes()
-        val scriptBytes = dashboardFile("public", "plugins", "manonga", "v$v", "source.js").readBytes()
+    fun archivedManongaScriptInstallsThroughRealSyncPath() = runTest {
+        val v = archivedVersion
+        val manifestBytes = dashboardFile("plugins", "_archive", "manonga", "v$v", "plugin.json").readBytes()
+        val scriptBytes = dashboardFile("plugins", "_archive", "manonga", "v$v", "source.js").readBytes()
         // Fake distribution URLs stay fixed-host; the entry version tracks
-        // the promoted manifest (authorizeInstall binds id+version).
+        // the archived manifest (authorizeInstall binds id+version).
         val manifestUrl = "https://cdn.example/plugins/manonga/v$v/plugin.json"
         val indexUrl = "https://cdn.example/plugins/index.json"
         val bodies = mapOf(
@@ -149,7 +160,7 @@ class ManongaSyncReproTest {
         println("OUTCOMES: ${result.outcomes}")
         val outcome = result.outcomes["manonga"]
         assertTrue(
-            "promoted manonga must install, got: $outcome",
+            "archived manonga v$v script payload must install, got: $outcome",
             outcome is PluginSyncEngine.EntryOutcome.Updated
         )
     }

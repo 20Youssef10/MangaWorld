@@ -16,15 +16,25 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Phase 3 canary gate: the promoted `manonga` script payload verifies and
+ * Phase 3 canary gate: the `manonga` Rhino script payload verifies and
  * executes through the REAL engine on JVM CI (plan §11 — fixture smoke).
  *
- * Reads the dashboard staging copy (source of truth pre-promote) plus the
- * promoted public copy and asserts they agree where they must:
- * - `source.js` bytes identical staging ↔ public (drift fails loudly);
- * - promoted `plugin.json` verifies against the PINNED key via the real
- *   `ManifestParser` (same code path as devices) on production capabilities;
- * - `scriptSha256` pins the exact promoted bytes (checked again at build);
+ * Retargeted by the manonga v12 WASM promotion (7cdd92a): the promoted
+ * public payload is now `v12/source.wasm` (`minAppVersion 9.9.0`), which
+ * the Rhino runner must never be pointed at. This suite therefore drives
+ * the ARCHIVED v11 payload (`dashboard/plugins/_archive/manonga/v11/` —
+ * the formerly promoted stock, byte-identical to the `_incoming` staging
+ * copy) — exactly the bytes the Rhino engine still serves to pre-9.9.0
+ * apps. The v12 WASM guest is gated separately (`ManongaWasmTest`,
+ * `WasmDeviceTest`); pointing this canary at it would silently change
+ * what it proves.
+ *
+ * Asserts the same properties as before, against the archived stock:
+ * - `source.js` bytes identical staging ↔ archived v11 (drift fails loudly);
+ * - archived `plugin.json` verifies against the PINNED key via the real
+ *   `ManifestParser` (same code path as devices) on production capabilities
+ *   (v11 `minAppVersion 9.1.0` fits the 9.1.0 test host unchanged);
+ * - `scriptSha256` pins the exact archived bytes (checked again at build);
  * - all five entries + `genres` execute against CAPTURED fixtures through a
  *   fake fetcher (no sockets) with shaped assertions.
  *
@@ -62,58 +72,59 @@ class ScriptCanaryTest {
             )
     }
 
-    /** Promoted version follows `public/plugins/index.json` (v1 lives in `_archive`
-     * after a promotion — hardcoding a version breaks on every bump). */
-    private fun promotedVersion(): Int {
-        val text = dashboardFile("public", "plugins", "index.json").readText()
-        val entries = org.json.JSONObject(text).getJSONArray("entries")
-        for (i in 0 until entries.length()) {
-            val e = entries.getJSONObject(i)
-            if (e.getString("id") == "manonga") return e.getInt("version")
-        }
-        error("manonga entry missing from promoted index")
-    }
+    /**
+     * The last Rhino-served manonga stock, pinned deliberately: unlike the
+     * public promotion (which follows `index.json` and moved to the v12 WASM
+     * guest), this canary must keep exercising the archived script payload
+     * pre-9.9.0 devices still receive. Bump only when the Rhino-served stock
+     * itself is superseded by a newer archived script version.
+     */
+    private val archivedVersion = 11
 
     private fun staging(name: String): ByteArray =
         dashboardFile("plugins", "_incoming", "manonga", name).readBytes()
 
-    private fun published(name: String): ByteArray =
-        dashboardFile("public", "plugins", "manonga", "v${promotedVersion()}", name).readBytes()
+    private fun archived(name: String): ByteArray =
+        dashboardFile("plugins", "_archive", "manonga", "v$archivedVersion", name).readBytes()
 
     private fun fixture(name: String): ByteArray =
         dashboardFile("plugins", "_incoming", "manonga", "fixtures", name).readBytes()
 
     @Test
-    fun stagedAndPromotedPayloadsAgree() {
-        // source.js must be byte-identical staging ↔ public; plugin.json differs
-        // ONLY by the promote-time fields (scriptSha256 pin + signature).
+    fun stagedAndArchivedPayloadsAgree() {
+        // source.js must be byte-identical staging ↔ archived v11; plugin.json
+        // differs ONLY by the promote-time fields (scriptSha256 pin + signature).
         assertTrue(
-            staging("source.js").contentEquals(published("source.js"))
+            staging("source.js").contentEquals(archived("source.js"))
         )
         val staged = String(staging("plugin.json"), Charsets.UTF_8)
-        val public = String(published("plugin.json"), Charsets.UTF_8)
-        assertTrue(public.contains("\"signature\": \"ed25519:official-1:"))
+        val archivedJson = String(archived("plugin.json"), Charsets.UTF_8)
+        assertTrue(archivedJson.contains("\"signature\": \"ed25519:official-1:"))
         assertTrue(!staged.contains("ed25519:official-1:"))
     }
 
     private fun verifiedManifest(): com.exapps.mangaworld.core.source.plugins.PluginManifest {
-        val bytes = published("plugin.json")
+        val bytes = archived("plugin.json")
+        // 9.1.0 host is deliberate and unchanged: archived v11 carries
+        // minAppVersion 9.1.0, so the compat gate admits it exactly as a
+        // pre-9.9.0 device would (the promoted v12 WASM manifest would be
+        // INCOMPATIBLE here — by design; it is not this suite's subject).
         val parser = ManifestParser(
             trustedKeys = PluginTrust.pinnedKeys(),
             host = PluginTrust.productionCapabilities("9.1.0")
         )
         val result = parser.parseAndVerify(bytes)
         assertTrue(
-            "promoted canary must verify: $result",
+            "archived v$archivedVersion Rhino canary must verify: $result",
             result is ManifestResult.Valid
         )
         result as ManifestResult.Valid
         assertEquals("manonga", result.manifest.id.value)
-        assertEquals(promotedVersion(), result.manifest.version)
-        // The pin binds the exact promoted bytes (checked again at build).
+        assertEquals(archivedVersion, result.manifest.version)
+        // The pin binds the exact archived bytes (checked again at build).
         assertEquals(
             result.manifest.scriptSha256,
-            ScriptPluginLoader.sha256Hex(published("source.js")).lowercase()
+            ScriptPluginLoader.sha256Hex(archived("source.js")).lowercase()
         )
         return result.manifest
     }
@@ -138,7 +149,7 @@ class ScriptCanaryTest {
             RecordingPluginTelemetry(),
             Dispatchers.Unconfined
         )
-        return factory.create(manifest, published("source.js")).getOrThrow()
+        return factory.create(manifest, archived("source.js")).getOrThrow()
     }
 
     @Test
@@ -221,7 +232,7 @@ class ScriptCanaryTest {
             RecordingPluginTelemetry(),
             Dispatchers.Unconfined
         )
-        val scraper = factory.create(manifest, published("source.js")).getOrThrow()
+        val scraper = factory.create(manifest, archived("source.js")).getOrThrow()
         val home = scraper.getHomeData().getOrThrow()
         println(
             "LIVE-SNAPSHOT: featured=${home.featured.size} " +

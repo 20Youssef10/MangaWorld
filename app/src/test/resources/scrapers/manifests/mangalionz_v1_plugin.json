@@ -1,0 +1,30 @@
+{
+  "allowedHosts": [
+    "manga-lionz.org",
+    "lionz.manga-lionz.org",
+    "templeo.manga-lionz.org"
+  ],
+  "baseUrl": "https://manga-lionz.org",
+  "config": {
+    "chapterAction": "manga_get_chapters",
+    "chapterListStrategy": "numericAction",
+    "imageRefererPolicy": "chapter",
+    "searchAction": "wp-manga-search-manga"
+  },
+  "enabledByDefault": true,
+  "engine": "madara",
+  "engineApi": 1,
+  "id": "mangalionz",
+  "issuedAt": "2026-12-11T16:17:55Z",
+  "logo": "mangalionz/v1/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا ليونز",
+    "en": "MangaLionz"
+  },
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 1,
+  "signature": "ed25519:official-1:Q3NV5B/PBzgi5INhABTHNyUI85NRKcNdRXcHjOOcwMLOGAXl1hCE+AnpgmO2g7Uw7WF0XGpqDM3XuyHSeHG9Ag=="
+}

@@ -74,7 +74,15 @@ class DescriptorParityTest {
 
     /** Parses the exact signed manifest bytes under test (signature + schema). */
     private fun manifestFrom(res: String): PluginManifest {
-        val bytes = javaClass.getResource("/scrapers/$res")!!.readBytes()
+        // Fail with the resource name, never a bare NPE: the signed-byte copies
+        // under scrapers/manifests/ must be committed alongside this test
+        // (their absence was CI run 48827680822 group 1 — files existed on the
+        // authoring disk but were not in the commit).
+        val bytes = javaClass.getResource("/scrapers/$res")?.readBytes()
+            ?: error(
+                "manifest fixture missing on test classpath: /scrapers/$res " +
+                    "(commit the signed-byte copies under scrapers/manifests/)"
+            )
         val parser = ManifestParser(
             trustedKeys = PluginTrust.pinnedKeys(),
             host = PluginTrust.productionCapabilities("9.9.0")
