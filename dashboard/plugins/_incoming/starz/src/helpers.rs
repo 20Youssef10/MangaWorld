@@ -727,3 +727,120 @@ pub(crate) fn split_alt_titles(raw: &str) -> StrList {
     }
     out
 }
+
+/// Raw attribute value from an HTML tag string (first `name="..."` /
+/// `name='...'` preceded by whitespace), "" when absent. Unlike the host
+/// `mw_select_attr` (which absolutises URL attrs via
+/// `URI.resolve().toASCIIString()`, percent-encoding non-ASCII path
+/// bytes), this returns the attribute exactly as written — matching
+/// Jsoup `abs:src`/raw attr behaviour for cover URLs (e.g. Arabic-digit
+/// filenames stay raw; the builtin's `.absoluteUrl()` then only joins
+/// against the base, never encodes).
+pub(crate) fn raw_attr(tag: &str, name: &str) -> &'static str {
+    let bytes = tag.as_bytes();
+    let nb = name.as_bytes();
+    if nb.is_empty() || bytes.len() < nb.len() {
+        return "";
+    }
+    let mut i = 0usize;
+    while i + nb.len() <= bytes.len() {
+        if &bytes[i..i + nb.len()] == nb
+            && (i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'\r'))
+        {
+            let mut j = i + nb.len();
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'=' {
+                j += 1;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r') {
+                    j += 1;
+                }
+                if j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'') {
+                    let q = bytes[j];
+                    let start = j + 1;
+                    let mut k = start;
+                    while k < bytes.len() && bytes[k] != q {
+                        k += 1;
+                    }
+                    return to_static(&tag[start..k]);
+                }
+            }
+        }
+        i += 1;
+    }
+    ""
+}
+
+/// First `<img>` tag in an HTML fragment and its raw
+/// (data-src, data-lazy-src, src) attributes. When `require_class` is
+/// set, only imgs whose class token list contains it qualify (the
+/// builtin's `.item-thumb img.img-responsive` presence rule read off
+/// the fragment string). None when no matching img exists.
+pub(crate) fn first_img_raw(
+    html: &str,
+    require_class: Option<&str>,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    let bytes = html.as_bytes();
+    let mut pos = 0usize;
+    loop {
+        let rel = find_sub(&html[pos..], "<img")?;
+        let start = pos + rel;
+        let after = start + 4;
+        if after < bytes.len()
+            && !matches!(bytes[after], b' ' | b'\t' | b'\n' | b'\r' | b'/' | b'>')
+        {
+            pos = after;
+            continue;
+        }
+        // Tag end: first '>' outside quotes.
+        let mut j = after;
+        let mut quote: u8 = 0;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if quote != 0 {
+                if b == quote {
+                    quote = 0;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = b;
+            } else if b == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
+            return None;
+        }
+        let tag = &html[start..=j];
+        if let Some(req) = require_class {
+            let class = raw_attr(tag, "class");
+            if !class.split_whitespace().any(|t| t == req) {
+                pos = j + 1;
+                continue;
+            }
+        }
+        return Some((
+            raw_attr(tag, "data-src"),
+            raw_attr(tag, "data-lazy-src"),
+            raw_attr(tag, "src"),
+        ));
+    }
+}
+
+/// `preferredImageUrl` over RAW attribute values (data-src/data-lazy
+/// first, then src; blank and `data:` skipped). Callers absolutise the
+/// result with `absolute_url_base` (no encoding), mirroring the
+/// builtin's `preferredImageUrl()?.absoluteUrl()` chain.
+pub(crate) fn preferred_raw(data_src: &str, data_lazy: &str, src: &str) -> &'static str {
+    let ds = data_src.trim();
+    let chosen = if ds.is_empty() { data_lazy.trim() } else { ds };
+    if !chosen.is_empty() && !chosen.starts_with("data:") {
+        return to_static(chosen);
+    }
+    let src = src.trim();
+    if !src.is_empty() && !src.starts_with("data:") {
+        return to_static(src);
+    }
+    ""
+}

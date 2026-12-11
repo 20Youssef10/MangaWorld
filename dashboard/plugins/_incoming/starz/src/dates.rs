@@ -126,51 +126,90 @@ const ARABIC_MONTHS: &[(&str, i64)] = &[
     ("ديسمبر", 12),
 ];
 
-/// ScraperText.parseArabicDate: "d MMM yyyy" after Arabic-month replacement,
-/// at UTC midnight.
+/// ScraperText.parseArabicDate: trim, replace Arabic month names with
+/// English abbreviations, then a STRICT full-string "d MMM yyyy" parse
+/// at UTC midnight. Strictness is load-bearing: Madara date labels use
+/// the Arabic comma ("28 نوفمبر، 2026"), which makes the Kotlin
+/// formatter fail (date -> null) — a lenient digit-run extraction
+/// would wrongly succeed. Mirror the strictness exactly.
 pub(crate) fn arabic_date_to_epoch_ms(s: &str) -> Option<i64> {
-    let t = s.trim();
-    if t.is_empty() {
+    let raw = s.trim();
+    if raw.is_empty() {
         return None;
     }
-    let mut month: Option<i64> = None;
-    for (name, num) in ARABIC_MONTHS {
-        if t.contains(name) {
-            month = Some(*num);
-            break;
-        }
+    let mut t: &'static str = crate::helpers::to_static(raw);
+    for (name, en) in ARABIC_MONTHS_EN {
+        t = crate::helpers::replace_all(t, name, en);
     }
-    let month = month?;
-    // Day = first digit run, year = last digit run of 4.
-    let mut day: Option<i64> = None;
-    let mut year: Option<i64> = None;
-    let bytes = t.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            let mut v: i64 = 0;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                v = v * 10 + (bytes[i] - b'0') as i64;
-                i += 1;
-            }
-            let len = i - start;
-            if day.is_none() {
-                day = Some(v);
-            }
-            if len == 4 {
-                year = Some(v);
-            }
-        } else {
-            i += 1;
-        }
+    // Strict "d MMM yyyy": exactly three single-space-separated parts.
+    let mut parts = t.split(' ');
+    let day_s = parts.next()?;
+    let mon_s = parts.next()?;
+    let year_s = parts.next()?;
+    if parts.next().is_some() || day_s.is_empty() || mon_s.is_empty() || year_s.is_empty() {
+        return None;
     }
-    let (day, year) = (day?, year?);
-    if !(1..=31).contains(&day) {
+    if day_s.len() > 2 || !day_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if year_s.len() != 4 || !year_s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let month: i64 = match mon_s {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let mut day: i64 = 0;
+    for &b in day_s.as_bytes() {
+        day = day * 10 + (b - b'0') as i64;
+    }
+    let mut year: i64 = 0;
+    for &b in year_s.as_bytes() {
+        year = year * 10 + (b - b'0') as i64;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+    };
+    if day < 1 || day > max_day {
         return None;
     }
     Some(days_from_civil(year, month, day) * 86_400_000)
 }
+
+const ARABIC_MONTHS_EN: &[(&str, &str)] = &[
+    ("يناير", "Jan"),
+    ("فبراير", "Feb"),
+    ("مارس", "Mar"),
+    ("أبريل", "Apr"),
+    ("مايو", "May"),
+    ("يونيو", "Jun"),
+    ("يوليو", "Jul"),
+    ("أغسطس", "Aug"),
+    ("سبتمبر", "Sep"),
+    ("أكتوبر", "Oct"),
+    ("نوفمبر", "Nov"),
+    ("ديسمبر", "Dec"),
+];
 
 pub(crate) fn parse_date_ms(s: &str) -> Option<i64> {
     iso_to_epoch_ms(s).or_else(|| arabic_date_to_epoch_ms(s))

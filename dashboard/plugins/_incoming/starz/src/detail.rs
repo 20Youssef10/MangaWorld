@@ -8,8 +8,8 @@ use crate::chapters::{chapter_date, parse_admin_json, parts_value, Chapters, Rel
 use crate::ctx::Ctx;
 use crate::helpers::{
     absolute_url_base, clean_text, contains_ci_ascii, contains_sub, encode_for_header,
-    extract_views, first_num, float_id_str, last_segment_number, list_contains,
-    parse_chapter_title, split_alt_titles, to_static, USER_AGENT,
+    extract_views, first_img_raw, first_num, float_id_str, last_segment_number, list_contains,
+    parse_chapter_title, preferred_raw, split_alt_titles, to_static, USER_AGENT,
 };
 use crate::host::{
     fetch_get, parse_doc, select_attr, select_html, select_text, try_fetch_get_h, try_fetch_post,
@@ -102,17 +102,16 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     };
 
     // Cover: first .summary_image/.profile-manga img, preferred slots.
-    let cover_ds = select_attr(doc, ".summary_image img, .profile-manga img", "data-src");
-    let cover_lz = select_attr(
-        doc,
-        ".summary_image img, .profile-manga img",
-        "data-lazy-src",
-    );
-    let cover_srcs = select_attr(doc, ".summary_image img, .profile-manga img", "src");
-    let cover: &'static str = if cover_srcs.is_empty() {
+    // Cover: first .summary_image/.profile-manga img, preferred slots
+    // over RAW attrs (host lists percent-encode non-ASCII paths).
+    let cover_htmls = select_html(doc, ".summary_image img, .profile-manga img");
+    let cover: &'static str = if cover_htmls.is_empty() {
         ""
     } else {
-        crate::helpers::preferred_at(0, (&cover_ds, &cover_lz, &cover_srcs))
+        match first_img_raw(cover_htmls.get_str(0), None) {
+            Some((ds, lz, sr)) => absolute_url_base(base, preferred_raw(ds, lz, sr)),
+            None => "",
+        }
     };
 
     let h1s = select_text(doc, ".post-title h1");
@@ -240,26 +239,28 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         };
 
     // ── Chapters source 1: inline .listing-chapters_wrap li ──────────────
+    // Anchor-stream with li-boundary reconstruction: the builtin reads
+    // each li's FIRST anchor; a li may carry extra anchors (the live
+    // first li has a duplicate-href second anchor) which would shift a
+    // naive 1-anchor-per-li cursor (losing the last chapter and every
+    // later date). Skip consecutive anchors repeating the chapter-start
+    // href; consume exactly one date slot per chapter-start anchor
+    // (that li's date element, whether or not its number parses).
     let mut chapters = Chapters::new(512);
-    let li_count = select_text(doc, ".listing-chapters_wrap li").len();
     let li_hrefs = select_attr(doc, ".listing-chapters_wrap li a[href]", "href");
     let li_texts = select_text(doc, ".listing-chapters_wrap li a[href]");
     let date_sel = ".listing-chapters_wrap li .chapter-release-date i, .listing-chapters_wrap li .chapter-release-date span";
     let li_date_texts = select_text(doc, date_sel);
     let li_datetimes = select_attr(doc, date_sel, "datetime");
-    let mut href_cursor = 0usize;
+    let mut idx = 0usize;
     let mut date_cursor = 0usize;
-    for _ in 0..li_count {
-        if href_cursor >= li_hrefs.len() {
-            break;
+    while idx < li_hrefs.len() {
+        let href = li_hrefs.get_str(idx);
+        let ch_text = clean_text(li_texts.get_str(idx));
+        idx += 1;
+        while idx < li_hrefs.len() && li_hrefs.get_str(idx) == href {
+            idx += 1;
         }
-        let href = li_hrefs.get_str(href_cursor);
-        let ch_text = clean_text(li_texts.get_str(href_cursor));
-        href_cursor += 1;
-        let (neg, ip, fp) = match chapter_num(ch_text, href) {
-            Some(v) => v,
-            None => continue,
-        };
         let (has_date, date_text, date_tok) = if date_cursor < li_date_texts.len() {
             let raw = li_date_texts.get_str(date_cursor);
             let dt = li_datetimes.get_str(date_cursor);
@@ -267,6 +268,10 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
             chapter_date(Some((raw, dt)))
         } else {
             (false, "", "")
+        };
+        let (neg, ip, fp) = match chapter_num(ch_text, href) {
+            Some(v) => v,
+            None => continue,
         };
         let title = parse_chapter_title(ch_text);
         chapters.push(neg, ip, fp, title, href, date_tok, date_text, has_date);
@@ -309,17 +314,17 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         let body_str = str_of(resp);
         if contains_sub(body_str, "wp-manga-chapter") {
             let frag = parse_doc(resp, Some(base));
-            let fli_count = select_attr(frag, "li.wp-manga-chapter, li", "class").len();
             let f_hrefs = select_attr(frag, "li.wp-manga-chapter a[href], li a[href]", "href");
             let f_texts = select_text(frag, "li.wp-manga-chapter a[href], li a[href]");
+            // Anchor-stream (same duplicate-anchor skip as source 1).
             let mut cur = 0usize;
-            for _ in 0..fli_count {
-                if cur >= f_hrefs.len() {
-                    break;
-                }
+            while cur < f_hrefs.len() {
                 let href = f_hrefs.get_str(cur);
                 let ch_text = clean_text(f_texts.get_str(cur));
                 cur += 1;
+                while cur < f_hrefs.len() && f_hrefs.get_str(cur) == href {
+                    cur += 1;
+                }
                 let (neg, ip, fp) = match chapter_num(ch_text, href) {
                     Some(v) => v,
                     None => continue,
@@ -365,27 +370,22 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
                     continue;
                 }
                 let frag = parse_doc(data_html.as_bytes(), Some(base));
-                let ali_count = select_text(frag, "li").len();
                 let a_hrefs = select_attr(frag, "li a[href]", "href");
                 let a_texts = select_text(frag, "li a[href]");
                 let a_date_sel = "li .chapter-release-date i, li .chapter-release-date span";
                 let a_date_texts = select_text(frag, a_date_sel);
                 let a_datetimes = select_attr(frag, a_date_sel, "datetime");
+                // Anchor-stream (same duplicate-anchor skip as source 1).
                 let mut cur = 0usize;
                 let mut dcur = 0usize;
                 let mut produced = 0usize;
-                for _ in 0..ali_count {
-                    if cur >= a_hrefs.len() {
-                        break;
-                    }
+                while cur < a_hrefs.len() {
                     let href = a_hrefs.get_str(cur);
                     let ch_text = clean_text(a_texts.get_str(cur));
                     cur += 1;
-                    let (neg, ip, fp) = match chapter_num(ch_text, href) {
-                        Some(v) => v,
-                        None => continue,
-                    };
-                    produced += 1;
+                    while cur < a_hrefs.len() && a_hrefs.get_str(cur) == href {
+                        cur += 1;
+                    }
                     let (has_date, date_text, date_tok) = if dcur < a_date_texts.len() {
                         let raw = a_date_texts.get_str(dcur);
                         let dt = a_datetimes.get_str(dcur);
@@ -394,6 +394,11 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
                     } else {
                         (false, "", "")
                     };
+                    let (neg, ip, fp) = match chapter_num(ch_text, href) {
+                        Some(v) => v,
+                        None => continue,
+                    };
+                    produced += 1;
                     let title = parse_chapter_title(ch_text);
                     chapters.push(neg, ip, fp, title, href, date_tok, date_text, has_date);
                 }

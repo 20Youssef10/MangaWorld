@@ -134,11 +134,21 @@ i.e. the builtin’s action list falls through empty there too).
   fragment re-parses (builtin-faithful; fragments count against the
   per-call 100-document quota, capped at 99 with the parallel path as
   fallback for home/grid >99 cards — main-doc + fragments share the
-  budget, so home’s popular widget uses parallel lists). Detail
-  chapter lists (inline/options/AJAX) use cursor-aligned parallel
-  lists assuming one anchor (and ≤1 date element) per row — the
-  builtin’s per-row scoped reads don’t have that failure mode; live
-  Madara markup is uniform. Related covers align by container order.
+  budget, so home’s popular widget uses parallel lists for
+  link/title). Detail chapter lists use an anchor-stream: consecutive
+  anchors repeating the chapter-start href are skipped (a li may
+  carry extra anchors — the live first li has a duplicate-href second
+  anchor, which a naive 1-anchor-per-li cursor would turn into a
+  one-chapter shift losing the last chapter and every later date),
+  and one date slot is consumed per chapter-start anchor. Covers are
+  read RAW from fragment HTML (data-src/data-lazy/src as written,
+  absolutised without encoding) because the host bridge’s
+  `URI.toASCIIString()` percent-encodes non-ASCII path bytes where
+  Jsoup `abs:src` stays raw (Arabic-digit cover filenames); page
+  `Referer` headers still use `encode_for_header` (different
+  contract). Arabic chapter dates parse strictly (`d MMM yyyy`
+  full-string after month replacement), mirroring Kotlin — labels
+  with the Arabic comma correctly yield null dates.
 - **Chapter-title regex:** guest port removes `الفصل` + number runs
   left-to-right; a non-numeric `الفصل` mention stops the scan (the
   Kotlin regex would continue to a later match) — titles are

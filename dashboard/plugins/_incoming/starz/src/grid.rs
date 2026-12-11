@@ -7,7 +7,10 @@
 // fragment documents count against the per-call 100-doc quota, hence
 // the 99-fragment cap — see README "Alignment").
 
-use crate::helpers::{clean_text, first_num, parse_full_num, preferred_at, slug_from_href};
+use crate::helpers::{
+    absolute_url_base, clean_text, first_img_raw, first_num, parse_full_num, preferred_raw,
+    slug_from_href,
+};
 use crate::host::{parse_doc, select_attr, select_html, select_text};
 use crate::json::{StrList, Writer};
 use crate::{arena_concat, arena_copy};
@@ -85,12 +88,15 @@ pub(crate) fn parse_home(doc: i32, base: &str) -> (Cards, HomeLatest) {
         fracs: StrList::new(n * 2),
     };
     for i in 0..n {
-        let frag = parse_doc(frags.get_str(i).as_bytes(), Some(base));
-        // imgEl required: .item-thumb img.img-responsive
-        let img_probe = select_attr(frag, ".item-thumb img.img-responsive", "src");
-        if img_probe.is_empty() {
-            continue;
-        }
+        let frag_html = frags.get_str(i);
+        let frag = parse_doc(frag_html.as_bytes(), Some(base));
+        // imgEl required: .item-thumb img.img-responsive (raw attrs —
+        // host select_attr absolutises+percent-encodes, Jsoup abs:src
+        // stays raw; covers must match the builtin byte-for-byte).
+        let (ds, lz, src_raw) = match first_img_raw(frag_html, Some("img-responsive")) {
+            Some(v) => v,
+            None => continue,
+        };
         let links = select_attr(frag, ".item-thumb a", "href");
         if links.is_empty() {
             continue;
@@ -100,9 +106,7 @@ pub(crate) fn parse_home(doc: i32, base: &str) -> (Cards, HomeLatest) {
             Some(s) => s,
             None => continue,
         };
-        let ds = select_attr(frag, ".item-thumb img.img-responsive", "data-src");
-        let lz = select_attr(frag, ".item-thumb img.img-responsive", "data-lazy-src");
-        let cover = preferred_at(0, (&ds, &lz, &img_probe));
+        let cover = absolute_url_base(base, preferred_raw(ds, lz, src_raw));
         let title_texts = select_text(
             frag,
             ".post-title a, .post-title h3 a, .item-summary .post-title a",
@@ -154,14 +158,15 @@ pub(crate) fn parse_grid(doc: i32, base: &str) -> Cards {
     );
     let n = core::cmp::min(frags.len(), 99);
     let mut cards = Cards::new(frags.len());
-    let img_sel = "img.img-responsive, .item-thumb img, img";
     let link_sel = ".post-title a[href], .item-thumb a[href], a[href*=\"/manga/\"]";
     for i in 0..n {
-        let frag = parse_doc(frags.get_str(i).as_bytes(), Some(base));
-        let img_srcs = select_attr(frag, img_sel, "src");
-        if img_srcs.is_empty() {
-            continue;
-        }
+        let frag_html = frags.get_str(i);
+        let frag = parse_doc(frag_html.as_bytes(), Some(base));
+        // imgEl required (raw attrs — see parse_home cover note).
+        let (ds, lz, src_raw) = match first_img_raw(frag_html, None) {
+            Some(v) => v,
+            None => continue,
+        };
         let hrefs = select_attr(frag, link_sel, "href");
         if hrefs.is_empty() {
             continue;
@@ -181,9 +186,7 @@ pub(crate) fn parse_grid(doc: i32, base: &str) -> Cards {
         if title.is_empty() {
             continue;
         }
-        let ds = select_attr(frag, img_sel, "data-src");
-        let lz = select_attr(frag, img_sel, "data-lazy-src");
-        let cover = preferred_at(0, (&ds, &lz, &img_srcs));
+        let cover = absolute_url_base(base, preferred_raw(ds, lz, src_raw));
         cards.push(slug, title, cover, href, "");
     }
     cards

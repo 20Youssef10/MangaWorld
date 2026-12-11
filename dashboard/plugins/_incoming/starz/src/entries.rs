@@ -5,9 +5,10 @@
 use crate::ctx::Ctx;
 use crate::grid::{parse_grid, parse_home, seen_push, write_cards, Cards};
 use crate::helpers::{
-    clean_text, encode_for_header, encode_for_url, form_encode, preferred_at, to_static,
+    absolute_url_base, clean_text, encode_for_header, encode_for_url, first_img_raw, form_encode,
+    preferred_at, preferred_raw, to_static,
 };
-use crate::host::{fetch_get, fetch_get_h, parse_doc, select_attr, select_text};
+use crate::host::{fetch_get, fetch_get_h, parse_doc, select_attr, select_html, select_text};
 use crate::json::{StrList, Writer};
 use crate::{arena_concat, arena_copy, str_of};
 
@@ -34,7 +35,7 @@ fn headers_json(pairs: &[(&str, &str)]) -> &'static str {
 
 // ─── Home ────────────────────────────────────────────────────────────────────
 
-fn parse_popular(doc: i32) -> Cards {
+fn parse_popular(doc: i32, base: &str) -> Cards {
     // Builtin per widget item: first .popular-img img (required), first
     // a[href] link, title from .post-title a/.popular-title else the
     // link's title attr. Doc-wide parallel lists (uniform widget
@@ -68,6 +69,9 @@ fn parse_popular(doc: i32) -> Cards {
         doc,
         ".widget-manga-recent .popular-item-wrap .post-title a, .widget-manga-recent .popular-item-wrap .popular-title",
     );
+    // Raw container HTML for un-encoded cover extraction (host lists
+    // percent-encode non-ASCII paths; Jsoup abs:src stays raw).
+    let containers = select_html(doc, ".widget-manga-recent .popular-item-wrap");
     let n = core::cmp::min(img_srcs.len(), links.len());
     let mut cards = Cards {
         slugs: StrList::new(n),
@@ -87,7 +91,22 @@ fn parse_popular(doc: i32) -> Cards {
         } else {
             clean_text(link_titles.get_str(i))
         };
-        let cover = preferred_at(i, (&img_ds, &img_lz, &img_srcs));
+        let cover_host = preferred_at(i, (&img_ds, &img_lz, &img_srcs));
+        let cover: &'static str = if i < containers.len() {
+            match first_img_raw(containers.get_str(i), None) {
+                Some((ds, lz, sr)) => {
+                    let r = preferred_raw(ds, lz, sr);
+                    if r.is_empty() {
+                        cover_host
+                    } else {
+                        absolute_url_base(base, r)
+                    }
+                }
+                None => cover_host,
+            }
+        } else {
+            cover_host
+        };
         cards.slugs.push(arena_copy(slug.as_bytes()));
         cards.titles.push(arena_copy(title.as_bytes()));
         cards.covers.push(arena_copy(cover.as_bytes()));
@@ -101,7 +120,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let doc = parse_doc(fetch_get(base), Some(base));
     let (cards, latest) = parse_home(doc, base);
-    let popular = parse_popular(doc);
+    let popular = parse_popular(doc, base);
 
     // Builtin derivation: featured = popular.ifEmpty { mangaCards }.take(8),
     // trending = popular.ifEmpty { mangaCards }.take(20).
