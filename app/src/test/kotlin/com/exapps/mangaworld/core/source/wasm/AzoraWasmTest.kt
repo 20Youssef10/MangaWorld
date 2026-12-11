@@ -82,7 +82,16 @@ class AzoraWasmTest {
             .followRedirects(false)
             .addInterceptor { chain ->
                 val req: Request = chain.request()
-                val bytes = bodies[req.url.toString()]
+                // OkHttp canonicalises a bare-origin request URL to a
+                // trailing slash ("https://host" -> "https://host/"), while
+                // the builtin builds its home URL from the slash-less
+                // resolvedBaseUrl. Without this fallback the stub 404s the
+                // home fetch, fetchRawHtml returns "" and the builtin
+                // throws "Azora home HTML unavailable" (AzoraScraper.kt:205)
+                // before any island parsing — a harness routing miss, not
+                // guest/builtin divergence. Path-bearing URLs are exact.
+                val url = req.url.toString()
+                val bytes = bodies[url] ?: bodies[url.trimEnd('/')]
                 Response.Builder()
                     .request(req)
                     .protocol(Protocol.HTTP_1_1)

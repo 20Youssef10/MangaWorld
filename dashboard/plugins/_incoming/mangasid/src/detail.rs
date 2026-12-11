@@ -434,6 +434,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         }
         w.quoted(alt_titles.get_str(i));
     }
+    w.push(b']');
     if let Some(a) = author {
         w.s(",\"authorName\":");
         w.quoted(a);

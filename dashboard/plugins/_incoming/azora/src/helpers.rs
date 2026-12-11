@@ -526,7 +526,7 @@ pub(crate) fn java_hash_code(s: &str) -> i32 {
 /// Stable descending sort of `idx` by the f64 parsed from tokens[k],
 /// then by token text (the lists are reused by the detail writers).
 pub(crate) fn sort_indices_desc(idx: &mut [u32], tokens: &StrList) {
-    // Insertion sort, stable (strict > keeps equal keys in input order,
+    // Insertion sort, stable (strict < keeps equal keys in input order,
     // matching Kotlin's stable sortedByDescending).
     for i in 1..idx.len() {
         let key = idx[i];
@@ -535,7 +535,7 @@ pub(crate) fn sort_indices_desc(idx: &mut [u32], tokens: &StrList) {
         while j > 0 {
             let prev = idx[j - 1] as usize;
             let prev_val = parse_f64_full(tokens.get_str(prev)).unwrap_or(0.0);
-            if prev_val > key_val {
+            if prev_val < key_val {
                 idx[j] = idx[j - 1];
                 j -= 1;
             } else {

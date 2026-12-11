@@ -157,9 +157,17 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
             }
             raw = cand;
         }
-        if raw.is_empty() || starts_with_data_ci(raw) {
-            continue;
-        }
+        // Builtin cascade end: preferredImageUrl's abs:src leg resolves an
+        // empty/absent src against the document base (the chapter URL) in
+        // Jsoup, so all-empty reader slots yield the chapter URL itself
+        // (distinct() below collapses repeats). The host bridge returns ""
+        // for blank attrs, so mirror that effective value here instead of
+        // dropping the slot.
+        let raw: &'static str = if raw.is_empty() || starts_with_data_ci(raw) {
+            chapter_url
+        } else {
+            raw
+        };
         let src: &'static str = if raw.starts_with("http") {
             raw
         } else if let Some(rest) = raw.strip_prefix("//") {

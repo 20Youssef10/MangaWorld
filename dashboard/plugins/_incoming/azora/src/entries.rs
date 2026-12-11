@@ -83,8 +83,8 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let headers =
         "{\"Accept\":\"text/html,application/xhtml+xml\",\"Accept-Language\":\"ar,en;q=0.9\"}";
     let raw = fetch_get_headers(base, headers);
-    if raw.is_empty() {
-        trap(); // builtin: error("Azora home HTML unavailable")
+    if str_of(raw).trim().is_empty() {
+        trap(); // builtin: error("Azora home HTML unavailable") on isBlank()
     }
 
     // Latest chapters <- ChapterUpdatesSectionIsland.items
