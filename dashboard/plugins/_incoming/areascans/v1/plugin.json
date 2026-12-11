@@ -22,5 +22,6 @@
   "timeoutMs": 30000,
   "version": 1,
   "wasmApi": 1,
-  "wasmSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  "wasmSha256": "ec0f83346a6bcc2799f4cfc5703da6a5c5f7c391a1c2116641940defdce6a471",
+  "signature": "ed25519:official-1:5r+WmwGKL8gcezRTItLDXqG2u9jlV2anROZoUUD5FuUKEuidSZckA+WaWcl7AcN7K8cGke5bKfBOMQQM/rPTBA=="
 }

@@ -20,9 +20,9 @@
   },
   "requiresPermission": false,
   "requiresVerification": false,
-  "signature": "ADDED_AT_SIGN_STEP_SEE_README",
   "timeoutMs": 30000,
   "version": 1,
   "wasmApi": 1,
-  "wasmSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  "wasmSha256": "cab8042c8b353f17c6e32afa66fad60c2934d8aac3fca265b7f148f74785bf9f",
+  "signature": "ed25519:official-1:kOvspRaT109vvKWhuTZj1O+4Rz+LfxiJKopEtMCvxfEmYQEZ2ySz8+y0wMVTNaEwl5kI9qQaYo9SuPLQB1fuCw=="
 }
