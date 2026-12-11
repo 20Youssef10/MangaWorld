@@ -351,6 +351,13 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || env == nullptr) {
         return JNI_ERR;
     }
+    // WAMR must be initialised before ANY runtime API (register_natives
+    // allocates through wasm_runtime_malloc). Missing this call was the
+    // slice-7 device failure (CI run 48731554162): register_natives failed
+    // with "memory hasn't been initialized" and OnLoad returned JNI_ERR.
+    if (!wasm_runtime_init()) {
+        return JNI_ERR;
+    }
     jclass dispatch = env->FindClass(
         "com/exapps/mangaworld/core/source/wasm/WasmBridgeDispatch");
     if (dispatch == nullptr) return JNI_ERR;

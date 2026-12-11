@@ -178,6 +178,16 @@ class WasmRunnerFactory @Inject constructor(
             guestEngineFactory.load(manifest, wasmBytes)
         } catch (e: ScriptCompileException) {
             return Result.failure(e)
+        } catch (e: LinkageError) {
+            // Native library unavailable (UnsatisfiedLinkError from
+            // System.loadLibrary / failed WamrNative <clinit> surfacing as
+            // ExceptionInInitializerError/NoClassDefFoundError): a typed
+            // load-gate failure, never an escaping Error (slice 7 follow-up).
+            return Result.failure(
+                ScriptCompileException(
+                    "wasm native library unavailable: ${e.message?.take(160)}"
+                )
+            )
         } catch (e: Exception) {
             return Result.failure(
                 ScriptCompileException(

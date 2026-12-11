@@ -114,6 +114,12 @@ internal class WamrGuestEngine(
                 instructionLimit = WasmContract.WASM_FUEL_BUDGET_PROVISIONAL.toInt(),
                 maxResultBytes = WasmContract.WASM_MAX_RESULT_BYTES
             )
+        } catch (e: LinkageError) {
+            // Defensive: a failed <clinit> cannot recur after a successful
+            // loadModule, but map it typed rather than escaping if it does.
+            throw ScriptCompileException(
+                "wasm native library unavailable: ${e.message?.take(160)}"
+            )
         } catch (e: WasmNativeException) {
             return when (e.code) {
                 WasmNativeException.CODE_TRAP_FUEL -> throw ScriptQuotaExceededException(
@@ -151,7 +157,12 @@ internal class WamrGuestEngine(
         terminateRequested = true
         val token = currentToken
         if (token != 0L) {
-            WamrNative.terminateByToken(token)
+            try {
+                WamrNative.terminateByToken(token)
+            } catch (_: LinkageError) {
+                // Native library never initialised (load would already have
+                // failed typed): termination is best-effort, never fatal here.
+            }
         }
     }
 }
