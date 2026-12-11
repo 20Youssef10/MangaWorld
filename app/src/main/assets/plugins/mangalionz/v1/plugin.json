@@ -1,0 +1,25 @@
+{
+  "allowedHosts": [
+    "lionzmanga.com",
+    "lionz.lionzmanga.com",
+    "tempmanhwa.starzmanga.org"
+  ],
+  "baseUrl": "https://lionzmanga.com",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "madara",
+  "engineApi": 1,
+  "id": "mangalionz",
+  "issuedAt": "2026-12-11T22:03:22Z",
+  "logo": "mangalionz/v1/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا ليونز",
+    "en": "MangaLionz"
+  },
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 1,
+  "signature": "ed25519:official-1:RIe4qMYxp8Tn7lHfWDYk3ISjipcRuOOMAZtDbViG8XyCzMd7295CVyVGvvbp4Qgb9E0nKaiFWqiZiIJzaX50Ag=="
+}

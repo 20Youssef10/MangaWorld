@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.AssetManager
 import com.exapps.mangaworld.BuildConfig
+import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
 import com.exapps.mangaworld.core.source.plugins.BundledPluginLoader
 import com.exapps.mangaworld.core.source.sync.EtagStore
@@ -14,6 +15,7 @@ import com.exapps.mangaworld.core.source.plugins.PluginStore
 import com.exapps.mangaworld.core.source.plugins.PluginTrust
 import com.exapps.mangaworld.core.source.plugins.PluginTrustKeys
 import com.exapps.mangaworld.core.source.plugins.PluginUpgradeReconciler
+import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
 import com.exapps.mangaworld.core.source.plugins.PrefsAppVersionStore
 import io.mockk.every
 import io.mockk.mockk
@@ -33,9 +35,12 @@ import java.io.File
  *
  * Pilots verify against the REAL pinned key and on-disk pilot assets (same
  * proof as `BundledPilotTest`). Slice 4 semantics: the floor loader attempts
- * every LEGACY_ALL id — hijala/lavascans assets exist and now ACTIVATE via
- * runner-build (no builtin-engine comparison anymore), the other 15 ids
- * collapse into one bounded `asset missing` skip count.
+ * every LEGACY_ALL id. The floor is now complete — all 17 ids ship an asset
+ * (hijala/lavascans at v4 bytes in the v1 path, the other fifteen at v1,
+ * mangalionz included at its revived lionzmanga.com manifest) — so on a
+ * fresh index every id verifies, persists, smoke-builds and ACTIVATES via
+ * runner-build (no builtin-engine comparison anymore); the bounded
+ * `asset missing` skip count is 0.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PluginBootstrapTelemetryTest {
@@ -95,13 +100,23 @@ class PluginBootstrapTelemetryTest {
         val trustKeys: PluginTrustKeys = mockk {
             every { current() } returns (keys ?: PluginTrust.pinnedKeys())
         }
+        // Wasm floor ids smoke through createWasm, whose Result return the
+        // relaxed mock does not answer deterministically — stub it the way
+        // PluginSyncEngineTest.scrapingRunners() stubs createScript, so the
+        // aggregate expectations below hinge on loader logic, not mockk
+        // relaxed-Result internals. Descriptor smoke keeps the relaxed
+        // child-mock answer the pilots already rely on.
+        val runnerFactory: PluginRunnerFactory = mockk(relaxed = true) {
+            every { createWasm(any(), any()) } returns
+                Result.success(mockk<MangaScraper>(relaxed = true))
+        }
         return BundledPluginLoader(
             context = context,
             registry = registry,
             store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined),
             index = indexStore,
             trustKeys = trustKeys,
-            runnerFactory = mockk(relaxed = true),
+            runnerFactory = runnerFactory,
             reconciler = PluginUpgradeReconciler(
                 index,
                 PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined),
@@ -278,13 +293,19 @@ class PluginBootstrapTelemetryTest {
     fun bootstrapEmitsAggregateReport() = runTest {
         val telemetry = RecordingPluginTelemetry()
         val outcomes = loader(telemetry).bootstrap()
-        // Slice 4 floor: one outcome per legacy id. The two real assets
-        // activate via runner-build (relaxed-mock factory); the other 15
-        // ids have no asset yet and collapse into the bounded skip count.
+        // Complete floor: one outcome per legacy id, and every id activates
+        // on a fresh fake index — each asset verifies against the REAL pin,
+        // persists (wasm pin-checked), smoke-builds via the fake factory
+        // (descriptor relaxed child; wasm stubbed success — see loader())
+        // and registers OFFICIAL (Installed for new ids, Superseded for the
+        // two fixture builtins). No consent gates: no copied manifest
+        // carries requiresPermission. Mangalionz included: its revived
+        // lionzmanga.com manifest is signed and copied like the rest.
         assertEquals(BuiltinSourceIds.LEGACY_ALL.size, outcomes.size)
         val report = telemetry.bootstraps.single()
-        assertEquals(setOf("hijala", "lavascans"), report.activatedIds.toSet())
-        assertEquals(15, report.skippedByReason["asset missing"])
+        assertEquals(BuiltinSourceIds.LEGACY_ALL, report.activatedIds.toSet())
+        assertEquals(0, report.skippedByReason["asset missing"] ?: 0)
+        assertTrue(report.skippedByReason.isEmpty())
         assertEquals(0, report.reconciled)
         assertEquals(BuildConfig.VERSION_NAME, report.appVersion)
     }
