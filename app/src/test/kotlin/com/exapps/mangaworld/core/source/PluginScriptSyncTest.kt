@@ -1,6 +1,13 @@
 package com.exapps.mangaworld.core.source
 
 import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
+import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import com.exapps.mangaworld.core.source.plugins.SourceDisplay
+import com.exapps.mangaworld.core.source.plugins.SourcePlugin
+import com.exapps.mangaworld.core.source.wasm.ChicoryGuestEngineFactory
+import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
+import com.exapps.mangaworld.core.source.wasm.WasmRunnerFactory
+import com.exapps.mangaworld.core.source.wasm.WasmTestSupport
 import com.exapps.mangaworld.core.source.plugins.PluginIndexRecord
 import com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 import com.exapps.mangaworld.core.source.plugins.PluginOrigin
@@ -420,6 +427,184 @@ class PluginScriptSyncTest {
         // registry keeps serving v1 — status DISABLED marks the hold.
         assertEquals(2, h.second.get("hijala")!!.activeVersion)
         assertEquals(PluginStatus.DISABLED, h.second.get("hijala")!!.status)
+    }
+
+    // ─── 9.9.x managed migration: legacy builtin → WASM auto-pair ───────────
+
+    private fun wasmRunners() = PluginRunnerFactory(
+        client = OkHttpClient(),
+        settingsRepo = settings,
+        scriptLoader = ScriptPluginLoader(
+            ScriptRunnerFactory(
+                ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
+                ScriptTestSupport.logger, RecordingPluginTelemetry(),
+                kotlinx.coroutines.Dispatchers.Unconfined
+            )
+        ),
+        wasmLoader = WasmPluginLoader(
+            WasmRunnerFactory(
+                kotlinx.coroutines.Dispatchers.Unconfined,
+                WasmTestSupport.FakeWasmFetcher(),
+                WasmTestSupport.logger,
+                ChicoryGuestEngineFactory()
+            ),
+            RecordingPluginTelemetry()
+        )
+    )
+
+    private fun wasmManifestBytes(id: String, version: Int): ByteArray =
+        manifestBytes(id, version) {
+            it.put("engine", "wasm")
+            it.put("wasmApi", 1)
+            it.put("wasmSha256", WasmTestSupport.guestSha256())
+            it.put("baseUrl", "https://$id.example")
+            it.remove("config")
+            it.remove("bridgeApi")
+            it.remove("scriptSha256")
+        }
+
+    @Test
+    fun legacyBuiltinWasmAutoPairsAndServes() = runTest {
+        // Fixture hijala is a MADARA builtin; a v2 OFFICIAL wasm payload for
+        // this LEGACY_ALL id (previous serving = the builtin, nothing
+        // overridden yet) auto-pairs instead of HeldForConsent (Part 2a).
+        val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
+        val wasmUrl = "https://cdn.example/plugins/hijala/v2/source.wasm"
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to
+                indexJson(Triple("hijala", 2, manifestUrl)),
+            manifestUrl to wasmManifestBytes("hijala", 2),
+            wasmUrl to WasmTestSupport.guestBytes()
+        )
+        val index = FakeIndex()
+        index.put(
+            PluginIndexRecord(
+                "hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.INSTALLED, null
+            )
+        )
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
+        val logs = mutableListOf<String>()
+        val e = PluginSyncEngine(
+            index, store, registry, FakeFetcher(bodies), FakeEtag(),
+            wasmRunners(), settings, RecordingPluginTelemetry(),
+            kotlinx.coroutines.Dispatchers.Unconfined
+        )
+        e.log = { logs += it }
+        val result = e.sync(
+            trustedKeys = trust,
+            host = host.copy(supportedWasmApi = 1),
+            indexUrl = "https://cdn.example/plugins/index.json",
+            postSmoke = PostSmoke.Custom({ true }),
+            baseDir = tmp.root
+        )
+        val outcome = result.outcomes["hijala"]
+        assertTrue("expected Updated (auto-pair), got $outcome", outcome is PluginSyncEngine.EntryOutcome.Updated)
+        assertTrue(
+            "distinct managed-migration log line required, got: $logs",
+            logs.any { it.contains("managed migration") }
+        )
+        assertEquals(SourceEngine.WASM, registry.descriptorFor("hijala")!!.engine)
+        assertEquals("WasmScraper", registry.scraperFor("hijala")!!::class.simpleName)
+        val record = index.get("hijala")!!
+        assertEquals(2, record.activeVersion)
+        assertEquals(PluginStatus.ENABLED, record.status)
+        coVerify { settings.toggleSource("hijala", true) }
+    }
+
+    @Test
+    fun alreadyOverriddenWasmEngineChangeStillHeld() = runTest {
+        // Guard: auto-pair applies ONLY while previous serving is the APK
+        // builtin. Once an override registration serves the id, a WASM
+        // engine change keeps today's consent hold exactly.
+        val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
+        val wasmUrl = "https://cdn.example/plugins/hijala/v2/source.wasm"
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to
+                indexJson(Triple("hijala", 2, manifestUrl)),
+            manifestUrl to wasmManifestBytes("hijala", 2),
+            wasmUrl to WasmTestSupport.guestBytes()
+        )
+        val index = FakeIndex()
+        index.put(
+            PluginIndexRecord(
+                "hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null
+            )
+        )
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val overridePlugin = object : SourcePlugin {
+            override val descriptor = ScriptTestSupport.manifest(
+                id = "hijala",
+                engine = SourceEngine.MADARA,
+                baseUrl = "https://hijala.example",
+                allowedHosts = setOf("hijala.example"),
+                bridgeApi = null,
+                scriptSha256 = null
+            )
+            override val display = SourceDisplay(0, 0)
+            override val scraper: MangaScraper = mockk(relaxed = true)
+        }
+        val reg = registry.registerVerified(overridePlugin, PluginOrigin.OFFICIAL)
+        assertTrue(reg is SourceRegistry.RegisterOutcome.Superseded)
+        val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
+        val e = PluginSyncEngine(
+            index, store, registry, FakeFetcher(bodies), FakeEtag(),
+            wasmRunners(), settings, RecordingPluginTelemetry(),
+            kotlinx.coroutines.Dispatchers.Unconfined
+        )
+        e.log = { }
+        val result = e.sync(
+            trustedKeys = trust,
+            host = host.copy(supportedWasmApi = 1),
+            indexUrl = "https://cdn.example/plugins/index.json",
+            postSmoke = PostSmoke.Custom({ true }),
+            baseDir = tmp.root
+        )
+        assertEquals(PluginSyncEngine.EntryOutcome.HeldForConsent, result.outcomes["hijala"])
+        // Previous (override) registration untouched: still MADARA-serving.
+        assertEquals(SourceEngine.MADARA, registry.descriptorFor("hijala")!!.engine)
+        assertEquals(PluginStatus.DISABLED, index.get("hijala")!!.status)
+    }
+
+    @Test
+    fun customIdWasmStillHeldForConsent() = runTest {
+        // Non-legacy new id: the managed migration never applies; a
+        // permission-gated WASM arrival keeps today's exact hold.
+        val manifestUrl = "https://cdn.example/plugins/customwasm/v1/plugin.json"
+        val wasmUrl = "https://cdn.example/plugins/customwasm/v1/source.wasm"
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to
+                indexJson(Triple("customwasm", 1, manifestUrl)),
+            manifestUrl to manifestBytes("customwasm", 1) {
+                it.put("engine", "wasm")
+                it.put("wasmApi", 1)
+                it.put("wasmSha256", WasmTestSupport.guestSha256())
+                it.put("baseUrl", "https://customwasm.example")
+                it.put("requiresPermission", true)
+                it.remove("config")
+                it.remove("bridgeApi")
+                it.remove("scriptSha256")
+            },
+            wasmUrl to WasmTestSupport.guestBytes()
+        )
+        val index = FakeIndex()
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
+        val e = PluginSyncEngine(
+            index, store, registry, FakeFetcher(bodies), FakeEtag(),
+            wasmRunners(), settings, RecordingPluginTelemetry(),
+            kotlinx.coroutines.Dispatchers.Unconfined
+        )
+        e.log = { }
+        val result = e.sync(
+            trustedKeys = trust,
+            host = host.copy(supportedWasmApi = 1),
+            indexUrl = "https://cdn.example/plugins/index.json",
+            postSmoke = PostSmoke.Custom({ true }),
+            baseDir = tmp.root
+        )
+        assertEquals(PluginSyncEngine.EntryOutcome.HeldForConsent, result.outcomes["customwasm"])
+        assertTrue(registry.scraperFor("customwasm") == null)
     }
 
     // ─── Explicit approval (v9.1.0 consent surface, local until 9.0.1 tags) ──

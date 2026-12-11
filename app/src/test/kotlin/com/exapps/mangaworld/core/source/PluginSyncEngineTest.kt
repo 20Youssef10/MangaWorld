@@ -16,7 +16,10 @@ import com.exapps.mangaworld.core.source.sync.PostSmoke
 import com.fasterxml.jackson.databind.node.ObjectNode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
+import com.exapps.mangaworld.core.source.plugins.ScriptPluginLoader
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -321,8 +324,15 @@ class PluginSyncEngineTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val fetcher = FakeFetcher(bodies)
+        // Real factory (not nullRunners): 9.9.x managed migration serves the
+        // DescriptorScraper built from the signed manifest.
+        val runners = PluginRunnerFactory(
+            client = OkHttpClient(),
+            settingsRepo = silentSettings(),
+            scriptLoader = mockk<ScriptPluginLoader>(relaxed = true)
+        )
         val engine = PluginSyncEngine(
-            index, store, registry, fetcher, FakeEtag(), nullRunners(), silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
+            index, store, registry, fetcher, FakeEtag(), runners, silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
         )
         val logs = mutableListOf<String>()
         engine.log = { logs += it }
@@ -335,9 +345,11 @@ class PluginSyncEngineTest {
         assertEquals(PluginSyncEngine.EntryOutcome.Updated(hostsExpanded = true), result.outcomes["hijala"])
         // Plan §8.9 non-blocking notice is logged and reported.
         assertTrue(logs.any { it.contains("expands host set") })
-        // Domain moved with no APK: descriptor carries the new base, scraper untouched.
+        // Domain moved with no APK: the SERVING scraper is now the descriptor
+        // runner built from the signed manifest (not the builtin instance).
         assertEquals("https://hijala-moved.example", registry.descriptorFor("hijala")!!.baseUrl)
-        assertTrue(registry.scraperFor("hijala") === scraperBefore)
+        assertTrue(registry.scraperFor("hijala") is DescriptorScraper)
+        assertTrue(registry.scraperFor("hijala") !== scraperBefore)
         assertTrue(registry.isOverridden("hijala"))
         val record = index.get("hijala")!!
         assertEquals(2, record.activeVersion)

@@ -2,6 +2,7 @@ package com.exapps.mangaworld.core.source.sync
 
 import android.content.Context
 import android.util.Log
+import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
 import com.exapps.mangaworld.core.source.plugins.HostCapabilities
 import com.exapps.mangaworld.core.source.plugins.ManifestInvalidReason
 import com.exapps.mangaworld.core.source.plugins.ManifestResult
@@ -113,8 +114,9 @@ class IndexRejectedException(message: String) : IllegalStateException(message)
  *    `rollback()` is the downgrade path) → same-host manifest download →
  *    verify (signature/schema/compat/freshness) → engine-kill + consent gates →
  *    script download + hash pin (script kind) → persist → runner pairing
- *    (builtin scraper for same-engine overrides, generic runner for new ids) →
- *    verified registration → read smoke.
+ *    (candidate runner from the signed manifest for every lane; the builtin
+ *    scraper only for runner-less same-engine supersedes) → verified
+ *    registration → read smoke.
  * 4. New ids pair a runner when the engine has one (Phase 3: MADARA/MANGAREADER
  *    descriptors, SCRIPT). Engines without a generic runner (ASTRO/API/CUSTOM)
  *    keep the 2B behavior: verified payload retained DISABLED, never registered.
@@ -557,6 +559,69 @@ class PluginSyncEngine @Inject constructor(
 
     // ─── Per-entry sync ─────────────────────────────────────────────────────
 
+    /**
+     * Candidate pairing result, shared by every install lane (new id,
+     * remote update, builtin override, explicit approval) so the pairing
+     * decision converges in one place (Wave 3 / 9.9.x managed migration):
+     * SCRIPT/WASM build from their payload bytes, theme engines build a
+     * DescriptorScraper from the signed manifest. [NoRunner] = no generic
+     * runner exists for the engine (ASTRO/API/CUSTOM) — site-specific
+     * deferral/legacy handling applies; [Failed] carries the site-neutral
+     * build message each lane maps to its own outcome type.
+     */
+    private sealed interface CandidatePairing {
+        data class Ready(val scraper: MangaScraper) : CandidatePairing
+        data object NoRunner : CandidatePairing
+        data class Failed(val message: String) : CandidatePairing
+    }
+
+    private fun pairCandidate(
+        manifest: PluginManifest,
+        scriptBytes: ByteArray?,
+        wasmBytes: ByteArray?
+    ): CandidatePairing = when (manifest.engine) {
+        SourceEngine.SCRIPT -> when (val r = runnerFactory.createScript(manifest, scriptBytes)) {
+            null -> CandidatePairing.NoRunner
+            else -> r.fold(
+                onSuccess = { CandidatePairing.Ready(it) },
+                onFailure = { CandidatePairing.Failed("script build: ${it.message?.take(120)}") }
+            )
+        }
+        SourceEngine.WASM -> when (val r = runnerFactory.createWasm(manifest, wasmBytes)) {
+            null -> CandidatePairing.NoRunner
+            else -> r.fold(
+                onSuccess = { CandidatePairing.Ready(it) },
+                onFailure = { CandidatePairing.Failed("wasm build: ${it.message?.take(120)}") }
+            )
+        }
+        else -> runnerFactory.createDescriptor(manifest)
+            ?.let { CandidatePairing.Ready(it) }
+            ?: CandidatePairing.NoRunner
+    }
+
+    /**
+     * 9.9.x managed migration (Part 2a): an OFFICIAL WASM payload for a
+     * LEGACY_ALL id whose previous serving registration is still the APK
+     * builtin may auto-pair its runner instead of holding for consent.
+     *
+     * Safety argument: the payload reached here only through verified
+     * OFFICIAL distribution (signature + schema + compat + freshness in
+     * [syncEntry], kill-switch engine/revocation gates applied upstream,
+     * `requiresPermission` consent holds applied before routing — this
+     * helper never sees those); the id is in the frozen legacy set whose
+     * APK builtin the user already runs; previous serving was that builtin
+     * (`!isOverridden` — a remote/custom serving registration keeps its
+     * consent hold at [syncRemoteUpdate]); the candidate still smokes
+     * before registration and rolls back to the builtin on any failure;
+     * host-set expansion surfaces the existing notice log. The outcome
+     * string stays `Updated` for fleet-report continuity (the distinct
+     * "managed migration" log line is the audit trail).
+     */
+    private fun isLegacyBuiltinManagedMigration(id: String, manifest: PluginManifest): Boolean =
+        manifest.engine == SourceEngine.WASM &&
+            id in BuiltinSourceIds.LEGACY_ALL &&
+            !registry.isOverridden(id)
+
     private suspend fun syncEntry(
         entry: PluginIndexEntry,
         indexUrl: String,
@@ -732,22 +797,10 @@ class PluginSyncEngine @Inject constructor(
         // New id: pair a runner (Phase 3). Engines without a generic runner
         // (ASTRO/API/CUSTOM) keep the 2B behavior: verified payload retained
         // DISABLED, never registered — no phantom sources, no shadowing.
-        val scraper = if (manifest.engine == SourceEngine.SCRIPT) {
-            when (val r = runnerFactory.createScript(manifest, scriptBytes)) {
-                null -> null
-                else -> r.getOrElse {
-                    return EntryOutcome.Rejected("script build: ${it.message?.take(120)}")
-                }
-            }
-        } else if (manifest.engine == SourceEngine.WASM) {
-            when (val r = runnerFactory.createWasm(manifest, wasmBytes)) {
-                null -> null
-                else -> r.getOrElse {
-                    return EntryOutcome.Rejected("wasm build: ${it.message?.take(120)}")
-                }
-            }
-        } else {
-            runnerFactory.createDescriptor(manifest)
+        val scraper = when (val pairing = pairCandidate(manifest, scriptBytes, wasmBytes)) {
+            is CandidatePairing.Ready -> pairing.scraper
+            is CandidatePairing.Failed -> return EntryOutcome.Rejected(pairing.message)
+            CandidatePairing.NoRunner -> null
         }
         if (scraper == null) {
             persistQuietly(baseDir, entry, manifest, manifestBytes, enabled = false)
@@ -825,12 +878,28 @@ class PluginSyncEngine @Inject constructor(
     }
 
     /**
-     * Override path: metadata supersede while the builtin scraper keeps serving
-     * (behavior-identical by construction — same guarantee as the 2A pilots).
-     * An engine change rewires what the metadata CLAIMS the scraper does, so it
-     * is held for explicit consent instead of serving a mismatched pair (same
-     * boot floor's engine-consistency hold).
+     * Override path (9.9.x managed migration): the signed manifest's runner
+     * SERVES — same-engine theme payloads register the DescriptorScraper the
+     * factory builds from the manifest, not the builtin scraper, so the
+     * serving path exercises the descriptor runners while the APK builtin
+     * still exists as the rollback target. Runner-less engines
+     * (ASTRO/API/CUSTOM) have no generic runner to build, so a same-engine
+     * payload there keeps the legacy metadata-only supersede (builtin
+     * scraper + new descriptor) rather than stranding the update.
+     *
+     * Engine changes hold for consent EXCEPT the managed migration
+     * ([isLegacyBuiltinManagedMigration]): an OFFICIAL WASM payload for a
+     * LEGACY_ALL id still served by its APK builtin auto-pairs its runner
+     * (previous serving = builtin, never a remote/custom registration).
+     * Consent holds for custom/local origins, non-legacy ids, already-
+     * overridden ids, and every other engine change are unchanged.
+     *
+     * Order per guard discipline: pair candidate → persist bytes → smoke
+     * BEFORE registration (the builtin keeps serving throughout; on any
+     * failure the pointer rolls back and nothing was ever displaced) →
+     * register → host-set notice → settings/status bookkeeping.
      */
+    @Suppress("LongParameterList")
     private suspend fun syncOverride(
         entry: PluginIndexEntry,
         record: com.exapps.mangaworld.core.source.plugins.PluginIndexRecord?,
@@ -842,7 +911,9 @@ class PluginSyncEngine @Inject constructor(
         baseDir: File,
         wasmBytes: ByteArray? = null
     ): EntryOutcome {
-        if (manifest.engine != builtin.descriptor.engine) {
+        val engineChanged = manifest.engine != builtin.descriptor.engine
+        val autoPair = engineChanged && isLegacyBuiltinManagedMigration(entry.id, manifest)
+        if (engineChanged && !autoPair) {
             persistQuietly(baseDir, entry, manifest, manifestBytes, scriptBytes = scriptBytes, wasmBytes = wasmBytes)
             log(
                 "sync ${entry.id}: engine ${builtin.descriptor.engine.serialName} → " +
@@ -850,26 +921,56 @@ class PluginSyncEngine @Inject constructor(
             )
             return EntryOutcome.HeldForConsent
         }
+        if (autoPair) {
+            log(
+                "sync ${entry.id}: managed migration ${builtin.descriptor.engine.serialName} → " +
+                    "wasm — legacy builtin auto-pair (official payload)"
+            )
+        }
+        val candidateScraper: MangaScraper = when (val pairing = pairCandidate(manifest, scriptBytes, wasmBytes)) {
+            is CandidatePairing.Ready -> pairing.scraper
+            is CandidatePairing.Failed -> return EntryOutcome.Rejected(pairing.message)
+            CandidatePairing.NoRunner ->
+                // Runner-less engine, same-engine payload only (engine-change
+                // NoRunner cannot reach here: auto-pair requires WASM, which
+                // pairs or fails above): legacy metadata-only supersede.
+                builtin.scraper
+        }
+        // Explicit type: smart-cast does not survive capture into the
+        // registry plugin below, so bind the candidate by name.
+        val runner: MangaScraper = candidateScraper
+        val plugin = object : SourcePlugin {
+            override val descriptor: PluginManifest = manifest
+            override val display = builtin.display
+            override val scraper = runner
+        }
         when (
             val persisted = pluginStore.persistVerified(
                 baseDir = baseDir,
                 id = entry.id,
                 manifest = manifest,
                 manifestBytes = manifestBytes,
-                origin = PluginOrigin.OFFICIAL
+                origin = PluginOrigin.OFFICIAL,
+                scriptBytes = scriptBytes,
+                wasmBytes = wasmBytes
             )
         ) {
             is PluginStore.InstallResult.Rejected ->
                 return EntryOutcome.Rejected("${persisted.reason}: ${persisted.message.take(120)}")
             is PluginStore.InstallResult.Installed -> Unit
         }
-        val plugin = object : SourcePlugin {
-            override val descriptor: PluginManifest = manifest
-            override val display = builtin.display
-            override val scraper = builtin.scraper
+        // Smoke BEFORE registration: on failure the previous registration
+        // (the builtin, while it exists) was never displaced — only the
+        // index pointer needs rolling back so the next sweep retries the
+        // candidate instead of reading UpToDate on a failed version forever.
+        if (!runPostSmoke(plugin, postSmoke)) {
+            guarded("sync ${entry.id}: rollback", log) { pluginStore.rollback(entry.id) }
+            log("sync ${entry.id}: post-activation smoke failed — rolled back")
+            return EntryOutcome.RolledBack
         }
         val outcome = registry.registerVerified(plugin, PluginOrigin.OFFICIAL)
         if (outcome is SourceRegistry.RegisterOutcome.Refused) {
+            guarded("sync ${entry.id}: rollback", log) { pluginStore.rollback(entry.id) }
             return EntryOutcome.Rejected(outcome.reason)
         }
         val expanded = (outcome as? SourceRegistry.RegisterOutcome.Superseded)?.hostsExpanded == true
@@ -879,27 +980,11 @@ class PluginSyncEngine @Inject constructor(
         }
         // Updates retain serving state: only an explicit DISABLED survives.
         val enable = record?.status != PluginStatus.DISABLED
-        var toggled = false
         if (enable && record?.status != PluginStatus.ENABLED) {
             guarded("sync ${entry.id}: enable", log) { settingsRepo.toggleSource(entry.id, true) }
-            toggled = true
         }
         indexStore.get(entry.id)?.let { rec ->
             indexStore.put(rec.copy(status = if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED))
-        }
-        if (!runPostSmoke(plugin, postSmoke)) {
-            // Previous verified version retained by construction: roll the
-            // pointer back so the next sweep retries the candidate instead of
-            // reading UpToDate on a failed version forever (F-review: the old
-            // registry-only rollback stranded the pointer). rollback() also
-            // gives PluginStore.rollback its first production caller.
-            // Undo our own settings flip for the same phantom-enable reason
-            // as the new-id path.
-            if (toggled) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
-            registry.clearOverride(entry.id)
-            guarded("sync ${entry.id}: rollback", log) { pluginStore.rollback(entry.id) }
-            log("sync ${entry.id}: post-activation smoke failed — rolled back")
-            return EntryOutcome.RolledBack
         }
         return EntryOutcome.Updated(hostsExpanded = expanded)
     }
@@ -907,11 +992,13 @@ class PluginSyncEngine @Inject constructor(
     /**
      * Remote update path: an already-installed REMOTE id (override entry or
      * new id) whose index version advanced. Unlike [syncOverride] — which
-     * reuses the APK scraper and is only valid for builtins — this rebuilds
-     * the runner from the CANDIDATE manifest + downloaded script bytes, then
-     * persists those bytes. Serving state is preserved (an explicit DISABLED
-     * survives); consent holds mirror the new-id path (requiresPermission and
-     * engine changes never auto-install).
+     * is only valid while the APK builtin still serves the id — this
+     * rebuilds the runner from the CANDIDATE manifest + downloaded script
+     * bytes, then persists those bytes. Serving state is preserved (an
+     * explicit DISABLED survives); consent holds mirror the new-id path
+     * (requiresPermission and engine changes never auto-install — the
+     * legacy-builtin WASM managed migration does not apply here, previous
+     * serving is a remote registration, not the builtin).
      *
      * Smoke runs BEFORE registration here (the candidate object smokes
      * directly): on failure the previous registration is untouched, so unlike
@@ -942,22 +1029,10 @@ class PluginSyncEngine @Inject constructor(
             )
             return EntryOutcome.HeldForConsent
         }
-        val scraper = if (manifest.engine == SourceEngine.SCRIPT) {
-            when (val r = runnerFactory.createScript(manifest, scriptBytes)) {
-                null -> null
-                else -> r.getOrElse {
-                    return EntryOutcome.Rejected("script build: ${it.message?.take(120)}")
-                }
-            }
-        } else if (manifest.engine == SourceEngine.WASM) {
-            when (val r = runnerFactory.createWasm(manifest, wasmBytes)) {
-                null -> null
-                else -> r.getOrElse {
-                    return EntryOutcome.Rejected("wasm build: ${it.message?.take(120)}")
-                }
-            }
-        } else {
-            runnerFactory.createDescriptor(manifest)
+        val scraper = when (val pairing = pairCandidate(manifest, scriptBytes, wasmBytes)) {
+            is CandidatePairing.Ready -> pairing.scraper
+            is CandidatePairing.Failed -> return EntryOutcome.Rejected(pairing.message)
+            CandidatePairing.NoRunner -> null
         }
         if (scraper == null) {
             // No generic runner: keep serving the current version untouched
@@ -1263,9 +1338,10 @@ class PluginSyncEngine @Inject constructor(
      * enables, and post-smokes. Rollback on smoke failure mirrors sync
      * (override → pointer rollback; new id → record removal).
      *
-     * Mirrors sync pairing deliberately: same-engine overrides reuse the
-     * builtin scraper; an engine change the user just consented to pairs the
-     * new runner; new ids pair runners with the remote fallback display.
+     * Mirrors sync pairing deliberately (converged on [pairCandidate]):
+     * same-engine overrides serve the manifest-built descriptor runner;
+     * an engine change the user just consented to pairs the new runner;
+     * new ids pair runners with the remote fallback display.
      */
     @Suppress("LongParameterList")
     suspend fun approveHeld(
@@ -1362,29 +1438,27 @@ class PluginSyncEngine @Inject constructor(
         val builtin = registry.pluginFor(id)?.takeIf { registry.isBuiltin(id) }
         val scraper: MangaScraper
         val display: com.exapps.mangaworld.core.source.plugins.SourceDisplay
-        if (builtin != null && manifest.engine == builtin.descriptor.engine) {
-            scraper = builtin.scraper
-            display = builtin.display
-        } else {
-            val runner = (if (manifest.engine == SourceEngine.SCRIPT) {
-                when (val r = runnerFactory.createScript(manifest, scriptBytes)) {
-                    null -> null
-                    else -> r.getOrElse {
-                        return@withContext ApproveOutcome.Failed("script build: ${it.message?.take(120)}")
-                    }
+        // Converged pairing (9.9.x managed migration): approval builds the
+        // same candidate the sync lanes build — a same-engine descriptor
+        // payload serves its DescriptorScraper, not the builtin scraper.
+        // The builtin scraper is reused only when no generic runner exists
+        // for a runner-less engine's same-engine payload (legacy metadata
+        // supersede, mirroring syncOverride).
+        when (val pairing = pairCandidate(manifest, scriptBytes, wasmBytes)) {
+            is CandidatePairing.Ready -> {
+                scraper = pairing.scraper
+                display = builtin?.display ?: runnerFactory.remoteDisplay()
+            }
+            is CandidatePairing.Failed ->
+                return@withContext ApproveOutcome.Failed(pairing.message)
+            CandidatePairing.NoRunner -> {
+                if (builtin != null && manifest.engine == builtin.descriptor.engine) {
+                    scraper = builtin.scraper
+                    display = builtin.display
+                } else {
+                    return@withContext ApproveOutcome.Held("no runner for ${manifest.engine.serialName}")
                 }
-            } else if (manifest.engine == SourceEngine.WASM) {
-                when (val r = runnerFactory.createWasm(manifest, wasmBytes)) {
-                    null -> null
-                    else -> r.getOrElse {
-                        return@withContext ApproveOutcome.Failed("wasm build: ${it.message?.take(120)}")
-                    }
-                }
-            } else {
-                runnerFactory.createDescriptor(manifest)
-            }) ?: return@withContext ApproveOutcome.Held("no runner for ${manifest.engine.serialName}")
-            scraper = runner
-            display = builtin?.display ?: runnerFactory.remoteDisplay()
+            }
         }
         when (
             val persisted = pluginStore.persistVerified(

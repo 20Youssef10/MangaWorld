@@ -9,12 +9,14 @@ import com.exapps.mangaworld.core.data.remote.scraper.LekMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LikeMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LinkMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaLekoScraper
+import com.exapps.mangaworld.core.data.remote.scraper.MangaLionzScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.plugins.ManifestParser
 import com.exapps.mangaworld.core.source.plugins.ManifestResult
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTrust
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
+import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -330,17 +332,49 @@ class DescriptorParityTest {
         assertEquals("v3 (no ownership key) accepts every row", listOf(2f, 1f), v3Numbers)
     }
 
+    private val mangalionz = Spec(
+        id = "mangalionz", slug = "ceres-the-time-healer",
+        detailPath = "/manga/ceres-the-time-healer/",
+        chapterPath = "/manga/ceres-the-time-healer/40/",
+        chapterUrl = "https://lionzmanga.com/manga/ceres-the-time-healer/40/",
+        manifestRes = "manifests/mangalionz_v1_plugin.json", expectDetailChapters = true,
+        builtin = { MangaLionzScraper(it, settings) }
+    )
+
     /**
-     * mangalionz: the live site answered 404 for apex, www and /manga/ at
-     * capture time (2026-12-11), so no parity fixtures exist. The staged
-     * v1 manifest (harvested verbatim from the builtin descriptor) still
-     * verifies against the pin; promotion must wait for a live re-check.
+     * Mangalionz revival (2026-12-11): the old domain manga-lionz.org is
+     * dead (404 — staged v1 was deliberately unpromoted); the site now
+     * lives at https://lionzmanga.com (apex canonical; www/http redirect
+     * to it) with unchanged Madara structure. The builtin subclass
+     * hardcodes the OLD defaultBaseUrl with no constructor override
+     * (MadaraSourceScrapers.kt MangaLionzScraper), so the builtin side is
+     * pointed at the new domain through SourceDomainOverrides — the same
+     * RC override table production uses for domain moves — and restored
+     * afterwards. (In production the RC publish path additionally requires
+     * the host to be declared in the descriptor's allowedHosts, which the
+     * re-signed staging manifest now declares; the builtin descriptor's
+     * stale hosts are why the descriptor route, not an RC override on the
+     * builtin, is the revival vehicle.)
      */
+    @Test
+    fun mangalionzDescriptorParity() {
+        SourceDomainOverrides.replaceAll(mapOf("mangalionz" to "https://lionzmanga.com"))
+        try {
+            runParity(mangalionz)
+        } finally {
+            SourceDomainOverrides.replaceAll(emptyMap())
+        }
+    }
+
     @Test
     fun mangalionzStagedManifestVerifies() {
         val manifest = manifestFrom("manifests/mangalionz_v1_plugin.json")
         assertEquals("mangalionz", manifest.id.value)
         assertEquals(SourceEngine.MADARA, manifest.engine)
-        assertEquals("https://manga-lionz.org", manifest.baseUrl)
+        assertEquals("https://lionzmanga.com", manifest.baseUrl)
+        assertEquals(
+            setOf("lionzmanga.com", "lionz.lionzmanga.com", "tempmanhwa.starzmanga.org"),
+            manifest.allowedHosts
+        )
     }
 }
