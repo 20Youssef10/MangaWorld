@@ -200,6 +200,8 @@ abstract class BaseScraperImpl(
     companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36"
+
+        private const val challengesHost = "challenges.cloudflare.com"
     }
 
     protected suspend fun getCookiesForDomain(url: String): String? = resolveCookieForUrl(settingsRepo, url)
@@ -304,6 +306,4 @@ abstract class BaseScraperImpl(
         if (!body.contains(challengesHost, ignoreCase = true)) return false
         return stripPassiveEmbeds(body).contains(challengesHost, ignoreCase = true)
     }
-
-    private const val challengesHost = "challenges.cloudflare.com"
 }
