@@ -281,11 +281,11 @@ KNOWN_FIELDS = frozenset(
 # Completeness floor for the published index (see cmd_check_published): ids
 # that MUST be present in public/plugins/index.json or the gate fails. The
 # set grows ONLY when a wave promotes an id (Wave 2 descriptors + Wave 3 WASM
-# took it from the original three to these fifteen); it is deliberately NOT
-# all builtin sources — asserting ids that have not been promoted would red
-# the gate for the wrong reason. mangalionz (upstream dead, staging only)
-# and starz (no manifest yet) are deliberately absent until rescued/converted
-# and actually promoted.
+# took it from the original three to fifteen; the final pair — stellarsaber
+# descriptor + starz WASM — took it to these seventeen); it is deliberately
+# NOT all builtin sources — asserting ids that have not been promoted would
+# red the gate for the wrong reason. mangalionz (upstream dead, staging
+# only) is deliberately absent until revived and actually promoted.
 EXPECTED_PUBLISHED_IDS = frozenset(
     (
         "hijala",
@@ -303,6 +303,8 @@ EXPECTED_PUBLISHED_IDS = frozenset(
         "areascans",
         "azora",
         "mangasid",
+        "stellarsaber",
+        "starz",
     )
 )
 
