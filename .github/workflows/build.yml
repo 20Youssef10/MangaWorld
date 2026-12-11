@@ -109,7 +109,10 @@ jobs:
         # Exemptions (not authored production modules — the gate's purpose
         # is production-module size discipline): test specs; the vendored
         # WAMR snapshot under app/src/main/cpp/wamr/; captured fixture data
-        # under app/src/androidTest/assets/ and app/src/test/resources/.
+        # under app/src/androidTest/assets/ and app/src/test/resources/;
+        # binary payloads (*.wasm compiled guests, *.png logos) — binary
+        # formats have no line discipline, and their text sources and
+        # provenance remain gated.
         env:
           BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -139,10 +142,18 @@ jobs:
             #   by re-vendoring at a new pin (see cpp/wamr/README.md).
             # - app/src/androidTest/assets/*, app/src/test/resources/*:
             #   captured fixture data/pages, not shipped code.
+            # - *.wasm|*.png: compiled binary payloads (guest source.wasm
+            #   under dashboard/plugins/_incoming/<id>/v1/, committed logo
+            #   PNGs) — binary formats have no line discipline (`wc -l`
+            #   merely counts 0x0A bytes, so any payload over ~230KB trips
+            #   this gate at random; run 48835636438 flagged azora's
+            #   115,798B guest at "1420 lines"). Their sources/provenance
+            #   stay gated: guest Rust under _incoming/<id>/src/ is
+            #   authored code and remains fully checked below.
             # Everything else stays gated — including our own native code
             # (app/src/main/cpp/wasm_jni.cpp, CMakeLists.txt) and all
             # Kotlin/dashboard production files.
-            case "$f" in *Test.kt|*test.ts|app/src/main/cpp/wamr/*|app/src/androidTest/assets/*|app/src/test/resources/*) continue;; esac
+            case "$f" in *Test.kt|*test.ts|*.wasm|*.png|app/src/main/cpp/wamr/*|app/src/androidTest/assets/*|app/src/test/resources/*) continue;; esac
             lines=$(wc -l < "$f" | tr -d ' ')
             if [[ "$lines" -gt 900 ]]; then
               echo "::error::U-35: new file $f has $lines lines (>900). Split it into smaller classes/files."
