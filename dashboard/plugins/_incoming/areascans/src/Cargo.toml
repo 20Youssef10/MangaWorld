@@ -1,0 +1,20 @@
+[package]
+name = "areascans-wasm-guest"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "areascans_wasm_guest"
+path = "lib.rs"
+crate-type = ["cdylib"]
+
+# Freeze §5.2 shape (mirrors the spike/slice-1 guests): a panicking guest
+# must trap, never unwind into the host; stripped, LTO, single codegen unit
+# for a deterministic, minimal binary.
+[profile.release]
+panic = "abort"
+opt-level = 2
+lto = true
+codegen-units = 1
+strip = true
+incremental = false

@@ -1,0 +1,26 @@
+{
+  "allowedHosts": [
+    "ar.kenmanga.com",
+    "i0.wp.com"
+  ],
+  "baseUrl": "https://ar.kenmanga.com",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "areascans",
+  "issuedAt": "2026-12-11T00:00:00Z",
+  "logo": "areascans/v1/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "آريا مانجا",
+    "en": "AreaScans"
+  },
+  "requiresPermission": false,
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 1,
+  "wasmApi": 1,
+  "wasmSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}

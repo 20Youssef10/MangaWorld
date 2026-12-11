@@ -1,0 +1,12 @@
+{
+  "series": [
+    {
+      "title": "Search",
+      "all": [
+        {"post_link": "https://ar.kenmanga.com/ajax-blade/", "post_title": "Ajax Blade", "post_image_html": "<img src=\"https://ar.kenmanga.com/wp-content/uploads/ajax-blade.jpg\" alt=\"Ajax Blade\">"},
+        {"post_link": "https://ar.kenmanga.com/ajax-blade/", "post_title": "Ajax Blade Duplicate", "post_image_html": "<img src=\"https://ar.kenmanga.com/wp-content/uploads/ajax-dup.jpg\">"},
+        {"post_link": "/ajax-solo/", "post_title": "", "post_image_html": "<img src=\"/wp-content/uploads/ajax-solo.jpg\">"}
+      ]
+    }
+  ]
+}
