@@ -1,0 +1,83 @@
+{
+ "_fixture": "captured 2026-12-11 https://appswat.com/v2/api/v2/chapters/?page_size=20&order_by=-created_at (trimmed)",
+ "count": 116994,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 1769883,
+   "title": "40",
+   "chapter": "40",
+   "created_at": "2026-12-11T16:07:13.629408Z",
+   "created_at_humanized": "5 دقائق",
+   "views_count": 50,
+   "serie": {
+    "id": 1702736,
+    "title": "My Dad Is the Strongest Under Heaven",
+    "slug": "my-dad-is-the-strongest-under-heaven",
+    "type": {
+     "id": 131,
+     "name": "مانهوا كوري"
+    },
+    "status": {
+     "id": 79,
+     "name": "مستمر"
+    },
+    "poster": {
+     "medium": "https://appswat.com/v2/media/__sized__/series/my_dad_is_the_strongest_under_heaven/poster_BdkUlno-crop-c0-5__0-5-800x1200-70.webp",
+     "thumbnail": "https://appswat.com/v2/media/__sized__/series/my_dad_is_the_strongest_under_heaven/poster_BdkUlno-thumbnail-400x600-70.webp"
+    }
+   }
+  },
+  {
+   "id": 1769882,
+   "title": "سأتقدم أنا!",
+   "chapter": "42",
+   "created_at": "2026-12-11T16:05:16.002833Z",
+   "created_at_humanized": "7 دقائق",
+   "views_count": 19,
+   "serie": {
+    "id": 1702340,
+    "title": "A Regressor’s Tale of Cultivation",
+    "slug": "a-regressors-tale-of-cultivation",
+    "type": {
+     "id": 131,
+     "name": "مانهوا كوري"
+    },
+    "status": {
+     "id": 79,
+     "name": "مستمر"
+    },
+    "poster": {
+     "medium": "https://appswat.com/v2/media/__sized__/series/a_regressors_tale_of_cultivation/poster_cCLugpo-crop-c0-5__0-5-800x1200-70.webp",
+     "thumbnail": "https://appswat.com/v2/media/__sized__/series/a_regressors_tale_of_cultivation/poster_cCLugpo-thumbnail-400x600-70.webp"
+    }
+   }
+  },
+  {
+   "id": 1769881,
+   "title": "71",
+   "chapter": "71",
+   "created_at": "2026-12-11T16:01:46.586711Z",
+   "created_at_humanized": "11 دقيقة",
+   "views_count": 29,
+   "serie": {
+    "id": 1702410,
+    "title": "The Wandering Knight’s Survival Manual",
+    "slug": "the-wandering-knights-survival-manual",
+    "type": {
+     "id": 131,
+     "name": "مانهوا كوري"
+    },
+    "status": {
+     "id": 79,
+     "name": "مستمر"
+    },
+    "poster": {
+     "medium": "https://appswat.com/v2/media/__sized__/series/the_wandering_knights_survival_manual/poster_kWZl0IP-crop-c0-5__0-5-800x1200-70.webp",
+     "thumbnail": "https://appswat.com/v2/media/__sized__/series/the_wandering_knights_survival_manual/poster_kWZl0IP-thumbnail-400x600-70.webp"
+    }
+   }
+  }
+ ]
+}

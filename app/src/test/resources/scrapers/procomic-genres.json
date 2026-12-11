@@ -1,0 +1,22 @@
+{
+ "data": [
+  {
+   "metadata": {
+    "genres": [
+     "Fantasy",
+     "Comedy",
+     "Action",
+     "Supernatural",
+     "Drama",
+     "Shounen"
+    ]
+   }
+  }
+ ],
+ "meta": {
+  "total": 823,
+  "page": 1,
+  "limit": 1,
+  "pages": 823
+ }
+}

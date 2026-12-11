@@ -1,0 +1,196 @@
+{
+ "_fixture": "captured 2026-12-11 https://appswat.com/v2/api/v2/series/?is_hot=true&page_size=20 (trimmed to parser-used fields)",
+ "count": 78,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 1351114,
+   "title": "Player Who Returned 10,000 Years Later",
+   "slug": "player-who-returned-10000-years-later",
+   "type": {
+    "id": 131,
+    "name": "مانهوا كوري"
+   },
+   "status": {
+    "id": 79,
+    "name": "مستمر"
+   },
+   "genres": [
+    {
+     "id": 18,
+     "name": "سحر",
+     "series_count": 272
+    },
+    {
+     "id": 30,
+     "name": "وحوش",
+     "series_count": 226
+    },
+    {
+     "id": 32,
+     "name": "أكشن",
+     "series_count": 1243
+    },
+    {
+     "id": 33,
+     "name": "قوى خارقة",
+     "series_count": 329
+    },
+    {
+     "id": 34,
+     "name": "شونين",
+     "series_count": 250
+    },
+    {
+     "id": 38,
+     "name": "إثارة",
+     "series_count": 541
+    },
+    {
+     "id": 43,
+     "name": "ويب-تون",
+     "series_count": 189
+    },
+    {
+     "id": 52,
+     "name": "زمكاني",
+     "series_count": 99
+    },
+    {
+     "id": 65,
+     "name": "ايسكاي",
+     "series_count": 96
+    },
+    {
+     "id": 86,
+     "name": "خارق للطبيعة",
+     "series_count": 204
+    },
+    {
+     "id": 203,
+     "name": "شياطين",
+     "series_count": 116
+    },
+    {
+     "id": 369,
+     "name": "دموي",
+     "series_count": 115
+    }
+   ],
+   "poster": {
+    "medium": "https://appswat.com/v2/media/__sized__/series/player_who_returned_10000_years_later/poster_HuomcAp-crop-c0-5__0-5-800x1200-70.webp",
+    "thumbnail": "https://appswat.com/v2/media/__sized__/series/player_who_returned_10000_years_later/poster_HuomcAp-thumbnail-400x600-70.webp"
+   },
+   "rating": "0.0",
+   "views_count": 145367
+  },
+  {
+   "id": 247366,
+   "title": "Solo Leveling",
+   "slug": "solo-leveling",
+   "type": {
+    "id": 131,
+    "name": "مانهوا كوري"
+   },
+   "status": {
+    "id": 80,
+    "name": "مكتمل"
+   },
+   "genres": [
+    {
+     "id": 12,
+     "name": "خيال",
+     "series_count": 777
+    },
+    {
+     "id": 14,
+     "name": "مغامرات",
+     "series_count": 821
+    },
+    {
+     "id": 18,
+     "name": "سحر",
+     "series_count": 272
+    },
+    {
+     "id": 30,
+     "name": "وحوش",
+     "series_count": 226
+    },
+    {
+     "id": 32,
+     "name": "أكشن",
+     "series_count": 1243
+    },
+    {
+     "id": 34,
+     "name": "شونين",
+     "series_count": 250
+    }
+   ],
+   "poster": {
+    "medium": "https://appswat.com/v2/media/__sized__/2020/07/482ee-11998-8bb55-crop-c0-5__0-5-800x1200-70.webp",
+    "thumbnail": "https://appswat.com/v2/media/__sized__/2020/07/482ee-11998-8bb55-thumbnail-400x600-70.webp"
+   },
+   "rating": "0.0",
+   "views_count": 76853
+  },
+  {
+   "id": 1514856,
+   "title": "Infinite Mage",
+   "slug": "infinite-mage",
+   "type": {
+    "id": 131,
+    "name": "مانهوا كوري"
+   },
+   "status": {
+    "id": 79,
+    "name": "مستمر"
+   },
+   "genres": [
+    {
+     "id": 4,
+     "name": "دراما",
+     "series_count": 433
+    },
+    {
+     "id": 18,
+     "name": "سحر",
+     "series_count": 272
+    },
+    {
+     "id": 32,
+     "name": "أكشن",
+     "series_count": 1243
+    },
+    {
+     "id": 34,
+     "name": "شونين",
+     "series_count": 250
+    },
+    {
+     "id": 38,
+     "name": "إثارة",
+     "series_count": 541
+    },
+    {
+     "id": 86,
+     "name": "خارق للطبيعة",
+     "series_count": 204
+    },
+    {
+     "id": 101,
+     "name": "فوق الطبيعة",
+     "series_count": 85
+    }
+   ],
+   "poster": {
+    "medium": "https://appswat.com/v2/media/__sized__/2024/07/bcaae-bb888-8cc00-crop-c0-5__0-5-800x1200-70.webp",
+    "thumbnail": "https://appswat.com/v2/media/__sized__/2024/07/bcaae-bb888-8cc00-thumbnail-400x600-70.webp"
+   },
+   "rating": "5.0",
+   "views_count": 218674
+  }
+ ]
+}

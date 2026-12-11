@@ -1,0 +1,23 @@
+{
+ "count": 166,
+ "next": "https://appswat.com/v2/api/v2/chapters/?order_by=-order&page=2&page_size=100&serie=1351114",
+ "previous": null,
+ "results": [
+  {
+   "id": 1769668,
+   "title": "اجبار الكسل على الوقوف",
+   "chapter": "169",
+   "created_at": "2026-12-06T13:59:09.806896Z",
+   "created_at_humanized": "5 أيام",
+   "views_count": 994
+  },
+  {
+   "id": 1769308,
+   "title": "الإكتفاء بالتشجيع",
+   "chapter": "168",
+   "created_at": "2026-11-29T17:48:45.923635Z",
+   "created_at_humanized": "أسبوعان",
+   "views_count": 1068
+  }
+ ]
+}

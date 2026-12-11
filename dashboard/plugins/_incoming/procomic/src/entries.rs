@@ -1,0 +1,358 @@
+// List-like entries: home, search, browse, pages, genres — ported from
+// ProComicScraper.kt entry-for-entry, including the API-first /
+// SSR-HTML-fallback structure and which failures fall back vs propagate:
+//   - API null body (non-`{`) on home yields empty results (no fallback);
+//     generic API exceptions fall back to HTML; Turnstile traps.
+//   - Search/browse fall back to HTML when the API yields no items.
+//   - Genres propagates API exceptions but falls back on null/no-genres.
+// `getPopularManga`/`getMangaByGenre` have no guest entry of their own:
+// the shared `WasmScraper` adapter projects home `featured` for popular
+// and routes by-genre through browse (documented in README.md).
+
+use crate::api::{
+    api_get, api_item_count, collect_grid, fetch_html_body, fetch_html_doc, scan_avif_urls,
+    write_api_results, write_grid_items, ApiOut,
+};
+use crate::ctx::Ctx;
+use crate::helpers::{clean_text, decimal_i64, find_index_str, form_encode, unescape_entities};
+use crate::host::{parse_doc, select_attr, select_text};
+use crate::json::{StrList, Writer};
+use crate::jsonx::{arr_elem, arr_len, obj_get, obj_i64, obj_str, val_str, Kind};
+use crate::{arena_concat, arena_copy, str_of, trap};
+
+fn page_text(ctx: &Ctx) -> &'static str {
+    let (neg, int_part, frac_part) = ctx.page_value();
+    let mut pw = Writer::new(32);
+    pw.number_parts(neg, int_part, frac_part);
+    str_of(unsafe { core::slice::from_raw_parts(pw.ptr, pw.len) })
+}
+
+pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let url = arena_concat(&[
+        base,
+        "/api/public/series/search?status=approved&limit=20&page=1&sort=latest",
+    ]);
+    let mut w = Writer::new(32 * 1024);
+    w.s("{\"featured\":[");
+    let mut first = true;
+    let mut first_trending = true;
+    match api_get(url, base, true) {
+        ApiOut::Body(b) => {
+            let mut seen = StrList::new(256);
+            write_api_results(&mut w, b, base, &mut seen, &mut first, 8);
+            w.s("],\"latest\":[],\"trending\":[");
+            let mut seen2 = StrList::new(256);
+            write_api_results(&mut w, b, base, &mut seen2, &mut first_trending, usize::MAX);
+        }
+        ApiOut::Null => {
+            // apiGet returned null -> parseApiResults(null) is empty and
+            // NO HTML fallback runs in the builtin.
+            w.s("],\"latest\":[],\"trending\":[");
+        }
+        ApiOut::Fail => {
+            let grid_url = arena_concat(&[base, "/series"]);
+            let doc = fetch_html_doc(grid_url, base);
+            let items = collect_grid(doc);
+            write_grid_items(&mut w, &items, &mut first, 8);
+            w.s("],\"latest\":[],\"trending\":[");
+            write_grid_items(&mut w, &items, &mut first_trending, usize::MAX);
+        }
+    }
+    w.s("]}");
+    w.packed()
+}
+
+pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let query = ctx.query.unwrap_or("");
+    let encoded = form_encode(query);
+    let url = arena_concat(&[
+        base,
+        "/api/public/series/search?status=approved&limit=18&page=",
+        page_text(ctx),
+        "&search=",
+        encoded,
+        "&sort=latest",
+    ]);
+    let mut w = Writer::new(32 * 1024);
+    w.push(b'[');
+    let mut done = false;
+    if let ApiOut::Body(b) = api_get(url, base, true) {
+        if api_item_count(b) > 0 {
+            let mut seen = StrList::new(256);
+            let mut first = true;
+            write_api_results(&mut w, b, base, &mut seen, &mut first, usize::MAX);
+            done = true;
+        }
+    }
+    if !done {
+        let html_url = arena_concat(&[base, "/series?search=", encoded, "&page=", page_text(ctx)]);
+        let doc = fetch_html_doc(html_url, base);
+        let items = collect_grid(doc);
+        let mut first = true;
+        write_grid_items(&mut w, &items, &mut first, usize::MAX);
+    }
+    w.push(b']');
+    w.packed()
+}
+
+pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let sort = match ctx.sort.unwrap_or("LATEST") {
+        "POPULARITY" => "popular",
+        "RATING" => "total_popularity",
+        "OLDEST" => "oldest",
+        _ => "latest",
+    };
+    let mut url = arena_concat(&[
+        base,
+        "/api/public/series/search?status=approved&limit=18&page=",
+        page_text(ctx),
+        "&sort=",
+        sort,
+    ]);
+    if let Some(genre) = ctx.genre {
+        if !genre.trim().is_empty() {
+            url = arena_concat(&[url, "&search=", form_encode(genre)]);
+        }
+    }
+    let mut w = Writer::new(32 * 1024);
+    w.push(b'[');
+    let mut done = false;
+    if let ApiOut::Body(b) = api_get(url, base, true) {
+        if api_item_count(b) > 0 {
+            let mut seen = StrList::new(256);
+            let mut first = true;
+            write_api_results(&mut w, b, base, &mut seen, &mut first, usize::MAX);
+            done = true;
+        }
+    }
+    if !done {
+        let html_url = arena_concat(&[base, "/series?page=", page_text(ctx)]);
+        let doc = fetch_html_doc(html_url, base);
+        let items = collect_grid(doc);
+        let mut first = true;
+        write_grid_items(&mut w, &items, &mut first, usize::MAX);
+    }
+    w.push(b']');
+    w.packed()
+}
+
+fn write_pages_from_list(w: &mut Writer, urls: &StrList, referer: &str) {
+    for i in 0..urls.len() {
+        if i > 0 {
+            w.push(b',');
+        }
+        w.s("{\"url\":");
+        w.quoted(urls.get_str(i));
+        w.s(",\"headers\":{\"Referer\":");
+        w.quoted(referer);
+        w.s("}}");
+    }
+}
+
+pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let chapter_url = ctx.chapter_url();
+
+    // /series/{type}/{id}/{slug}/{chapterNumber|chapterId}
+    let after_series = match chapter_url.find("/series/") {
+        Some(p) => &chapter_url[p + "/series/".len()..],
+        None => chapter_url,
+    };
+    let path = after_series.split('?').next().unwrap_or("");
+    let trimmed = path.trim_end_matches('/');
+    let mut parts = trimmed.split('/');
+    let p_type = parts.next();
+    let p_id = parts.next();
+    let p_slug = parts.next();
+    let p_chapter = parts.next();
+
+    let mut cdn_images = StrList::new(1024);
+    if let (Some(series_type), Some(series_id), Some(series_slug), Some(chapter_num)) =
+        (p_type, p_id, p_slug, p_chapter)
+    {
+        // SAFETY of 'static: chapter_url is a ctx slice.
+        let chapter_num: &'static str =
+            unsafe { core::mem::transmute::<&str, &'static str>(chapter_num) };
+        let detail_url = arena_concat(&[
+            base,
+            "/api/public/series/",
+            series_type,
+            "/",
+            series_id,
+            "/",
+            series_slug,
+        ]);
+        // The builtin catches EVERY exception here (Cloudflare included)
+        // and falls through to the HTML scrape — cf_trap=false.
+        if let ApiOut::Body(b) = api_get(detail_url, base, false) {
+            let cdn_path = crate::jsonx::obj_str_def(b, 0, "cdn_path", "cdn3");
+            let chapters = obj_get(b, 0, "chapters");
+            if chapters.kind == Kind::Arr {
+                let n = arr_len(b, chapters.start);
+                let chapter_is_long = chapter_num.parse::<i64>().is_ok();
+                for i in 0..n {
+                    let el = arr_elem(b, chapters.start, i);
+                    if el.kind != Kind::Obj {
+                        continue;
+                    }
+                    let num_match = obj_str(b, el.start, "chapter_number") == chapter_num;
+                    let id_match = chapter_is_long
+                        && decimal_i64(obj_i64(b, el.start, "id", -1)) == chapter_num;
+                    if !(num_match || id_match) {
+                        continue;
+                    }
+                    let metadata = obj_get(b, el.start, "metadata");
+                    if metadata.kind == Kind::Obj {
+                        let images = obj_get(b, metadata.start, "images");
+                        if images.kind == Kind::Arr {
+                            let m = arr_len(b, images.start);
+                            for j in 0..m {
+                                let img = arr_elem(b, images.start, j);
+                                let s = val_str(b, img);
+                                if !s.trim().is_empty() {
+                                    let full =
+                                        arena_concat(&["https://", cdn_path, ".procomic.pro", s]);
+                                    cdn_images.push(arena_copy(full.as_bytes()));
+                                }
+                            }
+                        }
+                    }
+                    break; // firstOrNull semantics
+                }
+            }
+        }
+    }
+
+    let mut w = Writer::new(16 * 1024);
+    w.push(b'[');
+    if cdn_images.len() > 0 {
+        write_pages_from_list(&mut w, &cdn_images, chapter_url);
+        w.push(b']');
+        return w.packed();
+    }
+
+    // Fallback: chapter page HTML (Turnstile-checked), avif regex scan,
+    // then the img[alt^='page'] last resort.
+    let body = fetch_html_body(chapter_url, base);
+    let html = unescape_entities(str_of(body));
+    let urls = scan_avif_urls(html);
+    if urls.len() > 0 {
+        write_pages_from_list(&mut w, &urls, chapter_url);
+        w.push(b']');
+        return w.packed();
+    }
+    let doc = parse_doc(body, Some(chapter_url));
+    let srcs = select_attr(doc, "img[alt^='page']", "src");
+    let mut imgs = StrList::new(1024);
+    for i in 0..srcs.len() {
+        let s = srcs.get_str(i);
+        if s.trim().is_empty() || s.starts_with("data:") {
+            continue;
+        }
+        if !(s.contains(".jpg") || s.contains(".png") || s.contains(".webp") || s.contains(".avif"))
+        {
+            continue;
+        }
+        if find_index_str(&imgs, s).is_none() {
+            imgs.push(arena_copy(s.as_bytes()));
+        }
+    }
+    write_pages_from_list(&mut w, &imgs, chapter_url);
+    w.push(b']');
+    w.packed()
+}
+
+/// Extracts a genres array from a search body: top-level
+/// `metadata.genres`, else the first data row's `metadata.genres`
+/// (presence = array kind, even when empty — the builtin's null check).
+fn extract_genres_array(body: &'static [u8]) -> Option<StrList> {
+    fn strings(body: &'static [u8], arr_start: usize) -> StrList {
+        let mut out = StrList::new(128);
+        let n = arr_len(body, arr_start);
+        for i in 0..n {
+            let el = arr_elem(body, arr_start, i);
+            let s = val_str(body, el);
+            if !s.trim().is_empty() && find_index_str(&out, s).is_none() {
+                out.push(arena_copy(s.as_bytes()));
+            }
+        }
+        out
+    }
+    let metadata = obj_get(body, 0, "metadata");
+    if metadata.kind == Kind::Obj {
+        let g = obj_get(body, metadata.start, "genres");
+        if g.kind == Kind::Arr {
+            return Some(strings(body, g.start));
+        }
+    }
+    let data = obj_get(body, 0, "data");
+    if data.kind == Kind::Arr && arr_len(body, data.start) > 0 {
+        let el = arr_elem(body, data.start, 0);
+        if el.kind == Kind::Obj {
+            let md = obj_get(body, el.start, "metadata");
+            if md.kind == Kind::Obj {
+                let g = obj_get(body, md.start, "genres");
+                if g.kind == Kind::Arr {
+                    return Some(strings(body, g.start));
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+    let url = arena_concat(&[
+        base,
+        "/api/public/series/search?status=approved&limit=1&page=1&sort=latest",
+    ]);
+    let mut w = Writer::new(8 * 1024);
+    w.push(b'[');
+    match api_get(url, base, true) {
+        ApiOut::Body(b) => {
+            if let Some(list) = extract_genres_array(b) {
+                for i in 0..list.len() {
+                    if i > 0 {
+                        w.push(b',');
+                    }
+                    w.quoted(list.get_str(i));
+                }
+                w.push(b']');
+                return w.packed();
+            }
+            write_genre_labels(&mut w, base);
+        }
+        ApiOut::Null => write_genre_labels(&mut w, base),
+        ApiOut::Fail => trap(), // builtin propagates the API exception
+    }
+    w.push(b']');
+    w.packed()
+}
+
+fn write_genre_labels(w: &mut Writer, base: &str) {
+    let url = arena_concat(&[base, "/series"]);
+    let doc = fetch_html_doc(url, base);
+    let texts = select_text(doc, "label, .text-sm span");
+    let mut seen = StrList::new(256);
+    let mut first = true;
+    for i in 0..texts.len() {
+        let t = clean_text(texts.get_str(i));
+        let chars = t.chars().count();
+        if !(2..=20).contains(&chars) {
+            continue;
+        }
+        if find_index_str(&seen, t).is_some() {
+            continue;
+        }
+        seen.push(arena_copy(t.as_bytes()));
+        if !first {
+            w.push(b',');
+        }
+        first = false;
+        w.quoted(t);
+    }
+}

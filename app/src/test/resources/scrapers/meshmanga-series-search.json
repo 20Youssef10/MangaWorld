@@ -1,0 +1,134 @@
+{
+ "count": 31,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "id": 1702511,
+   "title": "I Took Over The System Players",
+   "slug": "i-took-over-the-system-players",
+   "type": {
+    "id": 132,
+    "name": "مانها صيني"
+   },
+   "status": {
+    "id": 79,
+    "name": "مستمر"
+   },
+   "genres": [
+    {
+     "id": 32,
+     "name": "أكشن",
+     "series_count": 1243
+    },
+    {
+     "id": 4,
+     "name": "دراما",
+     "series_count": 433
+    },
+    {
+     "id": 1098,
+     "name": "نظام",
+     "series_count": 186
+    },
+    {
+     "id": 12,
+     "name": "خيال",
+     "series_count": 777
+    },
+    {
+     "id": 14,
+     "name": "مغامرات",
+     "series_count": 821
+    }
+   ],
+   "poster": {
+    "thumbnail": "https://appswat.com/v2/media/__sized__/series/i_took_over_the_system_players/poster-thumbnail-400x600-70.webp",
+    "medium": "https://appswat.com/v2/media/__sized__/series/i_took_over_the_system_players/poster-crop-c0-5__0-5-800x1200-70.webp"
+   },
+   "rating": "0.0",
+   "views_count": 13463
+  },
+  {
+   "id": 1351114,
+   "title": "Player Who Returned 10,000 Years Later",
+   "slug": "player-who-returned-10000-years-later",
+   "type": {
+    "id": 131,
+    "name": "مانهوا كوري"
+   },
+   "status": {
+    "id": 79,
+    "name": "مستمر"
+   },
+   "genres": [
+    {
+     "id": 18,
+     "name": "سحر",
+     "series_count": 272
+    },
+    {
+     "id": 30,
+     "name": "وحوش",
+     "series_count": 226
+    },
+    {
+     "id": 32,
+     "name": "أكشن",
+     "series_count": 1243
+    },
+    {
+     "id": 33,
+     "name": "قوى خارقة",
+     "series_count": 329
+    },
+    {
+     "id": 34,
+     "name": "شونين",
+     "series_count": 250
+    },
+    {
+     "id": 38,
+     "name": "إثارة",
+     "series_count": 541
+    },
+    {
+     "id": 43,
+     "name": "ويب-تون",
+     "series_count": 189
+    },
+    {
+     "id": 52,
+     "name": "زمكاني",
+     "series_count": 99
+    },
+    {
+     "id": 65,
+     "name": "ايسكاي",
+     "series_count": 96
+    },
+    {
+     "id": 86,
+     "name": "خارق للطبيعة",
+     "series_count": 204
+    },
+    {
+     "id": 203,
+     "name": "شياطين",
+     "series_count": 116
+    },
+    {
+     "id": 369,
+     "name": "دموي",
+     "series_count": 115
+    }
+   ],
+   "poster": {
+    "thumbnail": "https://appswat.com/v2/media/__sized__/series/player_who_returned_10000_years_later/poster_HuomcAp-thumbnail-400x600-70.webp",
+    "medium": "https://appswat.com/v2/media/__sized__/series/player_who_returned_10000_years_later/poster_HuomcAp-crop-c0-5__0-5-800x1200-70.webp"
+   },
+   "rating": "0.0",
+   "views_count": 145369
+  }
+ ]
+}

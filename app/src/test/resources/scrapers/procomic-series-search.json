@@ -1,0 +1,47 @@
+{
+ "data": [
+  {
+   "id": 950,
+   "title": "All My Abilities Are Forbidden Spells",
+   "slug": "all-my-abilities-are-forbidden-spells",
+   "type": "manhua",
+   "status": "approved",
+   "thumbnail": "https://app.prochan.net/series-cards/950/originals/1796473381907-f2ug1z6x4lv.avif",
+   "cdn_path": "cdn2",
+   "metadata": {
+    "genres": [
+     "Fantasy",
+     "Comedy",
+     "Action",
+     "Supernatural",
+     "Drama",
+     "Shounen"
+    ]
+   }
+  },
+  {
+   "id": 949,
+   "title": "The Three Realms Red Envelope Chat Group",
+   "slug": "the-three-realms-red-envelope-chat-group",
+   "type": "manhua",
+   "status": "approved",
+   "thumbnail": "https://app.prochan.net/series-cards/949/originals/1796471629483-bvm2ymmyndw.avif",
+   "cdn_path": "cdn2",
+   "metadata": {
+    "genres": [
+     "Action",
+     "School Life",
+     "Fantasy",
+     "Shounen",
+     "Slice of Life"
+    ]
+   }
+  }
+ ],
+ "meta": {
+  "total": 823,
+  "page": 1,
+  "limit": 20,
+  "pages": 42
+ }
+}
