@@ -5,12 +5,12 @@
 use crate::chapters::{float_id, num_token_of, ChapterRow, Chapters};
 use crate::ctx::Ctx;
 use crate::dates::parse_date_ms;
-use crate::frag::strip_tags;
+use crate::frag::{elem_text, find_tag_start, open_tag_end, strip_tags};
 use crate::helpers::{
     byte_find, clean_text, contains_ci, first_num, parse_f64_full, parse_i64_full, push_distinct,
     take_chars, trim,
 };
-use crate::host::{fetch_get_headers, parse_doc, select_attr, select_text};
+use crate::host::{fetch_get_headers, parse_doc, select_attr, select_html, select_text};
 use crate::items::f64_token;
 use crate::json::{StrList, Writer};
 use crate::wire::{
@@ -398,12 +398,40 @@ fn detail_from_island(
 
 // ─── Static HTML path (live site since 2026-11) ──────────────────────────────
 
-fn dl_val(dts: &StrList, dds: &StrList, labels: &[&str]) -> &'static str {
-    // Port of the builtin's dlVal, including its dd-branch quirk: when the
-    // label matches a <dd>, the "value" is that dd's NEXT sibling (the next
-    // <dt>), falling back to the parent's first <dd> only when blank. The
-    // dt/dd lists are document-order parallel arrays; sibling relations are
-    // the well-formed-dl zip (dt[i] <-> dd[i], dd[i] -> dt[i+1]).
+fn dl_row_pairs(doc: i32) -> Option<(StrList, StrList)> {
+    // Per-pair wrapper rows (`<div><dt/><dd/></div>`, the live structure):
+    // first dt/dd text of each row fragment, in document order. The
+    // builtin's parent() is this wrapper, so row-scoped pairing is what
+    // its sibling/fallback logic actually sees.
+    let rows = select_html(doc, "div:has(> dt)");
+    if rows.len() == 0 {
+        return None;
+    }
+    let mut dts = StrList::new(rows.len());
+    let mut dds = StrList::new(rows.len());
+    for r in 0..rows.len() {
+        let frag = rows.get_str(r);
+        let dt_text = find_tag_start(frag, 0, "dt")
+            .and_then(|st| open_tag_end(frag, st))
+            .map(|en| elem_text(frag, en + 1, "dt"))
+            .unwrap_or("");
+        let dd_text = find_tag_start(frag, 0, "dd")
+            .and_then(|st| open_tag_end(frag, st))
+            .map(|en| elem_text(frag, en + 1, "dd"))
+            .unwrap_or("");
+        dts.push(arena_copy(dt_text.as_bytes()));
+        dds.push(arena_copy(dd_text.as_bytes()));
+    }
+    Some((dts, dds))
+}
+
+fn dl_val(dts: &StrList, dds: &StrList, labels: &[&str], row_mode: bool) -> &'static str {
+    // Port of the builtin's dlVal (AzoraScraper.kt:449-460): for each label,
+    // first match wins over dt list, else dd list; the value is the match's
+    // nextElementSibling text, falling back to parent().selectFirst("dd").
+    // In the live wrapper-row DOM (row_mode) a dd is its wrapper's last
+    // child, so the sibling is null and the fallback yields the dd itself;
+    // in a flat <dl> the dd's sibling is the next dt (zip model).
     for label in labels {
         let mut hit = false;
         let mut val: &'static str = "";
@@ -418,7 +446,11 @@ fn dl_val(dts: &StrList, dds: &StrList, labels: &[&str]) -> &'static str {
             for i in 0..dds.len() {
                 if contains_ci(dds.get_str(i), label) {
                     hit = true;
-                    val = if i + 1 < dts.len() {
+                    val = if row_mode {
+                        // No sibling inside the wrapper: parent's first dd
+                        // is this row's dd.
+                        dds.get_str(i)
+                    } else if i + 1 < dts.len() {
                         dts.get_str(i + 1)
                     } else {
                         ""
@@ -432,7 +464,9 @@ fn dl_val(dts: &StrList, dds: &StrList, labels: &[&str]) -> &'static str {
             return v;
         }
         if hit && dds.len() > 0 {
-            let f = clean_text(dds.get_str(0));
+            // Parent's first dd: the row's own dd in row mode, the first
+            // dd overall in the flat zip model.
+            let f = clean_text(if row_mode { val } else { dds.get_str(0) });
             if !f.is_empty() {
                 return f;
             }
@@ -514,17 +548,21 @@ fn detail_from_static(doc: i32, raw: &'static [u8], slug: &str, url: &str, base:
         }
     }
 
-    let dts = select_text(doc, "dt");
-    let dds = select_text(doc, "dd");
+    let (dts, dds, dl_row_mode) = match dl_row_pairs(doc) {
+        Some((row_dts, row_dds)) => (row_dts, row_dds, true),
+        None => (select_text(doc, "dt"), select_text(doc, "dd"), false),
+    };
     let status_text = dl_val(
         &dts,
         &dds,
         &["ONGOING", "الحالة", "مستمر", "COMPLETED", "مكتمل"],
+        dl_row_mode,
     );
     let type_text = dl_val(
         &dts,
         &dds,
         &["مانهوا", "مانجا", "مانهوا كورية", "manhwa", "manhua"],
+        dl_row_mode,
     );
 
     let rating_tok = {
