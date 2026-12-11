@@ -279,12 +279,32 @@ KNOWN_FIELDS = frozenset(
 )
 
 # Completeness floor for the published index (see cmd_check_published): ids
-# that MUST be present in public/plugins/index.json or the gate fails. Waves
-# grow this set as sources move from APK-bundled descriptors to the remote
-# distribution. Deliberately NOT all builtin sources — most ship bundled-only
-# today, so asserting the full builtin set would red the gate for the wrong
-# reason (a missing remote entry is not yet a defect for a bundled source).
-EXPECTED_PUBLISHED_IDS = frozenset(("hijala", "lavascans", "manonga"))
+# that MUST be present in public/plugins/index.json or the gate fails. The
+# set grows ONLY when a wave promotes an id (Wave 2 descriptors + Wave 3 WASM
+# took it from the original three to these fifteen); it is deliberately NOT
+# all builtin sources — asserting ids that have not been promoted would red
+# the gate for the wrong reason. mangalionz (upstream dead, staging only)
+# and starz (no manifest yet) are deliberately absent until rescued/converted
+# and actually promoted.
+EXPECTED_PUBLISHED_IDS = frozenset(
+    (
+        "hijala",
+        "lavascans",
+        "manonga",
+        "asq3",
+        "lekmanga",
+        "lekmangaonline",
+        "likemanga",
+        "linkmanga",
+        "mangaleko",
+        "meshmanga",
+        "procomic",
+        "olympus",
+        "areascans",
+        "azora",
+        "mangasid",
+    )
+)
 
 DIST_DIR = "dashboard/public/plugins"
 STAGING_DIR = "dashboard/plugins/_incoming"

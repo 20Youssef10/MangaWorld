@@ -1,0 +1,27 @@
+{
+  "allowedHosts": [
+    "hijala.com",
+    "blogger.googleusercontent.com"
+  ],
+  "baseUrl": "https://hijala.com",
+  "config": {
+    "chapterOwnershipPrefix": "slug",
+    "listPath": "/manga/"
+  },
+  "enabledByDefault": true,
+  "engine": "mangareader",
+  "engineApi": 1,
+  "id": "hijala",
+  "issuedAt": "2026-12-11T16:17:55Z",
+  "logo": "hijala/v4/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "حجالة مانجا",
+    "en": "Hijala"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 4,
+  "signature": "ed25519:official-1:QcNXLUuROyuI0P8L7rC8vCr1hPoDUsJywWBYt01YMpi6PpRVEXdR7cFCYCAiwvztu/TU46xNqo+/JMYGmITEAQ=="
+}

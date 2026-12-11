@@ -1,0 +1,30 @@
+{
+  "allowedHosts": [
+    "procomic.pro",
+    "app.procomic.pro",
+    "app.prochan.net",
+    "app.procomic.net",
+    "cdn2.procomic.pro"
+  ],
+  "baseUrl": "https://procomic.pro",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "procomic",
+  "issuedAt": "2026-12-11T16:10:00Z",
+  "logo": "procomic/v1/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "ProChan",
+    "en": "ProComic"
+  },
+  "requiresPermission": false,
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 1,
+  "wasmApi": 1,
+  "wasmSha256": "4064bc2a442b785ed6416adaef82f4541f329be3bbad9b7aa07d8624fbbe83e3",
+  "signature": "ed25519:official-1:8YgdjiD135W92GTkHbeV5BgXZaNOvJ2XfpmfrELTeZlk6M6f3nI4ldTok5nqOo5a298T66P6InqAgjgdY5tRBg=="
+}
