@@ -312,6 +312,11 @@ class PluginSyncEngine @Inject constructor(
             outcomeCounts = result.outcomes.values
                 .groupingBy { it.code }
                 .eachCount(),
+            // D0: per-id outcomes so plugin_sync_outcome carries plugin_id
+            // (consent/serving uptake attributable per source in GA4).
+            perIdOutcomes = result.outcomes.entries
+                .groupBy({ it.key }, { it.value.code })
+                .mapValues { (_, codes) -> codes.groupingBy { it }.eachCount() },
             failedIds = result.outcomes
                 .filterValues { it is EntryOutcome.Failed }
                 .keys.take(10).toList(),

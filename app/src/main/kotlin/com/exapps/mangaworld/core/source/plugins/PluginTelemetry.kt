@@ -20,6 +20,13 @@ data class PluginSyncReport(
     val indexNotModified: Boolean,
     /** Outcome simple names → count (Updated, HeldForConsent, Failed, …). */
     val outcomeCounts: Map<String, Int>,
+    /**
+     * Per-id outcomes (plugin id → outcome → count), D0: makes consent and
+     * serving uptake attributable per source in GA4 (`plugin_id` is a
+     * registered custom dimension). Empty for abort-path reports, which
+     * fall back to the aggregate-only emission.
+     */
+    val perIdOutcomes: Map<String, Map<String, Int>> = emptyMap(),
     /** Ids that failed transport/validation (bounded by the caller). */
     val failedIds: List<String>,
     /** Ids rejected deterministically (bounded by the caller). */
@@ -83,13 +90,31 @@ class FirebasePluginTelemetry @Inject constructor(
         telemetry.setTelemetryKey("plugin_sync_revoked", report.revocations.take(10).joinToString(","))
         // Gate 0 query 1 is `sweep_outcome x outcome`, so emit one event per
         // outcome rather than a packed string: a string needs parsing at query
-        // time and cannot be grouped by GA4/BigQuery.
-        report.outcomeCounts.forEach { (outcome, count) ->
-            if (count <= 0) return@forEach
-            analytics.logEvent(
-                name = "plugin_sync_outcome",
-                params = mapOf("outcome" to outcome.take(40), "count" to count.toLong())
-            )
+        // time and cannot be grouped by GA4/BigQuery. D0: when per-id data is
+        // present, emit per-id rows instead (same event name, same counts —
+        // Q1 totals are preserved, Q6 gains the plugin_id dimension).
+        if (report.perIdOutcomes.isNotEmpty()) {
+            report.perIdOutcomes.forEach { (id, outcomes) ->
+                outcomes.forEach { (outcome, count) ->
+                    if (count <= 0) return@forEach
+                    analytics.logEvent(
+                        name = "plugin_sync_outcome",
+                        params = mapOf(
+                            "outcome" to outcome.take(40),
+                            "plugin_id" to id,
+                            "count" to count.toLong()
+                        )
+                    )
+                }
+            }
+        } else {
+            report.outcomeCounts.forEach { (outcome, count) ->
+                if (count <= 0) return@forEach
+                analytics.logEvent(
+                    name = "plugin_sync_outcome",
+                    params = mapOf("outcome" to outcome.take(40), "count" to count.toLong())
+                )
+            }
         }
         analytics.logEvent(
             name = "plugin_sweep",

@@ -464,6 +464,48 @@ async function main() {
   });
   say(table(gate.map((r) => [...dim(r), ...met(r)]), ["appVersion", "event", "events"]));
 
+  // ── Query 6 (D0, report-only): per-id sync outcomes + per-id calls ────────
+  // Q1/Q3 cannot attribute consent/serving uptake per source. plugin_id has
+  // been a registered custom dimension since before the soak (AGENTS.md
+  // fleet section) and plugin_script_call has always carried it; rows for
+  // plugin_sync_outcome only exist from the first build that emits per-id
+  // outcomes (pre-D0 events group under "(not set)"). Report-only for now:
+  // --strict exit semantics stay cohort-only until a build emitting per-id
+  // sync outcomes has fleet data (wiring the exit gate before any such
+  // build ships would fail strict on data availability alone).
+  say(`=== Q6a sync_outcome x plugin_id x outcome (x appVersion) ===`);
+  const q6Sync = await report(t, {
+    dimensions: [
+      { name: "customEvent:plugin_id" },
+      { name: "customEvent:outcome" },
+      { name: "appVersion" },
+    ],
+    metrics: [{ name: "eventCount" }, { name: "customEvent:count" }],
+    dimensionFilter: {
+      filter: { fieldName: "eventName", stringFilter: { value: "plugin_sync_outcome" } },
+    },
+    orderBys: [{ metric: { metricName: "eventCount" }, desc: true }],
+    limit: 60,
+  });
+  say(table(q6Sync.map((r) => [...dim(r), ...met(r)]), ["plugin_id", "outcome", "appVersion", "events", "sum(count)"]));
+
+  say(`=== Q6b script_call x plugin_id x entry x success ===`);
+  const q6Calls = await report(t, {
+    dimensions: [
+      { name: "customEvent:plugin_id" },
+      { name: "customEvent:entry" },
+      { name: "customEvent:success" },
+      { name: "customEvent:version" },
+    ],
+    metrics: [{ name: "eventCount" }, { name: "customEvent:duration_ms" }],
+    dimensionFilter: {
+      filter: { fieldName: "eventName", stringFilter: { value: "plugin_script_call" } },
+    },
+    orderBys: [{ metric: { metricName: "eventCount" }, desc: true }],
+    limit: 60,
+  });
+  say(table(q6Calls.map((r) => [...dim(r), ...met(r)]), ["plugin_id", "entry", "success", "version", "events", "sum(duration_ms)"]));
+
   // ── Verdict (only meaningful with --strict) ────────────────────────────────
   const incidentCount = incidents.reduce((a, r) => a + Number(met(r)[0]), 0);
   const rejectCount = rejects.reduce((a, r) => a + Number(met(r)[0]), 0);
@@ -471,6 +513,13 @@ async function main() {
   say(`=== Verdict ===`);
   say(`cohort on >= ${TELEMETRY_BUILD}: ${onTelemetry} (need >= 2) -> ${ready ? "OK" : "NOT READY"}`);
   say(`incidents: ${incidentCount} | trust rejects: ${rejectCount}`);
+  const q6SyncIds = new Set(q6Sync.map((r) => dim(r)[0]).filter((v) => v && v !== "(not set)"));
+  const q6CallIds = new Set(q6Calls.map((r) => dim(r)[0]).filter((v) => v && v !== "(not set)"));
+  say(
+    `Q6 coverage (report-only): sync_outcome plugin_ids=${q6SyncIds.size} ` +
+      `script_call plugin_ids=${q6CallIds.size} ` +
+      `(sync rows predate per-id emission until a D0 build ships)`
+  );
 
   console.log(out.join(""));
   if (STRICT && !ready) process.exit(1);
