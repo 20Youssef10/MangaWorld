@@ -106,6 +106,10 @@ jobs:
         # pile from growing. Base discovery: PR base SHA, else push
         # `before`, else HEAD^; if none resolves, skip with a warning
         # instead of failing an infrastructure edge case.
+        # Exemptions (not authored production modules — the gate's purpose
+        # is production-module size discipline): test specs; the vendored
+        # WAMR snapshot under app/src/main/cpp/wamr/; captured fixture data
+        # under app/src/androidTest/assets/ and app/src/test/resources/.
         env:
           BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -126,9 +130,19 @@ jobs:
           fail=0
           while IFS= read -r f; do
             [[ -z "$f" || ! -f "$f" ]] && continue
-            # Test specs are behavior pins, not shipped code — the size
-            # discipline targets production modules (the gate's purpose).
-            case "$f" in *Test.kt|*test.ts) continue;; esac
+            # Exempt — not authored production modules (the size discipline
+            # targets production modules; that is this gate's purpose):
+            # - *Test.kt|*test.ts: test specs, behaviour pins, not shipped code.
+            # - app/src/main/cpp/wamr/*: vendored snapshot byte-identical to
+            #   the SHA pinned in cpp/wamr/VERSION — never edit or split it
+            #   locally (that would break pin integrity); updates arrive only
+            #   by re-vendoring at a new pin (see cpp/wamr/README.md).
+            # - app/src/androidTest/assets/*, app/src/test/resources/*:
+            #   captured fixture data/pages, not shipped code.
+            # Everything else stays gated — including our own native code
+            # (app/src/main/cpp/wasm_jni.cpp, CMakeLists.txt) and all
+            # Kotlin/dashboard production files.
+            case "$f" in *Test.kt|*test.ts|app/src/main/cpp/wamr/*|app/src/androidTest/assets/*|app/src/test/resources/*) continue;; esac
             lines=$(wc -l < "$f" | tr -d ' ')
             if [[ "$lines" -gt 900 ]]; then
               echo "::error::U-35: new file $f has $lines lines (>900). Split it into smaller classes/files."
