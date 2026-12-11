@@ -31,7 +31,11 @@ import okhttp3.OkHttpClient
  * - reader-image Referer policy (`imageRefererPolicy`; absent/`chapter` =
  *   today's `buildImageHeaders` exactly),
  * - MangaReader chapter ownership (`chapterOwnershipPrefix` presence enables
- *   the builtin hijala rule; absent = accept every row).
+ *   the builtin hijala rule; absent = accept every row),
+ * - Stellar flavour reader (`stellarFlavourReader=true` enables the base
+ *   class's Flavor encrypted-slots path; the per-chapter key fetch stores
+ *   into the app-side [stellarKeyStore] when one is wired — keys never ride
+ *   in config/manifests; absent/other values = today's base behaviour).
  *
  * Axes verified dead and deliberately NOT threaded (slice 3): `searchAction`
  * (the theme bases never issue an admin-ajax search; `ajaxSearchAction` is
@@ -44,7 +48,15 @@ import okhttp3.OkHttpClient
 class DescriptorScraper(
     manifest: PluginManifest,
     client: OkHttpClient,
-    settingsRepo: SettingsRepository
+    settingsRepo: SettingsRepository,
+    /**
+     * App-side Stellar key store for the flavour-reader key fetch (Wave 3).
+     * Nullable-with-default so existing constructions keep compiling; the
+     * production factory wiring (same Hilt singleton the decrypt interceptor
+     * reads) is a separate follow-up — when null, a flavour descriptor
+     * still serves its `.bin` slots but no key is fetched/stored.
+     */
+    private val stellarKeyStore: StellarKeyStore? = null
 ) : MangaScraper {
 
     override val sourceId: String = manifest.id.value
@@ -104,6 +116,14 @@ class DescriptorScraper(
                 } else {
                     super.isValidChapterUrl(seriesSlug, chapterUrl)
                 }
+
+            // Wave 3: stellar flavour reader, sharing the generalised base
+            // logic (MangaReaderBaseScraper.flavourChapterPages) rather than
+            // restating it. Gate off/absent = super (today's behaviour); the
+            // key store is the app-side singleton when wired by the factory.
+            override fun isStellarFlavourReader(): Boolean = manifest.stellarFlavourReaderEnabled()
+
+            override fun stellarKeyStore(): StellarKeyStore? = this@DescriptorScraper.stellarKeyStore
         }
         else -> throw IllegalArgumentException("no descriptor runner for ${manifest.engine.serialName}")
     }
@@ -181,6 +201,10 @@ class DescriptorScraper(
         /** Hijala ownership gate: key presence (non-blank) enables the rule. */
         internal fun PluginManifest.chapterOwnershipEnabled(): Boolean =
             !config[PluginConfigKeys.CHAPTER_OWNERSHIP_PREFIX].isNullOrBlank()
+
+        /** Stellar flavour-reader gate: exact `"true"` enables (non-secret literal). */
+        internal fun PluginManifest.stellarFlavourReaderEnabled(): Boolean =
+            config[PluginConfigKeys.STELLAR_FLAVOUR_READER] == "true"
 
         /**
          * Applies the Referer policy by delegating to the theme's own

@@ -42,6 +42,31 @@ open class MangaReaderBaseScraper(
      */
     protected open fun isValidChapterUrl(seriesSlug: String, chapterUrl: String): Boolean = true
 
+    /**
+     * Stellar flavour-reader gate (Wave 3): when true, [getChapterPages]
+     * first tries the Flavor encrypted-reader shape
+     * (`img.reader__page[data-cdn-url]` slots + `flavor_cdn_get_key` fetch
+     * into [stellarKeyStore]) and falls back to the standard base parsing
+     * when the page is not a Flavor reader. Default false = today's base
+     * behaviour byte-for-byte (hijala/lavascans parity). The builtin
+     * StellarSaberScraper overrides this to true; DescriptorScraper threads
+     * it from the signed manifest's `stellarFlavourReader` config flag.
+     *
+     * Keys stay app-side by construction: the fetched per-chapter key goes
+     * only into the app's [StellarKeyStore] (read by the Coil decrypt
+     * interceptor via the image Referer) — never into DTOs, config, or any
+     * guest/WASM payload.
+     */
+    protected open fun isStellarFlavourReader(): Boolean = false
+
+    /**
+     * App-side key store for the flavour fetch, or null when no store is
+     * wired (descriptor route before factory wiring): the key POST is then
+     * skipped and the `.bin` slots are still returned (their images simply
+     * cannot decrypt — same fail-open surface as a failed key fetch today).
+     */
+    protected open fun stellarKeyStore(): StellarKeyStore? = null
+
     // ─── Home ─────────────────────────────────────────────────────────────────
 
     override suspend fun getHomeData(): Result<HomeData> = suspendRunCatching {
@@ -202,6 +227,14 @@ open class MangaReaderBaseScraper(
     override suspend fun getChapterPages(chapterUrl: String): Result<List<ChapterPage>> = suspendRunCatching {
         val doc = fetchDocument(chapterUrl, extraHeaders = mapOf("Referer" to resolvedBaseUrl + "/"))
 
+        // Wave 3 flavour-reader fast path (default off): a Flavor reader
+        // page yields its encrypted slots directly; anything else (or an
+        // unparseable slot set) falls through to the standard base parsing
+        // below on this same document.
+        if (isStellarFlavourReader()) {
+            flavourChapterPages(doc, chapterUrl)?.let { return@suspendRunCatching it }
+        }
+
         // MangaReader/MangaStream themes:
         // - Standard: div#readerarea img, div#content .ts-main-image
         // - Lavascans: .reader-area .ts-main-image
@@ -256,6 +289,85 @@ open class MangaReaderBaseScraper(
                     }
                 } else emptyList()
             }
+    }
+
+    /**
+     * Flavor encrypted-reader pages (generalised Wave 3 from the former
+     * StellarSaberScraper override, behaviour preserved): chapter HTML
+     * exposes `img.reader__page[data-cdn-url]` slots (transparent-GIF
+     * placeholders) plus `flavorReaderData` (`chapterId`, `cdnNonce`).
+     * Returns the `.bin` slots as pages (key fetched app-side into
+     * [stellarKeyStore] when wired; decryption itself happens lazily in
+     * the Coil interceptor), or null when this is not a Flavor reader /
+     * no slot resolves — the caller then runs the standard base parsing.
+     */
+    protected suspend fun flavourChapterPages(
+        doc: org.jsoup.nodes.Document,
+        chapterUrl: String
+    ): List<ChapterPage>? {
+        val slots = doc.select("img.reader__page[data-cdn-url]")
+        if (slots.isEmpty()) return null
+        val scripts = doc.select("script").map { it.html() }
+        val chapterId = scripts.firstNotNullOfOrNull { html ->
+            Regex("""chapterId\s*[:=]\s*["']?(\d+)""").find(html)?.groupValues?.get(1)
+        } ?: doc.selectFirst("[data-chapter-id]")?.attr("data-chapter-id")?.ifBlank { null }
+        val cdnNonce = scripts.firstNotNullOfOrNull { html ->
+            Regex("""cdnNonce\s*[:=]\s*["']([^"']+)""").find(html)?.groupValues?.get(1)
+        }
+        val ajaxNonce = scripts.firstNotNullOfOrNull { html ->
+            Regex("""["']nonce["']\s*:\s*["']([^"']+)""").find(html)?.groupValues?.get(1)
+        }
+        val store = stellarKeyStore()
+        if (store != null && !chapterId.isNullOrBlank() && !cdnNonce.isNullOrBlank()) {
+            // Failure here must not fail the chapter: fall back to the base path below.
+            // U-13: cancellation-aware — a cancelled key fetch aborts the
+            // chapter instead of silently continuing with a missing key.
+            suspendRunCatching {
+                store.put(chapterUrl, fetchCdnKey(chapterId, cdnNonce, ajaxNonce, chapterUrl))
+            }
+        }
+        return slots.mapIndexedNotNull { index, img ->
+            val cdnUrl = img.attr("abs:data-cdn-url").ifEmpty { img.attr("data-cdn-url") }
+            if (cdnUrl.isBlank()) return@mapIndexedNotNull null
+            val url = if (cdnUrl.startsWith("http")) cdnUrl else cdnUrl.absoluteUrl()
+            ChapterPage(index = index, url = url, headers = buildImageHeaders(url, chapterUrl))
+        }.ifEmpty { null }
+    }
+
+    /**
+     * `POST admin-ajax.php action=flavor_cdn_get_key` → base64 16-byte key.
+     * Throws on any deviation (caught by the caller's suspendRunCatching →
+     * base-path fallback): volatile nonces and keys must never hard-fail
+     * the chapter. The key is returned to the caller for app-side storage
+     * only; it never enters a DTO or config.
+     */
+    private suspend fun fetchCdnKey(
+        chapterId: String,
+        cdnNonce: String,
+        ajaxNonce: String?,
+        chapterUrl: String
+    ): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("action", "flavor_cdn_get_key")
+            .addFormDataPart("chapter_id", chapterId)
+            .addFormDataPart("nonce", cdnNonce)
+        if (!ajaxNonce.isNullOrBlank()) form.addFormDataPart("_ajax_nonce", ajaxNonce)
+        val request = okhttp3.Request.Builder()
+            .url("$resolvedBaseUrl/wp-admin/admin-ajax.php")
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Referer", chapterUrl.encodeForHeader())
+            .header("X-Requested-With", "XMLHttpRequest")
+            .post(form.build())
+            .build()
+        val body = client.newCall(request).execute().use { it.body?.string().orEmpty() }
+        val json = runCatching { JSONObject(body) }.getOrNull()
+            ?: error("stellar: key endpoint returned non-JSON")
+        if (!json.optBoolean("success", false)) error("stellar: key endpoint refused")
+        val keyB64 = json.optJSONObject("data")?.optString("key").orEmpty()
+        val key = runCatching { java.util.Base64.getDecoder().decode(keyB64) }.getOrNull()
+        require(key != null && key.size == StellarCrypto.KEY_BYTES) { "stellar: bad key bytes" }
+        key
     }
 
     // ─── Search ───────────────────────────────────────────────────────────────

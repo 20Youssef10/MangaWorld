@@ -67,6 +67,18 @@ object PluginConfigKeys {
      * interpreted beyond presence; the rule is the builtin HijalaScraper's.
      */
     const val CHAPTER_OWNERSHIP_PREFIX = "chapterOwnershipPrefix"
+
+    /**
+     * Stellar flavour-reader gate (Wave 3): exact value `"true"` enables the
+     * Flavor encrypted-reader behaviour in the MangaReader base —
+     * `img.reader__page[data-cdn-url]` slots plus the
+     * `flavor_cdn_get_key` fetch whose per-chapter key is stored app-side
+     * (`StellarKeyStore`) for the decrypt interceptor. Absent/other values =
+     * today's base behaviour exactly. The value is a non-secret literal
+     * flag only: keys/nonces are volatile per-chapter material fetched at
+     * runtime and must never appear in a manifest or cross the WASM bridge.
+     */
+    const val STELLAR_FLAVOUR_READER = "stellarFlavourReader"
 }
 
 /** Allowed [PluginConfigKeys.CHAPTER_LIST_STRATEGY] values. */

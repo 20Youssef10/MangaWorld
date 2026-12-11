@@ -3,6 +3,7 @@ package com.exapps.mangaworld.core.source.plugins
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import okhttp3.OkHttpClient
@@ -37,14 +38,25 @@ class PluginRunnerFactory @Inject constructor(
      * `@Inject` constructor). When null, [createWasm] fails closed with a
      * typed failure instead of pairing a runner it cannot build safely.
      */
-    private val wasmLoader: WasmPluginLoader? = null
+    private val wasmLoader: WasmPluginLoader? = null,
+    /**
+     * App-side Stellar key store for flavour-reader descriptors (Wave 3).
+     * Nullable-with-default so existing manual (test) constructions keep
+     * compiling unchanged; Hilt always supplies the real singleton (its own
+     * `@Singleton` + `@Inject` constructor) — the SAME instance
+     * `StellarDecryptInterceptor` reads keys from. Passed to every
+     * descriptor unconditionally: only a manifest carrying
+     * `stellarFlavourReader=true` ever touches it (the base class's flavour
+     * gate controls use), so non-stellar descriptors are unaffected.
+     */
+    private val stellarKeyStore: StellarKeyStore? = null
 ) {
 
     /** Descriptor runner, or null when the engine has no generic runner. */
     fun createDescriptor(manifest: PluginManifest): MangaScraper? = try {
         when (manifest.engine) {
             SourceEngine.MADARA, SourceEngine.MANGAREADER ->
-                DescriptorScraper(manifest, client, settingsRepo)
+                DescriptorScraper(manifest, client, settingsRepo, stellarKeyStore = stellarKeyStore)
             else -> null
         }
     } catch (_: Exception) {

@@ -345,7 +345,9 @@ class ManifestParser(
             "chapterListStrategy", "chapterAjaxPath", "chapterAction",
             "listPath", "imageRefererPolicy", "searchAction",
             // Train A slice 3: hijala ownership gate (see PluginConfigKeys).
-            "chapterOwnershipPrefix"
+            "chapterOwnershipPrefix",
+            // Wave 3: stellar flavour-reader gate (see PluginConfigKeys).
+            "stellarFlavourReader"
         )
         private val API_CONFIG_KEYS = setOf(
             "homeEndpoint", "searchEndpoint", "detailEndpoint", "pagesEndpoint"
