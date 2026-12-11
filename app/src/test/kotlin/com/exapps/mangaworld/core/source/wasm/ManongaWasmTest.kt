@@ -30,9 +30,10 @@ import org.junit.Test
  * - JS oracle: `ScriptRunnerFactory` + Rhino `source.js` (v11 bytes,
  *   sha-pinned exactly as `ScriptCanaryTest` does);
  * - WASM guest: `WasmRunnerFactory` + `WasmScraper` over the Rust guest
- *   binary in test resources (`/wasm/manonga/source.wasm`, built from the
- *   provenance copy `guest-lib.rs` alongside it — see
- *   `dashboard/plugins/_incoming/manonga/src/README.md`).
+ *   binary in test resources (`/wasm/manonga/source.wasm`; canonical
+ *   source is the multi-file project at
+ *   `dashboard/plugins/_incoming/manonga/src/` — see its README.md.
+ *   This test loads the `.wasm` only, never any `.rs` resource).
  *
  * Every entry the fixtures cover asserts DTO EQUALITY between the two
  * engines (data-class equality on the mapped domain models), plus the same
