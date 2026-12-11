@@ -102,7 +102,7 @@ fn decimal_parts(s: &str) -> Option<(bool, &'static str, Option<&'static str>)> 
 
 /// `rating` emission: `optString("rating").toFloatOrNull()` in the builtin;
 /// emitted as a JSON number when it parses as a plain decimal.
-fn write_rating(w: &mut Writer, body: &'static [u8], obj: usize) {
+pub(crate) fn write_rating(w: &mut Writer, body: &'static [u8], obj: usize) {
     let raw = obj_str(body, obj, "rating");
     if let Some((neg, int_part, frac_part)) = decimal_parts(raw) {
         w.s(",\"rating\":");

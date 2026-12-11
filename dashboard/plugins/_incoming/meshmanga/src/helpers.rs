@@ -174,13 +174,16 @@ pub(crate) fn first_num(text: &str) -> Option<(&'static str, Option<&'static str
 /// fraction (`12`), others as the normalised decimal (`11.5`).
 pub(crate) fn display_number(int_part: &str, frac_part: Option<&str>) -> &'static str {
     let int_t = int_part.trim_start_matches('0');
-    let int_out: &'static str = if int_t.is_empty() { "0" } else { int_t };
+    let int_out: &str = if int_t.is_empty() { "0" } else { int_t };
     let frac_out = frac_part.unwrap_or("").trim_end_matches('0');
-    if frac_out.is_empty() {
-        int_out
-    } else {
-        arena_concat(&[int_out, ".", frac_out])
-    }
+    // Always arena-copy: `int_out` borrows the caller's (short-lived)
+    // parameter, while the return must be the arena-owned `'static` form
+    // the manonga guest's `arena_concat` produces.
+    arena_concat(&[
+        int_out,
+        if frac_out.is_empty() { "" } else { "." },
+        frac_out,
+    ])
 }
 
 /// Decimal rendering of a signed 64-bit id/count (Kotlin `toString()`).

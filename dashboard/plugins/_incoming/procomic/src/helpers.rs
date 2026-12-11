@@ -218,7 +218,9 @@ pub(crate) fn parse_number_parts(
 /// integral values render as `12.0`, fractions normalised (`11.5`).
 pub(crate) fn float_kotlin(neg: bool, int_part: &str, frac_part: Option<&str>) -> &'static str {
     let int_t = int_part.trim_start_matches('0');
-    let int_out: &'static str = if int_t.is_empty() { "0" } else { int_t };
+    // Borrowed (short-lived) here; every return path below arena-copies
+    // via `arena_concat`, which owns the `'static` result.
+    let int_out: &str = if int_t.is_empty() { "0" } else { int_t };
     let frac_out = frac_part.unwrap_or("").trim_end_matches('0');
     let is_zero = int_out == "0" && frac_out.is_empty();
     let sign: &'static str = if neg && !is_zero { "-" } else { "" };

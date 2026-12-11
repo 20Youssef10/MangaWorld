@@ -232,7 +232,7 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
         }
         // Map to (output index, src); enumeration position is pre-filter,
         // matching Kotlin's mapIndexedNotNull.
-        let out_srcs = StrList::new(m);
+        let mut out_srcs = StrList::new(m);
         let out_idxs = arena_alloc(m.max(1) * core::mem::size_of::<i64>()) as *mut i64;
         let mut out_n = 0usize;
         for pos in 0..m {
