@@ -54,7 +54,10 @@ class BundledPilotTest {
         return file.readBytes()
     }
 
-    private val host: HostCapabilities = PluginTrust.productionCapabilities("8.9.0")
+    // Wave 2: the hijala floor asset is now the signed v4 manifest (minAppVersion
+    // 9.9.0, carries chapterOwnershipPrefix); the host must speak for the app
+    // version that ships it or the compat gate returns INCOMPATIBLE here.
+    private val host: HostCapabilities = PluginTrust.productionCapabilities("9.9.0")
 
     @Test
     fun pilotsVerifyAgainstPinnedTrust() {
