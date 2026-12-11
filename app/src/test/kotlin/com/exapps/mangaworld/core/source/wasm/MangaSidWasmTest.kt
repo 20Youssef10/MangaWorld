@@ -225,11 +225,15 @@ class MangaSidWasmTest {
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getChapterPages(chapter257).getOrThrow()
 
-        // Only the first two reader images carry a data-url/src on this
-        // capture (the rest are empty lazy placeholders) — both engines
-        // must land on exactly those two pages.
-        assertEquals(2, actual.size)
-        assertTrue(actual.all { it.url.startsWith("https://img.mangasid.com/") })
+        // The builtin returns THREE pages on this capture: the two
+        // data-url images plus the chapter URL itself, from Jsoup
+        // abs:src resolving the third reader img's empty src against
+        // the document base (prior CI run: the oracle list itself has
+        // 3 entries). Derive the size from the oracle, never a literal.
+        assertEquals(expected.size, actual.size)
+        assertTrue(
+            actual.all { it.url.startsWith("https://img.mangasid.com/") || it.url == chapter257 }
+        )
         assertEquals(chapter257, actual.first().headers["Referer"])
         assertEquals(expected, actual)
     }

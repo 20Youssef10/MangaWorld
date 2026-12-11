@@ -256,9 +256,11 @@ class OlympusWasmTest {
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertTrue("chapter pages must be non-empty", actual.isNotEmpty())
-        assertTrue(actual.all { it.url.startsWith("https://cdn.fareeqx.com/") })
-        assertEquals(chapterUrl, actual.first().headers["Referer"])
+        // Full DTO equality (self-describing diff on failure): the builtin
+        // list includes one genuine i.ibb.co page image alongside the
+        // cdn.fareeqx.com pages, so no single-host assumption may be made.
         assertEquals(expected, actual)
+        assertEquals(chapterUrl, actual.first().headers["Referer"])
     }
 
     @Test
