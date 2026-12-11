@@ -194,6 +194,28 @@ jobs:
           # FAST_INTERP=0 is the classic interpreter, +FAST_INTERP=1 is the
           # fast interpreter; AOT/JIT off in both (the spike measures the
           # interpreter runtime — Chicory's comparison class).
+          #
+          # 16 KB alignment follow-up (hypothesis to verify): run
+          # 48672881493 measured every 64-bit build at min LOAD align
+          # 0x1000 under NDK 27.0.12077973 defaults at API 26. The
+          # verified mechanism in that NDK's toolchain (platform/ndk
+          # branch ndk-r27-release, build/cmake/
+          # android-legacy.toolchain.cmake — the legacy file the default
+          # android.toolchain.cmake includes): setting
+          # ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES appends
+          # `-Wl,-z,max-page-size=16384` to ANDROID_LINKER_FLAGS for
+          # arm64-v8a/x86_64 only, and ANDROID_LINKER_FLAGS flows into
+          # CMAKE_SHARED_LINKER_FLAGS, which is what links the SHARED
+          # iwasm target. Rejected alternatives, also verified against
+          # that toolchain source: CMAKE_EXE_LINKER_FLAGS (executables
+          # only — this target is a shared library, so it would be a
+          # silent no-op) and ANDROID_LD_FLAGS (does not exist in the
+          # r27 toolchain — silently ignored). CMAKE_SHARED_LINKER_FLAGS
+          # would work but is unconditional; the toolchain switch scopes
+          # itself to 64-bit ABIs, so 32-bit builds stay byte-identical
+          # to run 48672881493 as a control group. Expectation: 64-bit
+          # min LOAD align >= 0x4000, small size growth from alignment
+          # padding, 32-bit sizes unchanged.
           for mode in classic fast; do
             if [[ "$mode" == "classic" ]]; then
               MODE_FLAGS=(-DWAMR_BUILD_INTERP=1 -DWAMR_BUILD_FAST_INTERP=0 -DWAMR_BUILD_AOT=0 -DWAMR_BUILD_JIT=0 -DWAMR_BUILD_FAST_JIT=0 -DWAMR_BUILD_LAZY_JIT=0)
@@ -203,7 +225,15 @@ jobs:
             for abi in armeabi-v7a arm64-v8a x86 x86_64; do
               target="${TARGET_OF[$abi]}"
               build_dir="${RUNNER_TEMP}/wamr-build/${mode}/${abi}"
-              echo "=== mode=${mode} abi=${abi} WAMR_BUILD_TARGET=${target} ==="
+              # 16 KB page-size switch (see the long comment above): the
+              # r27 toolchain internally scopes the linker flag to
+              # arm64-v8a/x86_64; pass it only there so the 32-bit builds
+              # remain an unchanged control group vs run 48672881493.
+              ABI_FLAGS=()
+              if [[ "$abi" == "arm64-v8a" || "$abi" == "x86_64" ]]; then
+                ABI_FLAGS=(-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON)
+              fi
+              echo "=== mode=${mode} abi=${abi} WAMR_BUILD_TARGET=${target} ABI_FLAGS=${ABI_FLAGS[*]:-none} ==="
               # No -DCMAKE_TOOLCHAIN_FILE here: upstream CMakeLists sets it
               # from $ENV{ANDROID_NDK_LATEST_HOME} (see the NDK step).
               # -DANDROID_ABI / -DANDROID_PLATFORM=android-<api> are the NDK
@@ -214,7 +244,8 @@ jobs:
                 -DWAMR_BUILD_TARGET="$target" \
                 -DANDROID_ABI="$abi" \
                 -DANDROID_PLATFORM="android-${EXPECTED_MIN_SDK}" \
-                "${MODE_FLAGS[@]}"
+                "${MODE_FLAGS[@]}" \
+                "${ABI_FLAGS[@]}"
               cmake --build "$build_dir" --parallel
               count=$(find "$build_dir" -name 'libiwasm.so' -type f | wc -l | tr -d ' ')
               if [[ "$count" != "1" ]]; then
