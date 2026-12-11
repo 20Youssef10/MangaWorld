@@ -24,6 +24,6 @@
   "timeoutMs": 30000,
   "version": 1,
   "wasmApi": 1,
-  "wasmSha256": "29470b7db9917e74cbee847557b96359799061fb1c4dcfd61e66dd9547225af2",
-  "signature": "ed25519:official-1:HGFPg+WrZidSZuCtA8I51eQ8w4NPBwckx2hQx6BANGtXe5oVskEN7XSPsSRR8+PF0sa0bmHH/F8A4Qzc1orTBQ=="
+  "wasmSha256": "5d18293d0b114b859cac750acec28089625cc2498146b9db23ab3ff261e3e8b3",
+  "signature": "ed25519:official-1:Gu/7SQOnh7QzjVSE5xiEPeYwOphiGRyY29hkLxRwOptsnClAukCNMe765eb5IgKRPgzCihQGin3z/Bdx5DIkCw=="
 }
