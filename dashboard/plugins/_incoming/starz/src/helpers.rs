@@ -164,6 +164,43 @@ pub(crate) fn encode_for_url(s: &str) -> &'static str {
     replace_all(s, " ", "%20")
 }
 
+/// `encodeForHeader` approximation (BaseScraper.kt:192-196): non-ASCII /
+/// control / space bytes become `%XX` (java.net.URI.toASCIIString
+/// percent-encodes the same set for path/query text). Used for Referer
+/// header values. Mangasid guest port, verbatim semantics.
+pub(crate) fn encode_for_header(s: &str) -> &'static str {
+    let bytes = s.as_bytes();
+    let mut simple = true;
+    for &b in bytes {
+        if b <= 0x20 || b >= 0x7f {
+            simple = false;
+            break;
+        }
+    }
+    if simple {
+        return to_static(s);
+    }
+    let out = arena_alloc(bytes.len() * 3);
+    let mut w = 0usize;
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for &b in bytes {
+        if b <= 0x20 || b >= 0x7f {
+            unsafe {
+                *out.add(w) = b'%';
+                *out.add(w + 1) = HEX[(b >> 4) as usize];
+                *out.add(w + 2) = HEX[(b & 15) as usize];
+            }
+            w += 3;
+        } else {
+            unsafe {
+                *out.add(w) = b;
+            }
+            w += 1;
+        }
+    }
+    str_of(unsafe { core::slice::from_raw_parts(out, w) })
+}
+
 /// Java `URLEncoder.encode(s, "UTF-8")` (the builtin's search/genre/state
 /// params): alphanumerics and `. - * _` pass, space becomes `+`, every
 /// other UTF-8 byte becomes uppercase `%XX`.
