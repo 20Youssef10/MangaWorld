@@ -4,11 +4,17 @@
 use crate::cards::{parse_cards, write_card_item, Cards};
 use crate::ctx::Ctx;
 use crate::helpers::{
-    clean_text, encode_for_header, encode_for_url, fix_cover, form_encode, from_status, push_distinct,
-    starts_with_data_ci, trim,
+    clean_text, encode_for_header, encode_for_url, fix_cover, form_encode, from_status,
+    parse_i64_full, push_distinct, starts_with_data_ci, trim,
 };
-use crate::host::{fetch_get, fetch_get_headers, fetch_opt, parse_doc, select_attr, select_text};
+use crate::host::{
+    fetch_get, fetch_get_headers, fetch_opt, fetch_post_opt, parse_doc, select_attr, select_text,
+};
 use crate::json::{StrList, Writer};
+use crate::wire::{
+    arr_count, arr_elem, dec_field, dec_i64, dec_str, decode, extract_island_props, obj_get,
+    plain_str, range_of,
+};
 use crate::{arena_concat, arena_copy, str_of};
 
 fn int_token(v: i64) -> &'static str {
@@ -209,6 +215,18 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
         urls.push(arena_copy(src.as_bytes()));
     }
 
+    // Reader unlock: gated chapters ship only the first slots as
+    // data-url images; the rest are pending island slots (live fixture
+    // 2026-12-11: 13 slots, 2 urls). The viewer unlocks them via
+    // POST /api/reader/pages (see unlock_urls); on success the returned
+    // ordered list replaces the HTML-derived one, on ANY failure the
+    // HTML list above stands unchanged.
+    if let Some(unlocked) = unlock_urls(body, base, chapter_url) {
+        if unlocked.len() > 0 {
+            urls = unlocked;
+        }
+    }
+
     let referer = encode_for_header(chapter_url);
     let mut w = Writer::new(16 * 1024);
     w.push(b'[');
@@ -224,6 +242,99 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
     }
     w.push(b']');
     w.packed()
+}
+
+/// Reader unlock (live-verified 2026-12-12 against
+/// api.mangasid.com/api/reader/pages): the ChapterImageViewer island
+/// props carry unlockToken/chapterId/mangaSlug/chapterNumber; proof is
+/// hex SHA-256 over "<bundle prefix>|<token>|<chapterId>" (sha256.rs —
+/// the viewer's embedded WASM returns the identical digest, and the API
+/// accepts it with no cookies/fingerprint headers; a wrong proof is
+/// 403). The success response is the FULL ordered page-url list
+/// ({success:true, data:[urls]}), superseding the pending slots.
+/// Every failure path returns None so the caller keeps the HTML list.
+fn unlock_urls(body: &'static [u8], base: &str, chapter_url: &str) -> Option<StrList> {
+    let props = extract_island_props(body, "ChapterImageViewer", false)?;
+    let top = decode(props, range_of(props));
+    let token = dec_str(props, &dec_field(props, &top, "unlockToken"));
+    if token.is_empty() {
+        return None;
+    }
+    let cid_dec = dec_field(props, &top, "chapterId");
+    let cid_value = match dec_i64(props, &cid_dec) {
+        Some(v) => v,
+        None => parse_i64_full(trim(dec_str(props, &cid_dec)))?,
+    };
+    let cid_text: &'static str = int_token(cid_value);
+    let mut slug: &str = dec_str(props, &dec_field(props, &top, "mangaSlug"));
+    let mut number: &str = dec_str(props, &dec_field(props, &top, "chapterNumber"));
+    if slug.is_empty() || number.is_empty() {
+        // Fallback: /reader/<slug>/<number> in the chapter URL itself.
+        if let Some(rest) = chapter_url.split("/reader/").nth(1) {
+            let mut parts = rest.split('/');
+            let url_slug = parts.next().unwrap_or("");
+            let url_number = parts.next().unwrap_or("");
+            if slug.is_empty() {
+                slug = url_slug;
+            }
+            if number.is_empty() {
+                number = url_number;
+            }
+        }
+    }
+    if slug.is_empty() || number.is_empty() {
+        return None;
+    }
+    let proof = crate::sha256::proof_hex(token, cid_text);
+    let mut bw = Writer::new(512);
+    bw.s("{\"chapterId\":");
+    bw.s(cid_text);
+    bw.s(",\"mangaSlug\":");
+    bw.quoted(slug);
+    bw.s(",\"chapterNumber\":");
+    bw.quoted(number);
+    bw.s(",\"token\":");
+    bw.quoted(token);
+    bw.s(",\"proof\":");
+    bw.quoted(proof);
+    bw.s("}");
+    let req_body: &'static str = str_of(unsafe { core::slice::from_raw_parts(bw.ptr, bw.len) });
+    let headers = arena_concat(&[
+        "{\"Content-Type\":\"application/json\",\"Origin\":\"",
+        base,
+        "\",\"Referer\":\"",
+        base,
+        "/\"}",
+    ]);
+    let resp = fetch_post_opt(
+        "https://api.mangasid.com/api/reader/pages",
+        req_body,
+        headers,
+    )?;
+    let root = range_of(resp);
+    let success = obj_get(resp, root, "success")?;
+    if plain_str(resp, success) != "true" {
+        return None;
+    }
+    let data = obj_get(resp, root, "data")?;
+    let n = arr_count(resp, data);
+    if n == 0 {
+        return None;
+    }
+    let mut out = StrList::new(n.max(1));
+    for i in 0..n {
+        let elem = arr_elem(resp, data, i)?;
+        let url = trim(plain_str(resp, elem));
+        if url.is_empty() || !url.starts_with("http") {
+            continue;
+        }
+        push_distinct(&mut out, encode_for_url(url));
+    }
+    if out.len() == 0 {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 fn remove_suffix<'a>(s: &'a str, suffix: &str) -> &'a str {

@@ -238,6 +238,52 @@ class MangaSidWasmTest {
         assertEquals(expected, actual)
     }
 
+    // ─── pages reader-unlock (POST /api/reader/pages) ───────────────────────
+
+    @Test
+    fun pagesUnlockViaPost() = runBlocking {
+        val unlockUrl = "https://api.mangasid.com/api/reader/pages"
+        val unlocked = (1..13).map { i ->
+            "https://img.mangasid.com/public-mangatek/uploads/arabic/deadbeef/page%02d.webp?v=1".format(i)
+        }
+        val unlockBody = unlocked
+            .joinToString(prefix = "{\"success\":true,\"data\":[", postfix = "]}") { "\"$it\"" }
+            .toByteArray()
+        val bodies = mapOf(
+            chapter257 to fixture("mangasid_chapter_live_2026-12-11.html"),
+            unlockUrl to unlockBody
+        )
+        val (wasm, fetcher) = wasmScraper(bodies)
+        val actual = wasm.getChapterPages(chapter257).getOrThrow()
+
+        assertEquals(unlocked, actual.map { it.url })
+        // The guest must POST the island unlock fields; proof is a 64-char
+        // lowercase-hex SHA-256 (its value is pinned by the live 2026-12-12
+        // capture, not re-derived here — the fixture token is dated).
+        val post = fetcher.seen.single { it.method == "POST" && it.url == unlockUrl }
+        val sent = String(post.body!!, Charsets.UTF_8)
+        assertTrue(sent.contains("\"chapterId\":332440"))
+        assertTrue(sent.contains("\"mangaSlug\":\"murim-login\""))
+        assertTrue(sent.contains("\"chapterNumber\":\"257\""))
+        assertTrue(sent.contains("\"token\":\""))
+        val proof = Regex("\"proof\":\"([0-9a-f]{64})\"").find(sent)?.groupValues?.get(1)
+        assertTrue("proof missing or not 64-hex", proof != null)
+    }
+
+    @Test
+    fun pagesFallbackWhenUnlockFails() = runBlocking {
+        val unlockUrl = "https://api.mangasid.com/api/reader/pages"
+        val bodies = mapOf(
+            chapter257 to fixture("mangasid_chapter_live_2026-12-11.html"),
+            unlockUrl to "{\"success\":false,\"message\":\"denied\"}".toByteArray()
+        )
+        val expected = oracle(bodies).getChapterPages(chapter257).getOrThrow()
+        val (wasm, _) = wasmScraper(bodies)
+        val actual = wasm.getChapterPages(chapter257).getOrThrow()
+
+        assertEquals(expected, actual)
+    }
+
     // ─── search / browse / genres ───────────────────────────────────────────
 
     @Test

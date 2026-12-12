@@ -28,17 +28,18 @@
 //!
 #![no_std]
 
-mod chapters;
 mod cards;
+mod chapters;
 mod ctx;
 mod dates;
 mod detail;
 mod entries;
 mod frag;
 mod helpers;
-mod items;
 mod host;
+mod items;
 mod json;
+mod sha256;
 mod wire;
 
 use core::panic::PanicInfo;
@@ -62,8 +63,13 @@ extern "C" {
     ) -> i64;
     pub(crate) fn mw_parse(html_ptr: i32, html_len: i32, base_ptr: i32, base_len: i32) -> i32;
     pub(crate) fn mw_select_text(handle: i32, sel_ptr: i32, sel_len: i32) -> i64;
-    pub(crate) fn mw_select_attr(handle: i32, sel_ptr: i32, sel_len: i32, attr_ptr: i32, attr_len: i32)
-        -> i64;
+    pub(crate) fn mw_select_attr(
+        handle: i32,
+        sel_ptr: i32,
+        sel_len: i32,
+        attr_ptr: i32,
+        attr_len: i32,
+    ) -> i64;
     pub(crate) fn mw_select_html(handle: i32, sel_ptr: i32, sel_len: i32) -> i64;
     pub(crate) fn mw_resolve_url(handle: i32, href_ptr: i32, href_len: i32) -> i64;
     pub(crate) fn mw_log(level_ptr: i32, level_len: i32, msg_ptr: i32, msg_len: i32) -> i32;

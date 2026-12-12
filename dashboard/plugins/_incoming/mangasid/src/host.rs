@@ -50,7 +50,11 @@ pub(crate) fn fetch_opt(url: &str) -> Option<&'static [u8]> {
     let body_ptr = core::ptr::addr_of!(EMPTY) as usize as i32;
     let v = unsafe { mw_fetch(mp, ml, up, ul, body_ptr, 0, hp, hl) };
     let (p, l) = unpack(v);
-    if p == 0 { None } else { Some(slice_static(p, l)) }
+    if p == 0 {
+        None
+    } else {
+        Some(slice_static(p, l))
+    }
 }
 
 pub(crate) fn fetch_opt_headers(url: &str, headers_json: &str) -> Option<&'static [u8]> {
@@ -60,7 +64,33 @@ pub(crate) fn fetch_opt_headers(url: &str, headers_json: &str) -> Option<&'stati
     let body_ptr = core::ptr::addr_of!(EMPTY) as usize as i32;
     let v = unsafe { mw_fetch(mp, ml, up, ul, body_ptr, 0, hp, hl) };
     let (p, l) = unpack(v);
-    if p == 0 { None } else { Some(slice_static(p, l)) }
+    if p == 0 {
+        None
+    } else {
+        Some(slice_static(p, l))
+    }
+}
+
+/// Fallible POST with a guest-built JSON body (the reader-unlock call to
+/// /api/reader/pages; live-verified to need no cookies or fingerprint
+/// headers — Content-Type/Origin/Referer only). None on import error so
+/// the caller degrades to its HTML-derived list instead of trapping.
+pub(crate) fn fetch_post_opt(
+    url: &str,
+    body_json: &str,
+    headers_json: &str,
+) -> Option<&'static [u8]> {
+    let (mp, ml) = ptr_len("POST");
+    let (up, ul) = ptr_len(url);
+    let (bp, bl) = ptr_len(body_json);
+    let (hp, hl) = ptr_len(headers_json);
+    let v = unsafe { mw_fetch(mp, ml, up, ul, bp, bl, hp, hl) };
+    let (p, l) = unpack(v);
+    if p == 0 {
+        None
+    } else {
+        Some(slice_static(p, l))
+    }
 }
 
 pub(crate) fn parse_doc(html: &'static [u8], base: Option<&str>) -> i32 {
