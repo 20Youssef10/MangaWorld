@@ -353,15 +353,16 @@ class PluginBootstrapTelemetryTest {
 
     /**
      * Mangaleknet floor bump (addendum): a v1-serving record (the fleet
-     * strand shape — v2 candidate smoke-failed/rolled back, pointer at v1,
-     * candidate facts retained) must activate the bundled v2 asset on cold
-     * start: the loader reads the manifest version field (2) from the fixed
-     * `v1/` asset path, the never-backwards guard compares 1 < 2 (upgrade,
-     * not downgrade), and persist lands the v2 descriptor. This is the
-     * deterministic un-strand for devices whose v2 smoke keeps failing.
+     * strand shape — a newer candidate smoke-failed/rolled back, pointer
+     * at v1, candidate facts retained) must activate the bundled v3 asset
+     * on cold start: the loader reads the manifest version field (3) from
+     * the fixed `v1/` asset path, the never-backwards guard compares
+     * 1 < 3 (upgrade, not downgrade), and persist lands the v3 descriptor
+     * (audit §9: listPath /manga/ + CF flag). This is the deterministic
+     * un-strand for devices whose newer smoke keeps failing.
      */
     @Test
-    fun bootstrapActivatesBumpedMangalekoV2FloorOverV1Record() = runTest {
+    fun bootstrapActivatesBumpedMangalekoV3FloorOverV1Record() = runTest {
         val telemetry = RecordingPluginTelemetry()
         val index = FakeIndex()
         index.put(
@@ -369,20 +370,20 @@ class PluginBootstrapTelemetryTest {
                 "mangaleko", 1, null,
                 com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL,
                 com.exapps.mangaworld.core.source.plugins.PluginStatus.ENABLED,
-                // Candidate facts shape left by a rolled-back v2 attempt.
+                // Candidate facts shape left by a rolled-back v3 attempt.
                 assetBytes("plugins/mangaleko/v1/plugin.json").decodeToString()
             )
         )
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index, registry = registry).bootstrap()
         assertTrue(
-            "bundled mangaleko v2 must activate over the v1 record: $outcomes",
+            "bundled mangaleko v3 must activate over the v1 record: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Activated && it.id == "mangaleko"
             }
         )
         val record = index.get("mangaleko")!!
-        assertEquals(2, record.activeVersion)
+        assertEquals(3, record.activeVersion)
         assertEquals(1, record.previousVersion)
         assertEquals(
             "https://mangaleknet.com",

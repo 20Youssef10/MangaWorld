@@ -12,23 +12,23 @@
     "chapterAction": "manga_get_chapters",
     "chapterListStrategy": "numericAction",
     "imageRefererPolicy": "chapter",
-    "listPath": "/manhwa/",
+    "listPath": "/manga/",
     "searchAction": "wp-manga-search-manga"
   },
   "enabledByDefault": true,
   "engine": "madara",
   "engineApi": 1,
   "id": "mangaleko",
-  "issuedAt": "2026-12-12T00:24:58Z",
-  "logo": "mangaleko/v2/logo.png",
+  "issuedAt": "2026-12-12T09:32:29Z",
+  "logo": "mangaleko/v3/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
     "ar": "مانجا ليكو",
     "en": "MangaLeko"
   },
-  "requiresVerification": false,
+  "requiresVerification": true,
   "timeoutMs": 30000,
-  "version": 2,
-  "signature": "ed25519:official-1:1VKQS5Ls7ZbbcQPrO/n/f+EvJgOOqawkxpaR8XXK6833Us6iYFqau4xRqwtc/wmY7QypOyrzD/wFLUZdM+9HDQ=="
+  "version": 3,
+  "signature": "ed25519:official-1:y7r0eE0RsspN8pliEpscwUHY6xYRPeVKDXTth6iqmcyEEX5bxVPwTTizlH39QRFOHOy/YONIx+Vucj3cYxEUDQ=="
 }

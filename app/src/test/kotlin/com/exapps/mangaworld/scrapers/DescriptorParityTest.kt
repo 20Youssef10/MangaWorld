@@ -5,7 +5,6 @@ import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.HijalaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LavaScansScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LekMangaOnlineScraper
-import com.exapps.mangaworld.core.data.remote.scraper.LekMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LikeMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LinkMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MadaraBaseScraper
@@ -27,6 +26,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,6 +47,12 @@ import org.junit.Test
  * chapter ladder (null strategy) — the staged manifests therefore omit
  * `embedded`, which in DescriptorScraper would skip the ajax steps and
  * shorten the chapter list (e.g. lekmanga inline 58 vs ajax 59 rows).
+ * Lekmanga v2 (audit §5 repoint to mangaleknet.com) instead declares
+ * `numericAction` explicitly, mirroring mangaleko v3 — ladder-identical
+ * to omission (only `embedded` short-circuits; see the lekmanga spec).
+ * The four CF flag-flip ids run their v2 bytes below: the flip is
+ * manifest metadata only, so the unchanged fixtures must still produce
+ * identical DTOs — which is exactly what those parity runs prove.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DescriptorParityTest {
@@ -180,13 +186,30 @@ class DescriptorParityTest {
         builtin = { Asq3Scraper(it, settings) }
     )
 
+    // Lekmanga v2 (2026-12-12 audit §5): mangalik.net 301s to
+    // mangaleknet.com, so the manifest is repointed wholesale (baseUrl,
+    // allowedHosts and the mangalek-theme config mirror mangaleko v3).
+    // Oracle: an anonymous MadaraBaseScraper at the new domain with NO
+    // overrides — LekMangaScraper's scraper class overrides nothing
+    // (MadaraSourceScrapers.kt), and the v2 descriptor's
+    // numericAction/manga_get_chapters is full-ladder-identical to the
+    // plain base (MadaraBaseScraper.tryAjaxChapters: only EMBEDDED
+    // short-circuits the ajax steps, and the configured action is
+    // already the default first numeric trial), so equality against the
+    // unconfigured base is the stronger assertion. The fixtures are the
+    // captured mangalik.net pages: identical /manga/ path shapes, the
+    // stub is keyed by path, and the detail DTO url derives from the
+    // (now shared) mangaleknet.com base — DTO equality stays
+    // field-for-field with no normalisation anywhere.
     private val lekmanga = Spec(
         id = "lekmanga", slug = "wanna-go-grocery-shopping-together",
         detailPath = "/manga/wanna-go-grocery-shopping-together/",
         chapterPath = "/manga/wanna-go-grocery-shopping-together/58/",
-        chapterUrl = "https://mangalik.net/manga/wanna-go-grocery-shopping-together/58/",
-        manifestRes = "manifests/lekmanga_v1_plugin.json", expectDetailChapters = true,
-        builtin = { LekMangaScraper(it, settings) }
+        chapterUrl = "https://mangaleknet.com/manga/wanna-go-grocery-shopping-together/58/",
+        manifestRes = "manifests/lekmanga_v2_plugin.json", expectDetailChapters = true,
+        builtin = { client ->
+            object : MadaraBaseScraper(client, "lekmanga", "https://mangaleknet.com", settings) {}
+        }
     )
 
     private val lekmangaonline = Spec(
@@ -194,7 +217,7 @@ class DescriptorParityTest {
         detailPath = "/comics/wanna-go-grocery-shopping-together/",
         chapterPath = "/comics/wanna-go-grocery-shopping-together/59/",
         chapterUrl = "https://lekmanga.online/comics/wanna-go-grocery-shopping-together/59/",
-        manifestRes = "manifests/lekmangaonline_v1_plugin.json", expectDetailChapters = true,
+        manifestRes = "manifests/lekmangaonline_v2_plugin.json", expectDetailChapters = true,
         builtin = { LekMangaOnlineScraper(it, settings) }
     )
 
@@ -203,7 +226,7 @@ class DescriptorParityTest {
         detailPath = "/manga/wanna-go-grocery-shopping-together/",
         chapterPath = "/manga/wanna-go-grocery-shopping-together/57/",
         chapterUrl = "https://like-manga.net/manga/wanna-go-grocery-shopping-together/57/",
-        manifestRes = "manifests/likemanga_v1_plugin.json", expectDetailChapters = true,
+        manifestRes = "manifests/likemanga_v2_plugin.json", expectDetailChapters = true,
         builtin = { LikeMangaScraper(it, settings) }
     )
 
@@ -212,25 +235,28 @@ class DescriptorParityTest {
         detailPath = "/manga/the-cruelty-of-salvation/",
         chapterPath = "/manga/the-cruelty-of-salvation/33/",
         chapterUrl = "https://link-manga.net/manga/the-cruelty-of-salvation/33/",
-        manifestRes = "manifests/linkmanga_v1_plugin.json", expectDetailChapters = true,
+        manifestRes = "manifests/linkmanga_v2_plugin.json", expectDetailChapters = true,
         builtin = { LinkMangaScraper(it, settings) }
     )
 
-    // Mangaleko v2 (2026-12-12): live site now canonical on mangaleknet.com
-    // (/manga/ paths; device egress redirects manga-leko.site there and the
-    // v1 host gate rejected the hop). Fixtures recaptured from the new
-    // origin. The oracle below is an anonymous MadaraBaseScraper at the new
-    // domain mirroring MangaLekoScraper's only deviation (listPath); both
-    // sides run the production Madara parser, so DTO equality is unchanged.
+    // Mangaleko v3 (2026-12-12 audit §9): v2 paired the mangaleknet.com
+    // baseUrl with the OLD domain's listPath /manhwa/, which 301s to the
+    // homepage on the new domain — v3 sets listPath /manga/ (the correct
+    // new-domain listing) and flips requiresVerification for the observed
+    // CF interstitials. Fixtures recaptured from the new origin for v2.
+    // The oracle below is an anonymous MadaraBaseScraper at the new
+    // domain mirroring the manifest's listPath (/manga/ — the base
+    // default, stated explicitly); both sides run the production
+    // Madara parser, so DTO equality is unchanged.
     private val mangaleko = Spec(
         id = "mangaleko", slug = "ceres-the-time-healer",
         detailPath = "/manga/ceres-the-time-healer/",
         chapterPath = "/manga/ceres-the-time-healer/40/",
         chapterUrl = "https://mangaleknet.com/manga/ceres-the-time-healer/40/",
-        manifestRes = "manifests/mangaleko_v2_plugin.json", expectDetailChapters = true,
+        manifestRes = "manifests/mangaleko_v3_plugin.json", expectDetailChapters = true,
         builtin = { client ->
             object : MadaraBaseScraper(client, "mangaleko", "https://mangaleknet.com", settings) {
-                override val listPath: String = "/manhwa/"
+                override val listPath: String = "/manga/"
             }
         }
     )
@@ -272,7 +298,7 @@ class DescriptorParityTest {
     fun linkmangaDescriptorParity() = runParity(linkmanga)
 
     /**
-     * Mangaleko v2 (mangaleknet.com): the builtin subclass hardcodes the OLD
+     * Mangaleko v3 (mangaleknet.com): the builtin subclass hardcodes the OLD
      * defaultBaseUrl (https://manga-leko.site, MadaraSourceScrapers.kt
      * MangaLekoScraper) with no constructor override, and MadaraBaseScraper
      * derives the detail DTO `url` from its resolved base URL — so the
@@ -280,8 +306,8 @@ class DescriptorParityTest {
      * reports the new one (CI run 48912130070: the ONLY divergence was that
      * one url field; all 40 chapters identical). The oracle is therefore an
      * anonymous MadaraBaseScraper subclass at the new domain mirroring the
-     * builtin's only deviation (`listPath = "/manhwa/"`); equivalence is by
-     * construction — same production parser, same constructor arguments
+     * corrected manifest's listPath (`/manga/`, audit §9); equivalence is
+     * by construction — same production parser, same constructor arguments
      * except the domain — so DTO equality still holds field-for-field with
      * no URL normalisation anywhere.
      */
@@ -359,7 +385,7 @@ class DescriptorParityTest {
         detailPath = "/manga/ceres-the-time-healer/",
         chapterPath = "/manga/ceres-the-time-healer/40/",
         chapterUrl = "https://lionzmanga.com/manga/ceres-the-time-healer/40/",
-        manifestRes = "manifests/mangalionz_v1_plugin.json", expectDetailChapters = true,
+        manifestRes = "manifests/mangalionz_v2_plugin.json", expectDetailChapters = true,
         // Anonymous MadaraBaseScraper at the new domain; MangaLionzScraper
         // has no deviations beyond its (old) defaultBaseUrl, so this mirrors
         // it exactly apart from the domain. Same production parser both sides.
@@ -378,9 +404,10 @@ class DescriptorParityTest {
      * deviations, so the oracle is an anonymous MadaraBaseScraper subclass
      * at the new domain — identical constructor arguments except the
      * domain, same production parser both sides, DTO equality unnormalised.
-     * (The re-signed staging manifest declares the new hosts; the builtin
-     * descriptor's stale hosts are why the descriptor route, not a builtin
-     * domain override, is the revival vehicle.)
+     * (The v2 manifest declares the new hosts and the CF flag flip,
+     * audit §18 — manga-lionz.org stays undeclared, canonical trap; the
+     * builtin descriptor's stale hosts are why the descriptor route,
+     * not a builtin domain override, is the revival vehicle.)
      */
     @Test
     fun mangalionzDescriptorParity() = runParity(mangalionz)
@@ -404,14 +431,99 @@ class DescriptorParityTest {
     }
 
     @Test
-    fun mangalionzStagedManifestVerifies() {
-        val manifest = manifestFrom("manifests/mangalionz_v1_plugin.json")
+    fun mangalekoV3ManifestFixesListPathAndVerification() {
+        // Audit §9: v2's listPath /manhwa/ 301s to the homepage on
+        // mangaleknet.com; v3 must declare /manga/, keep the numeric
+        // chapter config and old-domain hosts (stored-URL fetches), and
+        // carry the CF flag flip for the observed interstitials.
+        val manifest = manifestFrom("manifests/mangaleko_v3_plugin.json")
+        assertEquals("mangaleko", manifest.id.value)
+        assertEquals(3, manifest.version)
+        assertEquals("https://mangaleknet.com", manifest.baseUrl)
+        assertEquals("/manga/", manifest.config["listPath"])
+        assertEquals("numericAction", manifest.config["chapterListStrategy"])
+        assertEquals("manga_get_chapters", manifest.config["chapterAction"])
+        assertEquals("chapter", manifest.config["imageRefererPolicy"])
+        assertTrue(manifest.requiresVerification)
+        assertTrue(
+            manifest.allowedHosts.containsAll(
+                setOf(
+                    "mangaleknet.com", "mangalek.mangaleknet.com", "tempsolo.mangalik.net",
+                    "manga-leko.site", "moon.manga-leko.site", "templuner.manga-leko.site"
+                )
+            )
+        )
+    }
+
+    @Test
+    fun lekmangaV2ManifestRepointsWholesaleToMangaleknet() {
+        // Audit §5: mangalik.net 301s to mangaleknet.com (mangaleknet and
+        // mangalek.mangaleknet.com were undeclared, so descriptor fetches
+        // following the redirect failed the host gate). The v2 repoint is
+        // wholesale — baseUrl, hosts and the mangalek-theme config mirror
+        // mangaleko v3 — while the old-domain hosts stay declared for
+        // stored-URL fetches and the id/names are retained (stored rows
+        // and favourites keyed by slug keep resolving on the new domain).
+        val manifest = manifestFrom("manifests/lekmanga_v2_plugin.json")
+        assertEquals("lekmanga", manifest.id.value)
+        assertEquals(2, manifest.version)
+        assertEquals(SourceEngine.MADARA, manifest.engine)
+        assertEquals("https://mangaleknet.com", manifest.baseUrl)
+        assertEquals(
+            setOf(
+                "mangaleknet.com", "mangalek.mangaleknet.com", "tempsolo.mangalik.net",
+                "mangalik.net", "io.mangalik.net"
+            ),
+            manifest.allowedHosts
+        )
+        assertEquals("/manga/", manifest.config["listPath"])
+        assertEquals("numericAction", manifest.config["chapterListStrategy"])
+        assertEquals("manga_get_chapters", manifest.config["chapterAction"])
+        assertEquals("chapter", manifest.config["imageRefererPolicy"])
+        assertEquals("wp-manga-search-manga", manifest.config["searchAction"])
+        assertTrue(manifest.requiresVerification)
+        assertTrue(
+            "base host must be in effectiveHosts for the descriptor gate",
+            manifest.effectiveHosts.contains("mangaleknet.com")
+        )
+        assertEquals("LekManga", manifest.names["en"])
+    }
+
+    @Test
+    fun cfFlagFlipManifestsDeclareVerification() {
+        // Audit §§6,7,8,18: each site presented a Cloudflare interstitial
+        // while its manifest declared requiresVerification=false; the v2
+        // flips must hold on the exact signed bytes.
+        for ((res, id) in listOf(
+            "manifests/lekmangaonline_v2_plugin.json" to "lekmangaonline",
+            "manifests/likemanga_v2_plugin.json" to "likemanga",
+            "manifests/linkmanga_v2_plugin.json" to "linkmanga",
+            "manifests/mangalionz_v2_plugin.json" to "mangalionz"
+        )) {
+            val manifest = manifestFrom(res)
+            assertEquals(id, manifest.id.value)
+            assertEquals(2, manifest.version)
+            assertTrue(
+                "$id v2 must declare requiresVerification (CF evidence)",
+                manifest.requiresVerification
+            )
+        }
+    }
+
+    @Test
+    fun mangalionzV2ManifestVerifies() {
+        val manifest = manifestFrom("manifests/mangalionz_v2_plugin.json")
         assertEquals("mangalionz", manifest.id.value)
+        assertEquals(2, manifest.version)
         assertEquals(SourceEngine.MADARA, manifest.engine)
         assertEquals("https://lionzmanga.com", manifest.baseUrl)
         assertEquals(
             setOf("lionzmanga.com", "lionz.lionzmanga.com", "tempmanhwa.starzmanga.org"),
             manifest.allowedHosts
         )
+        // Audit §18 canonical trap: canonical/og point at manga-lionz.org
+        // while hrefs stay on lionzmanga.com — the host stays undeclared.
+        assertFalse(manifest.allowedHosts.contains("manga-lionz.org"))
+        assertTrue(manifest.requiresVerification)
     }
 }

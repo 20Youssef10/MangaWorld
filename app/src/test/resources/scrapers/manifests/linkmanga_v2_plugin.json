@@ -1,0 +1,28 @@
+{
+  "allowedHosts": [
+    "link-manga.net",
+    "link.link-manga.net",
+    "tempdarko.link-manga.net"
+  ],
+  "baseUrl": "https://link-manga.net",
+  "config": {
+    "imageRefererPolicy": "chapter",
+    "searchAction": "wp-manga-search-manga"
+  },
+  "enabledByDefault": true,
+  "engine": "madara",
+  "engineApi": 1,
+  "id": "linkmanga",
+  "issuedAt": "2026-12-12T09:32:29Z",
+  "logo": "linkmanga/v2/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا لينك",
+    "en": "LinkManga"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 2,
+  "signature": "ed25519:official-1:O4LY8gxv38AMMhxN0ij7J0rGgglm7MOLui/AAX+CvqIoPcqjMT4Feivvvy02dJqEfKxGty6Y+07YChBDg8YvDw=="
+}
