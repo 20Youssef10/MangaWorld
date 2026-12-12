@@ -1,22 +1,31 @@
 package com.exapps.mangaworld.core.source.plugins
 
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import dagger.multibindings.IntoMultibinds
+import javax.inject.Singleton
 
 /**
- * 10.0.0 cutover: the 17 builtin `@Binds @IntoMap` lines were deregistered;
- * every source now serves from its signed payload via the sync engine.
- * This module remains solely to declare the `@IntoMultibinds` map that
- * [SourceRegistry]'s constructor requests — with zero contributions Dagger
- * provides the empty map. Builtin plugin classes stay in tree (unreferenced
- * by DI) until Phase 8 deletes them.
+ * 10.0.0 cutover: the 17 builtin `@Binds @IntoMap` lines were deregistered
+ * and zero contributions to `Map<String, SourcePlugin>` remain anywhere in
+ * main (grep-verified: `di/Modules.kt`'s `IntoMap` import serves its own
+ * plain repository binds, not this map). A bare `@IntoMultibinds`
+ * declaration does not survive Hilt KSP in this setup (CI run 48942474411:
+ * unimplemented abstract method + unresolvable `IntoMultibinds`), and with
+ * no multibinding declared at all Dagger would leave `SourceRegistry`'s
+ * constructor map unsatisfied — so this concrete module provides the empty
+ * map explicitly, mirroring the registry constructor's parameter type
+ * exactly (`Map<String, @JvmSuppressWildcards SourcePlugin>`).
+ * [SourceRegistry] seeds its active map from it (empty in production);
+ * test fakes construct the registry directly with their own seed maps.
+ * Builtin plugin classes stay in tree (unreferenced by DI) until Phase 8.
  */
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class SourcePluginModule {
+object SourcePluginModule {
 
-    @IntoMultibinds
-    abstract fun plugins(): Map<String, SourcePlugin>
+    @Provides
+    @Singleton
+    fun plugins(): Map<String, @JvmSuppressWildcards SourcePlugin> = emptyMap()
 }
