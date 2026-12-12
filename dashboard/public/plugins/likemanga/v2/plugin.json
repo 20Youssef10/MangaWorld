@@ -1,0 +1,28 @@
+{
+  "allowedHosts": [
+    "like-manga.net",
+    "likehua.like-manga.net",
+    "templikey.like-manga.net"
+  ],
+  "baseUrl": "https://like-manga.net",
+  "config": {
+    "imageRefererPolicy": "chapter",
+    "searchAction": "wp-manga-search-manga"
+  },
+  "enabledByDefault": true,
+  "engine": "madara",
+  "engineApi": 1,
+  "id": "likemanga",
+  "issuedAt": "2026-12-12T09:32:29Z",
+  "logo": "likemanga/v2/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا لايك",
+    "en": "LikeManga"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 2,
+  "signature": "ed25519:official-1:y1rngNHEX+YTmdP+wk60z5xJ3zolP6sDDLG0CiUbOihuVU03Tigl/tW+Lvd+LilYt2b9/AWqQ1ljL1RsqFMbBQ=="
+}

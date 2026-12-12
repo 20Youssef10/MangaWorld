@@ -1,0 +1,27 @@
+{
+  "allowedHosts": [
+    "manonga.online",
+    "www.onma.me"
+  ],
+  "baseUrl": "https://manonga.online",
+  "config": {},
+  "enabledByDefault": false,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "manonga",
+  "issuedAt": "2026-12-12T09:29:35Z",
+  "logo": null,
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا اون لاين",
+    "en": "Manonga"
+  },
+  "requiresPermission": false,
+  "requiresVerification": false,
+  "timeoutMs": 15000,
+  "version": 14,
+  "wasmApi": 1,
+  "wasmSha256": "279489e9bb5df5de9705e8c6fe8af400e0de0c927b15467f297547a5119b0021",
+  "signature": "ed25519:official-1:OSNYcF0cQ/p9WFFDiV1+RQFdRKEFj5QRTzy27bpDSy0OmEVmecbKYnG0ESjbYFim0PuBdaqxaQ+RXgY5ubLxBw=="
+}
