@@ -227,11 +227,14 @@ class ProComicScraper @Inject constructor(
                     val url = match.value
                     // http:// serving-family matches upgrade to https://
                     // (cleartext cannot load on device; mirrors guest scan).
-                    when {
+                    val upgraded = when {
                         url.startsWith("http://") -> "https://" + url.removePrefix("http://")
                         url.startsWith("http") -> url
                         else -> "https://$url"
                     }
+                    // Apex chapter hosts 404 live (app.<apex> serves);
+                    // mirror the guest's appify rewrite (2026-12-12).
+                    upgraded.replaceFirst("https://procomic.", "https://app.procomic.")
                 }.distinct().toList()
             
             if (imgUrls.isNotEmpty()) {

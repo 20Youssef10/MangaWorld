@@ -258,7 +258,13 @@ open class MangaReaderBaseScraper(
                     ?: absSrc?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
                     ?: src?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
                 if (actualSrc.isNullOrBlank()) return@mapNotNull null
-                val fullSrc = if (actualSrc.startsWith("http")) actualSrc else actualSrc.absoluteUrl()
+                // absoluteUrl() for every shape (not only non-http): it trims
+                // and upgrades http:// to https:// for DECLARED hosts
+                // (base + signed effectiveHosts) — hijala reader data-src is
+                // http:// on its own declared host (audit §1) and cleartext
+                // can never load in Coil. Foreign http stays untouched and
+                // fails per-resource downstream, exactly as before.
+                val fullSrc = actualSrc.absoluteUrl()
                 fullSrc.encodeForUrl().takeIf {
                     it.isNotBlank() && !it.contains("logo") && !it.contains("avatar") &&
                     !it.contains("loading")
@@ -284,7 +290,11 @@ open class MangaReaderBaseScraper(
                         (0 until images.length()).mapNotNull { i ->
                             val imgSrc = images.optString(i)
                             if (imgSrc.isNotBlank() && (imgSrc.contains(".jpg") || imgSrc.contains(".png") || imgSrc.contains(".webp"))) {
-                                ChapterPage(index = i, url = imgSrc.encodeForUrl(), headers = buildImageHeaders(imgSrc, chapterUrl))
+                                // Same declared-host http upgrade as the main
+                                // reader path above (absoluteUrl trims and
+                                // upgrades http:// for declared hosts only).
+                                val upgraded = imgSrc.absoluteUrl()
+                                ChapterPage(index = i, url = upgraded.encodeForUrl(), headers = buildImageHeaders(upgraded, chapterUrl))
                             } else null
                         }
                     } catch (e: Exception) {
@@ -333,7 +343,9 @@ open class MangaReaderBaseScraper(
         return slots.mapIndexedNotNull { index, img ->
             val cdnUrl = img.attr("abs:data-cdn-url").trim().ifEmpty { img.attr("data-cdn-url").trim() }
             if (cdnUrl.isBlank()) return@mapIndexedNotNull null
-            val url = if (cdnUrl.startsWith("http")) cdnUrl else cdnUrl.absoluteUrl()
+            // absoluteUrl(): declared-host http upgrade parity with the
+            // standard reader path (the flavour CDN is manifest-declared).
+            val url = cdnUrl.absoluteUrl()
             ChapterPage(index = index, url = url, headers = buildImageHeaders(url, chapterUrl))
         }.ifEmpty { null }
     }
@@ -356,12 +368,21 @@ open class MangaReaderBaseScraper(
             .addFormDataPart("chapter_id", chapterId)
             .addFormDataPart("nonce", cdnNonce)
         if (!ajaxNonce.isNullOrBlank()) form.addFormDataPart("_ajax_nonce", ajaxNonce)
+        // Solver cookies MUST ride along: the endpoint sits behind the same
+        // Cloudflare gate as the chapter page, and fetchDocument (the path
+        // that cleared the challenge) attaches them via
+        // resolveCookieForUrl — this raw call previously sent none, so on
+        // CF-gated flavour sources the key POST drew a 403 interstitial
+        // (non-JSON → refused → slots returned keyless → .bin undecryptable:
+        // "CF cleared but fully broken", stellarsaber user report).
+        val keyCookies = getCookiesForDomain("$resolvedBaseUrl/wp-admin/admin-ajax.php")
         val request = okhttp3.Request.Builder()
             .url("$resolvedBaseUrl/wp-admin/admin-ajax.php")
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
             .header("Referer", chapterUrl.encodeForHeader())
             .header("X-Requested-With", "XMLHttpRequest")
+            .apply { if (!keyCookies.isNullOrBlank()) header("Cookie", keyCookies) }
             .post(form.build())
             .build()
         val body = client.newCall(request).execute().use { it.body?.string().orEmpty() }

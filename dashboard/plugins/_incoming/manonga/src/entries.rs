@@ -6,7 +6,9 @@ use crate::helpers::{
     encode_component, find_index, first_num, fix_cover, genre_cat, last_segment, pick_src,
     second_last_segment, starts_with_data_ci,
 };
-use crate::host::{fetch_get, fetch_opt, log_line, parse_doc, resolve_url, select_attr, select_text};
+use crate::host::{
+    fetch_get, fetch_opt, log_line, parse_doc, resolve_url, select_attr, select_text,
+};
 use crate::json::{decode_string, skip_value, skip_ws, StrList, Writer};
 use crate::{arena_concat, arena_copy, str_of, trap};
 
@@ -313,6 +315,37 @@ fn parse_suggestions(body: &'static [u8]) -> (StrList, StrList) {
     (titles, slugs)
 }
 
+/// Cover for one search suggestion, resolved through the SAME extraction
+/// the detail entry uses (`img.img-responsive` src containing
+/// `/uploads/manga/`, then `fix_cover`): the autocomplete payload carries
+/// no cover field (live-verified 2026-12-12: suggestions are `{value,
+/// data}` only), so search items previously emitted no coverUrl and
+/// rendered blank while browse/detail covers worked. Any failure
+/// (refusal, blank body, no cover img) yields "" — the item still emits
+/// with a placeholder cover. Never traps.
+fn detail_cover(base: &str, slug: &str) -> &'static str {
+    let url = arena_concat(&[base, "/manga/", slug, "/"]);
+    let body = match fetch_opt(url) {
+        Some(b) => b,
+        None => return "",
+    };
+    if body
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        return "";
+    }
+    let doc = parse_doc(body, Some(url));
+    let cover_imgs = select_attr(doc, "img.img-responsive", "src");
+    for i in 0..cover_imgs.len() {
+        let u = resolve_url(doc, cover_imgs.get_str(i));
+        if u.contains("/uploads/manga/") {
+            return fix_cover(base, u);
+        }
+    }
+    ""
+}
+
 pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let query = ctx.query.unwrap_or("");
@@ -329,12 +362,22 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
     let mut w = Writer::new(16 * 1024);
     w.push(b'[');
     let mut first = true;
+    // Cover enrichment budget: one detail fetch per emitted item, capped
+    // so a long suggestion list stays well inside the per-call fetch
+    // quota (items past the cap emit with a blank cover, as before).
+    let mut emitted = 0usize;
     for i in 0..titles.len() {
         let title: &'static str = titles.get_str(i).trim();
         let slug: &'static str = slugs.get_str(i).trim();
         if title.is_empty() || slug.is_empty() {
             continue;
         }
+        let cover: &'static str = if emitted < 10 {
+            detail_cover(base, slug)
+        } else {
+            ""
+        };
+        emitted += 1;
         if !first {
             w.push(b',');
         }
@@ -345,6 +388,8 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
         w.quoted(slug);
         w.s(",\"title\":");
         w.quoted(title);
+        w.s(",\"coverUrl\":");
+        w.quoted(cover);
         w.push(b'}');
     }
     w.push(b']');

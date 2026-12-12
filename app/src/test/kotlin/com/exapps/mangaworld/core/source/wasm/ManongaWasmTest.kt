@@ -215,6 +215,31 @@ class ManongaWasmTest {
     }
 
     @Test
+    fun searchCoversEnrichedFromDetail() = runBlocking {
+        // Autocomplete payloads carry no cover (live: {value,data} only);
+        // the guest resolves search covers through the detail extraction
+        // (img.img-responsive /uploads/manga/) for the first 10 results.
+        // REQUIRES rebuilt guest (manonga v16): against stale bytes the
+        // coverUrl key is absent and this fails by design.
+        val fetcher = WasmTestSupport.FakeWasmFetcher(
+            mutableMapOf<String, ByteArray>(
+                "$base/search?query=naruto" to fixture("search-naruto.json"),
+                "$base/manga/naruto_/" to fixture("detail-a-dimwitted-monk.html")
+            )
+        )
+        val wasm = wasmScraperWith(fetcher)
+        val actual = wasm.searchManga("naruto", 1).getOrThrow()
+
+        val naruto = actual.first { it.slug == "naruto_" }
+        assertEquals(
+            "https://www.onma.top/uploads/manga/a-dimwitted-monk-fell-from-heaven/cover/cover_250x350.jpg",
+            naruto.coverUrl
+        )
+        // Suggestions whose detail fetch has no cover still emit (blank cover).
+        assertTrue(actual.any { it.slug == "naruto_gaiden" })
+    }
+
+    @Test
     fun detailParity() = runBlocking {
         val (wasm, _) = wasmScraper()
         val actual = wasm.getMangaDetail(detailSlug).getOrThrow()

@@ -394,6 +394,26 @@ fn is_word_byte(b: u8) -> bool {
 /// The `.im` needle is the live-audit fix (2026-12-12, audit section 11):
 /// reader pages now serve from the `.im` app host, which the old
 /// two-needle scan missed entirely, leaving only the img-tag last resort.
+/// Apex chapter hosts do not serve images (live-verified 2026-12-12:
+/// `procomic.pro/chapters/…` and `procomic.net/chapters/…` → 404,
+/// `app.<apex>/chapters/…` → 200 image/avif on both; bare
+/// `procomic.im` does not resolve at all). The SSR payload embeds
+/// schemeless APEX URLs and the site's own client rewrites them to the
+/// app host when rendering (audit §11 DOM shows `app.procomic.im`
+/// srcs) — mirror that rewrite here so scan results load in Coil.
+fn appify_chapters_url(url: &'static str) -> &'static str {
+    for (apex, app) in [
+        ("https://procomic.pro/", "https://app.procomic.pro/"),
+        ("https://procomic.net/", "https://app.procomic.net/"),
+        ("https://procomic.im/", "https://app.procomic.im/"),
+    ] {
+        if let Some(rest) = url.strip_prefix(apex) {
+            return arena_concat(&[app, rest]);
+        }
+    }
+    url
+}
+
 pub(crate) fn scan_avif_urls(html: &str) -> StrList {
     let b = html.as_bytes();
     let mut out = StrList::new(1024);
@@ -481,7 +501,7 @@ pub(crate) fn scan_avif_urls(html: &str) -> StrList {
         // http:// matches upgrade to https:// (every scan host is a
         // serving-family host by construction; the host validator
         // rejects http page URLs fail-loud, fleet class 2026-12-12).
-        let url: &'static str = if let Some(rest) = raw.strip_prefix("http://") {
+        let upgraded: &'static str = if let Some(rest) = raw.strip_prefix("http://") {
             arena_concat(&["https://", rest])
         } else if raw.starts_with("http") {
             // SAFETY of 'static: html is an arena string.
@@ -489,6 +509,7 @@ pub(crate) fn scan_avif_urls(html: &str) -> StrList {
         } else {
             arena_concat(&["https://", raw])
         };
+        let url = appify_chapters_url(upgraded);
         if find_index_str(&out, url).is_none() {
             out.push(arena_copy(url.as_bytes()));
         }

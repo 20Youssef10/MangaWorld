@@ -46,6 +46,16 @@ fun interface GuestEngineFactory {
  * Only the genres branch returns.
  */
 fun trapResultOrThrow(session: WasmBridgeSession, entryId: Int, detail: String): ByteArray {
+    // CF precedence (Crashlytics A, 10.0.0): on solver-routed entries a
+    // recorded Cloudflare challenge outranks the generic fetch import
+    // code — otherwise every CF-gated trap surfaces (and records) as an
+    // opaque ScriptHttpException "import error 2" and the solver routing
+    // in the ViewModels never fires. WasmRunner applies the same
+    // entry-aware conversion to engine paths that bypass this mapper
+    // (WAMR null-result branch) and to empty-primary recoveries.
+    if (entryId in WasmContract.CF_SURFACE_ENTRIES) {
+        session.cloudflareChallenge?.let { throw it }
+    }
     val code = session.lastImportErrorCode
     if (code != 0) {
         throw WasmContract.exceptionForCode(code, "wasm guest trapped after import error $code")

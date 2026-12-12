@@ -121,18 +121,65 @@ open class MadaraBaseScraper(
         if (doc == null && cfException != null) throw cfException!!
         doc ?: error("Could not load manga detail for $slug")
 
-        val coverUrl = doc.selectFirst(".summary_image img, .profile-manga img, img.wp-post-image, .thumb img, img.img-responsive")
-            ?.let { img -> img.preferredImageUrl()?.absoluteUrl() } ?: ""
+        // Cover: try each selector IN PRIORITY ORDER, never as one union.
+        // Jsoup `selectFirst` on a comma-union returns the first match in
+        // DOCUMENT order, not selector-list order — on the custom-theme
+        // forks (orgmanga/likeyhua/linkmanga/mangalek/leko/leo) and stock
+        // Madara alike, the header logo carries `img.img-responsive` and
+        // precedes `.summary_image`, so the union silently extracted the
+        // SITE LOGO as the detail cover (user report 2026-12-12: list
+        // covers fine — card-scoped — detail cover broken). The
+        // og/twitter meta is the last resort when no img yields a URL.
+        val coverSelectors = listOf(
+            ".summary_image img", ".profile-manga img",
+            "img.wp-post-image", ".thumb img", "img.img-responsive"
+        )
+        var coverUrl = ""
+        for (sel in coverSelectors) {
+            val img = doc.selectFirst(sel) ?: continue
+            val usable = img.usableCoverUrl() ?: continue
+            coverUrl = usable.absoluteUrl()
+            if (coverUrl.isNotBlank()) break
+        }
+        if (coverUrl.isBlank()) {
+            coverUrl = doc.metaImageUrl()
+                ?.absoluteUrl(doc.baseUri().ifBlank { resolvedBaseUrl }) ?: ""
+        }
 
-        // Prefer the canonical .post-title h1; never take an h1 inside
-        // <noscript> (Madara CF "Access Denied" noscript block is first in
-        // DOM order and would win selectFirst, verified live 2026-11-06).
-        val titleCandidates = doc.select(".post-title h1, .post-title, h1.entry-title, h1")
-        val title = titleCandidates.firstOrNull { el ->
-            el.parents().none { it.tagName().equals("noscript", ignoreCase = true) }
-        }?.text()?.cleanText()
-            ?.takeUnless { it.equals("Access Denied", ignoreCase = true) }
-            ?: slug
+        // Title: also sequential, never one union. The `.post-title`
+        // CONTAINER precedes its own `h1` in DOM order, so the union took
+        // the container text — on asq3 that prepends the badge span
+        // ("3asq One Piece" vs list title "One Piece"). Prefer the h1
+        // itself; the container (badges stripped) and og:title are only
+        // fallbacks. Never take an h1 inside <noscript> (Madara CF
+        // "Access Denied" noscript block is first in DOM order and would
+        // win selectFirst, verified live 2026-11-06).
+        fun usableTitleText(el: org.jsoup.nodes.Element?): String? {
+            if (el == null) return null
+            if (el.parents().any { it.tagName().equals("noscript", ignoreCase = true) }) return null
+            return el.text().cleanText()
+                .takeIf { it.isNotBlank() && !it.equals("Access Denied", ignoreCase = true) }
+        }
+        var title: String? = null
+        for (sel in listOf(".post-title h1", "h1.entry-title", "h1")) {
+            title = doc.select(sel).firstNotNullOfOrNull { usableTitleText(it) }
+            if (title != null) break
+        }
+        if (title == null) {
+            val container = doc.selectFirst(".post-title")?.let { el ->
+                if (el.parents().any { it.tagName().equals("noscript", ignoreCase = true) }) null else el
+            }
+            title = container?.let { el ->
+                val copy = el.clone()
+                copy.select(".manga-title-badges, .badge").remove()
+                usableTitleText(copy)
+            }
+        }
+        if (title == null) {
+            title = doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+                ?.cleanText()?.takeIf { it.isNotBlank() }
+        }
+        title = title ?: slug
 
         val description = doc.selectFirst(".description-summary p, .summary__content p, .manga-excerpt, .summary__content h4")
             ?.text()?.cleanText()
@@ -255,8 +302,16 @@ open class MadaraBaseScraper(
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
         // Try standard GET search first
         val url = "${resolvedBaseUrl}/?s=$encoded&post_type=wp-manga&paged=$page"
-        val doc = fetchDocument(url)
-        val results = parseMangaGrid(doc)
+        // Probe, don't fail fast: a primary-shape failure (WAF 404 on the
+        // paged query, or a CF interstitial on the root search path) must
+        // not kill the search when the archive-path shape still serves —
+        // on device the primary shape intermittently 404s/CFs while the
+        // listPath shape returns 200 (Crashlytics 2026-12-12: asq3
+        // SourceHttpException 404 recorded from the search fetch, its URL
+        // query-stripped to the root). Both shapes failing surfaces the
+        // PRIMARY failure, so CF stays typed for the solver routing.
+        val primary = suspendRunCatching { fetchDocument(url) }
+        val results = primary.getOrNull()?.let { parseMangaGrid(it) }.orEmpty()
         if (results.isNotEmpty()) return@suspendRunCatching results
 
         // Fallback: try /{listPath}/ path search — WP archives paginate via
@@ -271,6 +326,7 @@ open class MadaraBaseScraper(
             val results2 = parseMangaGrid(doc2)
             if (results2.isNotEmpty()) return@suspendRunCatching results2
         }
+        primary.exceptionOrNull()?.let { throw it }
         results
     }
 

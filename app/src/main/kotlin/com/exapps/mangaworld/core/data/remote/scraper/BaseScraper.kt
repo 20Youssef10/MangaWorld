@@ -214,6 +214,52 @@ abstract class BaseScraperImpl(
         return null
     }
 
+    /**
+     * First candidate of `data-srcset`/`srcset` (trimmed, non-`data:`), for
+     * lazy themes that expose the cover only as a srcset. A leading `data:`
+     * candidate poisons the comma split, so such values yield null outright.
+     */
+    protected fun org.jsoup.nodes.Element.srcsetImageUrl(): String? {
+        val raw = attr("data-srcset").ifEmpty { attr("srcset") }.trim()
+        if (raw.isBlank() || raw.startsWith("data:")) return null
+        return raw.split(",").firstNotNullOfOrNull { part ->
+            part.trim().split(Regex("\\s+")).firstOrNull()
+                ?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+        }
+    }
+
+    /**
+     * Cover-grade image URL for an `<img>`: [preferredImageUrl], falling back
+     * to the first srcset candidate, with the Madara lazy placeholder file
+     * (`dflazy.jpg`) and reader placeholders rejected as unusable — a
+     * placeholder `src` must never win over the real asset in `data-srcset`.
+     */
+    protected fun org.jsoup.nodes.Element.usableCoverUrl(): String? {
+        fun usable(u: String?): String? = u?.takeIf {
+            it.isNotBlank() && !it.startsWith("data:") &&
+                !it.contains("dflazy", ignoreCase = true) &&
+                !it.contains("readerarea", ignoreCase = true)
+        }
+        return usable(preferredImageUrl()) ?: usable(srcsetImageUrl())
+    }
+
+    /**
+     * `og:image`, then `twitter:image` (trimmed, non-`data:`) — the detail
+     * cover fallback when no `<img>` selector yields a usable URL. Returns
+     * the raw attribute value; callers absolutize it.
+     */
+    protected fun org.jsoup.nodes.Document.metaImageUrl(): String? {
+        val selectors = listOf(
+            "meta[property=og:image]",
+            "meta[name=twitter:image]"
+        )
+        for (sel in selectors) {
+            val raw = selectFirst(sel)?.attr("content")?.trim()
+            if (!raw.isNullOrBlank() && !raw.startsWith("data:")) return raw
+        }
+        return null
+    }
+
     protected fun String.cleanText() = trim().replace("\\s+".toRegex(), " ")
 
     /**

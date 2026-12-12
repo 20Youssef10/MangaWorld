@@ -15,11 +15,14 @@
 // and routes by-genre through browse (documented in README.md).
 
 use crate::api::{
-    api_get, api_item_count, collect_grid, fetch_html_body, fetch_html_doc, scan_avif_urls,
+    api_get, api_item_count, collect_grid, fetch_html_doc, html_headers, scan_avif_urls,
     write_api_results, write_grid_items, ApiOut,
 };
 use crate::ctx::Ctx;
-use crate::helpers::{clean_text, decimal_i64, find_index_str, form_encode, unescape_entities};
+use crate::helpers::{
+    clean_text, decimal_i64, find_index_str, form_encode, is_interstitial_html, unescape_entities,
+};
+use crate::host::fetch_opt_h;
 use crate::host::{parse_doc, select_attr, select_text};
 use crate::json::{StrList, Writer};
 use crate::jsonx::{arr_elem, arr_len, obj_get, obj_i64, obj_str, val_str, Kind};
@@ -182,6 +185,9 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
     let p_chapter = parts.next();
 
     let mut cdn_images = StrList::new(1024);
+    // Locale chapter route derived from the matched detail chapter,
+    // used by the HTML fallback when the API-built URL refuses (below).
+    let mut ar_route: Option<&'static str> = None;
     if let (Some(series_type), Some(series_id), Some(series_slug), Some(chapter_num)) =
         (p_type, p_id, p_slug, p_chapter)
     {
@@ -216,6 +222,23 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
                     if !(num_match || id_match) {
                         continue;
                     }
+                    // /ar/chapter/<slug>-<number>-<id> (live route; the
+                    // API-built /series/... URL 404s — see fallback below).
+                    let ch_id = obj_i64(b, el.start, "id", -1);
+                    if ch_id > 0 {
+                        let num_raw = obj_str(b, el.start, "chapter_number");
+                        let num_trim = num_raw.trim();
+                        let num_part = num_trim.strip_suffix(".0").unwrap_or(num_trim);
+                        ar_route = Some(arena_concat(&[
+                            base,
+                            "/ar/chapter/",
+                            series_slug,
+                            "-",
+                            num_part,
+                            "-",
+                            decimal_i64(ch_id),
+                        ]));
+                    }
                     let metadata = obj_get(b, el.start, "metadata");
                     if metadata.kind == Kind::Obj {
                         let images = obj_get(b, metadata.start, "images");
@@ -247,8 +270,31 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
     }
 
     // Fallback: chapter page HTML (Turnstile-checked), avif regex scan,
-    // then the img[alt^='page'] last resort.
-    let body = fetch_html_body(chapter_url, base);
+    // then the img[alt^='page'] last resort. The API-built
+    // /series/{type}/{id}/{slug}/{id} URL 404s live (2026-12-12 curl:
+    // lands /ar/series/… 404; only /ar/chapter/<slug>-<num>-<id> serves),
+    // so a REFUSED primary fetch (transport/HTTP, not interstitial)
+    // retries the locale route derived above before trapping. An
+    // interstitial at either URL still traps (builtin CF posture).
+    let fetch_chapter_html = |url: &str| -> Option<&'static [u8]> {
+        let b = fetch_opt_h(url, html_headers(base))?;
+        if is_interstitial_html(b) {
+            trap();
+        }
+        Some(b)
+    };
+    let mut effective_url = chapter_url;
+    let mut body_opt = fetch_chapter_html(chapter_url);
+    if body_opt.is_none() {
+        if let Some(route) = ar_route {
+            effective_url = route;
+            body_opt = fetch_chapter_html(route);
+        }
+    }
+    let body = match body_opt {
+        Some(b) => b,
+        None => trap(),
+    };
     let html = unescape_entities(str_of(body));
     let urls = scan_avif_urls(html);
     if urls.len() > 0 {
@@ -256,7 +302,7 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
         w.push(b']');
         return w.packed();
     }
-    let doc = parse_doc(body, Some(chapter_url));
+    let doc = parse_doc(body, Some(effective_url));
     let srcs = select_attr(doc, "img[alt^='page']", "src");
     let mut imgs = StrList::new(1024);
     for i in 0..srcs.len() {

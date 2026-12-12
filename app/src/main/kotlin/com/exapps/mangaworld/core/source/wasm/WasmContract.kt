@@ -55,6 +55,21 @@ object WasmContract {
 
     fun isKnownEntry(entryId: Int): Boolean = entryId in ENTRY_HOME..ENTRY_GENRES
 
+    /**
+     * Entries whose Cloudflare challenge surfaces as the typed
+     * [com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException]
+     * (10.0.0 CF surfacing, entry-aware revision): detail/pages/search have
+     * a solver route in their ViewModels (detail cloudflareUrl, reader
+     * solver, search paging-error subtitle), so a recorded challenge must
+     * reach them typed. Home/browse probing empties keep their degraded
+     * empty-success posture instead — Home has no solver surface, and a
+     * hard failure there is strictly worse than the empty state the theme
+     * path's cache fallback shows (user report: starz "fully broken" on
+     * the all-entries conversion). Genres never surfaces (optional entry,
+     * repository swallows to empty).
+     */
+    val CF_SURFACE_ENTRIES: Set<Int> = setOf(ENTRY_DETAIL, ENTRY_PAGES, ENTRY_SEARCH)
+
     // ─── ctx JSON keys (freeze §1.5; field-for-field the ScriptRunner ctx,
     // ScriptRunner.kt:69-139 — ARG_BASE "baseUrl" is its private companion
     // constant, ScriptRunner.kt:508; the rest are inline literals there) ────

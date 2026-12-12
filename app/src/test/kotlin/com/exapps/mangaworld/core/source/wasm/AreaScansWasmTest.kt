@@ -243,21 +243,41 @@ class AreaScansWasmTest {
     // the Part A empty-home success.
 
     @Test
-    fun homeCloudflare403SurfacesTypedChallengeNotEmptySuccess() = runBlocking {
+    fun homeCloudflare403StaysEmptySuccess() = runBlocking {
+        // Entry-aware CF policy (user report: starz "fully broken" when
+        // home hard-failed): HOME probing empties do NOT convert to the
+        // typed challenge — Home has no solver surface, so the degraded
+        // empty home stands. Detail/pages/search still surface typed
+        // (see searchCloudflare403SurfacesTypedChallenge below).
         val cfBody: ByteArray = ("<html><head><title>Just a moment...</title></head>" +
             "<body>__cf_chl_abc</body></html>").toByteArray(Charsets.UTF_8)
         val (wasm, _) = wasmScraper(
             mutableMapOf<String, ByteArray>("$base/browse/" to cfBody), status = 403
         )
 
-        val e = wasm.getHomeData().exceptionOrNull()
+        val home = wasm.getHomeData().getOrThrow()
+
+        assertTrue(home.featured.isEmpty() && home.latestChapters.isEmpty() && home.trending.isEmpty())
+    }
+
+    @Test
+    fun searchCloudflare403SurfacesTypedChallenge() = runBlocking {
+        // SEARCH is solver-routed (paging error → solver subtitle):
+        // the probing empty recovery must surface the typed challenge.
+        val cfBody: ByteArray = ("<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>").toByteArray(Charsets.UTF_8)
+        val (wasm, _) = wasmScraper(
+            mutableMapOf<String, ByteArray>("$base/?s=blade" to cfBody), status = 403
+        )
+
+        val e = wasm.searchManga("blade", 1).exceptionOrNull()
 
         assertTrue(
             "expected CloudflareChallengeException, got $e",
             e is CloudflareChallengeException
         )
         assertEquals("ar.kenmanga.com", (e as CloudflareChallengeException).domain)
-        assertEquals("$base/browse/", e.targetUrl)
+        assertEquals("$base/?s=blade", e.targetUrl)
     }
 
     @Test

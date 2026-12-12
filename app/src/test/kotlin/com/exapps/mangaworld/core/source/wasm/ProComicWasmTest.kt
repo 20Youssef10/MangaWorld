@@ -329,8 +329,11 @@ class ProComicWasmTest {
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertEquals(2, actual.size)
+        // Apex chapter hosts 404 live (app.<apex> serves image/avif,
+        // curl-verified 2026-12-12): bare-apex scan matches rewrite to
+        // the app host in both engines, hence app.procomic.pro here.
         assertEquals(
-            "https://procomic.pro/chapters/950/265858/p1/abc123-desktop.avif",
+            "https://app.procomic.pro/chapters/950/265858/p1/abc123-desktop.avif",
             actual[0].url
         )
         assertEquals(
@@ -385,6 +388,29 @@ class ProComicWasmTest {
         assertEquals(slug, actual.featured.first().slug)
         assertEquals("All My Abilities Are Forbidden Spells", actual.featured.first().title)
         assertEquals(2, actual.trending.size)
+    }
+
+    @Test
+    fun pagesHtmlFallbackTriesArChapterRouteOnApiUrl404() = runBlocking {
+        // Live drift (curl-verified 2026-12-12): the API-built
+        // /series/{type}/{id}/{slug}/{id} chapter URL 404s (lands
+        // /ar/series/…); only /ar/chapter/<slug>-<number>-<id> serves.
+        // The guest must retry that route (derived from the matched
+        // detail chapter) instead of trapping on the primary fetch.
+        // Guest-only pin: the builtin has no such retry (its DTO parity
+        // path is dead on the cutover train).
+        val routeUrl = "$base/ar/chapter/$slug-1-265858"
+        val routeBodies = bodies().apply {
+            this[routeUrl] = resourceBytes("procomic-chapter-avif-im.html")
+        }
+        val (wasm, _) = wasmScraper(routeBodies, failUrls = setOf(chapterUrl))
+        val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
+
+        assertEquals(3, actual.size)
+        assertEquals(
+            "https://app.procomic.im/chapters/898/255703/p1/abc123-desktop.avif",
+            actual[0].url
+        )
     }
 
     @Test

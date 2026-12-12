@@ -90,6 +90,22 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
                     addInterceptor(stellarDecryptInterceptor)
                 }
             }
+            // Browser UA + language on every Coil load (10.0.0 fix): the
+            // plain image client previously sent NO User-Agent, and some
+            // image CDNs reject UA-less/non-browser requests outright
+            // (img.mangasid.com: 403 without a browser UA, 200 with the app
+            // UA — live-verified; mangasid "chapter images broken" despite
+            // a working unlock POST). Mirrors the scraper client's UA
+            // interceptor (Modules.kt) WITHOUT its host gate — the plain
+            // client stays ungated by the U-23 decision, this only adds
+            // the headers a browser would send.
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", com.exapps.mangaworld.core.data.remote.scraper.BaseScraperImpl.USER_AGENT)
+                    .header("Accept-Language", "ar,en;q=0.9")
+                    .build()
+                chain.proceed(req)
+            }
             .build()
         return ImageLoader.Builder(this)
             .okHttpClient(imageClient)

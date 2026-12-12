@@ -126,29 +126,39 @@ class WasmRunner internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // CF surfacing (10.0.0): a trapping guest whose fetch hit a
-            // Cloudflare challenge surfaces the typed challenge the theme
-            // path throws from fetchDocument, not the generic script HTTP
-            // failure — ViewModels route CloudflareChallengeException to
-            // the WebView solver and the health monitor excludes it from
-            // drift counting. Cancellation above always wins.
-            session.cloudflareChallenge?.let { throw it }
+            // CF surfacing (10.0.0, entry-aware revision): on solver-routed
+            // entries (detail/pages/search) a trapping guest whose fetch
+            // hit a Cloudflare challenge surfaces the typed challenge the
+            // theme path throws from fetchDocument, not the generic script
+            // HTTP failure — ViewModels route CloudflareChallengeException
+            // to the WebView solver and the health monitor excludes it
+            // from drift counting. Home/browse keep their original failure
+            // (their guests probe and degrade; Home has no solver surface).
+            // Cancellation above always wins.
+            if (entryId in WasmContract.CF_SURFACE_ENTRIES) {
+                session.cloudflareChallenge?.let { throw it }
+            }
             throw e
         }
         val text = decodeGuestUtf8(bytes)
             ?: throw ScriptResultException("wasm result is not valid UTF-8")
         val node = validateJson(text)
         // Probing guests recover from a refused fetch by returning an empty
-        // primary result (areascans/starz home/browse/search/guests'
-        // try_fetch sites). When a CF challenge was recorded during the
-        // call, that empty success is the challenge wearing a success
-        // shape: surface it typed instead of letting it count as
-        // empty-home/pages drift (or passing the Part A empty-home smoke
-        // while serving nothing). A NON-empty result stands — a later
-        // probe succeeded within the same call (e.g. solver cookies were
-        // attached per hop), so the challenge record is probe noise.
-        session.cloudflareChallenge?.let { cf ->
-            if (isEmptyPrimaryResult(node)) throw cf
+        // primary result (areascans/starz try_fetch sites). On
+        // solver-routed entries (detail/pages/search) that empty success,
+        // when a CF challenge was recorded during the call, is the
+        // challenge wearing a success shape: surface it typed instead of
+        // letting it count as empty-pages drift. Home/browse empties are
+        // deliberately NOT converted (entry-aware revision, user report:
+        // starz "fully broken" when home hard-failed with no solver route
+        // on Home — probing empties there keep the degraded empty state).
+        // A NON-empty result always stands — a later probe succeeded
+        // within the same call (e.g. solver cookies were attached per
+        // hop), so the challenge record is probe noise.
+        if (entryId in WasmContract.CF_SURFACE_ENTRIES) {
+            session.cloudflareChallenge?.let { cf ->
+                if (isEmptyPrimaryResult(node)) throw cf
+            }
         }
         return text
     }

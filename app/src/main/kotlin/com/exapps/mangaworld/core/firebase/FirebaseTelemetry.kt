@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.google.firebase.auth.FirebaseAuth
+import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.perf.FirebasePerformance
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -39,7 +40,27 @@ class FirebaseTelemetry @Inject constructor(
         crashlytics.log("scraper_failure source=$sourceId stage=$stage error=${throwable.javaClass.simpleName}")
         crashlytics.setCustomKey("scraper_source", sourceId)
         crashlytics.setCustomKey("scraper_stage", stage)
-        crashlytics.recordException(throwable)
+        // Typed Cloudflare challenges are an expected, solver-routed
+        // environment state — recording them as non-fatal Crashlytics
+        // issues is pure noise (Crashlytics A class: wasm CF traps
+        // surfaced as generic ScriptHttpException non-fatals). The
+        // logcat line + breadcrumb above keep CF failures diagnosable;
+        // only genuine unexpected failures earn a non-fatal. Mirrors
+        // BaseScraperImpl.guarded(), which already excludes CF from
+        // ScraperTelemetry failure logging for the same reason.
+        if (!isCloudflareCause(throwable)) {
+            crashlytics.recordException(throwable)
+        }
+    }
+
+    /** True when [throwable] or any cause in its chain is a CF challenge. */
+    private fun isCloudflareCause(throwable: Throwable): Boolean {
+        var cause: Throwable? = throwable
+        while (cause != null) {
+            if (cause is CloudflareChallengeException) return true
+            cause = cause.cause
+        }
+        return false
     }
 
     /**
