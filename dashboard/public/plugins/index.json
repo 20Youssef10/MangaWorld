@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-12T10:50:31Z",
+  "updatedAt": "2026-12-12T13:52:48Z",
   "entries": [
     {
       "id": "hijala",
@@ -60,10 +60,10 @@
     },
     {
       "id": "mangaleko",
-      "version": 3,
+      "version": 2,
       "kind": "descriptor",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/mangaleko/v3/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/mangaleko/v2/plugin.json"
     },
     {
       "id": "meshmanga",
