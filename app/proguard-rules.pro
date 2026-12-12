@@ -104,6 +104,25 @@
 -keep class com.exapps.mangaworld.domain.model.** { *; }
 -keep class com.exapps.mangaworld.core.data.remote.scraper.** { *; }
 
+# ── WAMR JNI entry points (release-only failure, run 48894543565) ─────────────
+# wasm_jni.cpp JNI_OnLoad looks classes up by LITERAL name via FindClass and
+# methods by literal name via GetStaticMethodID/GetMethodID. R8's implicit
+# keep for native-method classes saved WamrNative but renamed
+# WasmBridgeDispatch (observed -> d7.d in the 9.9.1 release mapping), so
+# FindClass failed, JNI_OnLoad returned JNI_ERR, and every wasm guest died
+# in release builds only (debug/unminified builds never rename).
+# - WasmBridgeDispatch: FindClass wasm_jni.cpp:361; static methods mwFetch /
+#   mwParse / mwSelectText / mwSelectAttr / mwSelectHtml / mwResolveUrl /
+#   mwLog / lastErrorCode / recordError resolved by name at :367-381.
+# - WasmNativeException: FindClass wasm_jni.cpp:383; constructor
+#   <init>(ILjava/lang/String;)V resolved at :388.
+# - WamrNative: external (native) methods — JNI symbol mangling depends on
+#   class AND method names; R8 keeps these only implicitly/config-dependently,
+#   so the keep is made explicit as defense in depth.
+-keep class com.exapps.mangaworld.core.source.wasm.WasmBridgeDispatch { *; }
+-keep class com.exapps.mangaworld.core.source.wasm.WasmNativeException { *; }
+-keep class com.exapps.mangaworld.core.source.wasm.WamrNative { *; }
+
 # ── Firestore-serialized data classes (toObject()/toMap() must survive R8) ─────
 # Entity POJOs must NEVER be renamed: release builds once stored favorites /
 # history / annotations under obfuscated single-letter keys (no readingStatus),
