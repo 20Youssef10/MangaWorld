@@ -1,7 +1,8 @@
 name: WASM guest builds (Wave 3 Rust guests)
 
-# CI build for the seven Rust WASM guests (the six Wave 3 guests —
-# meshmanga, procomic, olympus, areascans, azora, mangasid — plus starz).
+# CI build for the eight Rust WASM guests (manonga, the six Wave 3
+# guests — meshmanga, procomic, olympus, areascans, azora, mangasid —
+# plus starz).
 # Guest sources are committed at
 # dashboard/plugins/_incoming/<id>/src/ but were never built (the repo
 # rule is no local builds — CI only), and the resulting binaries are
@@ -13,7 +14,7 @@ name: WASM guest builds (Wave 3 Rust guests)
 #   * workflow_dispatch ONLY — never on push/PR/schedule.
 #   * Toolchain follows each guest's rust-toolchain.toml (channel
 #     1.100.0, target wasm32-unknown-unknown, profile minimal), read
-#     from the files at runtime and asserted identical across all seven
+#     from the files at runtime and asserted identical across all eight
 #     — not hardcoded from memory. No Rust setup action is used
 #     anywhere in this repo (grep-verified), so rustup is driven
 #     directly. No caching: these are small crates and a cache would
@@ -24,10 +25,11 @@ name: WASM guest builds (Wave 3 Rust guests)
 #     A failed guest fails the JOB: the loop continues only to collect
 #     every guest's log for one complete report, then exits non-zero
 #     naming the failures. Nothing is swept anywhere.
-#   * Manonga is excluded: its guest is already built and promoted.
-#     A reproducibility rebuild is not included — it is not trivial
-#     (signer/pin bookkeeping lives outside this repo's CI), and it
-#     would muddy this run's single question.
+#   * Manonga is included again now that its source has moved (fetch-
+#     degradation + cover-normalisation fixes): this workflow rebuilds
+#     it like the others and stages the binary as an artifact only.
+#     Its next manifest ships as v13 (v12 is live/pinned); staging,
+#     signing and promotion happen outside this workflow.
 
 permissions:
   contents: read
@@ -36,7 +38,7 @@ on:
   workflow_dispatch:
 
 env:
-  GUEST_IDS: meshmanga procomic olympus areascans azora mangasid starz
+  GUEST_IDS: manonga meshmanga procomic olympus areascans azora mangasid starz
 
 concurrency:
   # Manual dispatch only; never cancel a build mid-flight.
@@ -45,7 +47,7 @@ concurrency:
 
 jobs:
   build-guests:
-    name: Build seven WASM guests
+    name: Build eight WASM guests
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -56,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Read the channel from the guests' own pins; assert all seven
+          # Read the channel from the guests' own pins; assert all eight
           # agree and every pin names the wasm32 target. A drifted pin
           # must fail here, loudly, not silently build with a mix.
           CHANNEL=""
@@ -97,7 +99,7 @@ jobs:
           cargo --version
           rustup target list --installed --toolchain "$CHANNEL"
 
-      - name: Build all seven guests (fail loudly, collect every log)
+      - name: Build all eight guests (fail loudly, collect every log)
         shell: bash
         run: |
           set -uo pipefail
@@ -165,7 +167,7 @@ jobs:
             echo "::error::one or more guests failed to build — see per-guest logs in the wasm-guests artifact (this step is red on purpose)"
             exit 1
           fi
-          echo "all seven guests built and staged"
+          echo "all eight guests built and staged"
 
       - name: Upload wasm-guests artifact
         if: always()
