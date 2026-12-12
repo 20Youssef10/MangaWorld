@@ -4,12 +4,13 @@ import { getAdminRemoteConfig } from "@/lib/firebase-admin";
 import { req, mockRoleOk, mockRoleUnauthorized, mockRoleForbidden } from "@/app/api/__tests__/route-harness";
 
 // U-32 rung 4 — /api/moderation/banned-keywords (the RC keyword list the
-// app and /api/community/moderate read).
+// server-side moderation scanner reads; the app delegates to
+// /api/community/moderate and no longer reads the parameter itself).
 //
 // Pinned contracts:
 //  - super-admin gate on both verbs (401/403)
-//  - GET reads the `community_banned_keywords` RC parameter (the app's and
-//    the community/moderate scanner's single source of truth)
+//  - GET reads the `community_banned_keywords` RC parameter (the
+//    moderation scanner's single source of truth)
 //  - PUT publishes the list back to the RC template as a STRING parameter
 //  - the keyword payload is bounded (a 10k+ payload is refused)
 vi.mock("@/lib/auth", async (importOriginal) => {

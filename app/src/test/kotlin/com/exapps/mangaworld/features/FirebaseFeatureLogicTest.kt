@@ -1,22 +1,19 @@
 package com.exapps.mangaworld.features
 
-import com.exapps.mangaworld.core.firebase.containsBannedKeyword
 import com.exapps.mangaworld.core.firebase.filterMutedComments
 import com.exapps.mangaworld.core.firebase.suggestCloudRestoreStrategy
 import com.exapps.mangaworld.domain.model.CloudRestoreStrategy
 import com.exapps.mangaworld.domain.model.CommunityComment
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FirebaseFeatureLogicTest {
 
-    @Test
-    fun bannedKeywordDetectionIsCaseInsensitive() {
-        assertTrue(containsBannedKeyword("This contains Spoiler text", setOf("spoiler")))
-        assertFalse(containsBannedKeyword("clean comment", setOf("spoiler")))
-    }
+    // Banned-keyword matching is server-side only now (dashboard
+    // lib/moderation.ts, behind /api/community/moderate); the app-side
+    // containsBannedKeyword helper and its tests were removed with the
+    // client-side Remote Config read.
 
     @Test
     fun cloudRestorePrefersMergeWhenRemoteAnnotationsAreNewer() {
@@ -48,13 +45,6 @@ class FirebaseFeatureLogicTest {
             CloudRestoreStrategy.MERGE,
             suggestCloudRestoreStrategy(2, 2, 100, 300, 200, 50)
         )
-    }
-
-    @Test
-    fun bannedKeywordAdversarialInputs() {
-        assertFalse(containsBannedKeyword("anything", emptySet()))
-        assertFalse(containsBannedKeyword("anything", setOf("", "   ")))
-        assertTrue(containsBannedKeyword("هذا حرق للأحداث", setOf("حرق")))
     }
 
     @Test

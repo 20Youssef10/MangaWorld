@@ -124,7 +124,7 @@ describe("validateRemoteConfigParams", () => {
     expect(over.ok).toBe(false);
     expect(over.error).toMatch(/2000/);
     // Ordinary named parameters keep the default ceiling too.
-    expect(validateRemoteConfigParams({ remote_alert_message: "x".repeat(2001) }).ok).toBe(false);
+    expect(validateRemoteConfigParams({ ordinary_param: "x".repeat(2001) }).ok).toBe(false);
   });
 
   it("allows signed-distribution transports past 2000 chars up to 65536", () => {

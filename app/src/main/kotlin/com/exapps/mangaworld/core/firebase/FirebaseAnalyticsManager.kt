@@ -138,16 +138,6 @@ class FirebaseAnalyticsManager @Inject constructor(
         )
     }
 
-    fun logHomeLayoutExposure(layoutVariant: String, sourceId: String) {
-        logEvent(
-            name = "home_layout_exposure",
-            params = mapOf(
-                "variant" to layoutVariant.ifBlank { "default" },
-                "source_id" to sourceId
-            )
-        )
-    }
-
     fun logNotificationReceived(type: String, hasImage: Boolean) {
         logEvent(
             name = "notification_received",

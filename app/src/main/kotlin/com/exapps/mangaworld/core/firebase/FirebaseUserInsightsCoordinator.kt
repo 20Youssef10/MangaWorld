@@ -12,11 +12,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
+// Engagement tier thresholds (hardcoded — formerly Remote Config
+// `engagement_tier_*_ms` keys; values unchanged: 15 min / 1 hr / 10 hrs).
+private const val ENGAGEMENT_WARMING_MS = 900_000L
+private const val ENGAGEMENT_ACTIVE_MS = 3_600_000L
+private const val ENGAGEMENT_AVID_MS = 36_000_000L
+
 @Singleton
 class FirebaseUserInsightsCoordinator @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val readingStatsStore: ReadingStatsStore,
-    private val remoteConfigManager: FirebaseRemoteConfigManager,
     private val sessionManager: FirebaseSessionManager,
     private val analyticsManager: FirebaseAnalyticsManager
 ) {
@@ -48,12 +53,6 @@ class FirebaseUserInsightsCoordinator @Inject constructor(
         }
 
         scope.launch {
-            remoteConfigManager.homeLayoutVariant.collectLatest { variant ->
-                analyticsManager.setUserProperty("home_layout_variant", variant.ifBlank { "default" })
-            }
-        }
-
-        scope.launch {
             readingStatsStore.totalReadingTimeMs.collectLatest { totalMs ->
                 analyticsManager.setUserProperty("reader_engagement_tier", engagementTier(totalMs))
             }
@@ -61,14 +60,10 @@ class FirebaseUserInsightsCoordinator @Inject constructor(
     }
 
     private fun engagementTier(totalMs: Long): String {
-        // Thresholds from Remote Config (defaults: 15min, 1hr, 10hr)
-        val warmingMs = remoteConfigManager.engagementWarmingMs.value
-        val activeMs = remoteConfigManager.engagementActiveMs.value
-        val avidMs = remoteConfigManager.engagementAvidMs.value
         return when {
-            totalMs >= avidMs -> "avid"
-            totalMs >= activeMs -> "active"
-            totalMs >= warmingMs -> "warming"
+            totalMs >= ENGAGEMENT_AVID_MS -> "avid"
+            totalMs >= ENGAGEMENT_ACTIVE_MS -> "active"
+            totalMs >= ENGAGEMENT_WARMING_MS -> "warming"
             else -> "new"
         }
     }

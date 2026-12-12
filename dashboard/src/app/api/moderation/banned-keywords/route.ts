@@ -7,8 +7,10 @@ import { genericErrorResponse } from "@/lib/security";
 export const dynamic = 'force-dynamic';
 
 // Single source of truth for moderation keywords: Remote Config
-// `community_banned_keywords` — the exact key the Android app
-// (FirebaseRemoteConfigManager) and /api/community/moderate read.
+// `community_banned_keywords` — read server-side by lib/moderation.ts
+// (behind /api/community/moderate and the replies/push-reply gates).
+// The Android app no longer reads it locally; it delegates to
+// /api/community/moderate, so this live parameter must stay.
 // (Previously this route used Firestore app_config/banned_keywords, which
 // nothing reads — edits were silent no-ops.)
 const RC_KEY = "community_banned_keywords";

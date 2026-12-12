@@ -3,9 +3,6 @@ package com.exapps.mangaworld.core.firebase
 import com.exapps.mangaworld.domain.model.CloudRestoreStrategy
 import com.exapps.mangaworld.domain.model.CommunityComment
 
-fun containsBannedKeyword(text: String, bannedKeywords: Set<String>): Boolean =
-    bannedKeywords.any { keyword -> keyword.isNotBlank() && text.contains(keyword, ignoreCase = true) }
-
 fun suggestCloudRestoreStrategy(
     localFavorites: Int,
     remoteFavorites: Int,

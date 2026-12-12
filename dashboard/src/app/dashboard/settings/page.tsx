@@ -1,16 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Smartphone, Shield, Palette, Save, CheckCircle2, Loader2, Zap, type LucideIcon } from "lucide-react";
+import { Smartphone, Shield, Save, CheckCircle2, Loader2, type LucideIcon } from "lucide-react";
 import { PageHeader, Toggle } from "@/components/ui";
 import { api, ApiError, isAbortError } from "@/lib/api-client";
 
 interface AppSettings {
-  home_layout_variant?: string;
-  remote_alert_message?: string;
+  // Only server-side moderation still reads a Remote Config parameter from
+  // this page: the Android app no longer reads community_banned_keywords
+  // (dashboard lib/moderation.ts does, via the Admin SDK).
   community_banned_keywords?: string;
-  engagement_tier_warming_ms?: number;
-  engagement_tier_active_ms?: number;
-  engagement_tier_avid_ms?: number;
   [key: string]: unknown;
 }
 
@@ -23,24 +21,13 @@ interface SettingsField {
 }
 
 const DEFAULT: AppSettings = {
-  home_layout_variant: "default",
   community_banned_keywords: "",
-  remote_alert_message: "",
-  engagement_tier_warming_ms: 900000,
-  engagement_tier_active_ms: 3600000,
-  engagement_tier_avid_ms: 36000000,
 };
 
+// The home-layout, remote-alert and engagement-tier Remote Config keys were
+// removed: the app hardcodes the default home layout, shows no remote
+// banner, and classifies engagement tiers from compile-time constants.
 const SECTIONS: { id: string; label: string; icon: LucideIcon; fields: SettingsField[] }[] = [
-  { id:"ui", label:"واجهة التطبيق", icon:Palette, fields:[
-    { key:"home_layout_variant", label:"تصميم الرئيسية", desc:"شكل تخطيط الصفحة الرئيسية", type:"select", options:[{v:"default",l:"الافتراضي"},{v:"modern",l:"عصري"},{v:"compact",l:"مضغوط"}] },
-    { key:"remote_alert_message", label:"رسالة تنبيه عامة", desc:"تظهر لجميع المستخدمين في أعلى التطبيق (اتركها فارغة للإخفاء)", type:"text" },
-  ]},
-  { id:"engagement", label:"مستويات التفاعل", icon:Zap, fields:[
-    { key:"engagement_tier_warming_ms", label:"عتبة الإحماء (مللي ثانية)", desc:"الافتراضي 900000 (15 دقيقة)", type:"number" },
-    { key:"engagement_tier_active_ms", label:"عتبة النشط (مللي ثانية)", desc:"الافتراضي 3600000 (ساعة)", type:"number" },
-    { key:"engagement_tier_avid_ms", label:"عتبة الشغوف (مللي ثانية)", desc:"الافتراضي 36000000 (10 ساعات)", type:"number" },
-  ]},
   { id:"community", label:"المجتمع والإشراف", icon:Shield, fields:[
     { key:"community_banned_keywords", label:"الكلمات المحظورة", desc:"كلمات تمنع في التعليقات (مفصولة بفاصلة)", type:"text" },
   ]},
@@ -107,7 +94,7 @@ export default function SettingsPage() {
         </div>
       )}
       <p className="text-xs" style={{ color: "var(--muted-foreground)" }}>
-        تُنشر التغييرات على Remote Config فور الحفظ، ويلتقطها التطبيق خلال ساعة كحد أقصى (عند التشغيل) — أعد تشغيل التطبيق لرؤية الأثر فوراً.
+        تُنشر التغييرات على Remote Config فور الحفظ، وتقرؤها خدمة الإشراف في الخادم خلال دقيقة (التطبيق لا يقرأ هذه القائمة محلياً بعد الآن).
       </p>
 
       {SECTIONS.map(section => {

@@ -2,8 +2,6 @@ package com.exapps.mangaworld.viewmodel
 
 import com.exapps.mangaworld.core.source.SourceUiTestFixtures
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
 import com.exapps.mangaworld.core.firebase.FirebaseTelemetry
 import com.exapps.mangaworld.domain.model.*
@@ -38,8 +36,6 @@ class HomeViewModelTest {
     private val mangaRepo = mockk<MangaRepository>(relaxed = true)
     private val settingsRepo = mockk<SettingsRepository>(relaxed = true)
     private val libraryRepo = mockk<LibraryRepository>(relaxed = true)
-    private val remoteConfigManager = mockk<FirebaseRemoteConfigManager>(relaxed = true)
-    private val analyticsManager = mockk<FirebaseAnalyticsManager>(relaxed = true)
     private val firebaseTelemetry = mockk<FirebaseTelemetry>(relaxed = true)
     private val sessionManager = mockk<FirebaseSessionManager>(relaxed = true)
     private val communityRepo = mockk<CommunityRepository>(relaxed = true)
@@ -54,8 +50,6 @@ class HomeViewModelTest {
         every { libraryRepo.getFavorites() } returns flowOf(emptyList())
         every { sessionManager.authState } returns flowOf(null)
         every { communityRepo.observeNotifications(any()) } returns flowOf(emptyList())
-        every { remoteConfigManager.remoteAlertMessage } returns MutableStateFlow("")
-        every { remoteConfigManager.homeLayoutVariant } returns MutableStateFlow("default")
         coEvery { mangaRepo.getHomeData(any()) } returns Result.success(
             HomeData(
                 featured = listOf(testManga("f1")),
@@ -79,8 +73,6 @@ class HomeViewModelTest {
         repo = mangaRepo,
         settingsRepo = settingsRepo,
         libraryRepo = libraryRepo,
-        remoteConfigManager = remoteConfigManager,
-        analyticsManager = analyticsManager,
         firebaseTelemetry = firebaseTelemetry,
         sessionManager = sessionManager,
         communityRepo = communityRepo,

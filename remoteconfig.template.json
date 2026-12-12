@@ -1,12 +1,7 @@
 {
   "conditions": [],
   "parameters": {
-    "engagement_tier_warming_ms": { "defaultValue": { "value": "900000" } },
-    "engagement_tier_active_ms": { "defaultValue": { "value": "3600000" } },
-    "engagement_tier_avid_ms": { "defaultValue": { "value": "36000000" } },
-    "home_layout_variant": { "defaultValue": { "value": "default" } },
     "community_banned_keywords": { "defaultValue": { "value": "" } },
-    "remote_alert_message": { "defaultValue": { "value": "" } },
     "min_supported_version": { "defaultValue": { "value": "" } },
     "latest_version": { "defaultValue": { "value": "" } },
     "update_url": { "defaultValue": { "value": "https://github.com/shinzero-code-test/MangaWorldApp/releases/latest" } }

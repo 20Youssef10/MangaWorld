@@ -65,15 +65,6 @@ class FirebaseRemoteConfigManager @Inject constructor(
     // break a unit test that has not injected its own sink yet.
     internal var log: (String) -> Unit = { line -> runCatching { Log.i(TAG, line) } }
 
-    private val _remoteAlertMessage = MutableStateFlow("")
-    val remoteAlertMessage: StateFlow<String> = _remoteAlertMessage.asStateFlow()
-
-    private val _homeLayoutVariant = MutableStateFlow("default")
-    val homeLayoutVariant: StateFlow<String> = _homeLayoutVariant.asStateFlow()
-
-    private val _bannedKeywords = MutableStateFlow<Set<String>>(emptySet())
-    val bannedKeywords: StateFlow<Set<String>> = _bannedKeywords.asStateFlow()
-
     /**
      * Phase 2A trust transport: rotation announcements (cross-signed by a
      * currently-trusted key — Remote Config alone can never introduce a key).
@@ -108,14 +99,6 @@ class FirebaseRemoteConfigManager @Inject constructor(
     private val _updateGateConfig = MutableStateFlow(UpdateGateConfig())
     val updateGateConfig: StateFlow<UpdateGateConfig> = _updateGateConfig.asStateFlow()
 
-    // Engagement tier thresholds (configurable via Remote Config)
-    private val _engagementWarmingMs = MutableStateFlow(900_000L)
-    val engagementWarmingMs: StateFlow<Long> = _engagementWarmingMs.asStateFlow()
-    private val _engagementActiveMs = MutableStateFlow(3_600_000L)
-    val engagementActiveMs: StateFlow<Long> = _engagementActiveMs.asStateFlow()
-    private val _engagementAvidMs = MutableStateFlow(36_000_000L)
-    val engagementAvidMs: StateFlow<Long> = _engagementAvidMs.asStateFlow()
-
     init {
         scope.launch {
             // Await both async operations so applyState() reads correct defaults
@@ -129,14 +112,14 @@ class FirebaseRemoteConfigManager @Inject constructor(
         }
     }
 
-    /** RC defaults (stable, non-source set). */
+    /**
+     * RC defaults (stable, non-source set): only the update gate and the two
+     * signed-distribution transports remain app-facing Remote Config.
+     * `community_banned_keywords` is deliberately NOT seeded here — the app
+     * no longer reads it; server-side moderation (`lib/moderation.ts` in the
+     * dashboard) reads the same live parameter with the Admin SDK.
+     */
     private fun staticDefaults(): Map<String, Any> = mapOf(
-        "home_layout_variant" to "default",
-        "community_banned_keywords" to "",
-        "remote_alert_message" to "",
-        "engagement_tier_warming_ms" to 900000L,
-        "engagement_tier_active_ms" to 3600000L,
-        "engagement_tier_avid_ms" to 36000000L,
         "plugin_key_rotation" to "",
         "plugin_kill_switch" to "",
         // ── In-app update gate (v9.8.0) ──────────────────────────────────
@@ -172,13 +155,6 @@ class FirebaseRemoteConfigManager @Inject constructor(
 
     private suspend fun applyState() {
         remoteConfig.setDefaultsAsync(staticDefaults()).await()
-        _homeLayoutVariant.value = remoteConfig.getString("home_layout_variant").ifBlank { "default" }
-        _bannedKeywords.value = remoteConfig.getString("community_banned_keywords")
-            .split("\n", ",")
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .toSet()
-        _remoteAlertMessage.value = remoteConfig.getString("remote_alert_message")
         _pluginRotationJson.value = remoteConfig.getString("plugin_key_rotation")
         _pluginKillSwitchJson.value = remoteConfig.getString("plugin_kill_switch")
         // ── In-app update gate (v9.8.0) ───────────────────────────────────
@@ -190,14 +166,5 @@ class FirebaseRemoteConfigManager @Inject constructor(
             updateUrl = remoteConfig.getString("update_url").trim()
                 .ifBlank { DEFAULT_UPDATE_URL }
         )
-        // A Remote Config typo must not invert tiers: enforce warming <= active <= avid.
-        val tiers = listOf(
-            remoteConfig.getLong("engagement_tier_warming_ms"),
-            remoteConfig.getLong("engagement_tier_active_ms"),
-            remoteConfig.getLong("engagement_tier_avid_ms")
-        ).map { it.coerceAtLeast(0) }.sorted()
-        _engagementWarmingMs.value = tiers[0]
-        _engagementActiveMs.value = tiers[1]
-        _engagementAvidMs.value = tiers[2]
     }
 }

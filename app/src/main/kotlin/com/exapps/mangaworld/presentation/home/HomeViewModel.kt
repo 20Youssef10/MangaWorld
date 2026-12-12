@@ -11,8 +11,6 @@ import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.isBlockedBy
 import com.exapps.mangaworld.core.data.local.HomeCacheCodec
 import com.exapps.mangaworld.core.data.local.entity.HomeCacheEntity
-import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginRowState
 import com.exapps.mangaworld.core.source.plugins.SourceId
@@ -39,8 +37,6 @@ data class HomeUiState(
     val isOffline: Boolean = false,
     /** Library membership by mangaId — drives the bookmark state on chapter cards (#12). */
     val favoriteIds: Set<String> = emptySet(),
-    val remoteAlertMessage: String = "",
-    val homeLayoutVariant: String = "default",
     /** Header: Firebase photo URL preferred, community avatar wins when set. */
     val avatarUrl: String? = null,
     val avatarInitial: String = "",
@@ -55,8 +51,6 @@ class HomeViewModel @Inject constructor(
     private val repo: MangaRepository,
     private val settingsRepo: SettingsRepository,
     private val libraryRepo: com.exapps.mangaworld.domain.repository.LibraryRepository,
-    private val remoteConfigManager: FirebaseRemoteConfigManager,
-    private val analyticsManager: FirebaseAnalyticsManager,
     private val firebaseTelemetry: FirebaseTelemetry,
     private val sessionManager: com.exapps.mangaworld.core.firebase.FirebaseSessionManager,
     private val communityRepo: com.exapps.mangaworld.domain.repository.CommunityRepository,
@@ -145,16 +139,6 @@ class HomeViewModel @Inject constructor(
                         loadHome(nextSource, settings.contentBlacklist)
                     }
                 }
-        }
-        viewModelScope.launch {
-            remoteConfigManager.remoteAlertMessage.collect { message ->
-                _state.update { it.copy(remoteAlertMessage = message) }
-            }
-        }
-        viewModelScope.launch {
-            remoteConfigManager.homeLayoutVariant.collect { variant ->
-                _state.update { it.copy(homeLayoutVariant = variant) }
-            }
         }
         // v8 (#12): observe library so the card bookmark buttons reflect real state.
         viewModelScope.launch {
@@ -291,7 +275,6 @@ class HomeViewModel @Inject constructor(
                         )
                     }
                     applyHomeData(source, data, blockedKeywords, offline = false, seq = seq)
-                    analyticsManager.logHomeLayoutExposure(_state.value.homeLayoutVariant, source.value)
                 }
                 .onFailure {
                     if (seq != homeLoadSeq) return@onFailure

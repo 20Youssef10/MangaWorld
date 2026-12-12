@@ -25,8 +25,11 @@ import org.junit.Test
  * be inert — never read, never seeded as defaults, and never subtracted
  * from the locally stored enabled-source set.
  *
- * Retained Remote Config (update gate, plugin trust/kill transports,
- * community/UI keys) must still apply exactly as before.
+ * Retained Remote Config (update gate, plugin trust/kill transports)
+ * must still apply exactly as before. The dead UI/community/engagement
+ * keys (home layout variant, remote alert, engagement tier thresholds,
+ * and the app-side banned-keywords read — server moderation owns that
+ * live parameter now) must never be re-seeded.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FirebaseRemoteConfigDefaultsTest {
@@ -81,7 +84,16 @@ class FirebaseRemoteConfigDefaultsTest {
         assertTrue(fake.defaults.containsKey("update_url"))
         assertTrue(fake.defaults.containsKey("plugin_kill_switch"))
         assertTrue(fake.defaults.containsKey("plugin_key_rotation"))
-        assertTrue(fake.defaults.containsKey("community_banned_keywords"))
+        // Removed keys must not be re-seeded: the home layout is hardcoded,
+        // there is no remote banner, engagement tiers are compile-time
+        // constants, and banned-keywords moderation is server-side only
+        // (dashboard lib/moderation.ts reads the live parameter).
+        assertFalse(fake.defaults.containsKey("home_layout_variant"))
+        assertFalse(fake.defaults.containsKey("remote_alert_message"))
+        assertFalse(fake.defaults.containsKey("engagement_tier_warming_ms"))
+        assertFalse(fake.defaults.containsKey("engagement_tier_active_ms"))
+        assertFalse(fake.defaults.containsKey("engagement_tier_avid_ms"))
+        assertFalse(fake.defaults.containsKey("community_banned_keywords"))
         // The seeded-only push-monitor key was removed: no app code (and no
         // named current dependency) reads it, so it must not be re-seeded.
         assertFalse(fake.defaults.containsKey("enable_push_monitor_broadcast"))

@@ -10,8 +10,13 @@ import path from "path";
 // from descriptors/signed manifests, enabled sources are local). The live
 // template may still carry those legacy parameters until a later deletion
 // slice — they are inert — but the repo template must never reintroduce
-// them, and the retained families (update gate, community, engagement,
-// home layout) must stay.
+// them. Retained: the update-gate trio (app-facing) plus
+// `community_banned_keywords`, which the app no longer reads but the
+// SERVER reads from the live template (lib/moderation.ts) — keeping its
+// inert "" entry here documents it and stops a template-based restore
+// from silently deleting server-side moderation. The dead UI/engagement
+// keys (home layout variant, remote alert, engagement tier thresholds)
+// were removed with their app consumers and must not return.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const templatePath = path.resolve(here, "../../../remoteconfig.template.json");
@@ -45,20 +50,32 @@ describe("remoteconfig.template.json", () => {
     );
   });
 
-  it("keeps the retained community, engagement and UI parameters", () => {
+  it("keeps the server-side moderation parameter, inert by default", () => {
+    const template = loadTemplate();
+    if (!template) return;
+    expect(template.parameters?.community_banned_keywords?.defaultValue?.value).toBe("");
+  });
+
+  it("carries no removed UI or engagement parameters", () => {
     const template = loadTemplate();
     if (!template) return;
     const keys = Object.keys(template.parameters ?? {});
     for (const key of [
-      "community_banned_keywords",
       "remote_alert_message",
       "home_layout_variant",
       "engagement_tier_warming_ms",
       "engagement_tier_active_ms",
       "engagement_tier_avid_ms",
     ]) {
-      expect(keys).toContain(key);
+      expect(keys).not.toContain(key);
     }
+    // Exactly the retained set: update-gate trio + server moderation.
+    expect(keys.sort()).toEqual([
+      "community_banned_keywords",
+      "latest_version",
+      "min_supported_version",
+      "update_url",
+    ]);
   });
 
   it("carries no key for a removed source", () => {

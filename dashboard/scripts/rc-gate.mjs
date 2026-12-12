@@ -138,15 +138,22 @@ function writableTemplate(template) {
  * their live deletion is a later slice, so this guard must not require
  * them (or block publishing once they are gone).
  *
- * MIN_PARAMETERS sits safely below the post-deletion live set: the app
- * reads 11 parameters (the 9 repo-template keys plus the two live-only
- * signed-distribution transports below), so once the legacy inert
- * families are deleted the template holds ~11 — a floor of 20 would then
- * refuse every publish, including emergency update-gate raises. The
- * critical list instead names the keys whose loss would be catastrophic:
- * the update-gate trio, community moderation, and both transports.
+ * Retained set after the dead-Remote-Config removal: the app reads only
+ * five parameters (the update-gate trio plus the two live-only
+ * signed-distribution transports), and one further parameter stays live
+ * for the SERVER — `community_banned_keywords`, read by dashboard
+ * `lib/moderation.ts` via the Admin SDK (the app no longer reads it).
+ * So the post-deletion live set is 6, not 5: MIN_PARAMETERS = 5 sits
+ * safely below it (a floor of 20, or of the exact retained count, would
+ * refuse every publish — including emergency update-gate raises — once
+ * the legacy inert families are deleted), and the critical list names
+ * all six keys whose loss would be catastrophic. `community_banned_keywords`
+ * stays critical even though this script never writes it: `writableTemplate`
+ * preserves every other live parameter, and this guard is what stops a
+ * failed/short read from publishing a template that deletes it and
+ * silently empties server-side moderation.
  */
-const MIN_PARAMETERS = 8;
+const MIN_PARAMETERS = 5;
 const CRITICAL_PARAMETERS = [
   "min_supported_version",
   "latest_version",
