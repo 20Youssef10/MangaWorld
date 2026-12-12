@@ -145,6 +145,48 @@ class MangaReaderThemeFixtureTest {
     }
 
     @Test
+    fun detailCoverAndTitleComeFromMangaInfoThumbHijala() = runBlocking {
+        // Sequential cover/title priority through the REAL detail path over
+        // the captured hijala fixture: `.manga-info .thumb img` (data-src)
+        // and `h1.entry-title` must win.
+        val detailHtml = javaClass.getResource("/scrapers/hijala_detail.html")!!.readText()
+        val client = stubClient { req ->
+            if (req.url.encodedPath == "/solo-leveling/") {
+                200 to detailHtml.toByteArray(Charsets.UTF_8)
+            } else {
+                404 to ByteArray(0)
+            }
+        }
+        val detail = MangaReaderBaseScraper(client, "hijala", "https://hijala.com", stubSettings(null))
+            .getMangaDetail("solo-leveling").getOrThrow()
+
+        assertEquals("Solo Leveling", detail.title)
+        assertEquals(
+            "https://hijala.com/wp-content/uploads/2024/10/image.webp",
+            detail.coverUrl
+        )
+    }
+
+    @Test
+    fun searchFallsBackToListPathWhenPrimary404s() = runBlocking {
+        // Primary root search shape 404s on device (WAF); the listPath
+        // shape must be probed before the search fails. The captured
+        // cards sample carries the production `.listupd .bsx` markup.
+        val cardsHtml = javaClass.getResource("/scrapers/mangareader_cards_sample.html")!!.readText()
+        val client = stubClient { req ->
+            if (req.url.encodedPath == "/manga/") {
+                200 to cardsHtml.toByteArray(Charsets.UTF_8)
+            } else {
+                404 to ByteArray(0)
+            }
+        }
+        val results = MangaReaderBaseScraper(client, "hijala", "https://hijala.com", stubSettings(null))
+            .searchManga("naruto", 1).getOrThrow()
+
+        assertEquals(2, results.size)
+    }
+
+    @Test
     fun flavourKeyFetchCarriesSolverCookiesAndStoresKey() = runBlocking {
         // User report: stellarsaber "fully broken although CF challenge
         // cleared". The flavour key POST (admin-ajax) sits behind the

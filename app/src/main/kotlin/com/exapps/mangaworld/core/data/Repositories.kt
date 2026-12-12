@@ -354,10 +354,17 @@ class MangaPagingSource(
                                 aggregate += items
                             }
                             if (failure != null && aggregate.isEmpty()) {
-                                com.exapps.mangaworld.core.data.remote.scraper.ScraperTelemetry.logFailure(source.value, "paging_search", failure.error)
+                                // CF is an expected operating condition routed to
+                                // the solver UI, not a defect — never record it
+                                // as a non-fatal (guarded() already excludes it).
+                                if (failure.error !is CloudflareChallengeException) {
+                                    com.exapps.mangaworld.core.data.remote.scraper.ScraperTelemetry.logFailure(source.value, "paging_search", failure.error)
+                                }
                                 failure
                             } else {
-                                if (failure != null) com.exapps.mangaworld.core.data.remote.scraper.ScraperTelemetry.logFailure(source.value, "paging_search_partial", failure.error)
+                                if (failure != null && failure.error !is CloudflareChallengeException) {
+                                    com.exapps.mangaworld.core.data.remote.scraper.ScraperTelemetry.logFailure(source.value, "paging_search_partial", failure.error)
+                                }
                                 SourceFetchOutcome.Ok(aggregate)
                             }
                         } else {
@@ -369,7 +376,9 @@ class MangaPagingSource(
                                 onSuccess = { SourceFetchOutcome.Ok(it) },
                                 onFailure = { e ->
                                     if (filters.source != null) throw e
-                                    com.exapps.mangaworld.core.data.remote.scraper.ScraperTelemetry.logFailure(source.value, "paging_search", e)
+                                    if (e !is CloudflareChallengeException) {
+                                        com.exapps.mangaworld.core.data.remote.scraper.ScraperTelemetry.logFailure(source.value, "paging_search", e)
+                                    }
                                     SourceFetchOutcome.Fail(source.value, e)
                                 }
                             )

@@ -111,14 +111,20 @@ open class MangaReaderBaseScraper(
         }
         val doc = resolvedDoc ?: error("Could not load manga detail for $slug")
 
-        // Cover: multiple patterns for different MangaReader variants.
-        // `.manga-info .thumb` first: on Hijala-family sites `.bigcover img` is absent
-        // and generic fallbacks can grab unrelated thumbnails (audit 2026-09-24).
-        val coverUrl = doc.selectFirst(
-            ".manga-info .thumb img, .imgseries img, .postbody img, .thumb img, .sorthumb img, " +
-            ".lh-poster img, .manga-poster img, img.wp-post-image, .bigcover img, " +
-            ".manga-cover img, .sb-cover img, .hero-cover-area img, .manga-cover-wrap img"
-        )?.let { img ->
+        // Cover: multiple patterns for different MangaReader variants,
+        // tried IN PRIORITY ORDER (never one comma-union: Jsoup selectFirst
+        // on a union returns DOM order, so an early unrelated thumbnail
+        // could beat the intended `.manga-info .thumb` — the Madara-family
+        // logo bug, same class). `.manga-info .thumb` first: on
+        // Hijala-family sites `.bigcover img` is absent and generic
+        // fallbacks can grab unrelated thumbnails (audit 2026-09-24).
+        val coverSelectors = listOf(
+            ".manga-info .thumb img", ".imgseries img", ".postbody img",
+            ".thumb img", ".sorthumb img", ".lh-poster img", ".manga-poster img",
+            "img.wp-post-image", ".bigcover img", ".manga-cover img",
+            ".sb-cover img", ".hero-cover-area img", ".manga-cover-wrap img"
+        )
+        fun coverFrom(img: org.jsoup.nodes.Element): String {
             // For lazy-loaded images, src may be a base64 placeholder or SVG.
             // Always prefer data-src if present, otherwise use abs:src but skip data: URIs.
             // Trim FIRST (audit 2026-12-12: leading whitespace in attrs
@@ -129,14 +135,34 @@ open class MangaReaderBaseScraper(
             val realSrc = dataSrc
                 ?: absSrc?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
                 ?: src?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
-            realSrc?.absoluteUrl() ?: ""
-        } ?: ""
+                ?: img.srcsetImageUrl()?.takeIf { !it.contains("readerarea.svg") }
+            return realSrc?.absoluteUrl() ?: ""
+        }
+        var coverUrl = ""
+        for (sel in coverSelectors) {
+            val img = doc.selectFirst(sel) ?: continue
+            coverUrl = coverFrom(img)
+            if (coverUrl.isNotBlank()) break
+        }
+        if (coverUrl.isBlank()) {
+            coverUrl = doc.metaImageUrl()
+                ?.absoluteUrl(doc.baseUri().ifBlank { resolvedBaseUrl }) ?: ""
+        }
 
-        // Title: multiple patterns
-        val title = doc.selectFirst(
-            "h1.entry-title, .seriestucont h1, .bigcontent .infox h1, " +
-            ".lh-title, .manga-title, h1"
-        )?.text()?.cleanText() ?: slug
+        // Title: sequential priority (see cover note) — the entry-title
+        // h1 first, bare h1 last; og:title only when no h1 exists.
+        var mangaTitle: String? = null
+        for (sel in listOf(
+            "h1.entry-title", ".seriestucont h1", ".bigcontent .infox h1",
+            ".lh-title", ".manga-title", "h1"
+        )) {
+            mangaTitle = doc.selectFirst(sel)?.text()?.cleanText()?.takeIf { it.isNotBlank() }
+            if (mangaTitle != null) break
+        }
+        val title = mangaTitle
+            ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+                ?.cleanText()?.takeIf { it.isNotBlank() }
+            ?: slug
 
         // Description: multiple patterns
         val description = doc.selectFirst(
@@ -400,8 +426,26 @@ open class MangaReaderBaseScraper(
     override suspend fun searchManga(query: String, page: Int): Result<List<MangaItem>> = suspendRunCatching {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
         val url = if (page <= 1) "${resolvedBaseUrl}/?s=$encoded" else "${resolvedBaseUrl}/page/$page/?s=$encoded"
-        val doc = fetchDocument(url)
-        parseMangaCards(doc)
+        // Probe-fallback (Madara parity): a primary-shape failure (WAF/CF
+        // on the root search path) must not kill the search when the
+        // archive/listPath shape still serves. Both failing surfaces the
+        // PRIMARY failure, keeping CF typed for solver routing.
+        val primary = suspendRunCatching { fetchDocument(url) }
+        val results = primary.getOrNull()?.let { parseMangaCards(it) }.orEmpty()
+        if (results.isNotEmpty()) return@suspendRunCatching results
+
+        val fallbackUrl = if (page <= 1) {
+            "${resolvedBaseUrl}${listPath}?s=$encoded"
+        } else {
+            "${resolvedBaseUrl}${listPath}page/$page/?s=$encoded"
+        }
+        val fallbackDoc = suspendRunCatching { fetchDocument(fallbackUrl) }.getOrNull()
+        if (fallbackDoc != null) {
+            val fallbackResults = parseMangaCards(fallbackDoc)
+            if (fallbackResults.isNotEmpty()) return@suspendRunCatching fallbackResults
+        }
+        primary.exceptionOrNull()?.let { throw it }
+        results
     }
 
     // ─── Browse ───────────────────────────────────────────────────────────────

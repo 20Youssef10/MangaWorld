@@ -2,6 +2,7 @@ package com.exapps.mangaworld.scrapers
 
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.core.data.remote.scraper.MadaraBaseScraper
+import com.exapps.mangaworld.core.data.remote.scraper.SourceHttpException
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -137,6 +138,111 @@ class MadaraFamilyFixtureTest {
             ),
             pages.map { it.url }
         )
+    }
+
+    private fun stubClientByPath(
+        handler: (method: String, path: String) -> Pair<Int, String>
+    ): OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val (code, body) = handler(req.method, req.url.encodedPath)
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message("stub")
+                .body(body.toByteArray(Charsets.UTF_8).toResponseBody("text/html".toMediaType()))
+                .build()
+        }
+        .build()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun detailCoverAndTitleDoNotTakeHeaderLogoOrBadgeAsq3() = runTest {
+        // Live evidence (2026-12-12, raw + fixtures): the header logo is
+        // `img.img-responsive` BEFORE `.summary_image` in DOM order, so the
+        // old comma-union selectFirst extracted the site logo as the cover;
+        // and the `.post-title` container (badge span "3asq" + bare h1)
+        // preceded its h1, so the union title was "3asq One Piece" while
+        // lists showed "One Piece". Sequential priority must fix both.
+        val detailHtml = javaClass.getResource("/scrapers/asq3_detail.html")!!.readText()
+        val client = stubClientByPath { _, path ->
+            if (path == "/manga/one-piece/") 200 to detailHtml else 404 to ""
+        }
+        val detail = MadaraBaseScraper(client, "asq3", "https://3asq.online", settings)
+            .getMangaDetail("one-piece").getOrThrow()
+
+        assertEquals("One Piece", detail.title)
+        assertEquals(
+            "https://3asq.online/wp-content/uploads/2019/04/v1-1.jpg",
+            detail.coverUrl
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun detailCoverIsSummaryImageNotSiteLogoLekmangaOnline() = runTest {
+        // orgmanga fork: header logo `sky.../app/orgmanga/mangalek.png`
+        // (img-responsive) precedes the real `.summary_image` cover.
+        val detailHtml = javaClass.getResource("/scrapers/lekmangaonline_detail.html")!!.readText()
+        val client = stubClientByPath { _, path ->
+            if (path == "/comics/wanna-go-grocery-shopping-together/") 200 to detailHtml else 404 to ""
+        }
+        val detail = MadaraBaseScraper(client, "lekmangaonline", "https://lekmanga.online", settings)
+            .getMangaDetail("wanna-go-grocery-shopping-together").getOrThrow()
+
+        assertEquals("Wanna Go Grocery Shopping Together", detail.title)
+        assertEquals(
+            "https://sky.lekmanga.online/wp-content/uploads/2026/09/images-9-193x278.jpg",
+            detail.coverUrl
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun searchFallsBackToListPathWhenPrimaryShape404s() = runTest {
+        // On device the primary `/?s=...&paged=1` shape intermittently
+        // 404s (recorded as SourceHttpException from the root URL) while
+        // the archive-path shape serves results. The fallback must fire
+        // on a THROW, not only on an empty 200.
+        val searchHtml = javaClass.getResource("/scrapers/asq3_search.html")!!.readText()
+        val client = stubClientByPath { _, path ->
+            if (path == "/manga/") 200 to searchHtml else 404 to ""
+        }
+        val results = MadaraBaseScraper(client, "asq3", "https://3asq.online", settings)
+            .searchManga("Shingeki", 1).getOrThrow()
+
+        assertTrue("fallback search must yield cards", results.isNotEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun searchFallsBackWhenPrimaryShapeIsCloudflareChallenged() = runTest {
+        val searchHtml = javaClass.getResource("/scrapers/asq3_search.html")!!.readText()
+        val cfBody = "<html><head><title>Just a moment...</title></head><body>__cf_chl_</body></html>"
+        val client = stubClientByPath { _, path ->
+            when (path) {
+                "/manga/" -> 200 to searchHtml
+                "/" -> 200 to cfBody
+                else -> 404 to ""
+            }
+        }
+        val results = MadaraBaseScraper(client, "asq3", "https://3asq.online", settings)
+            .searchManga("Shingeki", 1).getOrThrow()
+
+        assertTrue("CF on primary shape must not kill search", results.isNotEmpty())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun searchSurfacesTypedHttpFailureWhenBothShapesFail() = runTest {
+        val client = stubClientByPath { _, _ -> 404 to "" }
+        val failure = MadaraBaseScraper(client, "asq3", "https://3asq.online", settings)
+            .searchManga("Shingeki", 1).exceptionOrNull()
+
+        assertTrue("genuine failure stays typed", failure is SourceHttpException)
+        assertEquals(404, (failure as SourceHttpException).code)
     }
 
     @Test
