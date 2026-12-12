@@ -59,6 +59,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -97,13 +99,20 @@ class CutoverDrillDeviceTest {
     // ─── Fakes ───────────────────────────────────────────────────────────────
 
     private class FakeIndex : PluginIndexStore {
+        // Mutex, not @Synchronized (illegal on suspend functions): the harness
+        // drives the fake from both the test thread (runBlocking) and the
+        // store/engine dispatcher threads, so mutual exclusion is real.
+        private val mutex = Mutex()
         private val map = LinkedHashMap<String, PluginIndexRecord>()
-        @Synchronized override suspend fun get(id: String) = map[id]
-        @Synchronized override suspend fun getAll() = map.values.toList()
-        @Synchronized override suspend fun put(record: PluginIndexRecord) {
-            map[record.id] = record
+        override suspend fun get(id: String): PluginIndexRecord? =
+            mutex.withLock { map[id] }
+        override suspend fun getAll(): List<PluginIndexRecord> =
+            mutex.withLock { map.values.toList() }
+        override suspend fun put(record: PluginIndexRecord) {
+            mutex.withLock { map[record.id] = record }
         }
-        @Synchronized override suspend fun remove(id: String): Boolean = map.remove(id) != null
+        override suspend fun remove(id: String): Boolean =
+            mutex.withLock { map.remove(id) != null }
     }
 
     private class FakeFetcher(val bodies: MutableMap<String, ByteArray>) : PluginFetcher {
@@ -419,10 +428,14 @@ class CutoverDrillDeviceTest {
                     .versionDir(h.baseDir.path, "drillwasp", 1),
                 "plugin.json"
             )
-            val parsed = ManifestParser(trust, host).parseAndVerify(v1File.readBytes())
+            val parsed = ManifestParser(trustedKeys = trust, host = host).parseAndVerify(v1File.readBytes())
             assertTrue("v1 bytes must re-verify, got $parsed", parsed is ManifestResult.Valid)
             val manifestV1 = (parsed as ManifestResult.Valid).manifest
-            val scraper = h.runners.createWasm(manifestV1, guestBytes()).getOrThrow()
+            // createWasm returns Result<MangaScraper>? (null = wrong-engine
+            // deferral) — assert pairing explicitly before unwrapping.
+            val paired = h.runners.createWasm(manifestV1, guestBytes())
+            assertNotNull("wasm runner must pair for the v1 manifest", paired)
+            val scraper = paired!!.getOrThrow()
             val plugin = object : SourcePlugin {
                 override val descriptor = manifestV1
                 override val display = SourceDisplay(0, 0)
