@@ -21,7 +21,10 @@ fn transmute_static(s: &str) -> &'static str {
 /// placeholder) instead of failing the whole list in the host validator.
 pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
     if url.is_empty() || url.starts_with("https://") {
-        return url;
+        // SAFETY: url is an arena/host slice for the whole invoke (the same
+        // widening every helper in this guest already relies on); callers
+        // consume the result synchronously into the output JSON.
+        return transmute_static(url);
     }
     if let Some(rest) = url.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
@@ -37,7 +40,7 @@ pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
         }
         return "";
     }
-    url
+    transmute_static(url)
 }
 
 pub(crate) fn trim(s: &str) -> &'static str {

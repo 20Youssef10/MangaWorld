@@ -15,7 +15,10 @@ use crate::{arena_alloc, arena_concat, str_of};
 /// placeholder) instead of failing the whole list in the host validator.
 pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
     if url.is_empty() || url.starts_with("https://") {
-        return url;
+        // SAFETY: url is an arena/host slice for the whole invoke (the same
+        // widening every helper in this guest already relies on); callers
+        // consume the result synchronously into the output JSON.
+        return unsafe { core::mem::transmute::<&str, &'static str>(url) };
     }
     if let Some(rest) = url.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
@@ -31,7 +34,7 @@ pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
         }
         return "";
     }
-    url
+    unsafe { core::mem::transmute::<&str, &'static str>(url) }
 }
 
 pub(crate) fn clean_text(s: &str) -> &'static str {
