@@ -2,7 +2,7 @@ package com.exapps.mangaworld.core.firebase
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.exapps.mangaworld.core.data.AchievementManager
+import com.exapps.mangaworld.core.data.ReadingGoalsStore
 import com.exapps.mangaworld.core.data.BookmarkManager
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.LocalBackupManager
@@ -48,7 +48,8 @@ class FirebaseStartupCoordinatorTest {
         val backupManager: LocalBackupManager,
         val readingStatsStore: ReadingStatsStore,
         val collectionManager: CollectionManager,
-        val bookmarkManager: BookmarkManager
+        val bookmarkManager: BookmarkManager,
+        val goalsStore: ReadingGoalsStore
     )
 
     private fun newHarness(
@@ -90,8 +91,7 @@ class FirebaseStartupCoordinatorTest {
         coEvery { backupManager.exportAccountSwitchSnapshot(any()) } returns snapshotFile
 
         val readingStatsStore = mockk<ReadingStatsStore>(relaxed = true)
-        val achievementManager = mockk<AchievementManager>(relaxed = true)
-        every { achievementManager.goals } returns flowOf(emptyList())
+        val goalsStore = mockk<ReadingGoalsStore>(relaxed = true)
         val collectionManager = mockk<CollectionManager>(relaxed = true)
         coEvery { collectionManager.snapshot() } returns emptyList()
         val bookmarkManager = mockk<BookmarkManager>(relaxed = true)
@@ -115,14 +115,14 @@ class FirebaseStartupCoordinatorTest {
             telemetry = mockk(relaxed = true),
             backupManager = backupManager,
             readingStatsStore = readingStatsStore,
-            achievementManager = achievementManager,
+            readingGoalsStore = goalsStore,
             collectionManager = collectionManager,
             bookmarkManager = bookmarkManager
         )
         return Harness(
             coordinator, favoriteDao, historyDao, annotationDao,
             readChapterDao, progressDao, syncManager, sessionManager, editor, prefsStore,
-            backupManager, readingStatsStore, collectionManager, bookmarkManager
+            backupManager, readingStatsStore, collectionManager, bookmarkManager, goalsStore
         )
     }
 
@@ -137,6 +137,9 @@ class FirebaseStartupCoordinatorTest {
         coVerify { h.annotationDao.clearAll() }
         coVerify { h.readChapterDao.clearAll() }
         coVerify { h.progressDao.clearAll() }
+        // Local goal intentions are wiped with the account (achievements
+        // themselves are server-owned per-uid — nothing local to clear).
+        coVerify { h.goalsStore.clearAll() }
         // Fresh UID merges before pushing (per-UID flags, never inherited).
         coVerifyOrder {
             h.syncManager.mergeRemoteSnapshot()

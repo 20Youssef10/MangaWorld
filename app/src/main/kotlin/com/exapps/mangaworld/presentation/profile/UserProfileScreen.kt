@@ -106,7 +106,7 @@ class UserProfileViewModel @Inject constructor(
     private val communityRepository: CommunityRepository,
     private val libraryRepository: LibraryRepository,
     private val readingStatsStore: ReadingStatsStore,
-    private val achievementManager: com.exapps.mangaworld.core.data.AchievementManager,
+    private val achievementRepository: com.exapps.mangaworld.core.firebase.AchievementRepository,
     private val cloudinaryUploader: com.exapps.mangaworld.core.firebase.CloudinaryUploader,
     private val sessionManager: com.exapps.mangaworld.core.firebase.FirebaseSessionManager,
     sourceUiMapper: com.exapps.mangaworld.core.source.plugins.SourceUiMapper
@@ -138,22 +138,21 @@ class UserProfileViewModel @Inject constructor(
 
     val totalReadingTimeMs = readingStatsStore.totalReadingTimeMs
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
-    // Middle stat card ("read chapters"): true finished-chapters counter.
-    // totalMangaRead is incremented per finished chapter too, but its Firestore
-    // mirror lives in AchievementManager — use the canonical source instead.
-    val chaptersRead = achievementManager.totalChaptersRead
+    // Middle stat card ("read chapters"): the SERVER counter (dashboard
+    // events endpoint increments it; the app only streams it read-only).
+    val chaptersRead = achievementRepository.observeMetrics()
+        .map { it.totalChaptersRead }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val currentStreak = readingStatsStore.currentStreak
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
-    /** Count of unlocked achievements (out of 6 total). */
-    val achievementsUnlocked = MutableStateFlow(0)
-
-    init {
-        viewModelScope.launch {
-            achievementsUnlocked.value = achievementManager.getUnlockedAchievementCount()
-        }
-    }
+    /** Server-awarded achievement count + definition total (preview dots). */
+    val achievementsUnlocked = achievementRepository.observeProgress()
+        .map { progress -> progress.count { it.awarded } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val achievementsTotal = achievementRepository.observeDefinitions()
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     var avatarUri by mutableStateOf<Uri?>(null)
         private set
@@ -296,6 +295,7 @@ fun UserProfileScreen(
     val sourceNames by viewModel.sourceNames.collectAsStateWithLifecycle()
     val currentStreak by viewModel.currentStreak.collectAsStateWithLifecycle()
     val achievementsUnlocked by viewModel.achievementsUnlocked.collectAsStateWithLifecycle()
+    val achievementsTotal by viewModel.achievementsTotal.collectAsStateWithLifecycle()
     val avatarUri = viewModel.avatarUri
     val bannerUri = viewModel.bannerUri
 
@@ -336,7 +336,7 @@ fun UserProfileScreen(
             streak = currentStreak
         )
 
-        AchievementsPreview(unlockedCount = achievementsUnlocked, totalAchievements = 6)
+        AchievementsPreview(unlockedCount = achievementsUnlocked, totalAchievements = achievementsTotal)
 
         QuickActionsGrid(
             unreadNotifications = unreadNotifications,

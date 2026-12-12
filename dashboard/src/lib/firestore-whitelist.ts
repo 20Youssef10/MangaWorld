@@ -10,7 +10,10 @@ export const DATA_BROWSER_COLLECTIONS: readonly string[] = [
   "app_config",
   "community_manga",
   "moderationReports",
+  // Legacy client-written docs (read-only frozen history since the
+  // server-authoritative achievements cutover) + the live definitions.
   "user_achievements",
+  "achievementDefinitions",
   "cloudinaryAssets",
   "releases",
 ];

@@ -37,10 +37,9 @@ class LocalPushFingerprintTest {
         storedEnabledSources: Set<String> = AppSettings().enabledSources,
         totalReadingTimeMs: Long = 5_000L,
         totalMangaRead: Int = 2,
-        achievements: Map<String, Any> = emptyMap(),
     ) = computeLocalPushFingerprint(
         uid, favorites, history, annotations, readMarks, tombstones,
-        settings, reader, storedEnabledSources, totalReadingTimeMs, totalMangaRead, achievements,
+        settings, reader, storedEnabledSources, totalReadingTimeMs, totalMangaRead,
     )
 
     @Test
@@ -77,15 +76,11 @@ class LocalPushFingerprintTest {
     }
 
     @Test
-    fun changedUid_orTombstone_orAchievements_differ() {
+    fun changedUid_orTombstone_differ() {
         assertNotEquals(fingerprint(), fingerprint(uid = "uid-2"))
         assertNotEquals(
             fingerprint(),
             fingerprint(tombstones = listOf(SyncTombstone("favorites", "m1", 99L))),
-        )
-        assertNotEquals(
-            fingerprint(),
-            fingerprint(achievements = mapOf("speedreader" to true)),
         )
     }
 }

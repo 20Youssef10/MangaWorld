@@ -142,6 +142,63 @@ async function main() {
     await assertFails(getDoc(doc(signedOutDb, "publicProfiles", "owner-uid")));
     check("signed-out profile read is denied", true);
 
+    // 8. Server-authoritative achievements: definitions are signed-in read /
+    // no client writes; progress is owner-read ONLY (the dashboard Admin SDK
+    // via POST /api/achievements/events is the sole writer). Legacy
+    // client-written docs are frozen: owner read, writes denied — including
+    // the preferences twin, which the preferences wildcard must not re-open.
+    await testEnv.withSecurityRulesDisabled(async (adminCtx) => {
+      const adminDb = adminCtx.firestore();
+      await setDoc(doc(adminDb, "achievementDefinitions", "bookworm"), {
+        title: "دودة الكتب", description: "اقرأ 100 صفحة", icon: "📚",
+        metric: "TOTAL_PAGES", threshold: 100, order: 2, isActive: true,
+      });
+      await setDoc(doc(adminDb, "users", "owner-uid", "achievements", "_metrics"), {
+        totalPagesRead: 120, totalChaptersRead: 3,
+      });
+      await setDoc(doc(adminDb, "users", "owner-uid", "achievements", "bookworm"), {
+        achievementId: "bookworm", value: 120, awarded: true, awardedAt: 7,
+      });
+      await setDoc(doc(adminDb, "users", "owner-uid", "preferences", "achievements"), {
+        totalPagesRead: 999, legacy: true,
+      });
+      await setDoc(doc(adminDb, "user_achievements", "owner-uid"), { totalPagesRead: 999 });
+    });
+    await assertSucceeds(getDoc(doc(visitorDb, "achievementDefinitions", "bookworm")));
+    check("signed-in visitor reads a definition (control)", true);
+    await assertFails(getDoc(doc(signedOutDb, "achievementDefinitions", "bookworm")));
+    check("signed-out definition read is denied", true);
+    await assertFails(
+      setDoc(doc(visitorDb, "achievementDefinitions", "forged"), { title: "x" })
+    );
+    check("client definition write is denied", true);
+    await assertSucceeds(getDoc(doc(ownerDb, "users", "owner-uid", "achievements", "bookworm")));
+    check("owner reads own progress (control)", true);
+    await assertFails(getDoc(doc(visitorDb, "users", "owner-uid", "achievements", "bookworm")));
+    check("non-owner progress read is denied", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "achievements", "bookworm"), { awarded: true })
+    );
+    check("owner progress write is denied (no forgery)", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "achievements", "_metrics"), { totalPagesRead: 999999 })
+    );
+    check("owner metrics write is denied", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "achievements"), { totalPagesRead: 1 })
+    );
+    check("legacy preferences/achievements write is denied", true);
+    await assertSucceeds(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reader"), { mode: "WEBTOON" })
+    );
+    check("other preferences stay owner-writable (control)", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "user_achievements", "owner-uid"), { totalPagesRead: 1 })
+    );
+    check("legacy user_achievements write is denied", true);
+    await assertSucceeds(getDoc(doc(ownerDb, "user_achievements", "owner-uid")));
+    check("legacy user_achievements owner read succeeds (control)", true);
+
     await testEnv.clearFirestore();
   } finally {
     await testEnv.cleanup();

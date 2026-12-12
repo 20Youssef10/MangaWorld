@@ -2,7 +2,6 @@ package com.exapps.mangaworld.core.firebase
 
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import androidx.room.withTransaction
-import com.exapps.mangaworld.core.data.AchievementManager
 import com.exapps.mangaworld.core.data.ReadingPositionSyncManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.data.local.AppPreferences
@@ -50,7 +49,6 @@ class FirebaseSyncManager @Inject constructor(
     private val prefs: AppPreferences,
     private val readingStatsStore: ReadingStatsStore,
     private val firebaseTelemetry: FirebaseTelemetry,
-    private val achievementManager: AchievementManager,
     private val positionSyncManager: ReadingPositionSyncManager,
     private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
     private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore
@@ -109,8 +107,6 @@ class FirebaseSyncManager @Inject constructor(
         // value this push writes; the trace block reuses these.
         val totalReadingTimeMs = readingStatsStore.totalReadingTimeMs.first()
         val totalMangaRead = readingStatsStore.totalMangaRead.first()
-        val achievementsData = suspendRunCatching { achievementManager.syncToFirestoreMap() }.getOrElse { emptyMap() }
-
         // U-27(c): identical local inputs since the last successful push →
         // skip the 4 remote reads + writes (idempotent no-op). Conservative
         // scope: only the debounced (non-force) path skips. Forced pushes
@@ -129,7 +125,6 @@ class FirebaseSyncManager @Inject constructor(
             storedEnabledSources = storedEnabledSources,
             totalReadingTimeMs = totalReadingTimeMs,
             totalMangaRead = totalMangaRead,
-            achievements = achievementsData,
         )
         if (!force && fingerprint == lastLocalFingerprint) {
             lastPushMs = System.currentTimeMillis()
@@ -243,11 +238,9 @@ class FirebaseSyncManager @Inject constructor(
                 writes += userRef.collection("syncTombstones").document(tombstoneDocumentId(tombstone)) to tombstone
             }
 
-            // Sync achievements and goals (hoisted for the fingerprint —
-            // same value the first push computed).
-            runCatching {
-                writes += userRef.collection("preferences").document("achievements") to achievementsData
-            }
+            // Achievements/goals are NOT part of this snapshot any more:
+            // achievement progress is server-owned (dashboard events), goals
+            // are device-local intentions (ReadingGoalsStore).
 
             commitChunked(writes)
             // Entity snapshots overwrite (see above) — merged writes would keep
@@ -664,9 +657,10 @@ class FirebaseSyncManager @Inject constructor(
     }
 
     /**
-     * FS-6/FS-8: stats + achievements applier shared by pull + merge.
-     * Counters max-merge (monotonic) and achievements union-merge, so pulling
-     * after offline progress can never destroy it.
+     * FS-6/FS-8: stats applier shared by pull + merge. Reading totals
+     * restore with max-merge (monotonic), so pulling after offline progress
+     * can never destroy it. (Achievement progress used to ride here; it is
+     * server-owned now and streamed read-only via AchievementRepository.)
      */
     private suspend fun applyStatsAndAchievements(userRef: com.google.firebase.firestore.DocumentReference) {
         // FS-8: totals were pushed but never pulled — new devices started at zero.
@@ -678,18 +672,6 @@ class FirebaseSyncManager @Inject constructor(
             ?.let { statsJson.put("totalMangaRead", it.toInt()) }
         if (statsJson.length() > 0) {
             suspendRunCatching { readingStatsStore.restore(statsJson) }
-        }
-        // Pull achievements and goals from Firestore (max/union merge).
-        suspendRunCatching {
-            val achievementsDoc = userRef.collection("preferences").document("achievements").get().await()
-            if (achievementsDoc.exists()) {
-                achievementManager.importFromFirestore(
-                    totalPagesRead = achievementsDoc.getLong("totalPagesRead")?.toInt() ?: 0,
-                    totalChaptersRead = achievementsDoc.getLong("totalChaptersRead")?.toInt() ?: 0,
-                    goalsJson = achievementsDoc.getString("goals") ?: "[]",
-                    achievementsJson = achievementsDoc.getString("achievements") ?: "[]"
-                )
-            }
         }
     }
 
@@ -864,7 +846,6 @@ internal fun computeLocalPushFingerprint(
     storedEnabledSources: Set<String>,
     totalReadingTimeMs: Long,
     totalMangaRead: Int,
-    achievements: Map<String, Any>,
 ): Long {
     var h = 17L
     fun Long.mix(): Long {
@@ -935,7 +916,5 @@ internal fun computeLocalPushFingerprint(
     reader.imageFilter.name.mix(); reader.autoOpenNextChapter.mix(); reader.showLiveReadersOverlay.mix()
     reader.showReactionOverlay.mix(); reader.dualPageLandscape.mix(); reader.webtoonAutoStitch.mix()
     reader.volumeButtonPageTurn.mix(); reader.doubleTapZoom.mix()
-    achievements.size.mix()
-    achievements.entries.sortedBy { it.key }.forEach { it.key.mix(); it.value.toString().mix() }
     return h
     }

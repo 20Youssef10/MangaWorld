@@ -14,7 +14,7 @@ import com.exapps.mangaworld.core.data.ImagePrefetcher
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.core.data.ReadingPositionSyncManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
-import com.exapps.mangaworld.core.data.AchievementManager
+import com.exapps.mangaworld.core.firebase.AchievementEventReporter
 import com.exapps.mangaworld.core.data.toDetail
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.download.ChapterDownloadWorker
@@ -142,7 +142,7 @@ class ReaderViewModel @Inject constructor(
     private val downloadQueueManager: DownloadQueueManager,
     private val cacheDao: MangaCacheDao,
     private val readingStatsStore: ReadingStatsStore,
-    private val achievementManager: AchievementManager,
+    private val achievementReporter: AchievementEventReporter,
     private val imagePrefetcher: ImagePrefetcher,
     private val firebaseSyncManager: FirebaseSyncManager,
     private val widgetShortcutCoordinator: WidgetShortcutCoordinator,
@@ -531,7 +531,7 @@ class ReaderViewModel @Inject constructor(
             if (isEndOfItsChapter) {
                 if (!st.incognitoMode) {
                     libraryRepo.markChapterRead(st.mangaId, chNum)
-                    achievementManager.recordChapterRead()
+                    achievementReporter.recordChapterRead()
                     readingStatsStore.incrementMangaRead()
                     scheduleAutoCleanupIfNeeded(st.mangaId, activeChapterUrl)
                     suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
@@ -1272,13 +1272,17 @@ class ReaderViewModel @Inject constructor(
         if (delta >= 1_000L) {
             readingStatsStore.addReadingTime(delta)
             readingStatsStore.recordPageRead(1)
-            // Keep achievements/goals in sync
-            achievementManager.recordPageRead(1)
+            // Server-owned achievements: fire-and-forget event (batched
+            // PAGE_READ); never blocks the reader on the network.
+            achievementReporter.recordPageRead(1)
         }
         sessionCheckpointAt = now
     }
 
     private fun finishSessionAsync() {
+        // Ship any batched achievement page events before teardown (the
+        // reporter's own scope outlives this ViewModel).
+        achievementReporter.flushAsync()
         periodicSaveJob?.cancel()
         periodicSaveJob = null
         if (_state.value.incognitoMode) {

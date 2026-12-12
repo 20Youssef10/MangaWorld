@@ -5,14 +5,11 @@ import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
  * Server-side recompute of the achievement KPIs (p3-next item 2.5 / U-31).
  *
  * ─── WHY THIS MODULE EXISTS ────────────────────────────────────────────────
- * The app writes its achievement state from the CLIENT in two places:
- *   • `user_achievements/{uid}`                (AchievementManager.syncToFirestore)
- *   • `users/{uid}/preferences/achievements`   (FirebaseSyncManager.pushLocalSnapshot)
- * and `firestore.rules` lets the OWNER write both (`allow read, write: if owner(uid)`).
- * The dashboard used to aggregate those client-written COUNTERS
- * (totalPagesRead / totalChaptersRead) and the client-computed unlock flags, so a
- * single document write let a user inflate their own KPIs (read/total counts
- * shown to admins).
+ * Historically the app wrote its achievement state from the CLIENT
+ * (`user_achievements/{uid}` + `users/{uid}/preferences/achievements`, both
+ * owner-writable), and the dashboard aggregated those client-written
+ * COUNTERS and unlock flags — a single document write inflated KPIs.
+ * (Both legacy docs are frozen read-only now; see firestore.rules.)
  *
  * ─── THE RULE NOW ──────────────────────────────────────────────────────────
  * The dashboard never reports a client counter and never trusts a client unlock
@@ -29,18 +26,14 @@ import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
  * map entry (200 per document), not a counter — and the counters are gone from
  * the KPI path entirely.
  *
- * The client documents are still read for CONTENT only: the user's reading
- * GOALS (an intention, not a measurement). Their counters and unlock flags are
- * ignored, and the goals' PROGRESS is recomputed server-side from the same
- * evidence.
+ * Achievement definitions/progress/awards are now server-owned (see
+ * `lib/achievement-definitions.ts`): this module keeps only the reading-
+ * evidence recompute — used by the engagement analytics route and by the
+ * one-time per-user seeding when a metrics document is first provisioned.
+ * Reading goals are local-only app intentions (ReadingGoalsStore) with no
+ * server KPI; the previous client-document goal reporting is gone.
  *
  * ─── KNOWN LIMITATIONS (deliberate, documented) ────────────────────────────
- * • The goal ROWS themselves are client-authored (a user can add a goal). A
- *   goal is only reported when the server can corroborate activity inside the
- *   goal's own period window, so a goal row that nobody is reading towards
- *   never moves the `activeGoals` KPI.
- * • READING_TIME goals have no server-side source (reading duration lives in
- *   the local stats store), so their server progress is 0.
  * • Day buckets are UTC; the app counts local days. Offsets of a few hours can
  *   move a chapter from one day to the next near midnight.
  */
@@ -88,48 +81,6 @@ export interface UserReadingStats {
   pagesByDay: Map<number, number>;
   /** Chapters opened per UTC day bucket. */
   chaptersByDay: Map<number, number>;
-}
-
-/**
- * The server-side unlock rules — a mirror of the app's
- * `AchievementManager.checkAchievements`, evaluated against the RECOMPUTED
- * counters instead of the client's claims.
- *
- * The titles/descriptions mirror the app's `AchievementManager.getDefaultAchievements()`
- * so the dashboard does not have to trust the client payload for display text
- * (a forged document could otherwise rename an achievement card).
- */
-export interface AchievementDefinition {
-  id: string;
-  title: string;
-  description: string;
-  unlocked: (stats: UserReadingStats) => boolean;
-}
-
-export const ACHIEVEMENT_CATALOG: AchievementDefinition[] = [
-  { id: "first_chapter", title: "أول فصل", description: "اقرأ أول فصل", unlocked: (s) => s.chaptersRead >= 1 },
-  { id: "bookworm", title: "دودة الكتب", description: "اقرأ 100 صفحة", unlocked: (s) => s.pagesRead >= 100 },
-  { id: "speed_reader", title: "قارئ سريع", description: "اقرأ 50 صفحة في يوم واحد", unlocked: (s) => s.pagesOnBestDay >= 50 },
-  { id: "streak_7", title: "سلسلة أسبوعية", description: "حافظ على سلسلة قراءة 7 أيام", unlocked: (s) => s.longestStreak >= 7 },
-  { id: "streak_30", title: "سلسلة شهرية", description: "حافظ على سلسلة قراءة 30 يوم", unlocked: (s) => s.longestStreak >= 30 },
-  { id: "manga_master", title: "أسطورة المانجا", description: "اقرأ 100 فصل", unlocked: (s) => s.chaptersRead >= 100 },
-];
-
-/** Goal types the app knows (GoalType). */
-export type GoalType = "PAGES_READ" | "CHAPTERS_READ" | "READING_TIME";
-
-/** Goal periods the app knows (GoalPeriod). */
-export type GoalPeriod = "DAILY" | "WEEKLY" | "MONTHLY";
-
-/** The raw goal row as the app writes it (client-authored). */
-export interface ClientGoal {
-  id: string;
-  type: string;
-  targetValue: number;
-  currentValue: number;
-  period: string;
-  isActive: boolean;
-  createdAt: number;
 }
 
 /** Longest run of consecutive day buckets. */
@@ -184,51 +135,6 @@ export function computeUserStats(uid: string, entries: PositionEntry[]): UserRea
     pagesByDay,
     chaptersByDay,
   };
-}
-
-/** Number of days a goal period spans (rolling window, UTC). */
-export function goalPeriodDays(period: string): number {
-  switch (period) {
-    case "WEEKLY":
-      return 7;
-    case "MONTHLY":
-      return 30;
-    case "DAILY":
-    default:
-      return 1;
-  }
-}
-
-/**
- * The SERVER-verified progress for a goal, over the goal's own period window.
- * The client's `currentValue` is never used — a forged document could put
- * 999999 pages there.
- */
-export function serverGoalProgress(
-  stats: UserReadingStats,
-  type: string,
-  period: string,
-  nowMs: number
-): number {
-  if (type === "READING_TIME") return 0; // no server-side reading-duration source
-  const byDay = type === "CHAPTERS_READ" ? stats.chaptersByDay : stats.pagesByDay;
-  const window = goalPeriodDays(period);
-  const today = Math.floor(nowMs / MS_PER_DAY);
-  let total = 0;
-  for (let back = 0; back < window; back++) {
-    total += byDay.get(today - back) ?? 0;
-  }
-  return total;
-}
-
-/** True when the server can see activity inside the goal's period window. */
-export function hasPeriodActivity(
-  stats: UserReadingStats,
-  type: string,
-  period: string,
-  nowMs: number
-): boolean {
-  return serverGoalProgress(stats, type, period, nowMs) > 0;
 }
 
 /** Parse one reading-position entry out of a `reading_positions_*` map. */

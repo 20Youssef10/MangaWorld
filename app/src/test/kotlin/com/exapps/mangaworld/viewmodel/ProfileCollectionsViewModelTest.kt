@@ -15,8 +15,9 @@ package com.exapps.mangaworld.viewmodel
 //   signOut/deleteAccount happy paths are covered via sessionManager/auth mocks.
 // - PublicProfileViewModel own-profile readingLists: same loading loop as
 //   UserProfileViewModel (covered there); here the foreign-profile path is used.
-// - Goals progress auto-update: lives inside AchievementManager (DataStore +
-//   wall-clock periods); only the pure progressPercent math is asserted here.
+// - Goals progress period windows: pure goalCurrentValue math is asserted
+//   here via seeded DailyStat rows; the VM combine itself runs on real code
+//   with mocked stores (achievements are server-owned streams now).
 // - Blank-name guard on list/collection/goal creation dialogs is UI-side
 //   (button enabled = name.isNotBlank()); VMs forward whatever they receive.
 
@@ -25,7 +26,12 @@ import com.exapps.mangaworld.core.source.plugins.SourceId
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
-import com.exapps.mangaworld.core.data.AchievementManager
+import com.exapps.mangaworld.core.data.DailyStat
+import com.exapps.mangaworld.core.data.ReadingGoalsStore
+import com.exapps.mangaworld.core.firebase.AchievementDefinition
+import com.exapps.mangaworld.core.firebase.AchievementMetrics
+import com.exapps.mangaworld.core.firebase.AchievementRepository
+import com.exapps.mangaworld.core.firebase.UserAchievementProgress
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.GoalPeriod
 import com.exapps.mangaworld.core.data.GoalType
@@ -83,7 +89,8 @@ class ProfileCollectionsViewModelTest {
     private val libraryRepo = mockk<LibraryRepository>(relaxed = true)
     private val settingsRepo = mockk<SettingsRepository>(relaxed = true)
     private val readingStatsStore = mockk<ReadingStatsStore>(relaxed = true)
-    private val achievementManager = mockk<AchievementManager>(relaxed = true)
+    private val achievementRepository = mockk<AchievementRepository>(relaxed = true)
+    private val goalsStore = mockk<ReadingGoalsStore>(relaxed = true)
     private val collectionManager = mockk<CollectionManager>(relaxed = true)
     private val cloudinaryUploader = mockk<CloudinaryUploader>(relaxed = true)
     private val sessionManager = mockk<FirebaseSessionManager>(relaxed = true)
@@ -111,7 +118,22 @@ class ProfileCollectionsViewModelTest {
         every { readingStatsStore.totalReadingTimeMs } returns flowOf(0L)
         every { readingStatsStore.totalMangaRead } returns flowOf(0)
         every { readingStatsStore.currentStreak } returns flowOf(0)
-        coEvery { achievementManager.getUnlockedAchievementCount() } returns 2
+        // Server-owned streams: 2 of 6 definitions awarded, 7 chapters total.
+        every { achievementRepository.observeProgress() } returns flowOf(
+            listOf(
+                UserAchievementProgress(achievementId = "first_chapter", value = 1, awarded = true, awardedAt = 10L),
+                UserAchievementProgress(achievementId = "bookworm", value = 100, awarded = true, awardedAt = 20L),
+            )
+        )
+        every { achievementRepository.observeMetrics() } returns flowOf(AchievementMetrics(totalChaptersRead = 7))
+        every { achievementRepository.observeDefinitions() } returns flowOf(
+            (1..6).map { i ->
+                AchievementDefinition(
+                    id = "a$i", title = "T$i", description = "D$i", icon = "x",
+                    metric = "TOTAL_PAGES", threshold = 1, order = i,
+                )
+            }
+        )
     }
 
     private fun stubProfileSettingsVm() {
@@ -137,7 +159,7 @@ class ProfileCollectionsViewModelTest {
         communityRepository = communityRepo,
         libraryRepository = libraryRepo,
         readingStatsStore = readingStatsStore,
-        achievementManager = achievementManager,
+        achievementRepository = achievementRepository,
         cloudinaryUploader = cloudinaryUploader,
         sessionManager = sessionManager,
         sourceUiMapper = SourceUiTestFixtures.mapper()
@@ -175,6 +197,8 @@ class ProfileCollectionsViewModelTest {
         )
         assertEquals(listOf("m1"), vm.readingLists.value["reading"]?.map { it.mangaId })
         assertEquals(2, vm.achievementsUnlocked.value)
+        assertEquals(6, vm.achievementsTotal.value)
+        assertEquals(7, vm.chaptersRead.value)
         }
     }
 
@@ -542,20 +566,46 @@ class ProfileCollectionsViewModelTest {
     // ─── GoalsViewModel ──────────────────────────────────────────────────────
 
     @Test
-    fun goals_createAndDeleteForwardToManager() {
+    fun goals_createAndDeleteForwardToStore() {
         val dispatcher = newDispatcher()
         runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
-        every { achievementManager.goals } returns flowOf(emptyList())
-        every { achievementManager.achievements } returns flowOf(emptyList())
-        every { achievementManager.totalPagesRead } returns flowOf(100)
-        every { achievementManager.totalChaptersRead } returns flowOf(5)
-        val vm = GoalsViewModel(achievementManager)
+        every { goalsStore.goals } returns flowOf(emptyList())
+        every { readingStatsStore.dailyStats } returns flowOf(emptyList<DailyStat>())
+        every { achievementRepository.observeAchievements() } returns flowOf(emptyList())
+        every { achievementRepository.observeMetrics() } returns flowOf(AchievementMetrics(totalPagesRead = 100, totalChaptersRead = 5))
+        val vm = GoalsViewModel(achievementRepository, goalsStore, readingStatsStore)
         vm.createGoal(GoalType.PAGES_READ, 50, GoalPeriod.DAILY)
         vm.deleteGoal("g1")
         advanceUntilIdle()
-        coVerify { achievementManager.createGoal(GoalType.PAGES_READ, 50, GoalPeriod.DAILY) }
-        coVerify { achievementManager.deleteGoal("g1") }
+        coVerify { goalsStore.createGoal(GoalType.PAGES_READ, 50, GoalPeriod.DAILY) }
+        coVerify { goalsStore.deleteGoal("g1") }
+        }
+    }
+
+    @Test
+    fun goals_progressComesFromDailyStats() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val today = java.time.LocalDate.now().toString()
+        every { goalsStore.goals } returns flowOf(
+            listOf(ReadingGoal(id = "g1", type = GoalType.PAGES_READ, targetValue = 100, period = GoalPeriod.DAILY))
+        )
+        every { readingStatsStore.dailyStats } returns flowOf(
+            listOf(DailyStat(date = today, pagesRead = 25, readingTimeMs = 0L))
+        )
+        every { achievementRepository.observeAchievements() } returns flowOf(emptyList())
+        every { achievementRepository.observeMetrics() } returns flowOf(AchievementMetrics())
+        val vm = GoalsViewModel(achievementRepository, goalsStore, readingStatsStore)
+        // WhileSubscribed StateFlow: subscribe to drive the combine.
+        vm.goals.test {
+            advanceUntilIdle()
+            val goal = expectMostRecentItem().single()
+            assertEquals(25, goal.currentValue)
+            assertEquals(0.25f, goal.progressPercent)
+            cancelAndIgnoreRemainingEvents()
+        }
         }
     }
 

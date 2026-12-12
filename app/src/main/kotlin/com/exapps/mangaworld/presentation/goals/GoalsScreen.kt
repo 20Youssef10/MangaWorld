@@ -29,36 +29,50 @@ import com.exapps.mangaworld.core.data.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class GoalsViewModel @Inject constructor(
-    private val achievementManager: AchievementManager
+    private val achievementRepository: com.exapps.mangaworld.core.firebase.AchievementRepository,
+    private val goalsStore: ReadingGoalsStore,
+    private val readingStatsStore: ReadingStatsStore
 ) : ViewModel() {
 
-    val goals = achievementManager.goals
+    // Goals are local intentions; their rendered progress is derived here
+    // from the local daily stats (display-only — no counter is awarded).
+    val goals = kotlinx.coroutines.flow.combine(
+        goalsStore.goals,
+        readingStatsStore.dailyStats,
+    ) { stored, daily ->
+        val today = java.time.LocalDate.now()
+        stored.map { it.withProgress(daily, today) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Achievements are server-owned: definitions + progress streamed from
+    // Firestore, merged for display. Nothing is computed or persisted here.
+    val achievements = achievementRepository.observeAchievements()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val achievements = achievementManager.achievements
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val totalPagesRead = achievementManager.totalPagesRead
+    val totalPagesRead = achievementRepository.observeMetrics()
+        .map { it.totalPagesRead }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val totalChaptersRead = achievementManager.totalChaptersRead
+    val totalChaptersRead = achievementRepository.observeMetrics()
+        .map { it.totalChaptersRead }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     fun createGoal(type: GoalType, targetValue: Int, period: GoalPeriod) {
         viewModelScope.launch {
-            achievementManager.createGoal(type, targetValue, period)
+            goalsStore.createGoal(type, targetValue, period)
         }
     }
 
     fun deleteGoal(goalId: String) {
         viewModelScope.launch {
-            achievementManager.deleteGoal(goalId)
+            goalsStore.deleteGoal(goalId)
         }
     }
 }
@@ -278,11 +292,12 @@ private fun GoalCard(
 }
 
 @Composable
-private fun AchievementCard(achievement: Achievement) {
+private fun AchievementCard(achievementUi: com.exapps.mangaworld.core.firebase.AchievementUi) {
+    val achievement = achievementUi.definition
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (achievement.isUnlocked) MangaColors.Surface else MangaColors.Surface.copy(alpha = 0.5f)
+            containerColor = if (achievementUi.isUnlocked) MangaColors.Surface else MangaColors.Surface.copy(alpha = 0.5f)
         ),
         shape = RoundedCornerShape(16.dp)
     ) {
@@ -298,7 +313,7 @@ private fun AchievementCard(achievement: Achievement) {
                     .size(48.dp)
                     .clip(CircleShape)
                     .background(
-                        if (achievement.isUnlocked) MangaColors.Cyan.copy(alpha = 0.2f)
+                        if (achievementUi.isUnlocked) MangaColors.Cyan.copy(alpha = 0.2f)
                         else MangaColors.Muted.copy(alpha = 0.2f)
                     ),
                 contentAlignment = Alignment.Center
@@ -306,14 +321,14 @@ private fun AchievementCard(achievement: Achievement) {
                 Text(
                     achievement.icon,
                     fontSize = 24.sp,
-                    color = if (achievement.isUnlocked) MangaColors.OnSurface else MangaColors.Muted
+                    color = if (achievementUi.isUnlocked) MangaColors.OnSurface else MangaColors.Muted
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     achievement.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (achievement.isUnlocked) MangaColors.OnSurface else MangaColors.Muted,
+                    color = if (achievementUi.isUnlocked) MangaColors.OnSurface else MangaColors.Muted,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -322,7 +337,7 @@ private fun AchievementCard(achievement: Achievement) {
                     color = MangaColors.OnSurfaceVariant
                 )
             }
-            if (achievement.isUnlocked) {
+            if (achievementUi.isUnlocked) {
                 Text("✓", color = MangaColors.Cyan, fontWeight = FontWeight.Bold)
             }
         }

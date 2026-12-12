@@ -3,7 +3,7 @@ package com.exapps.mangaworld.viewmodel
 import com.exapps.mangaworld.core.source.SourceUiTestFixtures
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import android.content.Context
-import com.exapps.mangaworld.core.data.AchievementManager
+import com.exapps.mangaworld.core.firebase.AchievementEventReporter
 import com.exapps.mangaworld.core.data.ImagePrefetcher
 import com.exapps.mangaworld.core.data.ReadingPositionSyncManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
@@ -116,7 +116,7 @@ class DetailReaderViewModelTest {
     // ─── Reader-only deps ───
     private val cacheDao = mockk<MangaCacheDao>(relaxed = true)
     private val readingStatsStore = mockk<ReadingStatsStore>(relaxed = true)
-    private val achievementManager = mockk<AchievementManager>(relaxed = true)
+    private val achievementReporter = mockk<AchievementEventReporter>(relaxed = true)
     private val imagePrefetcher = mockk<ImagePrefetcher>(relaxed = true)
     private val positionSyncManager = mockk<ReadingPositionSyncManager>(relaxed = true)
     private val imageLoader = mockk<coil.ImageLoader>(relaxed = true)
@@ -181,7 +181,7 @@ class DetailReaderViewModelTest {
         downloadQueueManager = downloadQueueManager,
         cacheDao = cacheDao,
         readingStatsStore = readingStatsStore,
-        achievementManager = achievementManager,
+        achievementReporter = achievementReporter,
         imagePrefetcher = imagePrefetcher,
         firebaseSyncManager = firebaseSyncManager,
         widgetShortcutCoordinator = widgetShortcutCoordinator,

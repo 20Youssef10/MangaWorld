@@ -65,8 +65,6 @@ class FirebaseCommunityRepository @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context,
     private val sessionManager: FirebaseSessionManager,
     private val readChapterDao: ReadChapterDao,
-    private val remoteConfigManager: FirebaseRemoteConfigManager,
-    private val achievementManager: com.exapps.mangaworld.core.data.AchievementManager,
     private val settingsRepository: com.exapps.mangaworld.domain.repository.SettingsRepository,
     private val telemetry: FirebaseTelemetry,
     private val analyticsManager: FirebaseAnalyticsManager,
@@ -716,10 +714,11 @@ class FirebaseCommunityRepository @Inject constructor(
 
     private suspend fun defaultProfile(uid: String): CommunityProfile {
         val firebaseUser = sessionManager.currentUser()
-        // Use AchievementManager for consistent badge calculation
-        val badge = try {
-            achievementManager.calculateBadge()
-        } catch (_: Exception) {
+        // Badge is server-owned now (computed by the dashboard events
+        // endpoint from server counters/awards into publicProfiles). A brand
+        // new profile starts at the read-count floor below; the next
+        // achievement event rewrites it authoritatively.
+        val badge = run {
             val readCount = readChapterDao.getTotalReadCount()
             when {
                 readCount >= 1000 -> "Pirate King"
@@ -811,18 +810,16 @@ class FirebaseCommunityRepository @Inject constructor(
     /**
      * Content gate for every community write.
      *
-     * Layer 1 (local): Remote Config keywords — fast, works offline, trivially
-     * bypassed by a tampered client. Layer 2 (server): the dashboard's
-     * /api/community/moderate re-checks the published keywords with the Admin
-     * SDK, which a repackaged APK cannot skip (H-review). Server check is
-     * fail-open so an outage can't silence the whole community; post-hoc
+     * Server-only: the dashboard's /api/community/moderate re-checks the
+     * published `community_banned_keywords` Remote Config parameter with the
+     * Admin SDK, which a repackaged APK cannot skip (H-review). The former
+     * client-side Layer-1 check read the same parameter locally — redundant
+     * with the server gate and trivially bypassed — so it was removed; the
+     * server remains the single source of truth. Server check is fail-open
+     * so an outage can't silence the whole community; post-hoc
      * moderationReports remain the backstop.
      */
     private suspend fun validateModeration(text: String) {
-        val banned = remoteConfigManager.bannedKeywords.value
-        require(!containsBannedKeyword(text, banned)) {
-            context.getString(R.string.community_error_banned_content)
-        }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val token = sessionManager.currentIdToken() ?: return@withContext
@@ -1326,8 +1323,9 @@ class FirebaseCommunityRepository @Inject constructor(
             require(UsernameRules.REGEX.matches(normalized)) { context.getString(R.string.auth_error_username_invalid) }
 
             val existing = getCurrentProfile() ?: defaultProfile(uid)
-            // Recalculate badge based on current achievements
-            val newBadge = try { achievementManager.calculateBadge() } catch (_: Exception) { existing.badgeLabel }
+            // Badge is server-owned (dashboard events endpoint): preserve
+            // whatever the server last wrote instead of recomputing locally.
+            val newBadge = existing.badgeLabel
             // A-13: displayName/location are pass-through (blank clears them) —
             // the old ifBlank-keep-old fallback made them impossible to clear.
             // A-14: backfill createdAt for pre-v8.4.5 profiles that lack it.

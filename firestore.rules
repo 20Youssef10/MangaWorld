@@ -40,8 +40,9 @@ service cloud.firestore {
     }
 
     // Server-side text bounds (F1) + badge allowlist (F2): badgeLabel is
-    // client-computed from achievements, so free text would let any user wear
-    // "Admin" in chat snapshots. The 7 values mirror AchievementManager.
+    // server-computed from achievements (dashboard events endpoint), so free
+    // text would let any user wear "Admin" in chat snapshots. The 7 values
+    // mirror badgeForMetrics in dashboard lib/achievement-definitions.ts.
     // U-31: username charset mirrors app UsernameRules.REGEX exactly
     // (3-20 chars, alphanumerics/underscore, no leading/trailing underscore);
     // Firestore matches() is RE2 — anchors + classes are literal here.
@@ -326,7 +327,39 @@ service cloud.firestore {
       }
 
       match /preferences/{document=**} {
-        allow read, write: if owner(userId);
+        // Legacy `preferences/achievements` is carved out below (server-owned
+        // since the achievements cutover); every other preference doc stays
+        // owner read/write. The wildcard variable is the full remainder
+        // path, so nested docs (reading_positions_*, reader, …) pass.
+        allow read, write: if owner(userId) && document != 'achievements';
+      }
+
+      // Legacy achievements sync doc: frozen read-only history. The app no
+      // longer writes it (server progress lives under achievements/ below);
+      // owner read is kept so old installs degrade to an empty read, never
+      // a permission crash, during the transition.
+      match /preferences/achievements {
+        allow read: if owner(userId);
+        allow write: if false;
+      }
+
+      // Server-owned achievement progress: written ONLY by the dashboard
+      // Admin SDK (POST /api/achievements/events). Clients stream their own
+      // docs for display; forging a counter or award is impossible here.
+      match /achievements/{achievementId} {
+        allow read: if owner(userId);
+        allow write: if false;
+      }
+
+      match /achievementMetrics/{document=**} {
+        allow read: if owner(userId);
+        allow write: if false;
+      }
+
+      // Event dedupe receipts (idempotency keys) — server-only, no client
+      // surface at all.
+      match /achievementEvents/{document=**} {
+        allow read, write: if false;
       }
 
       match /devices/{document=**} {
@@ -532,12 +565,20 @@ service cloud.firestore {
       allow read, update, delete: if canModerate();
     }
 
-    // TODO(U-31): user_achievements owner-rw lets any owner forge KPI counters
-    // (read/total treats them as display-only). Document-or-decide only — no
-    // code change here: if achievements ever gate rewards/recognition, move
-    // writes server-side (dashboard API + admin SDK) and keep owner read-only.
+    // Server-authoritative achievements (cutover): the legacy client-written
+    // doc is frozen read-only history. Definitions live in
+    // achievementDefinitions (signed-in read, server writes only via the
+    // dashboard Admin SDK); per-user progress lives under
+    // users/{uid}/achievements/** (owner read, writes denied) and is written
+    // exclusively by POST /api/achievements/events.
     match /user_achievements/{uid} {
-      allow read, write: if owner(uid);
+      allow read: if owner(uid);
+      allow write: if false;
+    }
+
+    match /achievementDefinitions/{definitionId} {
+      allow read: if signedIn();
+      allow write: if false;
     }
 
     // Admin-dashboard bookkeeping only (ownership enforced in

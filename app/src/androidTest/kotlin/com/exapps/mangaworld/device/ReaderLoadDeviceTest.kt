@@ -155,7 +155,7 @@ class ReaderLoadDeviceTest {
             downloadQueueManager = downloadQueueManager,
             cacheDao = cacheDao,
             readingStatsStore = mockk<ReadingStatsStore>(relaxed = true),
-            achievementManager = mockk<com.exapps.mangaworld.core.data.AchievementManager>(relaxed = true),
+            achievementReporter = mockk<com.exapps.mangaworld.core.firebase.AchievementEventReporter>(relaxed = true),
             imagePrefetcher = mockk<ImagePrefetcher>(relaxed = true),
             firebaseSyncManager = mockk<FirebaseSyncManager>(relaxed = true),
             widgetShortcutCoordinator = mockk<WidgetShortcutCoordinator>(relaxed = true),

@@ -23,6 +23,7 @@ const COLLECTIONS: Collection[] = [
   { id: "community_manga",   label: "المجتمع",        description: "مانجا المجتمع وتعليقاتها",       icon: MessageSquare },
   { id: "moderationReports", label: "البلاغات",       description: "تقارير المخالفات",               icon: Shield },
   { id: "user_achievements", label: "الإنجازات",      description: "إنجازات المستخدمين",             icon: Trophy },
+  { id: "achievementDefinitions", label: "تعريفات الإنجازات", description: "تعريفات الإنجازات على الخادم", icon: Trophy },
   { id: "cloudinaryAssets",  label: "الأصول",         description: "أصول الصور المرفوعة على Cloudinary", icon: Database },
   { id: "releases",          label: "الإصدارات",      description: "إصدارات التطبيق المنشورة",       icon: Database },
 ];

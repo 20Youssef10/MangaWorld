@@ -2,7 +2,7 @@ package com.exapps.mangaworld.core.firebase
 
 import android.content.Context
 import android.util.Log
-import com.exapps.mangaworld.core.data.AchievementManager
+import com.exapps.mangaworld.core.data.ReadingGoalsStore
 import com.exapps.mangaworld.core.data.BookmarkManager
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.LocalBackupManager
@@ -18,7 +18,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,7 +40,7 @@ class FirebaseStartupCoordinator @Inject constructor(
     private val telemetry: FirebaseTelemetry,
     private val backupManager: LocalBackupManager,
     private val readingStatsStore: ReadingStatsStore,
-    private val achievementManager: AchievementManager,
+    private val readingGoalsStore: ReadingGoalsStore,
     private val collectionManager: CollectionManager,
     private val bookmarkManager: BookmarkManager
 ) {
@@ -210,20 +209,17 @@ class FirebaseStartupCoordinator @Inject constructor(
             bookmarkManager.snapshot().forEach { (mangaId, items) ->
                 items.forEach { bookmarkManager.removeBookmark(mangaId, it.id) }
             }
-            achievementManager.goals.first().forEach { goal ->
-                achievementManager.deleteGoal(goal.id)
-            }
+            readingGoalsStore.clearAll()
             // ReadingStatsStore: no bulk-clear/reset API for totals — restore()
             // merges with max(), so totals survive the switch. Best effort is
             // pruning old daily buckets (keep today only). The totals remain
             // as accepted residue until a reset API lands in
             // ReadingStatsStore.kt (outside this change's file list).
             readingStatsStore.pruneOldStats(keepDays = 0)
-            // AchievementManager: no bulk-clear for unlocks/totals — only the
-            // per-goal delete above is possible via public APIs. Unlocks and
-            // page/chapter totals survive, and the next throttled Firestore
-            // sync can re-upload them under the new uid's user_achievements
-            // doc. Same follow-up: a reset API in AchievementManager.kt.
+            // Achievement progress needs no wipe: it is server-owned per
+            // uid (users/{uid}/achievements/**) and the new account's stream
+            // simply reads its own (empty) tree. The old client-writable
+            // docs are frozen read-only by firestore.rules.
             prefs.clearSyncTombstones()
         }
         if (wipe.isFailure) {

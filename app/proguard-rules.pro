@@ -89,7 +89,6 @@
 # keep stands as a second net for toObject() pulls and any future POJO write.
 -keep class com.exapps.mangaworld.core.data.local.entity.** { *; }
 -keep class com.exapps.mangaworld.core.data.local.SyncTombstone { *; }
--keep class com.exapps.mangaworld.core.data.AchievementManager$* { *; }
 
 # ── General ────────────────────────────────────────────────────────────────────
 -keepattributes SourceFile,LineNumberTable
