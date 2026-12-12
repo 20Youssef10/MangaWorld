@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-12T15:27:25Z",
+  "updatedAt": "2026-12-12T18:39:33Z",
   "entries": [
     {
       "id": "hijala",
@@ -18,10 +18,10 @@
     },
     {
       "id": "manonga",
-      "version": 15,
+      "version": 16,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/manonga/v15/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/manonga/v16/plugin.json"
     },
     {
       "id": "asq3",
@@ -74,10 +74,10 @@
     },
     {
       "id": "procomic",
-      "version": 4,
+      "version": 5,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/procomic/v4/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/procomic/v5/plugin.json"
     },
     {
       "id": "olympus",
