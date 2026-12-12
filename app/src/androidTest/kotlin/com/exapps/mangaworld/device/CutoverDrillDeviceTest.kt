@@ -302,8 +302,16 @@ class CutoverDrillDeviceTest {
 
     @Test
     fun d2KillSwitchRevokesThenNewVersionRedrives() = runBlocking {
+        // Production semantics under drill (all pre-existing, unchanged by
+        // the cutover slice): enforceEngineKills REVOKES serving
+        // ENABLED/INSTALLED records whose engine is cut (that is containment,
+        // not candidate filtering); the candidate gate separately rejects
+        // the update. Lifting either kill re-drives the install, but the
+        // recovered posture is DISABLED — a revoked/engine-killed source
+        // must never silently resume serving (v9.3.3).
         val h = Harness()
         try {
+            // Phase 1: install v1 serving.
             h.serve(1, MANIFEST_V1)
             val installed = h.sync()
             assertTrue(
@@ -311,8 +319,12 @@ class CutoverDrillDeviceTest {
                 installed.outcomes["drillwasp"] is PluginSyncEngine.EntryOutcome.Updated
             )
             assertNotNull("v1 must be registered", h.registry.pluginFor("drillwasp"))
+            assertEquals(PluginStatus.ENABLED, h.index.get("drillwasp")!!.status)
 
-            // Engine-cut variant first (does not disturb the v1 serving):
+            // Phase 2 (engine cut): the v2 candidate is rejected AND the
+            // serving v1 registration is revoked by enforceEngineKills in
+            // the same sweep (F-review: an UpToDate short-circuit must never
+            // let a killed engine keep serving).
             h.serve(2, MANIFEST_V2)
             val cut = h.sync(killSwitchJson = """{"disabledEngines":["wasm"]}""")
             val cutOutcome = cut.outcomes["drillwasp"]
@@ -321,14 +333,40 @@ class CutoverDrillDeviceTest {
                 cutOutcome is PluginSyncEngine.EntryOutcome.Rejected &&
                     cutOutcome.reason.contains("disabled")
             )
+            assertTrue(
+                "engine cut must be applied to the serving record: ${cut.revocationsApplied}",
+                cut.revocationsApplied.any { it.contains("drillwasp") }
+            )
+            assertNull("engine-cut v1 must be unregistered", h.registry.pluginFor("drillwasp"))
+            assertNull("engine-cut v1 descriptor must be gone", h.registry.descriptorFor("drillwasp"))
+            val cutRecord = h.index.get("drillwasp")!!
+            assertEquals(PluginStatus.REVOKED, cutRecord.status)
+            assertEquals(1, cutRecord.activeVersion)
             assertEquals(
-                "v1 keeps serving under an engine cut",
-                1, h.registry.descriptorFor("drillwasp")!!.version
+                PluginRowState.REVOKED,
+                rowStateFor(cutRecord, unregistered = true)
             )
 
-            // Exact-version revocation of the serving v1 (index re-pointed
-            // at v1 first, so the entry version matches the revocation):
+            // Phase 3 (lift the engine cut, same version): the REVOKED
+            // record is revisited NOW (per-version lifted logic in
+            // syncInner) and re-drives, but recovers DISABLED — never a
+            // silent resume of serving.
             h.serve(1, MANIFEST_V1)
+            val relifted = h.sync()
+            assertTrue(
+                "lifted engine cut must re-drive v1, got ${relifted.outcomes["drillwasp"]}",
+                relifted.outcomes["drillwasp"] is PluginSyncEngine.EntryOutcome.Updated
+            )
+            assertEquals(1, h.registry.descriptorFor("drillwasp")!!.version)
+            val reliftedRecord = h.index.get("drillwasp")!!
+            assertEquals(PluginStatus.DISABLED, reliftedRecord.status)
+            assertEquals(
+                PluginRowState.HELD,
+                rowStateFor(reliftedRecord, unregistered = false)
+            )
+
+            // Phase 4 (exact-version revocation of the re-registered v1):
+            // applyKillSwitch removes the registration and marks REVOKED.
             val revoked = h.sync(
                 killSwitchJson = """{"revoked":[{"id":"drillwasp","version":1}]}"""
             )
@@ -344,9 +382,10 @@ class CutoverDrillDeviceTest {
                 rowStateFor(record, unregistered = true)
             )
 
-            // Lift via NEW version (never same-version): re-drive registers
-            // v2 but the recovered posture is DISABLED (a revoked source must
-            // never silently resume — user re-enable is the opt-in).
+            // Phase 5 (lift via NEW version, never same-version): re-drive
+            // registers v2 but the recovered posture stays DISABLED until
+            // the user re-enables (revocation without a recovery path would
+            // be a one-way door; silent resume would be worse).
             h.serve(2, MANIFEST_V2)
             val lifted = h.sync()
             assertTrue(
