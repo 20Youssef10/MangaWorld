@@ -9,7 +9,7 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "manonga",
-  "issuedAt": "2026-12-12T09:29:35Z",
+  "issuedAt": "2026-12-12T15:24:25Z",
   "logo": "manonga/v15/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -22,5 +22,6 @@
   "timeoutMs": 15000,
   "version": 15,
   "wasmApi": 1,
-  "wasmSha256": "279489e9bb5df5de9705e8c6fe8af400e0de0c927b15467f297547a5119b0021"
+  "wasmSha256": "279489e9bb5df5de9705e8c6fe8af400e0de0c927b15467f297547a5119b0021",
+  "signature": "ed25519:official-1:XpMAr9gbq5lnDQWNK0VgSBjBL1h+6/RgsJLBjkEqLOtLpDbtawHl0ST910leQMuG0ALG5SOR3FAhgHmmFDR2CA=="
 }

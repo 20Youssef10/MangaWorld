@@ -10,7 +10,7 @@
   "engine": "madara",
   "engineApi": 1,
   "id": "mangalionz",
-  "issuedAt": "2026-12-12T14:36:26Z",
+  "issuedAt": "2026-12-12T15:24:25Z",
   "logo": "mangalionz/v3/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -21,5 +21,5 @@
   "requiresVerification": true,
   "timeoutMs": 30000,
   "version": 3,
-  "signature": "ed25519:official-1:XHIh2hJD8cGtNsKDX8ZII6gaef1UetD8QEo7FcwvCaXvjVbAUL3S9uy4x54DmFxKVq4y/CkYvwF6lrtdLV9sDA=="
+  "signature": "ed25519:official-1:Ud4B9HjlixYsnr3ceColCSwxtgrhhZurqJXA79WpRh5hCvppfzWknB/BuFZC8aVPrCZ35U31Yk0MA69mmC05Dg=="
 }
