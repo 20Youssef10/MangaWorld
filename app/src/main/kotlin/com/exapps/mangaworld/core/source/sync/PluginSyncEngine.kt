@@ -627,6 +627,33 @@ class PluginSyncEngine @Inject constructor(
             id in BuiltinSourceIds.LEGACY_ALL &&
             !registry.isOverridden(id)
 
+    /**
+     * Issue 5 (9.9.0→9.9.1 held-record upgrade): a record HELD under the old
+     * build (verified payload retained DISABLED, builtin still serving)
+     * must not short-circuit as UpToDate on the first 9.9.1 sweep — the
+     * version-equal early return sits BEFORE any pairing, so without this
+     * bypass the managed migration never re-drives it and only the manual
+     * Sources approve tap works. The stored manifest is read (untrusted
+     * gate data only — the re-driven install still verifies the fetched
+     * bytes through the full syncEntry trust path downstream).
+     * `requiresPermission` held records are excluded so their consent hold
+     * keeps the quiet UpToDate posture instead of re-fetch churn.
+     */
+    private fun isHeldManagedMigrationCandidate(
+        record: com.exapps.mangaworld.core.source.plugins.PluginIndexRecord?,
+        id: String
+    ): Boolean {
+        record ?: return false
+        if (record.status != PluginStatus.DISABLED) return false
+        if (id !in BuiltinSourceIds.LEGACY_ALL) return false
+        if (!registry.isBuiltin(id) || registry.isOverridden(id)) return false
+        val json = record.manifestJson ?: return false
+        val tree = runCatching { jsonMapper.readTree(json) }.getOrNull() ?: return false
+        if (tree.get("requiresPermission")?.asBoolean() == true) return false
+        val engine = tree.get("engine")?.asText() ?: return false
+        return SourceEngine.fromSerialName(engine) == SourceEngine.WASM
+    }
+
     private suspend fun syncEntry(
         entry: PluginIndexEntry,
         indexUrl: String,
@@ -670,10 +697,19 @@ class PluginSyncEngine @Inject constructor(
                 // "re-sync" action a dead end: the user asked to repair and the
                 // sweep declared there was nothing to do. Re-drive the install
                 // instead; persistVerified repairs the torn dir idempotently.
-                if (registry.pluginFor(entry.id) != null) return EntryOutcome.UpToDate
+                if (registry.pluginFor(entry.id) != null &&
+                    !isHeldManagedMigrationCandidate(record, entry.id)
+                ) {
+                    return EntryOutcome.UpToDate
+                }
                 log(
-                    "sync ${entry.id}: record claims v$current but nothing is " +
-                        "registered — re-driving the install"
+                    if (registry.pluginFor(entry.id) == null) {
+                        "sync ${entry.id}: record claims v$current but nothing is " +
+                            "registered — re-driving the install"
+                    } else {
+                        "sync ${entry.id}: held record meets managed-migration " +
+                            "criteria — re-driving the install for auto-pair"
+                    }
                 )
             }
             // Downgrades ride the explicit rollback path (previously-signed
@@ -968,14 +1004,37 @@ class PluginSyncEngine @Inject constructor(
         // (the builtin, while it exists) was never displaced — only the
         // index pointer needs rolling back so the next sweep retries the
         // candidate instead of reading UpToDate on a failed version forever.
-        if (!runPostSmoke(plugin, postSmoke)) {
+        // Visibility (Issue 6): the rolled-back record keeps the CANDIDATE
+        // manifest facts, so the Sources sheet shows what failed to activate
+        // (heldDetails are served for ENABLED records too) while the row
+        // state stays SERVING for the still-serving previous registration —
+        // a DISABLED marking here would flip the row to HELD and gate the
+        // builtin out of Home/Browse (the 9.2.3 vanish symptom).
+        suspend fun retainFailedCandidateFacts() {
             guarded("sync ${entry.id}: rollback", log) { pluginStore.rollback(entry.id) }
+            guarded("sync ${entry.id}: retain candidate facts", log) {
+                indexStore.get(entry.id)?.let { rec ->
+                    indexStore.put(
+                        rec.copy(
+                            status = if (rec.status == PluginStatus.INSTALLED) {
+                                PluginStatus.ENABLED
+                            } else {
+                                rec.status
+                            },
+                            manifestJson = manifestBytes.toString(Charsets.UTF_8)
+                        )
+                    )
+                }
+            }
+        }
+        if (!runPostSmoke(plugin, postSmoke)) {
+            retainFailedCandidateFacts()
             log("sync ${entry.id}: post-activation smoke failed — rolled back")
             return EntryOutcome.RolledBack
         }
         val outcome = registry.registerVerified(plugin, PluginOrigin.OFFICIAL)
         if (outcome is SourceRegistry.RegisterOutcome.Refused) {
-            guarded("sync ${entry.id}: rollback", log) { pluginStore.rollback(entry.id) }
+            retainFailedCandidateFacts()
             return EntryOutcome.Rejected(outcome.reason)
         }
         val expanded = (outcome as? SourceRegistry.RegisterOutcome.Superseded)?.hostsExpanded == true

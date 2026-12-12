@@ -2,6 +2,8 @@ package com.exapps.mangaworld.core.source
 
 import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import com.exapps.mangaworld.core.source.plugins.rowStateFor
+import com.exapps.mangaworld.core.source.plugins.PluginRowState
 import com.exapps.mangaworld.core.source.plugins.SourceDisplay
 import com.exapps.mangaworld.core.source.plugins.SourcePlugin
 import com.exapps.mangaworld.core.source.wasm.ChicoryGuestEngineFactory
@@ -605,6 +607,109 @@ class PluginScriptSyncTest {
         )
         assertEquals(PluginSyncEngine.EntryOutcome.HeldForConsent, result.outcomes["customwasm"])
         assertTrue(registry.scraperFor("customwasm") == null)
+    }
+
+    @Test
+    fun heldLegacyWasmRecordAutoPairsOnSweepWithoutManualApprove() = runTest {
+        // Issue 5: a payload HELD under the old build (record DISABLED at the
+        // held version, builtin still serving) must re-drive through the
+        // managed migration on the first post-upgrade sweep — the
+        // version-equal UpToDate short-circuit must not strand it.
+        val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
+        val wasmUrl = "https://cdn.example/plugins/hijala/v2/source.wasm"
+        val wasmManifest = wasmManifestBytes("hijala", 2)
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to
+                indexJson(Triple("hijala", 2, manifestUrl)),
+            manifestUrl to wasmManifest,
+            wasmUrl to WasmTestSupport.guestBytes()
+        )
+        val index = FakeIndex()
+        index.put(
+            PluginIndexRecord(
+                "hijala", 2, 1, PluginOrigin.OFFICIAL,
+                PluginStatus.DISABLED, wasmManifest.toString(Charsets.UTF_8)
+            )
+        )
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        // Fixture builtin serving (MADARA), nothing overridden yet.
+        assertEquals(SourceEngine.MADARA, registry.descriptorFor("hijala")!!.engine)
+        val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
+        val e = PluginSyncEngine(
+            index, store, registry, FakeFetcher(bodies), FakeEtag(),
+            wasmRunners(), settings, RecordingPluginTelemetry(),
+            kotlinx.coroutines.Dispatchers.Unconfined
+        )
+        e.log = { }
+        val result = e.sync(
+            trustedKeys = trust,
+            host = host.copy(supportedWasmApi = 1),
+            indexUrl = "https://cdn.example/plugins/index.json",
+            postSmoke = PostSmoke.Custom({ true }),
+            baseDir = tmp.root
+        )
+        val outcome = result.outcomes["hijala"]
+        assertTrue(
+            "held legacy wasm record must auto-pair on sweep, got $outcome",
+            outcome is PluginSyncEngine.EntryOutcome.Updated
+        )
+        assertEquals(SourceEngine.WASM, registry.descriptorFor("hijala")!!.engine)
+        assertEquals("WasmScraper", registry.scraperFor("hijala")!!::class.simpleName)
+    }
+
+    @Test
+    fun overrideSmokeFailureRetainsCandidateFactsAndServingRow() = runTest {
+        // Issue 6: a same-engine descriptor override whose smoke fails rolls
+        // back to the builtin WITHOUT displacing it, and the record retains
+        // the candidate manifest facts (sheet-visible) while the row state
+        // stays SERVING for the still-serving builtin.
+        val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to
+                indexJson(Triple("hijala", 2, manifestUrl)),
+            manifestUrl to manifestBytes("hijala", 2) {
+                it.put("engine", "madara")
+                it.put("baseUrl", "https://hijala-moved.example")
+                it.putArray("allowedHosts")
+                    .add("starzmanga.com").add("cdn.starzmanga.com").add("hijala-moved.example")
+            }
+        )
+        val index = FakeIndex()
+        index.put(
+            PluginIndexRecord(
+                "hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null
+            )
+        )
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
+        val e = PluginSyncEngine(
+            index, store, registry, FakeFetcher(bodies), FakeEtag(),
+            wasmRunners(), settings, RecordingPluginTelemetry(),
+            kotlinx.coroutines.Dispatchers.Unconfined
+        )
+        e.log = { }
+        val result = e.sync(
+            trustedKeys = trust,
+            host = host.copy(supportedWasmApi = 1),
+            indexUrl = "https://cdn.example/plugins/index.json",
+            postSmoke = PostSmoke.Custom({ false }),
+            baseDir = tmp.root
+        )
+        assertEquals(PluginSyncEngine.EntryOutcome.RolledBack, result.outcomes["hijala"])
+        // Builtin still serving, untouched descriptor.
+        assertEquals(SourceEngine.MADARA, registry.descriptorFor("hijala")!!.engine)
+        assertEquals("https://hijala.example", registry.descriptorFor("hijala")!!.baseUrl)
+        val record = index.get("hijala")!!
+        assertEquals(1, record.activeVersion)
+        assertEquals(PluginStatus.ENABLED, record.status)
+        assertTrue(
+            "candidate facts retained for the sheet, got ${record.manifestJson}",
+            record.manifestJson!!.contains("hijala-moved.example")
+        )
+        assertEquals(
+            PluginRowState.SERVING,
+            rowStateFor(record, unregistered = false)
+        )
     }
 
     // ─── Explicit approval (v9.1.0 consent surface, local until 9.0.1 tags) ──
