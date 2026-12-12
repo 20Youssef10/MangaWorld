@@ -1,7 +1,6 @@
 package com.exapps.mangaworld.core.data
 
 import androidx.paging.*
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
 import com.exapps.mangaworld.core.firebase.FirebaseSyncMerge
 import com.exapps.mangaworld.core.firebase.FirebaseTelemetry
@@ -714,12 +713,9 @@ class LibraryRepositoryImpl @Inject constructor(
 
 @Singleton
 class SettingsRepositoryImpl @Inject constructor(
-    private val prefs: AppPreferences,
-    private val remoteConfigManager: FirebaseRemoteConfigManager
+    private val prefs: AppPreferences
 ) : SettingsRepository {
-    override fun getAppSettings() = combine(prefs.appSettings, remoteConfigManager.disabledSourceIds) { local, remoteDisabled ->
-        local.copy(enabledSources = local.enabledSources - remoteDisabled)
-    }
+    override fun getAppSettings() = prefs.appSettings
     override suspend fun getStoredEnabledSources(): Set<String> = prefs.appSettings.first().enabledSources
     override suspend fun updateTheme(theme: AppTheme) { prefs.setTheme(theme) }
     override suspend fun setOnboardingCompleted(completed: Boolean) { prefs.setOnboardingDone(completed) }

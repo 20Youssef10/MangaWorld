@@ -54,10 +54,10 @@ class SettingsViewModel @Inject constructor(
         sourceUiMapper.entriesFlow()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** Cloudflare-solver target (effective base URL + host) for a source id. */
+    /** Cloudflare-solver target (descriptor base URL + host) for a source id. */
     fun solverTarget(sourceId: String): Pair<String, String>? {
         val descriptor = sourceRegistry.descriptorFor(sourceId) ?: return null
-        val base = com.exapps.mangaworld.domain.model.SourceDomainOverrides.baseUrlFor(sourceId, descriptor.baseUrl)
+        val base = descriptor.baseUrl
         val host = com.exapps.mangaworld.core.source.plugins.HostPolicy.hostOf(base)
         return base to host
     }

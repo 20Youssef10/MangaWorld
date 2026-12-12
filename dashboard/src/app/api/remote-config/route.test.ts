@@ -6,9 +6,9 @@ import { req, mockRoleOk, mockRoleUnauthorized, mockRoleForbidden, mockRoleMfaRe
 
 // (5) remote-config — super-admin-only Remote Config template read/write
 // behind the REAL validateRemoteConfigParams gate (key charset, primitive
-// values, bounded size/count) + the U-30 source base-URL allow-list gate.
+// values, bounded size/count).
 // The RC template is fetched fresh per write so its etag guards against
-// lost-update conflicts; every publish is audit-logged (U-30).
+// lost-update conflicts; every publish is audit-logged.
 vi.mock("@/lib/auth", () => ({
   requireRole: vi.fn(),
 }));
@@ -119,52 +119,6 @@ describe("PUT /api/remote-config", () => {
     expect((await PUT(req({ parameters: {} }))).status).toBe(400);
     expect((await PUT(req({}))).status).toBe(400);
     expect(rc.publishTemplate).not.toHaveBeenCalled();
-  });
-
-  it("accepts allow-listed source base URLs and publishes them", async () => {
-    const { rc } = fakeRc(structuredClone(TEMPLATE));
-    vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);
-
-    const res = await PUT(req({
-      parameters: { source_azora_base_url: "https://azorafly.com", source_mangasid_base_url: "https://www.mangasid.com" },
-    }));
-    expect(res.status).toBe(200);
-    expect(rc.publishTemplate).toHaveBeenCalledTimes(1);
-  });
-
-  it("rejects non-allow-listed source base URLs with 400 and never publishes", async () => {
-    const { rc } = fakeRc(structuredClone(TEMPLATE));
-    vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);
-
-    // Host belongs to a different source.
-    expect((await PUT(req({ parameters: { source_azora_base_url: "https://starzmanga.com" } }))).status).toBe(400);
-    // Arbitrary https host (the U-30 content-spoofing channel).
-    expect((await PUT(req({ parameters: { source_azora_base_url: "https://evil.example.com" } }))).status).toBe(400);
-    // Not https.
-    expect((await PUT(req({ parameters: { source_azora_base_url: "http://azorafly.com" } }))).status).toBe(400);
-    // Path/credentials are not origins.
-    expect((await PUT(req({ parameters: { source_azora_base_url: "https://azorafly.com/series" } }))).status).toBe(400);
-    expect((await PUT(req({ parameters: { source_azora_base_url: "https://user:pass@azorafly.com" } }))).status).toBe(400);
-    // Unknown source id.
-    expect((await PUT(req({ parameters: { source_nope_base_url: "https://nope.com" } }))).status).toBe(400);
-    expect(rc.publishTemplate).not.toHaveBeenCalled();
-  });
-
-  it("gates the API-host overrides too (U-30 residual)", async () => {
-    const { rc } = fakeRc(structuredClone(TEMPLATE));
-    vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);
-
-    // Arbitrary host — the same content-spoofing channel as the base URL.
-    expect((await PUT(req({ parameters: { source_azora_api_host: "evil.example.com" } }))).status).toBe(400);
-    // Another source's API host.
-    expect((await PUT(req({ parameters: { source_azora_api_host: "api.mangasid.com" } }))).status).toBe(400);
-    // Unknown id.
-    expect((await PUT(req({ parameters: { source_nope_api_host: "api.example.com" } }))).status).toBe(400);
-    expect(rc.publishTemplate).not.toHaveBeenCalled();
-
-    // The allow-listed hosts publish normally.
-    expect((await PUT(req({ parameters: { source_azora_api_host: "api.azorafly.com" } }))).status).toBe(200);
-    expect((await PUT(req({ parameters: { source_meshmanga_api_host: "appswat.com" } }))).status).toBe(200);
   });
 
   it("returns 401/403 without the role", async () => {

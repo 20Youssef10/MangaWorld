@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminRemoteConfig } from "@/lib/firebase-admin";
 import { requireRole } from "@/lib/auth";
-import { validateRemoteConfigParams, validateSourceDomainParams } from "@/lib/validate";
+import { validateRemoteConfigParams } from "@/lib/validate";
 import { genericErrorResponse, logSecurityEvent } from "@/lib/security";
 
 export const dynamic = 'force-dynamic';
@@ -40,13 +40,6 @@ export async function PUT(request: NextRequest) {
     if (!validation.ok) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
     }
-    // U-30: second PUT path for source base URLs — same https +
-    // origin-only + allow-list gate as remote-config (both PUTs), plus the
-    // API-host overrides (`source_<id>_api_host`).
-    const urlValidation = validateSourceDomainParams(settings);
-    if (!urlValidation.ok) {
-      return NextResponse.json({ error: urlValidation.error }, { status: 400 });
-    }
     const template = await getAdminRemoteConfig().getTemplate();
 
     for (const [key, value] of Object.entries(settings)) {
@@ -60,7 +53,7 @@ export async function PUT(request: NextRequest) {
     await getAdminRemoteConfig().publishTemplate(template);
     // Note: the fetched template carries its etag, so a concurrent publish
     // fails here instead of silently winning (last-write-wins avoided).
-    // U-30: audit every publish (same logger users/route.ts uses).
+    // Audit every publish (same logger users/route.ts uses).
     await logSecurityEvent("remote_config_publish", {
       by: admin.uid,
       keys: Object.keys(settings as Record<string, unknown>).sort(),

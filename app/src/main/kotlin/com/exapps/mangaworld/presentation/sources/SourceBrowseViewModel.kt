@@ -144,7 +144,7 @@ class SourceBrowseViewModel @Inject constructor(
 
     private fun solverTarget(): Pair<String, String> {
         val descriptor = sourceRegistry.descriptorFor(sourceId) ?: return "" to ""
-        val base = com.exapps.mangaworld.domain.model.SourceDomainOverrides.baseUrlFor(sourceId, descriptor.baseUrl)
+        val base = descriptor.baseUrl
         return base to com.exapps.mangaworld.core.source.plugins.HostPolicy.hostOf(base)
     }
 

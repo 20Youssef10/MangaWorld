@@ -2,7 +2,6 @@ package com.exapps.mangaworld.core.data.remote.scraper
 
 import com.exapps.mangaworld.core.data.resolveCookieForDomain
 import com.exapps.mangaworld.core.data.resolveCookieForUrl
-import com.exapps.mangaworld.core.firebase.RemoteSelectorOverridesStore
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.domain.repository.SettingsRepository
@@ -75,22 +74,21 @@ abstract class BaseScraperImpl(
 ) : MangaScraper {
 
     /**
-     * Effective origin for this source: Remote Config override
-     * (`source_<id>_base_url`) wins, code default otherwise. Domains move
-     * (starz: manga-starz.net → starzmanga.com) — always build entry-point
-     * URLs, Referers and Jsoup base URIs from this, never the raw
-     * `defaultBaseUrl` (which cannot follow domain moves).
+     * Origin for this source: the code/signed-manifest default. Always build
+     * entry-point URLs, Referers and Jsoup base URIs from this. A domain move
+     * ships with the app (or a new signed plugin version), never via Remote
+     * Config.
      */
     protected val resolvedBaseUrl: String
-        get() = SourceDomainOverrides.baseUrlFor(sourceId, defaultBaseUrl)
+        get() = defaultBaseUrl
 
     /**
      * Cleartext upgrade for DECLARED hosts (fleet 9.9.x azora trace:
      * `UnknownServiceException: CLEARTEXT communication to azorafly.com`).
-     * Base URLs are https by construction (RC overrides are https-only via
-     * `normalizeBaseUrl`), but scraped absolute hrefs can carry `http://`
-     * for the same host — and `usesCleartextTraffic=false` makes every such
-     * fetch fail on device. For a host this source declares (its resolved
+     * Base URLs are https by construction, but scraped absolute hrefs can
+     * carry `http://` for the same host — and `usesCleartextTraffic=false`
+     * makes every such fetch fail on device. For a host this source declares
+     * (its resolved
      * base host + signed manifest effectiveHosts), rewrite the scheme to
      * https; foreign http URLs are left untouched (they fail per-resource
      * downstream exactly as before, never silently rewritten to a host
@@ -252,8 +250,7 @@ abstract class BaseScraperImpl(
         return headers
     }
 
-    protected open fun remoteSelector(key: String, default: String): String =
-        RemoteSelectorOverridesStore.selector(sourceId, key, default)
+    protected open fun remoteSelector(key: String, default: String): String = default
 
     /**
      * U-24: shared scraper envelope — cancellation-aware (via [suspendRunCatching])

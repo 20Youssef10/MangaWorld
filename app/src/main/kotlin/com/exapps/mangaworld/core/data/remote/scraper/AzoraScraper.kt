@@ -568,8 +568,7 @@ class AzoraScraper @Inject constructor(
 
     // ─── Search (REST API — correct and working) ──────────────────────────────
 
-    private fun azoraApiHost(): String =
-        com.exapps.mangaworld.domain.model.SourceDomainOverrides.apiHostFor("azora", "api.azorafly.com")
+    private fun azoraApiHost(): String = "api.azorafly.com"
 
     override suspend fun searchManga(query: String, page: Int): Result<List<MangaItem>> = suspendRunCatching {
         val enc   = java.net.URLEncoder.encode(query, "UTF-8")

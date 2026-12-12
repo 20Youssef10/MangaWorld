@@ -15,7 +15,6 @@ import androidx.navigation.*
 import androidx.navigation.compose.*
 import androidx.compose.runtime.remember
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
-import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import dagger.hilt.EntryPoint
@@ -606,7 +605,7 @@ fun MangaNavGraph(
             // Imported chapters are local dir names (never absolute URLs) — skip
             // the host check for them.
             val descriptor = registry.descriptorFor(sourceId)
-            val trustedBase = descriptor?.let { SourceDomainOverrides.baseUrlFor(sourceId, it.baseUrl) }
+            val trustedBase = descriptor?.baseUrl
             if (!isImported && (trustedBase == null || !isTrustedChapterHost(chapterUrl, trustedBase))) {
                 navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
                     popUpTo(Screen.Home.route)

@@ -13,7 +13,6 @@ import com.exapps.mangaworld.core.source.plugins.ManifestPreview
 import com.exapps.mangaworld.core.source.plugins.PluginTrust
 import com.exapps.mangaworld.core.source.plugins.PluginTrustKeys
 import com.exapps.mangaworld.core.source.plugins.SourceHealthMonitor
-import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
 import com.exapps.mangaworld.core.source.plugins.SourceUiMapper
@@ -246,14 +245,11 @@ class SourcesViewModel @Inject constructor(
     }
 
     fun clearCookies(sourceId: String) {
-        // Clear both the effective host and the descriptor-default host so stale
-        // cookies never survive a domain move.
         val descriptor = sourceRegistry.descriptorFor(sourceId)
         val hosts = if (descriptor == null) {
             emptySet()
         } else {
             setOf(
-                HostPolicy.hostOf(SourceDomainOverrides.baseUrlFor(sourceId, descriptor.baseUrl)),
                 HostPolicy.hostOf(descriptor.baseUrl)
             ).filter { it.isNotBlank() }.toSet()
         }
@@ -314,9 +310,9 @@ class SourcesViewModel @Inject constructor(
         }
     }
 
-    /** Effective base URL for browser/sheet rows (follows domain overrides). */
+    /** Descriptor base URL for browser/sheet rows. */
     fun baseUrlFor(sourceId: String): String {
         val descriptor = sourceRegistry.descriptorFor(sourceId) ?: return ""
-        return SourceDomainOverrides.baseUrlFor(sourceId, descriptor.baseUrl)
+        return descriptor.baseUrl
     }
 }

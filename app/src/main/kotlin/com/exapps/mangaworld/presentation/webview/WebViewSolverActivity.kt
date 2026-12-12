@@ -25,13 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.exapps.mangaworld.core.data.remote.scraper.BaseScraperImpl
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
-import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
-import com.exapps.mangaworld.domain.model.effectiveHost
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.MangaWorldTheme
 
@@ -43,9 +41,8 @@ class WebViewSolverActivity : ComponentActivity() {
         const val RESULT_COOKIES = "result_cookies"
 
         /**
-         * Computed per call (not a static val): Remote Config domain overrides
-         * load after process start, so a snapshot taken at class-load time
-         * would permanently miss them.
+         * Computed per call (not a static val) from the live registry
+         * descriptors, so a solver launch always sees the current hosts.
          */
         private fun isAllowedDomain(
             domain: String,
@@ -54,12 +51,10 @@ class WebViewSolverActivity : ComponentActivity() {
         ): Boolean {
             val lower = domain.lowercase()
             if (lower in effectiveHosts) return true
-            // Previous default hosts stay solvable after a domain move (cookies
-            // saved under the old host must remain clearable/solvable).
+            // Descriptor base hosts stay solvable (cookies saved under the
+            // base host must remain clearable/solvable).
             if (lower in defaultHosts) return true
-            return SourceDomainOverrides.snapshot().values.any {
-                it.removePrefix("https://").removePrefix("http://").substringBefore('/').lowercase() == lower
-            }
+            return false
         }
     }
 
@@ -74,7 +69,7 @@ class WebViewSolverActivity : ComponentActivity() {
         ).sourceRegistry()
         val descriptors = registry.allDescriptors()
         val effectiveHosts = descriptors.map {
-            HostPolicy.hostOf(SourceDomainOverrides.baseUrlFor(it.id.value, it.baseUrl))
+            HostPolicy.hostOf(it.baseUrl)
         }.toSet()
         val defaultHosts = descriptors.map { HostPolicy.hostOf(it.baseUrl) }.toSet()
         if (!isAllowedDomain(domain, effectiveHosts, defaultHosts) || !url.startsWith("https://")) {

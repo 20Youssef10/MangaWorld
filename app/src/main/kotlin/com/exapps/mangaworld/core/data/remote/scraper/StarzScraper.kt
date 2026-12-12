@@ -16,8 +16,7 @@ import kotlinx.coroutines.withContext
 /**
  * Scraper for starzmanga.com (Manga Starz, formerly manga-starz.net) —
  * WordPress + Madara Theme. The previous domain 301-redirects to the new one;
- * the default lives in ["starz", "https://starzmanga.com"] and can be overridden at runtime
- * via Remote Config (`source_starz_base_url`).
+ * the default lives in ["starz", "https://starzmanga.com"].
  *
  * CSS Selectors (from HTML analysis):
  * HOME:

@@ -8,15 +8,13 @@ import com.exapps.mangaworld.core.data.remote.scraper.LekMangaOnlineScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LekMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LikeMangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.LinkMangaScraper
-import com.exapps.mangaworld.core.data.remote.scraper.MangaLekoScraper
-import com.exapps.mangaworld.core.data.remote.scraper.MangaLionzScraper
+import com.exapps.mangaworld.core.data.remote.scraper.MadaraBaseScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.plugins.ManifestParser
 import com.exapps.mangaworld.core.source.plugins.ManifestResult
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTrust
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
-import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -221,15 +219,20 @@ class DescriptorParityTest {
     // Mangaleko v2 (2026-12-12): live site now canonical on mangaleknet.com
     // (/manga/ paths; device egress redirects manga-leko.site there and the
     // v1 host gate rejected the hop). Fixtures recaptured from the new
-    // origin; the builtin's hardcoded old baseUrl is bridged by the
-    // host-blind path stub + absolute hrefs, as in the mangalionz case.
+    // origin. The oracle below is an anonymous MadaraBaseScraper at the new
+    // domain mirroring MangaLekoScraper's only deviation (listPath); both
+    // sides run the production Madara parser, so DTO equality is unchanged.
     private val mangaleko = Spec(
         id = "mangaleko", slug = "ceres-the-time-healer",
         detailPath = "/manga/ceres-the-time-healer/",
         chapterPath = "/manga/ceres-the-time-healer/40/",
         chapterUrl = "https://mangaleknet.com/manga/ceres-the-time-healer/40/",
         manifestRes = "manifests/mangaleko_v2_plugin.json", expectDetailChapters = true,
-        builtin = { MangaLekoScraper(it, settings) }
+        builtin = { client ->
+            object : MadaraBaseScraper(client, "mangaleko", "https://mangaleknet.com", settings) {
+                override val listPath: String = "/manhwa/"
+            }
+        }
     )
 
     private val hijala = Spec(
@@ -272,25 +275,18 @@ class DescriptorParityTest {
      * Mangaleko v2 (mangaleknet.com): the builtin subclass hardcodes the OLD
      * defaultBaseUrl (https://manga-leko.site, MadaraSourceScrapers.kt
      * MangaLekoScraper) with no constructor override, and MadaraBaseScraper
-     * derives the detail DTO `url` from its probe-resolved base URL — so
-     * without an override the oracle legitimately reports the old domain
-     * while the descriptor reports the new one (CI run 48912130070: the ONLY
-     * divergence was that one url field; all 40 chapters identical). Point
-     * the builtin at the new domain through SourceDomainOverrides (the RC
-     * override table production uses — restored afterwards, same pattern as
-     * mangalionz below) so the oracle genuinely runs the post-promotion
-     * domain. DTO equality then holds field-for-field with no URL
-     * normalisation anywhere.
+     * derives the detail DTO `url` from its resolved base URL — so the
+     * oracle legitimately reports the old domain while the descriptor
+     * reports the new one (CI run 48912130070: the ONLY divergence was that
+     * one url field; all 40 chapters identical). The oracle is therefore an
+     * anonymous MadaraBaseScraper subclass at the new domain mirroring the
+     * builtin's only deviation (`listPath = "/manhwa/"`); equivalence is by
+     * construction — same production parser, same constructor arguments
+     * except the domain — so DTO equality still holds field-for-field with
+     * no URL normalisation anywhere.
      */
     @Test
-    fun mangalekoDescriptorParity() {
-        SourceDomainOverrides.replaceAll(mapOf("mangaleko" to "https://mangaleknet.com"))
-        try {
-            runParity(mangaleko)
-        } finally {
-            SourceDomainOverrides.replaceAll(emptyMap())
-        }
-    }
+    fun mangalekoDescriptorParity() = runParity(mangaleko)
 
     /** Published hijala v3 bytes: parity holds on the live capture (its
      *  181 chapter rows all belong to the series, so the missing ownership
@@ -364,7 +360,12 @@ class DescriptorParityTest {
         chapterPath = "/manga/ceres-the-time-healer/40/",
         chapterUrl = "https://lionzmanga.com/manga/ceres-the-time-healer/40/",
         manifestRes = "manifests/mangalionz_v1_plugin.json", expectDetailChapters = true,
-        builtin = { MangaLionzScraper(it, settings) }
+        // Anonymous MadaraBaseScraper at the new domain; MangaLionzScraper
+        // has no deviations beyond its (old) defaultBaseUrl, so this mirrors
+        // it exactly apart from the domain. Same production parser both sides.
+        builtin = { client ->
+            object : MadaraBaseScraper(client, "mangalionz", "https://lionzmanga.com", settings) {}
+        }
     )
 
     /**
@@ -373,24 +374,16 @@ class DescriptorParityTest {
      * lives at https://lionzmanga.com (apex canonical; www/http redirect
      * to it) with unchanged Madara structure. The builtin subclass
      * hardcodes the OLD defaultBaseUrl with no constructor override
-     * (MadaraSourceScrapers.kt MangaLionzScraper), so the builtin side is
-     * pointed at the new domain through SourceDomainOverrides — the same
-     * RC override table production uses for domain moves — and restored
-     * afterwards. (In production the RC publish path additionally requires
-     * the host to be declared in the descriptor's allowedHosts, which the
-     * re-signed staging manifest now declares; the builtin descriptor's
-     * stale hosts are why the descriptor route, not an RC override on the
-     * builtin, is the revival vehicle.)
+     * (MadaraSourceScrapers.kt MangaLionzScraper) and has no other
+     * deviations, so the oracle is an anonymous MadaraBaseScraper subclass
+     * at the new domain — identical constructor arguments except the
+     * domain, same production parser both sides, DTO equality unnormalised.
+     * (The re-signed staging manifest declares the new hosts; the builtin
+     * descriptor's stale hosts are why the descriptor route, not a builtin
+     * domain override, is the revival vehicle.)
      */
     @Test
-    fun mangalionzDescriptorParity() {
-        SourceDomainOverrides.replaceAll(mapOf("mangalionz" to "https://lionzmanga.com"))
-        try {
-            runParity(mangalionz)
-        } finally {
-            SourceDomainOverrides.replaceAll(emptyMap())
-        }
-    }
+    fun mangalionzDescriptorParity() = runParity(mangalionz)
 
     @Test
     fun mangalekoV2ManifestDeclaresNewDomainHosts() {

@@ -29,7 +29,6 @@ const routeLabels: Record<string, string> = {
   "/dashboard/analytics/engagement": "التفاعل",
   "/dashboard/analytics/events": "الأحداث",
   "/dashboard/moderation/banned-keywords": "الكلمات المحظورة",
-  "/dashboard/remote-config/sources": "نطاقات المصادر",
 };
 
 interface HeaderProps {

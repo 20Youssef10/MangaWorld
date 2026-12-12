@@ -180,7 +180,7 @@ class MangaSidScraper @Inject constructor(
                     ?: return@mapNotNull null
                 if (raw.isBlank()) return@mapNotNull null
                 
-                val apiHost = com.exapps.mangaworld.domain.model.SourceDomainOverrides.apiHostFor("mangasid", "api.mangasid.com")
+                val apiHost = "api.mangasid.com"
                 val src = when {
                     raw.startsWith("http") -> raw
                     raw.startsWith("//") -> "https:$raw"

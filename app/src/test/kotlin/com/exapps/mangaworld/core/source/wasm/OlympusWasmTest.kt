@@ -1,14 +1,12 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.data.remote.scraper.OlympusScraper
-import com.exapps.mangaworld.core.firebase.RemoteSelectorOverridesStore
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.MangaType
-import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.domain.model.SortBy
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
@@ -24,7 +22,6 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
 /**
@@ -59,14 +56,6 @@ class OlympusWasmTest {
     private val base = "https://olympustaff.com"
     private val detailSlug = "martial-peak"
     private val chapterUrl = "https://fareeqx.com/series/martial-peak/3862"
-
-    @Before
-    fun resetRemoteStores() {
-        // JVM tests must not inherit another suite's RC/session state: the
-        // builtin resolves its base URL and remote selectors through these.
-        SourceDomainOverrides.replaceAll(emptyMap())
-        RemoteSelectorOverridesStore.replaceAll(emptyMap())
-    }
 
     // ─── fixture / oracle plumbing ───────────────────────────────────────────
 

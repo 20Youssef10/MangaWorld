@@ -129,16 +129,17 @@ function writableTemplate(template) {
 
 /**
  * A short or empty template is a FAILED READ, not a template. Publishing it
- * would delete every live parameter (17 kill-switches, 17 base-URL
- * overrides, …) — and the API's validate_only dry run would happily accept
- * it, so the guard has to be on the READ.
+ * would delete every live parameter — and the API's validate_only dry run
+ * would happily accept it, so the guard has to be on the READ.
+ *
+ * The removed per-source/scraper families (source_* kill switches, domain
+ * and API-host overrides, scraper timeouts/retry/selector overrides) are
+ * deliberately no longer critical: they are inert in current builds and
+ * their live deletion is a later slice, so this guard must not require
+ * them (or block publishing once they are gone).
  */
 const MIN_PARAMETERS = 20;
 const CRITICAL_PARAMETERS = [
-  "source_starz_enabled",
-  "source_azora_enabled",
-  "source_starz_base_url",
-  "scraper_selector_overrides",
   "community_banned_keywords",
 ];
 

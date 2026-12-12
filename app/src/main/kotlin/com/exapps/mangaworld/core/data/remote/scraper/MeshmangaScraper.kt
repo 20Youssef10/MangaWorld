@@ -17,11 +17,10 @@ class MeshmangaScraper @Inject constructor(
     settingsRepo: SettingsRepository
 ) : BaseScraperImpl(client, "meshmanga", "https://meshmanga.com", settingsRepo) {
 
-    // U-25: API host is RC-overridable (source_meshmanga_api_host), fallback
-    // appswat.com. (The old comment was INSIDE the string literal, so every
-    // API call hit a malformed URL.)
+    // Fixed API host (appswat.com). (The old comment was INSIDE the string
+    // literal, so every API call hit a malformed URL.)
     private val apiBase: String
-        get() = "https://${com.exapps.mangaworld.domain.model.SourceDomainOverrides.apiHostFor("meshmanga", "appswat.com")}/v2/api/v2"
+        get() = "https://appswat.com/v2/api/v2"
     @Volatile private var genreIdCache: Map<String, Int>? = null
 
     override suspend fun getHomeData(): Result<HomeData> = suspendRunCatching {

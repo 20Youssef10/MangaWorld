@@ -140,9 +140,7 @@ class SourceUiMapper @Inject constructor(
                 logoUrl = resolver.logoUrl(plugin),
                 engine = descriptor.engine,
                 requiresVerification = descriptor.requiresVerification,
-                hostHint = HostPolicy.hostOf(
-                    com.exapps.mangaworld.domain.model.SourceDomainOverrides.baseUrlFor(id, descriptor.baseUrl)
-                ),
+                hostHint = HostPolicy.hostOf(descriptor.baseUrl),
                 rowState = rowStateFor(snap.records[id])
             )
         }

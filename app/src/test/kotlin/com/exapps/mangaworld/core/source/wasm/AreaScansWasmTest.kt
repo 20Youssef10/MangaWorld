@@ -2,12 +2,10 @@ package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.data.remote.scraper.AreaScansScraper
 import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
-import com.exapps.mangaworld.core.firebase.RemoteSelectorOverridesStore
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.domain.model.SortBy
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
@@ -23,7 +21,6 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
 /**
@@ -70,12 +67,6 @@ class AreaScansWasmTest {
     private val detailSlug = "trauma-center-golden-hour"
     private val chapterUrl = "https://ar.kenmanga.com/trauma-center-golden-hour-119/"
     private val ajaxUrl = "$base/wp-admin/admin-ajax.php"
-
-    @Before
-    fun resetRemoteStores() {
-        SourceDomainOverrides.replaceAll(emptyMap())
-        RemoteSelectorOverridesStore.replaceAll(emptyMap())
-    }
 
     // ─── fixture / oracle plumbing ───────────────────────────────────────────
 

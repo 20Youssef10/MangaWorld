@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Smartphone, Globe, Shield, Palette, Save, CheckCircle2, Loader2, Zap, type LucideIcon } from "lucide-react";
+import { Smartphone, Shield, Palette, Save, CheckCircle2, Loader2, Zap, type LucideIcon } from "lucide-react";
 import { PageHeader, Toggle } from "@/components/ui";
 import { api, ApiError, isAbortError } from "@/lib/api-client";
 
@@ -8,24 +8,10 @@ interface AppSettings {
   home_layout_variant?: string;
   remote_alert_message?: string;
   community_banned_keywords?: string;
-  scraper_connect_timeout_seconds?: number;
-  scraper_read_timeout_seconds?: number;
-  scraper_write_timeout_seconds?: number;
-  scraper_retry_count?: number;
-  scraper_selector_overrides?: string;
   engagement_tier_warming_ms?: number;
   engagement_tier_active_ms?: number;
   engagement_tier_avid_ms?: number;
   [key: string]: unknown;
-}
-
-function isValidJsonObject(raw: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
-  } catch {
-    return false;
-  }
 }
 
 interface SettingsField {
@@ -36,55 +22,19 @@ interface SettingsField {
   options?: { v: string; l: string }[];
 }
 
-const SOURCE_TOGGLES: { key: string; label: string }[] = [
-  { key: "source_olympus_enabled", label: "Olympus" },
-  { key: "source_azora_enabled", label: "Azora" },
-  { key: "source_starz_enabled", label: "Starz" },
-  { key: "source_mangasid_enabled", label: "MangaSid" },
-  { key: "source_meshmanga_enabled", label: "MeshManga" },
-  { key: "source_asq3_enabled", label: "3asq" },
-  { key: "source_lekmanga_enabled", label: "LekManga" },
-  { key: "source_lekmangaonline_enabled", label: "LekMangaOnline" },
-  { key: "source_likemanga_enabled", label: "LikeManga" },
-  { key: "source_linkmanga_enabled", label: "LinkManga" },
-  { key: "source_mangaleko_enabled", label: "MangaLeko" },
-  { key: "source_mangalionz_enabled", label: "MangaLionz" },
-  { key: "source_areascans_enabled", label: "AreaScans" },
-  { key: "source_hijala_enabled", label: "Hijala" },
-  { key: "source_lavascans_enabled", label: "LavaScans" },
-  { key: "source_stellarsaber_enabled", label: "StellarSaber" },
-  { key: "source_procomic_enabled", label: "ProComic" },
-];
-
 const DEFAULT: AppSettings = {
   home_layout_variant: "default",
   community_banned_keywords: "",
   remote_alert_message: "",
-  scraper_connect_timeout_seconds: 30,
-  scraper_read_timeout_seconds: 30,
-  scraper_write_timeout_seconds: 15,
-  scraper_retry_count: 1,
-  scraper_selector_overrides: "",
   engagement_tier_warming_ms: 900000,
   engagement_tier_active_ms: 3600000,
   engagement_tier_avid_ms: 36000000,
-  ...Object.fromEntries(SOURCE_TOGGLES.map((s) => [s.key, true])),
 };
 
 const SECTIONS: { id: string; label: string; icon: LucideIcon; fields: SettingsField[] }[] = [
   { id:"ui", label:"واجهة التطبيق", icon:Palette, fields:[
     { key:"home_layout_variant", label:"تصميم الرئيسية", desc:"شكل تخطيط الصفحة الرئيسية", type:"select", options:[{v:"default",l:"الافتراضي"},{v:"modern",l:"عصري"},{v:"compact",l:"مضغوط"}] },
     { key:"remote_alert_message", label:"رسالة تنبيه عامة", desc:"تظهر لجميع المستخدمين في أعلى التطبيق (اتركها فارغة للإخفاء)", type:"text" },
-  ]},
-  { id:"sources", label:"المصادر", icon:Globe, fields:
-    SOURCE_TOGGLES.map((s) => ({ key: s.key, label: s.label, desc: `تفعيل مصدر ${s.label}`, type: "toggle" as const })),
-  },
-  { id:"scrapers", label:"إعدادات الجلب (Scrapers)", icon:Zap, fields:[
-    { key:"scraper_connect_timeout_seconds", label:"مهلة الاتصال (ثواني)", desc:"مهلة إنشاء الاتصال بالمصدر (5-90)", type:"number" },
-    { key:"scraper_read_timeout_seconds", label:"مهلة القراءة (ثواني)", desc:"مهلة قراءة البيانات (5-120)", type:"number" },
-    { key:"scraper_write_timeout_seconds", label:"مهلة الكتابة (ثواني)", desc:"مهلة الإرسال للمصدر (5-90)", type:"number" },
-    { key:"scraper_retry_count", label:"عدد محاولات الإعادة", desc:"المحاولات عند الفشل (0-3)", type:"number" },
-    { key:"scraper_selector_overrides", label:"تجاوزات المحددات (JSON)", desc:"إصلاحات ساخنة لمحددات المصادر — كائن JSON صالح أو فارغ", type:"json" },
   ]},
   { id:"engagement", label:"مستويات التفاعل", icon:Zap, fields:[
     { key:"engagement_tier_warming_ms", label:"عتبة الإحماء (مللي ثانية)", desc:"الافتراضي 900000 (15 دقيقة)", type:"number" },
@@ -128,19 +78,6 @@ export default function SettingsPage() {
   const [saveError, setSaveError] = useState("");
 
   const handleSave = async () => {
-    // Clamp to the documented server ranges before PUT.
-    setSettings(p => ({
-      ...p,
-      scraper_connect_timeout_seconds: Math.min(90, Math.max(5, Number(p.scraper_connect_timeout_seconds) || 5)),
-      scraper_read_timeout_seconds: Math.min(120, Math.max(5, Number(p.scraper_read_timeout_seconds) || 5)),
-      scraper_retry_count: Math.min(3, Math.max(0, Number(p.scraper_retry_count) || 0)),
-    }));
-    // Validate JSON fields client-side before publishing to the live template.
-    const rawOverrides = String(settings.scraper_selector_overrides ?? "").trim();
-    if (rawOverrides && !isValidJsonObject(rawOverrides)) {
-      setSaveError("تجاوزات المحددات ليست كائن JSON صالح.");
-      return;
-    }
     setSaving(true);
     try {
       const res = await fetch("/api/settings", {

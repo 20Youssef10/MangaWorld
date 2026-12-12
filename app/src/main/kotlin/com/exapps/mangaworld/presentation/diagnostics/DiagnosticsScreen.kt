@@ -66,7 +66,6 @@ import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.CacheManager
 import com.exapps.mangaworld.core.data.WidgetSnapshotStore
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
-import com.exapps.mangaworld.domain.model.SourceDomainOverrides
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
 import com.exapps.mangaworld.core.source.plugins.SourceUiMapper
 import com.exapps.mangaworld.domain.model.AppSettings
@@ -140,9 +139,7 @@ class DiagnosticsViewModel @Inject constructor(
                             homeOk = home.isSuccess,
                             searchResults = search.getOrDefault(emptyList()).size,
                             hasCookie = settingsRepository.getCookies(
-                                HostPolicy.hostOf(
-                                    SourceDomainOverrides.baseUrlFor(descriptor.id.value, descriptor.baseUrl)
-                                )
+                                HostPolicy.hostOf(descriptor.baseUrl)
                             ).first()?.isNotBlank() == true,
                             error = home.exceptionOrNull()?.message ?: search.exceptionOrNull()?.message
                         )

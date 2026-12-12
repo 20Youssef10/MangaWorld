@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.onStart
  *
  * Replaces `MangaSource.entries` for every non-UI need (defaults, guards, sync
  * filters). UI display (names/logos) goes through [SourceUiMapper]; networking
- * through descriptors + [com.exapps.mangaworld.domain.model.SourceDomainOverrides].
+ * through descriptors (signed manifest or code baseUrl).
  * Remote Phase-2B sources extend the *registry*, never this list.
  *
  * Train A slice 4: [ALL] is FROZEN FOREVER as the legacy-known set — the ids

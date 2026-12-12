@@ -2,8 +2,6 @@ package com.exapps.mangaworld.scrapers
 
 import com.exapps.mangaworld.presentation.webview.extractClearanceCookies
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -32,14 +30,5 @@ class SolverCookieExportTest {
     fun blankIsEmpty() {
         assertEquals("", extractClearanceCookies(""))
         assertEquals("", extractClearanceCookies("   "))
-    }
-
-    @Test
-    fun apiHostOverrideNormalizes() {
-        assertEquals("api.example.com", com.exapps.mangaworld.domain.model.SourceDomainOverrides.normalizeApiHost("https://api.example.com/"))
-        assertEquals("api.example.com", com.exapps.mangaworld.domain.model.SourceDomainOverrides.normalizeApiHost("api.example.com"))
-        assertTrue(com.exapps.mangaworld.domain.model.SourceDomainOverrides.normalizeApiHost("api.example.com/path") == null)
-        assertTrue(com.exapps.mangaworld.domain.model.SourceDomainOverrides.normalizeApiHost("api.example.com:8443") == null)
-        assertFalse(false)
     }
 }
