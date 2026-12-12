@@ -325,33 +325,30 @@ class PluginScriptSyncTest {
         }
 
     @Test
-    fun legacyBuiltinWasmAutoPairsAndServes() = runTest {
-        // Fixture hijala is a MADARA builtin; a v2 OFFICIAL wasm payload for
-        // this LEGACY_ALL id (previous serving = the builtin, nothing
-        // overridden yet) auto-pairs instead of HeldForConsent (Part 2a).
-        val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
-        val wasmUrl = "https://cdn.example/plugins/hijala/v2/source.wasm"
+    fun wasmNewSourcePairsAndServesWithoutConsentHold() = runTest {
+        // Post-deregistration equivalent of the retired legacy auto-pair
+        // test: with builtins deregistered there is no serving builtin to
+        // protect, so a first-seen OFFICIAL wasm payload pairs directly
+        // (new-id lane) — no consent hold, no manual approve. (The
+        // engine-change hold itself remains covered post-deregistration by
+        // alreadyOverriddenWasmEngineChangeStillHeld below.)
+        val manifestUrl = "https://cdn.example/plugins/hijala/v1/plugin.json"
+        val wasmUrl = "https://cdn.example/plugins/hijala/v1/source.wasm"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
-                indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to wasmManifestBytes("hijala", 2),
+                indexJson(Triple("hijala", 1, manifestUrl)),
+            manifestUrl to wasmManifestBytes("hijala", 1),
             wasmUrl to WasmTestSupport.guestBytes()
         )
         val index = FakeIndex()
-        index.put(
-            PluginIndexRecord(
-                "hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.INSTALLED, null
-            )
-        )
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val registry = SourceUiTestFixtures.registry("lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
-        val logs = mutableListOf<String>()
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
             wasmRunners(), settings, RecordingPluginTelemetry(),
             kotlinx.coroutines.Dispatchers.Unconfined
         )
-        e.log = { logs += it }
+        e.log = { }
         val result = e.sync(
             trustedKeys = trust,
             host = host.copy(supportedWasmApi = 1),
@@ -360,15 +357,11 @@ class PluginScriptSyncTest {
             baseDir = tmp.root
         )
         val outcome = result.outcomes["hijala"]
-        assertTrue("expected Updated (auto-pair), got $outcome", outcome is PluginSyncEngine.EntryOutcome.Updated)
-        assertTrue(
-            "distinct managed-migration log line required, got: $logs",
-            logs.any { it.contains("managed migration") }
-        )
+        assertTrue("expected Updated (direct pairing), got $outcome", outcome is PluginSyncEngine.EntryOutcome.Updated)
         assertEquals(SourceEngine.WASM, registry.descriptorFor("hijala")!!.engine)
         assertEquals("WasmScraper", registry.scraperFor("hijala")!!::class.simpleName)
         val record = index.get("hijala")!!
-        assertEquals(2, record.activeVersion)
+        assertEquals(1, record.activeVersion)
         assertEquals(PluginStatus.ENABLED, record.status)
         coVerify { settings.toggleSource("hijala", true) }
     }
@@ -469,11 +462,13 @@ class PluginScriptSyncTest {
     }
 
     @Test
-    fun heldLegacyWasmRecordAutoPairsOnSweepWithoutManualApprove() = runTest {
-        // Issue 5: a payload HELD under the old build (record DISABLED at the
-        // held version, builtin still serving) must re-drive through the
-        // managed migration on the first post-upgrade sweep — the
-        // version-equal UpToDate short-circuit must not strand it.
+    fun heldWasmRecordRedrivesOnSweepWithoutManualApprove() = runTest {
+        // Issue 5 (post-deregistration form): a payload HELD under the old
+        // build (record DISABLED at the held version, nothing serving it)
+        // must re-drive on the next sweep — the version-equal UpToDate
+        // short-circuit requires a registered plugin, and with builtins
+        // deregistered there is none, so the install re-drives through
+        // new-id pairing without any manual approve.
         val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val wasmUrl = "https://cdn.example/plugins/hijala/v2/source.wasm"
         val wasmManifest = wasmManifestBytes("hijala", 2)
@@ -490,9 +485,8 @@ class PluginScriptSyncTest {
                 PluginStatus.DISABLED, wasmManifest.toString(Charsets.UTF_8)
             )
         )
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
-        // Fixture builtin serving (MADARA), nothing overridden yet.
-        assertEquals(SourceEngine.MADARA, registry.descriptorFor("hijala")!!.engine)
+        val registry = SourceUiTestFixtures.registry("lavascans")
+        assertEquals(null, registry.descriptorFor("hijala"))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
@@ -509,7 +503,7 @@ class PluginScriptSyncTest {
         )
         val outcome = result.outcomes["hijala"]
         assertTrue(
-            "held legacy wasm record must auto-pair on sweep, got $outcome",
+            "held wasm record must re-drive on sweep, got $outcome",
             outcome is PluginSyncEngine.EntryOutcome.Updated
         )
         assertEquals(SourceEngine.WASM, registry.descriptorFor("hijala")!!.engine)

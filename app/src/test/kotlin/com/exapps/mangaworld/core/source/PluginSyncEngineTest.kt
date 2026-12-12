@@ -531,7 +531,7 @@ class PluginSyncEngineTest {
         val fetcher = FakeFetcher(bodies)
         val etags = FakeEtag()
         val engine = PluginSyncEngine(
-            index, store, registry, fetcher, etags, nullRunners(), silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
+            index, store, registry, fetcher, etags, scrapingRunners(), silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
         )
         engine.log = { } // JVM: android Log stubs throw
         suspend fun runSync() = engine.sync(
@@ -564,7 +564,7 @@ class PluginSyncEngineTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val engine = PluginSyncEngine(
-            index, store, registry, FakeFetcher(bodies), FakeEtag(), nullRunners(), silentSettings(), RecordingPluginTelemetry(),
+            index, store, registry, FakeFetcher(bodies), FakeEtag(), scrapingRunners(), silentSettings(), RecordingPluginTelemetry(),
             kotlinx.coroutines.Dispatchers.Unconfined
         )
         engine.log = { } // JVM: android Log stubs throw
@@ -604,7 +604,7 @@ class PluginSyncEngineTest {
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val etags = FakeEtag()
         val engine = PluginSyncEngine(
-            index, store, registry, FakeFetcher(bodies), etags, nullRunners(), silentSettings(), RecordingPluginTelemetry(),
+            index, store, registry, FakeFetcher(bodies), etags, scrapingRunners(), silentSettings(), RecordingPluginTelemetry(),
             kotlinx.coroutines.Dispatchers.Unconfined
         )
         engine.log = { } // JVM: android Log stubs throw
@@ -679,7 +679,7 @@ class PluginSyncEngineTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val engine = PluginSyncEngine(
-            index, store, registry, fetcher, etags, nullRunners(), silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
+            index, store, registry, fetcher, etags, scrapingRunners(), silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
         )
         engine.log = { } // JVM: android Log stubs throw
         suspend fun runSync() = engine.sync(
@@ -727,7 +727,7 @@ class PluginSyncEngineTest {
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
             manifestUrl to manifestBytes("hijala", 2)
         )
-        val h = harness(bodies)
+        val h = harness(bodies, runners = scrapingRunners())
         val result = h.sync()
         assertTrue(result.outcomes["hijala"] is PluginSyncEngine.EntryOutcome.Updated)
         // Gate 0: exactly one aggregate report per sweep, shaped for the fleet view.
@@ -746,7 +746,7 @@ class PluginSyncEngineTest {
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
             manifestUrl to manifestBytes("hijala", 2)
         )
-        val h = harness(bodies)
+        val h = harness(bodies, runners = scrapingRunners())
         h.sync()
         // v9.1.2: non-trivial outcomes get their own line; the summary always lands.
         assertTrue(h.logs.any { it.contains("sync hijala -> Updated") })
@@ -851,7 +851,7 @@ class PluginSyncEngineTest {
             "https://cdn.example/plugins/index.json" to body,
             manifestUrl to manifestBytes("hijala", 2)
         )
-        val h = harness(bodies)
+        val h = harness(bodies, runners = scrapingRunners())
         val result = h.sync()
         // Manifest (madara) wins over the stale "script" hint; update proceeds.
         assertTrue(result.outcomes["hijala"] is PluginSyncEngine.EntryOutcome.Updated)

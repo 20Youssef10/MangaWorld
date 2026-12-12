@@ -138,10 +138,12 @@ class PluginTrustTest {
     }
 
     @Test
-    fun productionCapabilitiesGateScriptAndFutureApis() {
+    fun productionCapabilitiesDeclineScriptAndFutureApis() {
         val host = PluginTrust.productionCapabilities("9.0.0")
-        // Phase 3: the script engine holds a production contract (bridge v1) —
-        // a well-formed script manifest verifies (compat gate passes).
+        // 10.0.0 cutover: SCRIPT was removed from production capabilities —
+        // a script manifest now declines INCOMPATIBLE at the compat gate
+        // (clean decline on downgrade/upgrade paths; covered end-to-end by
+        // PluginSyncEngineTest.scriptPayloadDeclinedIncompatibleOnNewBuild).
         val kp = PluginTestFixtures.generateKeyPair()
         val parser2 = ManifestParser(
             trustedKeys = mapOf("k1" to PluginTestFixtures.rawPublicKey(kp.public)),
@@ -155,7 +157,11 @@ class PluginTrustTest {
             it.remove("config")
         }
         val scriptResult = parser2.parseAndVerify(PluginTestFixtures.signManifest(script, "k1", kp.private))
-        assertTrue(scriptResult is ManifestResult.Valid)
+        assertTrue(scriptResult is ManifestResult.Invalid)
+        assertEquals(
+            com.exapps.mangaworld.core.source.plugins.ManifestInvalidReason.INCOMPATIBLE,
+            (scriptResult as ManifestResult.Invalid).reason
+        )
         // Unknown bridge levels still fail closed as incompatible.
         val badBridge = PluginTestFixtures.manifestTree {
             it.put("engine", "script")

@@ -990,6 +990,11 @@ class PluginSyncEngine @Inject constructor(
             return EntryOutcome.Rejected(outcome.reason)
         }
         val expanded = (outcome as? SourceRegistry.RegisterOutcome.Superseded)?.hostsExpanded == true
+        if (expanded) {
+            // Plan §8.9 non-blocking notice (ported from the deleted
+            // syncOverride lane, whose host-expansion log this preserves).
+            log("sync ${entry.id}: official update expands host set — notice")
+        }
         indexStore.get(entry.id)?.let { rec ->
             indexStore.put(rec.copy(status = if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED))
         }

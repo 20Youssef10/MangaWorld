@@ -37,7 +37,8 @@ class WasmEngineCompatibilityTest {
     fun productionCapabilitiesSpeakWasmApi1() {
         assertEquals(1, host.supportedWasmApi)
         assertEquals(1..1, host.supportedEngines[SourceEngine.WASM])
-        assertEquals(1..1, host.supportedEngines[SourceEngine.SCRIPT])
+        // 10.0.0 cutover: SCRIPT removed from the production engine set.
+        assertEquals(null, host.supportedEngines[SourceEngine.SCRIPT])
     }
 
     @Test
@@ -56,13 +57,14 @@ class WasmEngineCompatibilityTest {
 
     @Test
     fun wasmApiIgnoredForNonWasmEngines() {
-        // The clause is wasm-only, mirroring the bridge clause: theme/script
-        // engines neither require nor consume wasmApi at the compat gate
-        // (schema rejects a stray wasmApi field later — covered in
-        // WasmManifestTest).
+        // The clause is wasm-only, mirroring the bridge clause: theme engines
+        // neither require nor consume wasmApi at the compat gate (schema
+        // rejects a stray wasmApi field later — covered in WasmManifestTest).
+        // SCRIPT is no longer in the production engine set at all, so it
+        // declines Incompatible on engine support alone, wasmApi or not.
         assertTrue(
             check(engine = SourceEngine.SCRIPT, bridgeApi = 1, wasmApi = 99)
-                is CompatibilityResult.Compatible
+                is CompatibilityResult.Incompatible
         )
         assertTrue(
             check(engine = SourceEngine.MADARA, wasmApi = null)

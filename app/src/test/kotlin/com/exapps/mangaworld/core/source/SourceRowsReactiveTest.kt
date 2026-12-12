@@ -78,26 +78,31 @@ class SourceRowsReactiveTest {
 
     @Test
     fun registryRevisionMovesOnlyWhenMembershipChanges() {
-        val registry = SourceUiTestFixtures.registry("azora")
+        // Post-deregistration equivalent: production seeds no builtins, so
+        // membership is purely registerVerified-driven (this fixture seeds
+        // unrelated fake ids only). The invariant under test is unchanged —
+        // revision bumps on every real membership change and NEVER on a
+        // no-op/refused path.
+        val registry = SourceUiTestFixtures.registry()
         val before = registry.revision.value
 
-        val plugin = registry.pluginFor("azora")!!
+        val plugin = SourceUiTestFixtures.newPlugin("newsite")
         val outcome = registry.registerVerified(plugin, PluginOrigin.OFFICIAL)
-        assertTrue(outcome is SourceRegistry.RegisterOutcome.Superseded)
+        assertTrue(outcome is SourceRegistry.RegisterOutcome.Installed)
         assertTrue(registry.revision.value > before)
 
-        val afterSupersede = registry.revision.value
-        // Refused (custom/local shadowing a builtin) changes nothing.
+        val afterInstall = registry.revision.value
+        // Refused (custom/local shadowing a verified registration) changes nothing.
         val refused = registry.registerVerified(plugin, PluginOrigin.CUSTOM)
         assertTrue(refused is SourceRegistry.RegisterOutcome.Refused)
-        assertEquals(afterSupersede, registry.revision.value)
+        assertEquals(afterInstall, registry.revision.value)
 
         // Missing id: removal is a no-op and must not wake observers.
         assertFalse(registry.removeAll("nope"))
-        assertEquals(afterSupersede, registry.revision.value)
+        assertEquals(afterInstall, registry.revision.value)
 
-        assertTrue(registry.removeAll("azora"))
-        assertTrue(registry.revision.value > afterSupersede)
+        assertTrue(registry.removeAll("newsite"))
+        assertTrue(registry.revision.value > afterInstall)
     }
 
     // ── rows follow late registration (the "tap refresh N times" bug) ───────
