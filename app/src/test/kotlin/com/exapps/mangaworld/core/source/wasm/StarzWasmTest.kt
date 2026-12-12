@@ -228,8 +228,8 @@ class StarzWasmTest {
 
     @Test
     fun homeCloudflare403SurfacesTypedChallengeNotEmptySuccess() = runBlocking {
-        val cfBody = "<html><head><title>Just a moment...</title></head>" +
-            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val cfBody: ByteArray = ("<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>").toByteArray(Charsets.UTF_8)
         val (wasm, _) = wasmScraper(
             bodies().keys.associateWith { cfBody }.toMutableMap(), status = 403
         )
@@ -246,8 +246,8 @@ class StarzWasmTest {
 
     @Test
     fun detailCloudflare403SurfacesTypedChallenge() = runBlocking {
-        val cfBody = "<html><head><title>Just a moment...</title></head>" +
-            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val cfBody: ByteArray = ("<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>").toByteArray(Charsets.UTF_8)
         val (wasm, _) = wasmScraper(
             bodies().keys.associateWith { cfBody }.toMutableMap(), status = 403
         )

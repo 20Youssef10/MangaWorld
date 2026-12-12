@@ -244,10 +244,10 @@ class AreaScansWasmTest {
 
     @Test
     fun homeCloudflare403SurfacesTypedChallengeNotEmptySuccess() = runBlocking {
-        val cfBody = "<html><head><title>Just a moment...</title></head>" +
-            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val cfBody: ByteArray = ("<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>").toByteArray(Charsets.UTF_8)
         val (wasm, _) = wasmScraper(
-            mutableMapOf("$base/browse/" to cfBody), status = 403
+            mutableMapOf<String, ByteArray>("$base/browse/" to cfBody), status = 403
         )
 
         val e = wasm.getHomeData().exceptionOrNull()
@@ -263,7 +263,7 @@ class AreaScansWasmTest {
     @Test
     fun homePlain403StaysEmptySuccess() = runBlocking {
         val (wasm, _) = wasmScraper(
-            mutableMapOf("$base/browse/" to "Forbidden".toByteArray(Charsets.UTF_8)),
+            mutableMapOf<String, ByteArray>("$base/browse/" to "Forbidden".toByteArray(Charsets.UTF_8)),
             status = 403
         )
 

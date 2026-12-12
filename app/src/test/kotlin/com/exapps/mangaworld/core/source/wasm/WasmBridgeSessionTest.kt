@@ -130,10 +130,10 @@ class WasmBridgeSessionTest {
     @Test
     fun fetch403InterstitialRecordsCloudflareChallenge() {
         val url = "https://wasm.example/browse/"
-        val cfBody = "<html><head><title>Just a moment...</title></head>" +
-            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val cfBody: ByteArray = ("<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>").toByteArray(Charsets.UTF_8)
         val fetcher = WasmTestSupport.FakeWasmFetcher(
-            bodies = mutableMapOf(url to cfBody), defaultStatus = 403
+            bodies = mutableMapOf<String, ByteArray>(url to cfBody), defaultStatus = 403
         )
         val session = WasmTestSupport.session(fetcher = fetcher)
 
@@ -151,7 +151,7 @@ class WasmBridgeSessionTest {
     fun fetchPlain403RecordsNoChallenge() {
         val url = "https://wasm.example/browse/"
         val fetcher = WasmTestSupport.FakeWasmFetcher(
-            bodies = mutableMapOf(url to "Forbidden".toByteArray(Charsets.UTF_8)),
+            bodies = mutableMapOf<String, ByteArray>(url to "Forbidden".toByteArray(Charsets.UTF_8)),
             defaultStatus = 403
         )
         val session = WasmTestSupport.session(fetcher = fetcher)
@@ -169,7 +169,7 @@ class WasmBridgeSessionTest {
     fun fetch200WithCfMitigatedHeaderRecordsChallengeAndReturnsBody() {
         val url = "https://wasm.example/browse/"
         val fetcher = WasmTestSupport.FakeWasmFetcher(
-            bodies = mutableMapOf(url to "interstitial".toByteArray(Charsets.UTF_8)),
+            bodies = mutableMapOf<String, ByteArray>(url to "interstitial".toByteArray(Charsets.UTF_8)),
             defaultHeaders = mapOf("Cf-Mitigated" to "challenge")
         )
         val session = WasmTestSupport.session(fetcher = fetcher)
