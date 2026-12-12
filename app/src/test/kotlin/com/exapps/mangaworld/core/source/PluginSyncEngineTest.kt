@@ -488,11 +488,19 @@ class PluginSyncEngineTest {
         )
         assertEquals(PluginSyncEngine.EntryOutcome.RolledBack, result.outcomes["hijala"])
         // Builtin resumes via override removal; the POINTER rolls back to v1
-        // (status INSTALLED) so the next sweep retries instead of wedging on
-        // UpToDate — failed v2 bytes stay staged for forensics/quota.
+        // so the next sweep retries instead of wedging on UpToDate — failed
+        // v2 bytes stay staged for forensics/quota. Status is restored
+        // EXACTLY to the pre-attempt posture (ENABLED, as seeded): a failed
+        // update restores pointer AND status (Issue 6 semantics, mirroring
+        // syncRemoteUpdate's prior-snapshot restore), retaining only the
+        // candidate manifest facts for sheet visibility. (PluginStore.
+        // rollback alone would leave INSTALLED; the exact restore supersedes
+        // it when a prior record exists.) Row state stays SERVING either
+        // way — INSTALLED and ENABLED both fall through rowStateFor's
+        // serving branch while the builtin registration is intact.
         assertFalse(registry.isOverridden("hijala"))
         assertEquals(1, index.get("hijala")!!.activeVersion)
-        assertEquals(PluginStatus.INSTALLED, index.get("hijala")!!.status)
+        assertEquals(PluginStatus.ENABLED, index.get("hijala")!!.status)
         assertTrue(File(tmp.root, "hijala/versions/2/plugin.json").isFile)
     }
 

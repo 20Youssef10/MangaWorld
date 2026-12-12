@@ -268,8 +268,29 @@ class DescriptorParityTest {
     @Test
     fun linkmangaDescriptorParity() = runParity(linkmanga)
 
+    /**
+     * Mangaleko v2 (mangaleknet.com): the builtin subclass hardcodes the OLD
+     * defaultBaseUrl (https://manga-leko.site, MadaraSourceScrapers.kt
+     * MangaLekoScraper) with no constructor override, and MadaraBaseScraper
+     * derives the detail DTO `url` from its probe-resolved base URL — so
+     * without an override the oracle legitimately reports the old domain
+     * while the descriptor reports the new one (CI run 48912130070: the ONLY
+     * divergence was that one url field; all 40 chapters identical). Point
+     * the builtin at the new domain through SourceDomainOverrides (the RC
+     * override table production uses — restored afterwards, same pattern as
+     * mangalionz below) so the oracle genuinely runs the post-promotion
+     * domain. DTO equality then holds field-for-field with no URL
+     * normalisation anywhere.
+     */
     @Test
-    fun mangalekoDescriptorParity() = runParity(mangaleko)
+    fun mangalekoDescriptorParity() {
+        SourceDomainOverrides.replaceAll(mapOf("mangaleko" to "https://mangaleknet.com"))
+        try {
+            runParity(mangaleko)
+        } finally {
+            SourceDomainOverrides.replaceAll(emptyMap())
+        }
+    }
 
     /** Published hijala v3 bytes: parity holds on the live capture (its
      *  181 chapter rows all belong to the series, so the missing ownership

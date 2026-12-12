@@ -1006,21 +1006,25 @@ class PluginSyncEngine @Inject constructor(
         // candidate instead of reading UpToDate on a failed version forever.
         // Visibility (Issue 6): the rolled-back record keeps the CANDIDATE
         // manifest facts, so the Sources sheet shows what failed to activate
-        // (heldDetails are served for ENABLED records too) while the row
-        // state stays SERVING for the still-serving previous registration —
-        // a DISABLED marking here would flip the row to HELD and gate the
-        // builtin out of Home/Browse (the 9.2.3 vanish symptom).
+        // (heldDetails are served for ENABLED/INSTALLED records too) while
+        // the row state stays SERVING for the still-serving previous
+        // registration — a DISABLED marking here would flip the row to HELD
+        // and gate the builtin out of Home/Browse (the 9.2.3 vanish symptom).
+        // Status restoration is EXACT (pointer AND status back to the
+        // pre-attempt record, mirroring syncRemoteUpdate's prior-snapshot
+        // restore and approveHeld's record restore): a failed update must
+        // leave the user's record posture exactly as it found it — the
+        // serving row comes from the still-registered previous plugin, not
+        // from flipping the record. (PluginStore.rollback alone writes
+        // INSTALLED; that is its standalone contract, superseded here by
+        // the exact restore when a prior record exists.)
         suspend fun retainFailedCandidateFacts() {
             guarded("sync ${entry.id}: rollback", log) { pluginStore.rollback(entry.id) }
             guarded("sync ${entry.id}: retain candidate facts", log) {
                 indexStore.get(entry.id)?.let { rec ->
                     indexStore.put(
                         rec.copy(
-                            status = if (rec.status == PluginStatus.INSTALLED) {
-                                PluginStatus.ENABLED
-                            } else {
-                                rec.status
-                            },
+                            status = record?.status ?: rec.status,
                             manifestJson = manifestBytes.toString(Charsets.UTF_8)
                         )
                     )
