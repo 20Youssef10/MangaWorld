@@ -393,6 +393,24 @@ class DescriptorParityTest {
     }
 
     @Test
+    fun mangalekoV2ManifestDeclaresNewDomainHosts() {
+        // Fleet host-gate rejection (mangaleknet.com not allowed under v1):
+        // the promoted v2 manifest must declare the new canonical host and
+        // its fixture-proven CDN hosts in effectiveHosts.
+        val manifest = manifestFrom("manifests/mangaleko_v2_plugin.json")
+        assertEquals("mangaleko", manifest.id.value)
+        assertEquals(2, manifest.version)
+        assertEquals("https://mangaleknet.com", manifest.baseUrl)
+        assertTrue(manifest.allowedHosts.containsAll(setOf(
+            "mangaleknet.com", "mangalek.mangaleknet.com", "tempsolo.mangalik.net"
+        )))
+        assertTrue(
+            "base host must be in effectiveHosts for the descriptor gate",
+            manifest.effectiveHosts.contains("mangaleknet.com")
+        )
+    }
+
+    @Test
     fun mangalionzStagedManifestVerifies() {
         val manifest = manifestFrom("manifests/mangalionz_v1_plugin.json")
         assertEquals("mangalionz", manifest.id.value)

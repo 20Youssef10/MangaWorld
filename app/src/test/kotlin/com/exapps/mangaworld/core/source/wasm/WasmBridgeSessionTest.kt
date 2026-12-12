@@ -1,8 +1,8 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.script.ScriptBridgeException
-import com.exapps.mangaworld.core.source.script.ScriptHttpException
-import com.exapps.mangaworld.core.source.script.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail

@@ -19,8 +19,9 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
-import com.exapps.mangaworld.core.source.plugins.ScriptPluginLoader
 import com.exapps.mangaworld.domain.repository.SettingsRepository
+import com.exapps.mangaworld.domain.model.HomeData
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -148,10 +149,6 @@ class PluginSyncEngineTest {
         mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
         every { factory.createDescriptor(any()) } returns
             mockk<com.exapps.mangaworld.core.data.remote.scraper.MangaScraper>(relaxed = true)
-        // createScript returns Result<MangaScraper>? — a success, not a bare scraper.
-        every { factory.createScript(any(), any()) } returns Result.success(
-            mockk<com.exapps.mangaworld.core.data.remote.scraper.MangaScraper>(relaxed = true)
-        )
     }
 
     private fun silentSettings(): SettingsRepository = mockk(relaxed = true)
@@ -329,7 +326,6 @@ class PluginSyncEngineTest {
         val runners = PluginRunnerFactory(
             client = OkHttpClient(),
             settingsRepo = silentSettings(),
-            scriptLoader = mockk<ScriptPluginLoader>(relaxed = true)
         )
         val engine = PluginSyncEngine(
             index, store, registry, fetcher, FakeEtag(), runners, silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
@@ -358,6 +354,97 @@ class PluginSyncEngineTest {
         // v1 was builtin-served (no payload bytes); only v2 has a version dir.
         assertFalse(File(tmp.root, "hijala/versions/1").exists())
         assertTrue(File(tmp.root, "hijala/versions/2/plugin.json").isFile)
+    }
+
+    // ─── Part A smoke criteria (9.9.2 fleet RolledBack evidence) ─────────────
+
+    private fun smokeRunners(home: Result<HomeData>): PluginRunnerFactory {
+        val scraper = mockk<com.exapps.mangaworld.core.data.remote.scraper.MangaScraper> {
+            coEvery { getHomeData() } returns home
+        }
+        return mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
+            every { factory.createDescriptor(any()) } returns scraper
+        }
+    }
+
+    @Test
+    fun emptyWellformedHomePassesNetworkSmoke() = runTest {
+        // Fleet 9.9.2: v2 guests whose home parses empty on device rolled
+        // back under the old non-empty predicate. A successful (empty) home
+        // is install-sanity passed — emptiness is health-monitor territory.
+        val manifestUrl = "https://cdn.example/plugins/smokeempty/v1/plugin.json"
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to indexJson(Triple("smokeempty", 1, manifestUrl)),
+            manifestUrl to manifestBytes("smokeempty", 1)
+        )
+        val h = harness(bodies, runners = smokeRunners(Result.success(HomeData())))
+        val result = h.engine.sync(
+            trustedKeys = h.trust, host = h.host,
+            indexUrl = "https://cdn.example/plugins/index.json",
+            baseDir = h.baseDir
+        )
+        assertTrue(
+            "empty-but-wellformed home must install, got ${result.outcomes["smokeempty"]}",
+            result.outcomes["smokeempty"] is PluginSyncEngine.EntryOutcome.Updated
+        )
+        assertNotNull(h.registry.scraperFor("smokeempty"))
+    }
+
+    @Test
+    fun failingHomeStillRollsBackNetworkSmoke() = runTest {
+        val manifestUrl = "https://cdn.example/plugins/smokefail/v1/plugin.json"
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to indexJson(Triple("smokefail", 1, manifestUrl)),
+            manifestUrl to manifestBytes("smokefail", 1)
+        )
+        val h = harness(
+            bodies,
+            runners = smokeRunners(Result.failure(java.io.IOException("fetch failed (simulated)")))
+        )
+        val result = h.engine.sync(
+            trustedKeys = h.trust, host = h.host,
+            indexUrl = "https://cdn.example/plugins/index.json",
+            baseDir = h.baseDir
+        )
+        assertEquals(
+            PluginSyncEngine.EntryOutcome.RolledBack,
+            result.outcomes["smokefail"]
+        )
+        assertNull(h.registry.scraperFor("smokefail"))
+        assertEquals(PluginStatus.DISABLED, h.index.get("smokefail")!!.status)
+    }
+
+    @Test
+    fun scriptPayloadDeclinedIncompatibleOnNewBuild() = runTest {
+        // 10.0.0 cutover: SCRIPT is absent from production capabilities, so a
+        // script manifest declines cleanly as INCOMPATIBLE at the compat
+        // gate (never paired, never served) on the new build.
+        val manifestUrl = "https://cdn.example/plugins/scriptgone/v1/plugin.json"
+        val bodies = mutableMapOf(
+            "https://cdn.example/plugins/index.json" to indexJson(Triple("scriptgone", 1, manifestUrl)),
+            manifestUrl to manifestBytes("scriptgone", 1) {
+                it.put("engine", "script")
+                it.put("bridgeApi", 1)
+                it.put("scriptSha256", "0".repeat(64))
+                it.put("baseUrl", "https://scriptgone.example")
+                it.remove("config")
+            }
+        )
+        val h = harness(bodies)
+        val result = h.engine.sync(
+            trustedKeys = h.trust,
+            host = com.exapps.mangaworld.core.source.plugins.PluginTrust.productionCapabilities("9.9.0"),
+            indexUrl = "https://cdn.example/plugins/index.json",
+            postSmoke = PostSmoke.Custom({ true }),
+            baseDir = h.baseDir
+        )
+        val outcome = result.outcomes["scriptgone"]
+        assertTrue(
+            "script payload must decline INCOMPATIBLE, got $outcome",
+            outcome is PluginSyncEngine.EntryOutcome.Rejected &&
+                outcome.reason.contains("INCOMPATIBLE")
+        )
+        assertNull(h.registry.scraperFor("scriptgone"))
     }
 
     @Test

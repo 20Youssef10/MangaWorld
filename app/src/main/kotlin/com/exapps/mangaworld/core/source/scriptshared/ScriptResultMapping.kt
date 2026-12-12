@@ -1,4 +1,4 @@
-package com.exapps.mangaworld.core.source.script
+package com.exapps.mangaworld.core.source.scriptshared
 
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.PluginManifest

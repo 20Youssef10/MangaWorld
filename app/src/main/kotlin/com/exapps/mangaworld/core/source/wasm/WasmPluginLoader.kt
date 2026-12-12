@@ -3,7 +3,7 @@ package com.exapps.mangaworld.core.source.wasm
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
-import com.exapps.mangaworld.core.source.script.ScriptException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptException
 import javax.inject.Inject
 import javax.inject.Singleton
 

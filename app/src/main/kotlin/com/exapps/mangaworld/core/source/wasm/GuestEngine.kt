@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.script.ScriptCompileException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
 
 /**
  * Train A slice 7: the execution-backend seam behind [WasmRunner].
@@ -53,5 +53,5 @@ fun trapResultOrThrow(session: WasmBridgeSession, entryId: Int, detail: String):
     if (entryId == WasmContract.ENTRY_GENRES) {
         return "[]".toByteArray(Charsets.UTF_8)
     }
-    throw com.exapps.mangaworld.core.source.script.ScriptResultException(detail)
+    throw com.exapps.mangaworld.core.source.scriptshared.ScriptResultException(detail)
 }

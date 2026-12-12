@@ -102,7 +102,7 @@ class PluginBootstrapTelemetryTest {
         }
         // Wasm floor ids smoke through createWasm, whose Result return the
         // relaxed mock does not answer deterministically — stub it the way
-        // PluginSyncEngineTest.scrapingRunners() stubs createScript, so the
+        // PluginSyncEngineTest.scrapingRunners() pairs descriptor runners, so the
         // aggregate expectations below hinge on loader logic, not mockk
         // relaxed-Result internals. Descriptor smoke keeps the relaxed
         // child-mock answer the pilots already rely on.
@@ -348,6 +348,45 @@ class PluginBootstrapTelemetryTest {
         assertEquals(
             "pointer must stay at the synced version",
             5L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
+        )
+    }
+
+    /**
+     * Mangaleknet floor bump (addendum): a v1-serving record (the fleet
+     * strand shape — v2 candidate smoke-failed/rolled back, pointer at v1,
+     * candidate facts retained) must activate the bundled v2 asset on cold
+     * start: the loader reads the manifest version field (2) from the fixed
+     * `v1/` asset path, the never-backwards guard compares 1 < 2 (upgrade,
+     * not downgrade), and persist lands the v2 descriptor. This is the
+     * deterministic un-strand for devices whose v2 smoke keeps failing.
+     */
+    @Test
+    fun bootstrapActivatesBumpedMangalekoV2FloorOverV1Record() = runTest {
+        val telemetry = RecordingPluginTelemetry()
+        val index = FakeIndex()
+        index.put(
+            PluginIndexRecord(
+                "mangaleko", 1, null,
+                com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL,
+                com.exapps.mangaworld.core.source.plugins.PluginStatus.ENABLED,
+                // Candidate facts shape left by a rolled-back v2 attempt.
+                assetBytes("plugins/mangaleko/v1/plugin.json").decodeToString()
+            )
+        )
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val outcomes = loader(telemetry, index, registry = registry).bootstrap()
+        assertTrue(
+            "bundled mangaleko v2 must activate over the v1 record: $outcomes",
+            outcomes.any {
+                it is BundledPluginLoader.Outcome.Activated && it.id == "mangaleko"
+            }
+        )
+        val record = index.get("mangaleko")!!
+        assertEquals(2, record.activeVersion)
+        assertEquals(1, record.previousVersion)
+        assertEquals(
+            "https://mangaleknet.com",
+            registry.descriptorFor("mangaleko")!!.baseUrl
         )
     }
 

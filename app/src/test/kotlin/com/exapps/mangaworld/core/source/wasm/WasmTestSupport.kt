@@ -3,7 +3,7 @@ package com.exapps.mangaworld.core.source.wasm
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.script.ScriptLogger
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher

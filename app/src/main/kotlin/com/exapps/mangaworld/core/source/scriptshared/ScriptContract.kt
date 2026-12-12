@@ -1,4 +1,4 @@
-package com.exapps.mangaworld.core.source.script
+package com.exapps.mangaworld.core.source.scriptshared
 
 import kotlinx.coroutines.CancellationException
 
@@ -140,3 +140,12 @@ class ScriptResultException(message: String) : ScriptException(message)
 
 /** `source.js` failed to compile: fail the install/call before any execution. */
 class ScriptCompileException(message: String) : ScriptException(message)
+
+/**
+ * Bridge log sink (extracted from the deleted Rhino ScriptBridge at the
+ * 10.0.0 cutover): the WASM engine logs through the same port. Implementations
+ * must never throw.
+ */
+fun interface ScriptLogger {
+    fun log(level: String, tag: String, msg: String)
+}

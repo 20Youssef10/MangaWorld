@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.script.ScriptBridgeException
-import com.exapps.mangaworld.core.source.script.ScriptException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction

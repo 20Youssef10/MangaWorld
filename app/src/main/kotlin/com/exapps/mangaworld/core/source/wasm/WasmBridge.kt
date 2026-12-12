@@ -2,11 +2,11 @@ package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.script.ScriptBridgeException
-import com.exapps.mangaworld.core.source.script.ScriptException
-import com.exapps.mangaworld.core.source.script.ScriptHttpException
-import com.exapps.mangaworld.core.source.script.ScriptLogger
-import com.exapps.mangaworld.core.source.script.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
+import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.databind.ObjectMapper

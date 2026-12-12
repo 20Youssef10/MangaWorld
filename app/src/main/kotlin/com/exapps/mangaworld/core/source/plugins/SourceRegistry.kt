@@ -10,30 +10,23 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Phase 1 runtime registry: the enum's replacement as source-of-truth for "what sources
- * exist and how to scrape them".
+ * Runtime registry: the source-of-truth for "what sources exist and how to
+ * scrape them" (10.0.0 cutover: builtins deregistered — see below).
  *
- * Merges built-in plugins (Hilt multibindings, one `@Binds` line per source) with
- * remotely installed ones (Phase 2; empty until then). Built-ins always win id
- * collisions, so a remote payload can never shadow a shipped source.
+ * One active map fed by [registerVerified]: verified OFFICIAL payloads are
+ * the only serving registrations in production. The constructor's plugin
+ * map seeds the active map (production: empty — `SourcePluginModule`'s
+ * `@Binds` lines were removed at deregistration, so no APK builtin ever
+ * seeds it; tests seed fake plugins through the same parameter). Seeded
+ * entries double as the restore target for [clearOverride]/[removeAll]
+ * (the former "builtin resumes" semantics, retained for test fakes and
+ * structurally inert in production where nothing is seeded).
  *
- * Thread-safe: readers (scraper IO threads, Coil, workers) share it freely.
- */
-/**
- * Phase 1 runtime registry: the enum's replacement as source-of-truth for "what sources
- * exist and how to scrape them".
- *
- * Merges built-in plugins (Hilt multibindings, one `@Binds` line per source) with
- * remotely installed ones (Phase 2; empty until then) and *verified official
- * overrides* (Phase 2A: signed descriptors that supersede a builtin's metadata while
- * reusing its scraper — the update-without-release path).
- *
- * Shadowing rules (plan §8–§10):
- * - Unverified remotes ([registerRemote]) can never shadow a shipped id.
- * - Verified OFFICIAL payloads ([registerVerified]) MAY supersede a builtin: that is
- *   the whole point of signed updates. Host-set expansion is reported for the UI
- *   notice; contraction stays silent.
- * - CUSTOM/LOCAL origins can never shadow a builtin/official id, verified or not.
+ * Shadowing rules:
+ * - CUSTOM/LOCAL origins can only add NEW ids (refused when an active
+ *   registration already serves the id).
+ * - Verified OFFICIAL payloads supersede whatever serves the id. Host-set
+ *   expansion is reported for the UI notice; contraction stays silent.
  *
  * Thread-safe: readers (scraper IO threads, Coil, workers) share it freely.
  *
@@ -49,9 +42,16 @@ import javax.inject.Singleton
 class SourceRegistry @Inject constructor(
     builtins: Map<String, @JvmSuppressWildcards SourcePlugin>
 ) {
-    private val builtinMap: Map<String, SourcePlugin> = builtins.toMap()
-    private val remote = ConcurrentHashMap<String, SourcePlugin>()
-    private val verifiedOverrides = ConcurrentHashMap<String, VerifiedOverride>()
+    /** Seeded-at-construction plugins (empty in production post-deregistration). */
+    private val seededBuiltins: Map<String, SourcePlugin> = builtins.toMap()
+    private val active = ConcurrentHashMap<String, SourcePlugin>().apply {
+        putAll(seededBuiltins)
+    }
+
+    /** Ids whose active registration arrived via the OFFICIAL verified path
+     * (the former verifiedOverrides key set, retained only so the custom/
+     * local shadow rules keep their exact pre-unification semantics). */
+    private val verifiedIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _revision = MutableStateFlow(0L)
 
@@ -62,49 +62,48 @@ class SourceRegistry @Inject constructor(
         _revision.update { it + 1 }
     }
 
-    /** Verified official payload superseding a builtin (metadata from signed JSON). */
-    data class VerifiedOverride(
-        val plugin: SourcePlugin,
-        val origin: PluginOrigin,
-        /** True when the new host set strictly grows the builtin's (UI notice). */
-        val hostsExpanded: Boolean
-    )
-
     sealed interface RegisterOutcome {
-        /** Installed fresh (no builtin/override existed for this id). */
+        /** Installed fresh (nothing served the id before). */
         data object Installed : RegisterOutcome
 
-        /** Superseded a builtin/previous override; [hostsExpanded] drives the notice. */
+        /** Superseded the previous serving registration; [hostsExpanded] drives the notice. */
         data class Superseded(val hostsExpanded: Boolean) : RegisterOutcome
 
-        /** Refused: custom/local shadowing, or unverified collision. */
+        /** Refused: custom/local shadowing, or verified-path collision. */
         data class Refused(val reason: String) : RegisterOutcome
     }
 
-    /** All known plugins: built-ins (as overridden) plus installed remotes. */
-    fun all(): List<SourcePlugin> {
-        val ids = (builtinMap.keys + remote.keys + verifiedOverrides.keys).toSet()
-        return ids.mapNotNull { pluginFor(it) }
-    }
+    /** All currently serving plugins. */
+    fun all(): List<SourcePlugin> = active.values.toList()
 
     /** All known descriptors (UI lists, settings, diagnostics). */
     fun allDescriptors(): List<PluginManifest> = all().map { it.descriptor }
 
-    fun pluginFor(id: String): SourcePlugin? =
-        verifiedOverrides[id]?.plugin ?: remote[id] ?: builtinMap[id]
+    fun pluginFor(id: String): SourcePlugin? = active[id]
 
-    /** APK-builtin ownership test. Installed remotes/overrides are NOT builtins —
-     * update and consent paths must not treat them as such (remote v1→v2 upgrades
-     * rebuild runners from the candidate payload; builtin overrides reuse the
-     * shipped scraper). */
-    fun isBuiltin(id: String): Boolean = builtinMap.containsKey(id)
+    /**
+     * Seeded-builtin ownership test. Production-seeded set is empty after
+     * deregistration, so this is false for every id in the shipped app; test
+     * fixtures that seed fake builtins keep the old semantics. (The frozen
+     * legacy-known set for stored-row validity is
+     * [BuiltinSourceIds.isBuiltin] — a different question, unchanged.)
+     */
+    fun isBuiltin(id: String): Boolean = seededBuiltins.containsKey(id)
 
-    /** Removes every registration for [id] (override AND remote). Kill/health
-     * paths must clear both maps — clearing only one leaks the other serving. */
+    /**
+     * Restores the seeded plugin for [id] (or removes the registration when
+     * nothing is seeded). Kill/health paths must clear the serving entry —
+     * leaving it registered would leak a revoked/quarantined runner.
+     * Returns true when a non-seeded registration was displaced.
+     */
     fun removeAll(id: String): Boolean {
-        val removed = (verifiedOverrides.remove(id) != null) || (remote.remove(id) != null)
-        if (removed) mutated()
-        return removed
+        val current = active[id] ?: return false
+        if (current === seededBuiltins[id]) return false
+        val seeded = seededBuiltins[id]
+        if (seeded != null) active[id] = seeded else active.remove(id)
+        verifiedIds.remove(id)
+        mutated()
+        return true
     }
 
     fun descriptorFor(id: String): PluginManifest? = pluginFor(id)?.descriptor
@@ -117,48 +116,66 @@ class SourceRegistry @Inject constructor(
 
     fun isKnown(id: String): Boolean = pluginFor(id) != null
 
-    /** True when [id] currently serves a verified official override (not the builtin). */
-    fun isOverridden(id: String): Boolean = verifiedOverrides.containsKey(id)
+    /**
+     * True when [id] currently serves a registration that superseded the
+     * seeded builtin (in production, where nothing is seeded: any active
+     * registration counts as overridden/remote-served).
+     */
+    fun isOverridden(id: String): Boolean {
+        val current = active[id] ?: return false
+        return current !== seededBuiltins[id]
+    }
 
+    /** Removes a non-seeded registration (customs-off kill path). */
     fun unregisterRemote(id: String): Boolean {
-        val removed = remote.remove(id) != null
-        if (removed) mutated()
-        return removed
+        val current = active[id] ?: return false
+        if (current === seededBuiltins[id]) return false
+        active.remove(id)
+        verifiedIds.remove(id)
+        mutated()
+        return true
     }
 
     /**
-     * Phase 2A verified-install path: only OFFICIAL payloads may supersede a builtin;
-     * CUSTOM/LOCAL can only add *new* ids (and only when no builtin/override claims them).
-     * The payload MUST already be verified (signature + schema + smoke) — this moves
+     * Verified-install path: only OFFICIAL payloads may supersede a serving
+     * registration; CUSTOM/LOCAL can only add *new* ids. The payload MUST
+     * already be verified (signature + schema + smoke) — this moves
      * pointers, never trust.
      */
     fun registerVerified(plugin: SourcePlugin, origin: PluginOrigin): RegisterOutcome {
         val id = plugin.descriptor.id.value
-        val builtin = builtinMap[id]
-        val previous = verifiedOverrides[id]?.plugin ?: remote[id] ?: builtin
         if (origin != PluginOrigin.OFFICIAL) {
-            if (builtin != null || verifiedOverrides.containsKey(id)) {
+            if (seededBuiltins.containsKey(id) || id in verifiedIds) {
                 return RegisterOutcome.Refused("custom/local must not shadow $id")
             }
-            val added = remote.putIfAbsent(id, plugin) == null
+            val added = active.putIfAbsent(id, plugin) == null
             if (added) mutated()
             return RegisterOutcome.Installed
         }
+        val previous = active[id]
         val expanded = previous != null && hostsExpanded(previous.descriptor, plugin.descriptor)
-        if (builtin == null && !verifiedOverrides.containsKey(id) && !remote.containsKey(id)) {
-            verifiedOverrides[id] = VerifiedOverride(plugin, origin, expanded)
-            mutated()
-            return RegisterOutcome.Installed
-        }
-        verifiedOverrides[id] = VerifiedOverride(plugin, origin, expanded)
+        active[id] = plugin
+        verifiedIds += id
         mutated()
-        return RegisterOutcome.Superseded(expanded)
+        return if (previous == null) {
+            RegisterOutcome.Installed
+        } else {
+            RegisterOutcome.Superseded(expanded)
+        }
     }
 
+    /**
+     * Removes the override registration for [id], restoring the seeded
+     * plugin when one exists (rollback-to-previous-serving semantics).
+     */
     fun clearOverride(id: String): Boolean {
-        val removed = verifiedOverrides.remove(id) != null
-        if (removed) mutated()
-        return removed
+        val current = active[id] ?: return false
+        if (current === seededBuiltins[id]) return false
+        val seeded = seededBuiltins[id]
+        if (seeded != null) active[id] = seeded else active.remove(id)
+        verifiedIds.remove(id)
+        mutated()
+        return true
     }
 
     companion object {

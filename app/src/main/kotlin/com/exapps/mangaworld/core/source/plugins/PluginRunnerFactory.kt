@@ -15,8 +15,6 @@ import javax.inject.Singleton
  *
  * - MADARA / MANGAREADER → [DescriptorScraper] (signed baseUrl + listPath +
  *   selector deviations over the shared theme engines).
- * - SCRIPT → [ScriptPluginLoader]-built sandbox runner (needs the verified
- *   `source.js` bytes; hash re-checked at load).
  * - WASM → [WasmPluginLoader]-built Chicory runner (needs the verified
  *   `source.wasm` bytes; hash re-checked at load — Train A slice 2).
  * - ASTRO / API / CUSTOM → null. No generic runners exist for those engines
@@ -31,7 +29,6 @@ import javax.inject.Singleton
 class PluginRunnerFactory @Inject constructor(
     private val client: OkHttpClient,
     private val settingsRepo: SettingsRepository,
-    private val scriptLoader: ScriptPluginLoader,
     /**
      * Nullable-with-default so existing manual (test) constructions keep
      * compiling unchanged; Hilt always supplies the real loader (its own
@@ -64,20 +61,8 @@ class PluginRunnerFactory @Inject constructor(
     }
 
     /**
-     * Script runner. Null = wrong engine (defer); failure = bytes rejected
-     * (hash/cap/compile — the sync layer records a rejection, not a deferral).
-     */
-    fun createScript(manifest: PluginManifest, scriptBytes: ByteArray?): Result<MangaScraper>? {
-        if (manifest.engine != SourceEngine.SCRIPT) return null
-        if (scriptBytes == null) {
-            return Result.failure(IllegalStateException("script payload missing"))
-        }
-        return scriptLoader.load(manifest, scriptBytes)
-    }
-
-    /**
      * Wasm runner (Train A slice 2, freeze §4.1). Same contract as
-     * [createScript]: null = wrong engine (deferral — consent holds and
+     * null = wrong engine (deferral — consent holds and
      * deferral paths upstream depend on this null, never an exception);
      * failure = bytes rejected by the load gate (cap/pin/shape).
      */

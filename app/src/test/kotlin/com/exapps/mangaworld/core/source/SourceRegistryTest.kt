@@ -163,6 +163,34 @@ class SourceRegistryTest {
     }
 
     @Test
+    fun registryWithNoBuiltinsServesRegisteredPayloads() {
+        // 10.0.0 deregistration shape: empty seed map (production), serving
+        // comes solely from registerVerified; unknown ids fail typed-null.
+        val registry = SourceRegistry(emptyMap())
+        assertFalse(registry.isBuiltin("hijala"))
+        assertNull(registry.pluginFor("hijala"))
+        assertFalse(registry.isKnown("hijala"))
+
+        val plugin = fakePlugin("hijala")
+        val outcome = registry.registerVerified(
+            plugin, com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL
+        )
+        assertTrue(outcome is SourceRegistry.RegisterOutcome.Installed)
+        assertTrue(registry.pluginFor("hijala") === plugin)
+        assertTrue(registry.isKnown("hijala"))
+        assertTrue(registry.isOverridden("hijala"))
+        assertEquals(listOf("hijala"), registry.all().map { it.descriptor.id.value })
+
+        // Supersede path: a second official registration replaces serving.
+        val v2 = fakePlugin("hijala")
+        val outcome2 = registry.registerVerified(
+            v2, com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL
+        )
+        assertTrue(outcome2 is SourceRegistry.RegisterOutcome.Superseded)
+        assertTrue(registry.pluginFor("hijala") === v2)
+    }
+
+    @Test
     fun consentGate() {
         val plain = fakePlugin("newsite")
         assertTrue(

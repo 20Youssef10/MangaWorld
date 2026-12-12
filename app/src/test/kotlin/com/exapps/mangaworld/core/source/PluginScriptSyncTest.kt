@@ -17,9 +17,7 @@ import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
 import com.exapps.mangaworld.core.source.plugins.PluginStatus
 import com.exapps.mangaworld.core.source.plugins.PluginStore
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
-import com.exapps.mangaworld.core.source.plugins.ScriptPluginLoader
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
-import com.exapps.mangaworld.core.source.script.ScriptRunnerFactory
 import com.exapps.mangaworld.core.source.sync.EtagStore
 import com.exapps.mangaworld.core.source.sync.PluginFetcher
 import com.exapps.mangaworld.core.source.sync.PluginSyncEngine
@@ -112,14 +110,6 @@ class PluginScriptSyncTest {
             .toByteArray(Charsets.UTF_8)
     }
 
-    private val scriptSource =
-        "function home(ctx){ return {featured: [], latest: [], trending: []}; }" +
-            "function detail(ctx){ return {id:'a', slug:'a', title:'A'}; }" +
-            "function pages(ctx){ return []; }" +
-            "function search(ctx){ return []; }" +
-            "function browse(ctx){ return []; }"
-    private val scriptBytes = scriptSource.toByteArray(Charsets.UTF_8)
-
     private fun engine(
         bodies: MutableMap<String, ByteArray>,
         index: FakeIndex = FakeIndex()
@@ -129,15 +119,6 @@ class PluginScriptSyncTest {
         val runners = PluginRunnerFactory(
             client = OkHttpClient(),
             settingsRepo = settings,
-            scriptLoader = ScriptPluginLoader(
-                ScriptRunnerFactory(
-                    ScriptTestSupport.sandbox,
-                    ScriptTestSupport.FakeFetcher(),
-                    ScriptTestSupport.logger,
-                    RecordingPluginTelemetry(),
-                    kotlinx.coroutines.Dispatchers.Unconfined
-                )
-            )
         )
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
@@ -157,82 +138,6 @@ class PluginScriptSyncTest {
         )
 
     @Test
-    fun scriptNewSourceRegistersAndServes() = runTest {
-        val manifestUrl = "https://cdn.example/plugins/scriptnew/v1/plugin.json"
-        val scriptUrl = "https://cdn.example/plugins/scriptnew/v1/source.js"
-        val bodies = mutableMapOf(
-            "https://cdn.example/plugins/index.json" to
-                indexJson(Triple("scriptnew", 1, manifestUrl)),
-            manifestUrl to manifestBytes("scriptnew", 1) {
-                it.put("engine", "script")
-                it.put("bridgeApi", 1)
-                it.put("scriptSha256", ScriptPluginLoader.sha256Hex(scriptBytes))
-                it.put("baseUrl", "https://scriptnew.example")
-                it.remove("config")
-            },
-            scriptUrl to scriptBytes
-        )
-        val index = FakeIndex()
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
-        val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
-        val runners = PluginRunnerFactory(
-            OkHttpClient(), settings,
-            ScriptPluginLoader(
-                ScriptRunnerFactory(
-                    ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
-                    ScriptTestSupport.logger, RecordingPluginTelemetry(),
-                    kotlinx.coroutines.Dispatchers.Unconfined
-                )
-            )
-        )
-        val e = PluginSyncEngine(
-            index, store, registry, FakeFetcher(bodies), FakeEtag(),
-            runners, settings, RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
-        )
-        e.log = { }
-        val result = e.sync(
-            trustedKeys = trust, host = host,
-            indexUrl = "https://cdn.example/plugins/index.json",
-            postSmoke = PostSmoke.Custom({ true }), baseDir = tmp.root
-        )
-        assertTrue(result.outcomes["scriptnew"] is PluginSyncEngine.EntryOutcome.Updated)
-        val scraper = registry.scraperFor("scriptnew")
-        assertTrue(
-            "expected ScriptScraper, got ${scraper?.javaClass?.simpleName}",
-            scraper is com.exapps.mangaworld.core.source.script.ScriptScraper
-        )
-        assertEquals("https://scriptnew.example", registry.descriptorFor("scriptnew")!!.baseUrl)
-        assertEquals(PluginStatus.ENABLED, index.get("scriptnew")!!.status)
-        assertTrue(java.io.File(tmp.root, "scriptnew/versions/1/source.js").isFile)
-        coVerify { settings.toggleSource("scriptnew", true) }
-    }
-
-    @Test
-    fun scriptHashMismatchRejected() = runTest {
-        val manifestUrl = "https://cdn.example/plugins/scriptnew/v1/plugin.json"
-        val scriptUrl = "https://cdn.example/plugins/scriptnew/v1/source.js"
-        val tampered = scriptBytes.copyOf().also { it[10] = (it[10].toInt() xor 0xFF).toByte() }
-        val bodies = mutableMapOf(
-            "https://cdn.example/plugins/index.json" to
-                indexJson(Triple("scriptnew", 1, manifestUrl)),
-            manifestUrl to manifestBytes("scriptnew", 1) {
-                it.put("engine", "script")
-                it.put("bridgeApi", 1)
-                it.put("scriptSha256", ScriptPluginLoader.sha256Hex(scriptBytes))
-                it.put("baseUrl", "https://scriptnew.example")
-                it.remove("config")
-            },
-            scriptUrl to tampered
-        )
-        val h = engine(bodies)
-        val result = h.sync()
-        val outcome = result.outcomes["scriptnew"]!!
-        assertTrue(outcome is PluginSyncEngine.EntryOutcome.Rejected)
-        assertTrue((outcome as PluginSyncEngine.EntryOutcome.Rejected).reason.contains("hash mismatch"))
-        assertTrue(h.second.get("scriptnew") == null)
-    }
-
-    @Test
     fun descriptorNewSourceRegistersRunner() = runTest {
         val manifestUrl = "https://cdn.example/plugins/brandnew/v1/plugin.json"
         val bodies = mutableMapOf(
@@ -247,14 +152,7 @@ class PluginScriptSyncTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val runners = PluginRunnerFactory(
-            OkHttpClient(), settings,
-            ScriptPluginLoader(
-                ScriptRunnerFactory(
-                    ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
-                    ScriptTestSupport.logger, RecordingPluginTelemetry(),
-                    kotlinx.coroutines.Dispatchers.Unconfined
-                )
-            )
+            OkHttpClient(), settings
         )
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
@@ -310,31 +208,6 @@ class PluginScriptSyncTest {
     }
 
     @Test
-    fun oversizedScriptDownloadFails() = runTest {
-        val manifestUrl = "https://cdn.example/plugins/bigscript/v1/plugin.json"
-        val scriptUrl = "https://cdn.example/plugins/bigscript/v1/source.js"
-        val bodies = mutableMapOf(
-            "https://cdn.example/plugins/index.json" to
-                indexJson(Triple("bigscript", 1, manifestUrl)),
-            manifestUrl to manifestBytes("bigscript", 1) {
-                it.put("engine", "script")
-                it.put("bridgeApi", 1)
-                it.put("scriptSha256", "0".repeat(64))
-                it.put("baseUrl", "https://bigscript.example")
-                it.remove("config")
-            },
-            // Over the 512 KB script cap: the download gate refuses first.
-            scriptUrl to ByteArray(600 * 1024) { 'x'.code.toByte() }
-        )
-        val h = engine(bodies)
-        val result = h.sync()
-        val outcome = result.outcomes["bigscript"]!!
-        assertTrue(outcome is PluginSyncEngine.EntryOutcome.Failed)
-        assertTrue((outcome as PluginSyncEngine.EntryOutcome.Failed).reason.contains("script fetch"))
-        assertTrue(h.second.get("bigscript") == null)
-    }
-
-    @Test
     fun explicitOptOutSurvivesFlagFlip() = runTest {
         // F-review regression: a DISABLED record (fresh opt-out) updated with
         // enabledByDefault=true must NOT re-enable — first-install honors the
@@ -379,14 +252,7 @@ class PluginScriptSyncTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val runners = PluginRunnerFactory(
-            OkHttpClient(), settings,
-            ScriptPluginLoader(
-                ScriptRunnerFactory(
-                    ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
-                    ScriptTestSupport.logger, RecordingPluginTelemetry(),
-                    kotlinx.coroutines.Dispatchers.Unconfined
-                )
-            )
+            OkHttpClient(), settings
         )
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
@@ -436,13 +302,6 @@ class PluginScriptSyncTest {
     private fun wasmRunners() = PluginRunnerFactory(
         client = OkHttpClient(),
         settingsRepo = settings,
-        scriptLoader = ScriptPluginLoader(
-            ScriptRunnerFactory(
-                ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
-                ScriptTestSupport.logger, RecordingPluginTelemetry(),
-                kotlinx.coroutines.Dispatchers.Unconfined
-            )
-        ),
         wasmLoader = WasmPluginLoader(
             WasmRunnerFactory(
                 kotlinx.coroutines.Dispatchers.Unconfined,
@@ -710,19 +569,34 @@ class PluginScriptSyncTest {
             PluginRowState.SERVING,
             rowStateFor(record, unregistered = false)
         )
+
+        // Strand pin (mangaleknet addendum): the rolled-back pointer (v1)
+        // is BEHIND the index version (v2), so the next sweep re-drives the
+        // candidate instead of short-circuiting UpToDate — a transient
+        // smoke failure cannot strand the device on the old serving
+        // registration forever.
+        val retry = e.sync(
+            trustedKeys = trust,
+            host = host.copy(supportedWasmApi = 1),
+            indexUrl = "https://cdn.example/plugins/index.json",
+            postSmoke = PostSmoke.Custom({ true }),
+            baseDir = tmp.root
+        )
+        assertTrue(
+            "next sweep must re-drive and install, got ${retry.outcomes["hijala"]}",
+            retry.outcomes["hijala"] is PluginSyncEngine.EntryOutcome.Updated
+        )
+        assertEquals(
+            "https://hijala-moved.example",
+            registry.descriptorFor("hijala")!!.baseUrl
+        )
+        assertEquals(2, index.get("hijala")!!.activeVersion)
     }
 
     // ─── Explicit approval (v9.1.0 consent surface, local until 9.0.1 tags) ──
 
     private fun realRunners() = PluginRunnerFactory(
-        OkHttpClient(), settings,
-        ScriptPluginLoader(
-            ScriptRunnerFactory(
-                ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
-                ScriptTestSupport.logger, RecordingPluginTelemetry(),
-                kotlinx.coroutines.Dispatchers.Unconfined
-            )
-        )
+        OkHttpClient(), settings
     )
 
     private fun approvalEngine(
@@ -916,23 +790,6 @@ class PluginScriptSyncTest {
 
     // ─── F2: installed REMOTE ids update through rebuilt runners ───
 
-    private fun scriptManifest(id: String, version: Int, js: ByteArray, base: String) =
-        manifestBytes(id, version) {
-            it.put("engine", "script")
-            it.put("bridgeApi", 1)
-            it.put("scriptSha256", ScriptPluginLoader.sha256Hex(js))
-            it.put("baseUrl", base)
-            it.remove("config")
-        }
-
-    private fun scriptV(tag: String) = (
-        "function home(ctx){ return {featured: [{id:'m', slug:'m', title:'$tag'}], latest: [], trending: []}; }" +
-            "function detail(ctx){ return {id:'a', slug:'a', title:'A'}; }" +
-            "function pages(ctx){ return []; }" +
-            "function search(ctx){ return []; }" +
-            "function browse(ctx){ return []; }"
-        ).toByteArray(Charsets.UTF_8)
-
     private fun updateEngine(bodies: MutableMap<String, ByteArray>): Triple<
         PluginSyncEngine,
         FakeIndex,
@@ -941,14 +798,7 @@ class PluginScriptSyncTest {
         val index = FakeIndex()
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val runners = PluginRunnerFactory(
-            OkHttpClient(), settings,
-            ScriptPluginLoader(
-                ScriptRunnerFactory(
-                    ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
-                    ScriptTestSupport.logger, RecordingPluginTelemetry(),
-                    kotlinx.coroutines.Dispatchers.Unconfined
-                )
-            )
+            OkHttpClient(), settings
         )
         val e = PluginSyncEngine(
             index, PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined),
@@ -972,43 +822,6 @@ class PluginScriptSyncTest {
         indexUrl = "https://cdn.example/plugins/index.json",
         postSmoke = PostSmoke.Custom({ true }), baseDir = tmp.root
     )
-
-    @Test
-    fun remoteScriptUpdateReplacesRunner() = runTest {
-        // F2/C-1: a v2 SCRIPT candidate for an installed remote id must
-        // rebuild + persist + serve the new bytes — never route through the
-        // builtin override path (which drops scriptBytes and rejects).
-        val manifestUrl = "https://cdn.example/plugins/scriptnew/v1/plugin.json"
-        val scriptUrl = "https://cdn.example/plugins/scriptnew/v1/source.js"
-        val js1 = scriptV("A")
-        val bodies = mutableMapOf(
-            "https://cdn.example/plugins/index.json" to
-                indexJson(Triple("scriptnew", 1, manifestUrl)),
-            manifestUrl to scriptManifest("scriptnew", 1, js1, "https://scriptnew.example"),
-            scriptUrl to js1
-        )
-        val t = updateEngine(bodies)
-        val (e, index, registry) = t
-        val first = t.syncUpdate()
-        assertTrue(first.outcomes["scriptnew"] is PluginSyncEngine.EntryOutcome.Updated)
-        val v2manifestUrl = "https://cdn.example/plugins/scriptnew/v2/plugin.json"
-        val v2scriptUrl = "https://cdn.example/plugins/scriptnew/v2/source.js"
-        val js2 = scriptV("B")
-        bodies["https://cdn.example/plugins/index.json"] =
-            indexJson(Triple("scriptnew", 2, v2manifestUrl))
-        bodies[v2manifestUrl] = scriptManifest("scriptnew", 2, js2, "https://scriptnew.example")
-        bodies[v2scriptUrl] = js2
-        val second = t.syncUpdate()
-        assertTrue(second.outcomes["scriptnew"] is PluginSyncEngine.EntryOutcome.Updated)
-        val rec = index.get("scriptnew")!!
-        assertEquals(2, rec.activeVersion)
-        assertEquals(PluginStatus.ENABLED, rec.status)
-        assertTrue(java.io.File(tmp.root, "scriptnew/versions/2/source.js").isFile)
-        // The serving runner is the v2 build, not the retained v1 object.
-        val home = registry.scraperFor("scriptnew")!!
-            .getHomeData().getOrThrow()
-        assertEquals("B", home.featured.first().title)
-    }
 
     @Test
     fun remoteDescriptorUpdateRebuildsRunner() = runTest {
@@ -1043,66 +856,16 @@ class PluginScriptSyncTest {
     }
 
     @Test
-    fun emptyHomeNetworkSmokeRollsBack() = runTest {
-        // Smoke predicate: an empty-but-wellformed home must NOT install.
-        val manifestUrl = "https://cdn.example/plugins/emptyhome/v1/plugin.json"
-        val scriptUrl = "https://cdn.example/plugins/emptyhome/v1/source.js"
-        val bodies = mutableMapOf(
-            "https://cdn.example/plugins/index.json" to
-                indexJson(Triple("emptyhome", 1, manifestUrl)),
-            manifestUrl to scriptManifest("emptyhome", 1, scriptBytes, "https://emptyhome.example"),
-            scriptUrl to scriptBytes
-        )
-        val index = FakeIndex()
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
-        val runners = PluginRunnerFactory(
-            OkHttpClient(), settings,
-            ScriptPluginLoader(
-                ScriptRunnerFactory(
-                    ScriptTestSupport.sandbox, ScriptTestSupport.FakeFetcher(),
-                    ScriptTestSupport.logger, RecordingPluginTelemetry(),
-                    kotlinx.coroutines.Dispatchers.Unconfined
-                )
-            )
-        )
-        val e = PluginSyncEngine(
-            index, PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined),
-            registry, FakeFetcher(bodies), FakeEtag(),
-            runners, settings, RecordingPluginTelemetry(),
-            kotlinx.coroutines.Dispatchers.Unconfined
-        )
-        e.log = { }
-        // NOTE: PostSmoke.Network here performs no sockets — the fixture
-        // script returns its (empty) home without fetching.
-        val result = e.sync(
-            trustedKeys = trust, host = host,
-            indexUrl = "https://cdn.example/plugins/index.json",
-            postSmoke = PostSmoke.Network(),
-            baseDir = tmp.root
-        )
-        assertEquals(PluginSyncEngine.EntryOutcome.RolledBack, result.outcomes["emptyhome"])
-        // Slice 4 retention (same story as newIdSmokeFailureRetainsDisabledRecord
-        // above): a new-id smoke failure keeps the record DISABLED so the row
-        // stays visible with its re-sync action, registration is cleared so
-        // nothing serves traffic, and the settings flip this attempt made is
-        // undone so the id is not phantom-enabled.
-        assertEquals(PluginStatus.DISABLED, index.get("emptyhome")?.status)
-        assertEquals(1, index.get("emptyhome")?.activeVersion)
-        assertTrue(registry.scraperFor("emptyhome") == null)
-        coVerify { settings.toggleSource("emptyhome", false) }
-    }
-
-    @Test
     fun smokeTimeoutIsTypedNotSilent() = runTest {
         // D10: a wall-clock timeout must surface as a timeout (diagnosable,
         // manifest timeoutMs is tunable), never a bare silent failure.
         val manifestUrl = "https://cdn.example/plugins/slowpoke/v1/plugin.json"
-        val scriptUrl = "https://cdn.example/plugins/slowpoke/v1/source.js"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("slowpoke", 1, manifestUrl)),
-            manifestUrl to scriptManifest("slowpoke", 1, scriptBytes, "https://slowpoke.example"),
-            scriptUrl to scriptBytes
+            manifestUrl to manifestBytes("slowpoke", 1) {
+                it.put("baseUrl", "https://slowpoke.example")
+            }
         )
         val logs = mutableListOf<String>()
         val (engine, _, _) = updateEngine(bodies)

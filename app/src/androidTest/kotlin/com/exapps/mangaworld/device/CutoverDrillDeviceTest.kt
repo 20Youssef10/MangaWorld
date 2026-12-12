@@ -23,16 +23,12 @@ import com.exapps.mangaworld.core.source.plugins.PluginTrustKeys
 import com.exapps.mangaworld.core.source.plugins.rowStateFor
 import com.exapps.mangaworld.core.source.plugins.HealthState
 import com.exapps.mangaworld.core.source.plugins.PluginSyncReport
-import com.exapps.mangaworld.core.source.plugins.ScriptPluginLoader
 import com.exapps.mangaworld.core.source.plugins.SourceDisplay
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.core.source.plugins.SourcePlugin
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
-import com.exapps.mangaworld.core.source.script.ScriptContextFactory
-import com.exapps.mangaworld.core.source.script.ScriptFetcher
-import com.exapps.mangaworld.core.source.script.ScriptLogger
-import com.exapps.mangaworld.core.source.script.ScriptRunnerFactory
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.core.source.sync.EtagStore
 import com.exapps.mangaworld.core.source.sync.PluginFetcher
 import com.exapps.mangaworld.core.source.sync.PluginSyncEngine
@@ -139,16 +135,6 @@ class CutoverDrillDeviceTest {
         override fun setUnresolved(ids: Set<String>) {
             unresolved = ids
         }
-    }
-
-    private class NoopScriptFetcher : ScriptFetcher {
-        override suspend fun fetch(
-            url: String,
-            headers: Map<String, String>,
-            maxBytes: Long,
-            timeoutMs: Int,
-            allowedHosts: Set<String>
-        ): ScriptFetcher.Response = ScriptFetcher.Response(404, emptyMap(), ByteArray(0))
     }
 
     private class NoopWasmFetcher : WasmFetcher {
@@ -267,15 +253,6 @@ class CutoverDrillDeviceTest {
         val runners = PluginRunnerFactory(
             client = OkHttpClient(),
             settingsRepo = settings,
-            scriptLoader = ScriptPluginLoader(
-                ScriptRunnerFactory(
-                    ScriptContextFactory(),
-                    NoopScriptFetcher(),
-                    ScriptLogger { _, _, _ -> },
-                    telemetry,
-                    io
-                )
-            ),
             wasmLoader = WasmPluginLoader(
                 WasmRunnerFactory(
                     io,

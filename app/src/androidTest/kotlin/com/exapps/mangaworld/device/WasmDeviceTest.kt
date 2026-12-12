@@ -5,8 +5,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.script.ScriptLogger
-import com.exapps.mangaworld.core.source.script.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
+import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
 import com.exapps.mangaworld.core.source.plugins.HealthState
 import com.exapps.mangaworld.core.source.plugins.PluginSyncReport
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry

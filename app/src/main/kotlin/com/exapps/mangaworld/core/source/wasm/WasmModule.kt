@@ -1,7 +1,10 @@
 package com.exapps.mangaworld.core.source.wasm
 
+import android.util.Log
 import com.exapps.mangaworld.core.di.IoDispatcher
-import com.exapps.mangaworld.core.source.script.ScriptCookieJar
+import com.exapps.mangaworld.core.source.scriptshared.ScriptCookieJar
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
+import com.exapps.mangaworld.core.source.scriptshared.SettingsScriptCookieJar
 import com.exapps.mangaworld.core.source.sync.PluginSyncClient
 import dagger.Module
 import dagger.Provides
@@ -59,6 +62,23 @@ object WasmModule {
     @Singleton
     fun provideWasmCookieJar(jar: ScriptCookieJar): WasmCookieJar =
         WasmCookieJar { url -> jar.cookiesFor(url) }
+
+    // Bindings relocated from the deleted ScriptModule at the 10.0.0 Rhino
+    // deletion: the wasm engine is now the only consumer of both ports.
+    @Provides
+    @Singleton
+    fun provideScriptCookieJar(impl: SettingsScriptCookieJar): ScriptCookieJar = impl
+
+    @Provides
+    @Singleton
+    fun provideScriptLogger(): ScriptLogger = ScriptLogger { level, tag, msg ->
+        when (level) {
+            "warn" -> Log.w(tag, msg)
+            "error" -> Log.e(tag, msg)
+            "debug" -> Log.d(tag, msg)
+            else -> Log.i(tag, msg)
+        }
+    }
 
     @Provides
     @Singleton

@@ -372,7 +372,7 @@ class BundledPluginLoader @Inject constructor(
         }
         // Slice 4: no builtin branch — every engine (descriptor/script/wasm)
         // rebuilds its runner from the verified on-disk payload. Engine
-        // changes vs a builtin are consent-holds at SYNC time (syncOverride),
+        // changes vs a builtin are consent-holds at SYNC time (syncRemoteUpdate),
         // not a boot-time gate; resume only serves what verification passed.
         // isOverride is now always false: resumeInstalled's DISABLED handling
         // keys off the record-status guard above, not this flag.
@@ -486,18 +486,11 @@ class BundledPluginLoader @Inject constructor(
             runnerFactory.createDescriptor(manifest)
                 ?.let { RunnerBuild.Ok(it) }
                 ?: RunnerBuild.Failed("descriptor runner refused ${manifest.engine.serialName}")
-        SourceEngine.SCRIPT -> {
-            val js = File(dir, "source.js").takeIf { it.isFile }
-                ?.let { runCatching { it.readBytes() }.getOrNull() }
-                ?: return RunnerBuild.Failed("source.js missing")
-            when (val built = runnerFactory.createScript(manifest, js)) {
-                null -> RunnerBuild.Failed("wrong engine ${manifest.engine.serialName}")
-                else -> built.fold(
-                    onSuccess = { RunnerBuild.Ok(it) },
-                    onFailure = { RunnerBuild.Failed("script build: ${it.message?.take(100)}") }
-                )
-            }
-        }
+        // SCRIPT declined at 10.0.0 (Rhino removed): a stored script payload
+        // on a downgraded-then-upgraded device fails closed here; the row
+        // stays visible via its index record and sync will not re-drive it
+        // (capability gate rejects script manifests on verify).
+        SourceEngine.SCRIPT -> RunnerBuild.Failed("script engine removed")
         // Train A slice 2: wasm resume mirrors the script branch over
         // `source.wasm` (hash re-verified against the manifest pin at load).
         SourceEngine.WASM -> {

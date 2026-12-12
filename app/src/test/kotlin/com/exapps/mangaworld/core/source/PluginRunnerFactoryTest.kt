@@ -3,9 +3,7 @@ package com.exapps.mangaworld.core.source
 import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
-import com.exapps.mangaworld.core.source.plugins.ScriptPluginLoader
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
-import com.exapps.mangaworld.core.source.script.ScriptRunnerFactory
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -37,21 +35,11 @@ class PluginRunnerFactoryTest {
     }
 
     private fun factory(
-        scriptBodies: Map<String, ByteArray> = emptyMap(),
         client: OkHttpClient = OkHttpClient(),
         stellarKeyStore: StellarKeyStore? = null
     ) = PluginRunnerFactory(
         client = client,
         settingsRepo = settings,
-        scriptLoader = ScriptPluginLoader(
-            ScriptRunnerFactory(
-                ScriptTestSupport.sandbox,
-                ScriptTestSupport.FakeFetcher(scriptBodies.toMutableMap()),
-                ScriptTestSupport.logger,
-                RecordingPluginTelemetry(),
-                Dispatchers.Unconfined
-            )
-        ),
         stellarKeyStore = stellarKeyStore
     )
 
@@ -59,11 +47,8 @@ class PluginRunnerFactoryTest {
         id = "runner",
         engine = engine,
         bridgeApi = if (engine == SourceEngine.SCRIPT) 1 else null,
-        scriptSha256 = if (engine == SourceEngine.SCRIPT) ScriptPluginLoader.sha256Hex(scriptBytes) else null
+        scriptSha256 = if (engine == SourceEngine.SCRIPT) "0".repeat(64) else null
     )
-
-    private val scriptBytes =
-        "function home(ctx){ return {featured: [], latest: [], trending: []}; }".toByteArray()
 
     @Test
     fun madaraBuildsDescriptorRunner() {
@@ -86,37 +71,6 @@ class PluginRunnerFactoryTest {
         assertNull(f.createDescriptor(manifest(SourceEngine.API)))
         assertNull(f.createDescriptor(manifest(SourceEngine.CUSTOM)))
         assertNull(f.createDescriptor(manifest(SourceEngine.SCRIPT)))
-    }
-
-    @Test
-    fun scriptBuildsWithVerifiedBytes() {
-        val m = manifest(SourceEngine.SCRIPT)
-        val result = factory().createScript(m, scriptBytes)
-        assertNotNull(result)
-        assertTrue(result!!.isSuccess)
-        assertEqualsRunnerId(result.getOrThrow())
-    }
-
-    @Test
-    fun scriptRejectsTamperedBytes() {
-        val m = manifest(SourceEngine.SCRIPT)
-        val tampered = scriptBytes.copyOf().also { it[10] = (it[10].toInt() xor 0xFF).toByte() }
-        val result = factory().createScript(m, tampered)
-        assertNotNull(result)
-        assertTrue(result!!.isFailure)
-    }
-
-    @Test
-    fun scriptNullBytesFailsNotDefers() {
-        // Missing payload is a rejection (distinguishable from no-runner null).
-        val result = factory().createScript(manifest(SourceEngine.SCRIPT), null)
-        assertNotNull(result)
-        assertTrue(result!!.isFailure)
-    }
-
-    @Test
-    fun scriptFactoryRefusesWrongEngine() {
-        assertNull(factory().createScript(manifest(SourceEngine.MADARA), scriptBytes))
     }
 
     private fun assertEqualsRunnerId(scraper: com.exapps.mangaworld.core.data.remote.scraper.MangaScraper) {

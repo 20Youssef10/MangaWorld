@@ -12,11 +12,11 @@ import com.dylibso.chicory.wasm.types.FunctionType
 import com.dylibso.chicory.wasm.types.MemoryLimits
 import com.dylibso.chicory.wasm.types.ValType
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.script.ScriptBridgeException
-import com.exapps.mangaworld.core.source.script.ScriptCompileException
-import com.exapps.mangaworld.core.source.script.ScriptQuotaExceededException
-import com.exapps.mangaworld.core.source.script.ScriptException
-import com.exapps.mangaworld.core.source.script.ScriptResultException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
 import java.util.concurrent.atomic.AtomicReference
 import java.util.stream.Collectors
 import kotlinx.coroutines.CancellationException

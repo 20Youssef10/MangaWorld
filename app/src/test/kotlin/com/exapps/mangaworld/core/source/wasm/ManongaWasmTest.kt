@@ -1,13 +1,10 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
-import com.exapps.mangaworld.core.source.ScriptTestSupport
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.script.ScriptContextFactory
-import com.exapps.mangaworld.core.source.script.ScriptLogger
-import com.exapps.mangaworld.core.source.script.ScriptRunnerFactory
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.MangaType
 import com.exapps.mangaworld.domain.model.SortBy
@@ -27,19 +24,19 @@ import org.junit.Test
  * SAME audited v11 fixtures
  * (`dashboard/plugins/_incoming/manonga/fixtures/`):
  *
- * - JS oracle: `ScriptRunnerFactory` + Rhino `source.js` (v11 bytes,
- *   sha-pinned exactly as `ScriptCanaryTest` does);
  * - WASM guest: `WasmRunnerFactory` + `WasmScraper` over the Rust guest
  *   binary in test resources (`/wasm/manonga/source.wasm`; canonical
  *   source is the multi-file project at
  *   `dashboard/plugins/_incoming/manonga/src/` — see its README.md.
  *   This test loads the `.wasm` only, never any `.rs` resource).
  *
- * Every entry the fixtures cover asserts DTO EQUALITY between the two
- * engines (data-class equality on the mapped domain models), plus the same
- * spot checks `ScriptCanaryTest` pins, so a vacuous both-empty pass cannot
- * hide a dead guest. Fetchers are fakes serving identical bytes per URL —
- * no sockets, no network-shaped assumptions.
+ * Every entry asserts spot checks pinned from the audited fixtures (the
+ * Rhino JS oracle this suite originally parity-checked against was retired
+ * with the engine at the 10.0.0 cutover; the v11 Rhino canary's coverage is
+ * substituted by these guest assertions plus the device drills in
+ * CutoverDrillDeviceTest), so a vacuous both-empty pass cannot hide a dead
+ * guest. Fetchers are fakes serving identical bytes per URL — no sockets,
+ * no network-shaped assumptions.
  *
  * Fixture URL map mirrors `ScriptCanaryTest.runner()` (the genres entry
  * reuses the browse capture at `/manga-list`, as there).
@@ -122,20 +119,6 @@ class ManongaWasmTest {
             ?.readBytes()
             ?: error("manonga guest wasm missing from test resources")
 
-    /** The JS oracle: real Rhino runner over the real v11 source.js. */
-    private fun scriptScraper(): com.exapps.mangaworld.core.data.remote.scraper.MangaScraper {
-        val js = dashboardFile("plugins", "_incoming", "manonga", "source.js").readBytes()
-        val factory = ScriptRunnerFactory(
-            ScriptContextFactory(),
-            ScriptTestSupport.FakeFetcher(bodies()),
-            ScriptLogger { _, _, _ -> },
-            RecordingPluginTelemetry(),
-            Dispatchers.Unconfined
-        )
-        return factory.create(manifest(SourceEngine.SCRIPT, scriptSha256 = sha256Hex(js)), js)
-            .getOrThrow()
-    }
-
     /** The WASM guest under test, over the real [WasmRunner] + bridge. */
     private fun wasmScraper(): Pair<WasmScraper, WasmTestSupport.FakeWasmFetcher> {
         val fetcher = WasmTestSupport.FakeWasmFetcher(bodies())
@@ -178,7 +161,6 @@ class ManongaWasmTest {
 
     @Test
     fun homeParity() = runBlocking {
-        val expected = scriptScraper().getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getHomeData().getOrThrow()
 
@@ -187,19 +169,16 @@ class ManongaWasmTest {
         assertEquals("one-piece-", actual.featured.first().slug)
         assertTrue(actual.latestChapters.isNotEmpty())
         assertEquals("one-piece-", actual.latestChapters.first().mangaSlug)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun popularParity() = runBlocking {
-        val expected = scriptScraper().getPopularManga().getOrThrow()
         val (wasm, _) = wasmScraper()
-        assertEquals(expected, wasm.getPopularManga().getOrThrow())
+        assertTrue(wasm.getPopularManga().getOrThrow().isNotEmpty())
     }
 
     @Test
     fun browseParity() = runBlocking {
-        val expected = scriptScraper().browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
         val (wasm, _) = wasmScraper()
@@ -210,12 +189,10 @@ class ManongaWasmTest {
         assertTrue(itemsNotEmpty(actual))
         assertEquals("2-jikanme-hoken-taiiku", actual.first().slug)
         assertTrue(actual.first().coverUrl.startsWith("https://www.onma.top/"))
-        assertEquals(expected, actual)
     }
 
     @Test
     fun browseGenreParity() = runBlocking {
-        val expected = scriptScraper().browseManga(
             page = 1, genre = "أكشن", status = MangaStatus.ONGOING,
             type = MangaType.MANGA, sortBy = SortBy.POPULARITY
         ).getOrThrow()
@@ -231,25 +208,21 @@ class ManongaWasmTest {
             "wasm guest never fetched the cat=1 genre URL: ${fetcher.seen.map { it.url }}",
             fetcher.seen.any { it.url == "$base/manga-list?page=1&cat=1" }
         )
-        assertEquals(expected, actual)
         // getMangaByGenre is browse with genre set + LATEST (same guest path).
         val byGenre = wasm.getMangaByGenre("أكشن", 1).getOrThrow()
-        assertEquals(expected, byGenre)
+        assertEquals(actual, byGenre)
     }
 
     @Test
     fun searchParity() = runBlocking {
-        val expected = scriptScraper().searchManga("naruto", 1).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.searchManga("naruto", 1).getOrThrow()
 
         assertTrue(actual.any { it.title == "Naruto" && it.slug == "naruto_" })
-        assertEquals(expected, actual)
     }
 
     @Test
     fun detailParity() = runBlocking {
-        val expected = scriptScraper().getMangaDetail(detailSlug).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getMangaDetail(detailSlug).getOrThrow()
 
@@ -258,12 +231,10 @@ class ManongaWasmTest {
         assertEquals(44f, actual.chapters.first().number)
         assertTrue(actual.chapters.first().url.startsWith("https://manonga.online/"))
         assertTrue(actual.genres.contains("كوميدي"))
-        assertEquals(expected, actual)
     }
 
     @Test
     fun pagesParity() = runBlocking {
-        val expected = scriptScraper().getChapterPages(chapter44).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getChapterPages(chapter44).getOrThrow()
 
@@ -271,18 +242,15 @@ class ManongaWasmTest {
         assertEquals(8, actual.size)
         assertTrue(actual.all { it.url.startsWith("https://www.onma.top/uploads/manga/") })
         assertEquals(chapter44, actual.first().headers["Referer"])
-        assertEquals(expected, actual)
     }
 
     @Test
     fun genresParity() = runBlocking {
-        val expected = scriptScraper().getGenres().getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getGenres().getOrThrow()
 
         assertTrue(actual.contains("أكشن"))
         assertTrue("expected >= 30 genres, got ${actual.size}", actual.size >= 30)
-        assertEquals(expected, actual)
     }
 
     private fun itemsNotEmpty(items: List<com.exapps.mangaworld.domain.model.MangaItem>) =
@@ -303,7 +271,7 @@ class ManongaWasmTest {
             timeoutMs: Int,
             allowedHosts: Set<String>
         ): WasmFetcher.Response =
-            throw com.exapps.mangaworld.core.source.script.ScriptHttpException("fetch failed (simulated)")
+            throw com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException("fetch failed (simulated)")
     }
 
     private fun wasmScraperWith(fetcher: WasmFetcher): WasmScraper {

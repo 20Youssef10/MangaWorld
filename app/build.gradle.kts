@@ -306,7 +306,6 @@ dependencies {
     // (optimizationLevel = -1, enforced in ScriptSandbox + tested) so no
     // runtime class generation ever occurs. Pure Java, no NDK — the per-ABI
     // APK matrix is unaffected.
-    implementation(libs.rhino)
     implementation(libs.play.services.base)
     // Chicory 1.7.5 — TEST-ONLY since slice 7 (see core/source/wasm/WasmModule.kt):
     // production guest execution is WAMR JNI (libmangaworld_wasm). Chicory

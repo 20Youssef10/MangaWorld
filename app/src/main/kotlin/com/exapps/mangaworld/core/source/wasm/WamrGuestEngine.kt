@@ -1,9 +1,9 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.script.ScriptCompileException
-import com.exapps.mangaworld.core.source.script.ScriptQuotaExceededException
-import com.exapps.mangaworld.core.source.script.ScriptResultException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
 import kotlinx.coroutines.CancellationException
 
 /**

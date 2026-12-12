@@ -22,6 +22,11 @@ import javax.inject.Singleton
  * No Android APIs (java.io only) — JVM-testable with a temp dir + fake index.
  */
 @Singleton
+/** Lowercase hex SHA-256 (local mirror; the deleted ScriptPluginLoader helper). */
+private fun sha256Hex(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it) }
+
 class PluginStore @Inject constructor(
     private val index: PluginIndexStore,
     @com.exapps.mangaworld.core.di.IoDispatcher private val io: kotlinx.coroutines.CoroutineDispatcher
@@ -105,13 +110,13 @@ class PluginStore @Inject constructor(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "script payload missing"
                 )
             }
-            if (scriptBytes.size > com.exapps.mangaworld.core.source.script.ScriptContract.SCRIPT_MAX_BYTES) {
+            if (scriptBytes.size > com.exapps.mangaworld.core.source.scriptshared.ScriptContract.SCRIPT_MAX_BYTES) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "source.js exceeds byte cap"
                 )
             }
             val expected = manifest.scriptSha256
-            val actual = ScriptPluginLoader.sha256Hex(scriptBytes)
+            val actual = sha256Hex(scriptBytes)
             if (expected == null || !actual.equals(expected, ignoreCase = true)) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "script hash mismatch"
@@ -141,7 +146,7 @@ class PluginStore @Inject constructor(
                 )
             }
             val expected = manifest.wasmSha256
-            val actual = ScriptPluginLoader.sha256Hex(wasmBytes)
+            val actual = sha256Hex(wasmBytes)
             if (expected == null || !actual.equals(expected, ignoreCase = true)) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "wasm hash mismatch"

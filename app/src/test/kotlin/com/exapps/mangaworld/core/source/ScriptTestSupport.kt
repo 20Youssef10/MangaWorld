@@ -3,24 +3,15 @@ package com.exapps.mangaworld.core.source
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.script.ScriptBridge
-import com.exapps.mangaworld.core.source.script.ScriptBridgeSession
-import com.exapps.mangaworld.core.source.script.ScriptContextFactory
-import com.exapps.mangaworld.core.source.script.ScriptFetcher
-import com.exapps.mangaworld.core.source.script.ScriptLogger
-import org.mozilla.javascript.Context
-import org.mozilla.javascript.Scriptable
-import org.mozilla.javascript.ScriptableObject
-import org.mozilla.javascript.Undefined
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 
 /**
- * Shared scaffolding for the Phase 3 script-sandbox tests (bridge, containment,
- * interpreter mode, runner). Everything runs on plain JVM CI: Rhino is pure
- * Java, fetchers are fakes, dispatchers are `Unconfined`.
+ * Shared manifest scaffolding for plugin-contract tests. (The Rhino sandbox
+ * scaffolding that lived here — ScriptContextFactory, bridge sessions, fake
+ * script fetcher — was deleted with the engine at the 10.0.0 cutover; the
+ * wasm suites use WasmTestSupport instead.)
  */
 object ScriptTestSupport {
-
-    val sandbox = ScriptContextFactory()
 
     val logs = mutableListOf<Triple<String, String, String>>()
     val logger = ScriptLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
@@ -60,46 +51,4 @@ object ScriptTestSupport {
         signatureKeyId = "test"
     )
 
-    class FakeFetcher(
-        val bodies: MutableMap<String, ByteArray> = mutableMapOf(),
-        var defaultStatus: Int = 200,
-        val seen: MutableList<Triple<String, Map<String, String>, Set<String>>> = mutableListOf()
-    ) : ScriptFetcher {
-        override suspend fun fetch(
-            url: String,
-            headers: Map<String, String>,
-            maxBytes: Long,
-            timeoutMs: Int,
-            allowedHosts: Set<String>
-        ): ScriptFetcher.Response {
-            seen += Triple(url, headers, allowedHosts)
-            val body = bodies[url]
-                ?: return ScriptFetcher.Response(defaultStatus, emptyMap(), ByteArray(0))
-            if (body.size > maxBytes) throw AssertionError("test double: budget bypassed")
-            return ScriptFetcher.Response(200, emptyMap(), body)
-        }
-    }
-
-    fun session(
-        manifest: PluginManifest = manifest(),
-        fetcher: ScriptFetcher = FakeFetcher(),
-        logger: ScriptLogger = this.logger
-    ) = ScriptBridgeSession(manifest, fetcher, logger)
-
-    /**
-     * Evaluates [source] as STATEMENTS (any script shape, not just expressions)
-     * and returns the JSON-stringified completion value, or null for
-     * `undefined`/empty completion. Non-terminating scripts surface as the
-     * sandbox refusal (budget/cancellation), never a hang.
-     */
-    fun evalJson(source: String, session: ScriptBridgeSession = session()): String? =
-        sandbox.run { cx ->
-            val scope = cx.initStandardObjects()
-            ScriptBridge.install(cx, scope, session)
-            val raw = cx.evaluateString(scope, source, "<test>", 1, null)
-            if (raw == null || raw === Undefined.instance) return@run null
-            ScriptableObject.putProperty(scope, "__result__", raw)
-            val json = cx.evaluateString(scope, "JSON.stringify(__result__)", "<test>", 1, null)
-            Context.toString(json).takeIf { it != "undefined" }
-        }
 }
