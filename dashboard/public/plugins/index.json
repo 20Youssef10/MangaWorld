@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-12T14:26:40Z",
+  "updatedAt": "2026-12-12T15:27:25Z",
   "entries": [
     {
       "id": "hijala",
@@ -18,10 +18,10 @@
     },
     {
       "id": "manonga",
-      "version": 14,
+      "version": 15,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/manonga/v14/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/manonga/v15/plugin.json"
     },
     {
       "id": "asq3",
@@ -74,10 +74,10 @@
     },
     {
       "id": "procomic",
-      "version": 3,
+      "version": 4,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/procomic/v3/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/procomic/v4/plugin.json"
     },
     {
       "id": "olympus",
@@ -116,10 +116,10 @@
     },
     {
       "id": "starz",
-      "version": 2,
+      "version": 3,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/starz/v2/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/starz/v3/plugin.json"
     },
     {
       "id": "mangalionz",
