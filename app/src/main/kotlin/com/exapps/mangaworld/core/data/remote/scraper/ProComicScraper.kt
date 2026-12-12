@@ -220,10 +220,18 @@ class ProComicScraper @Inject constructor(
             // Extract chapter image URLs from the raw HTML
             // Procomic embeds URLs as string literals in JS without https:// prefix
             // Pattern: procomic.pro/chapters/{seriesId}/{chapterId}/p{page}/{hash}-desktop.avif
-            val imgUrls = Regex("(?:https?://)?(?:app\\.)?procomic\\.(?:pro|net)/chapters/[^\\s\"<>]+?-\\w+\\.avif")
+            // (.im added 2026-12-12: live reader pages serve from the .im app
+            // host — audit section 11; mirrors the wasm guest scan fix.)
+            val imgUrls = Regex("(?:https?://)?(?:app\\.)?procomic\\.(?:pro|net|im)/chapters/[^\\s\"<>]+?-\\w+\\.avif")
                 .findAll(html).map { match ->
                     val url = match.value
-                    if (url.startsWith("http")) url else "https://$url"
+                    // http:// serving-family matches upgrade to https://
+                    // (cleartext cannot load on device; mirrors guest scan).
+                    when {
+                        url.startsWith("http://") -> "https://" + url.removePrefix("http://")
+                        url.startsWith("http") -> url
+                        else -> "https://$url"
+                    }
                 }.distinct().toList()
             
             if (imgUrls.isNotEmpty()) {

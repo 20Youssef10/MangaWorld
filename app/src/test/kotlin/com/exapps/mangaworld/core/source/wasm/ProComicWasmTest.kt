@@ -119,9 +119,15 @@ class ProComicWasmTest {
         requiresPermission = false,
         config = emptyMap(),
         apiPaths = emptyMap(),
+        // Live v3 host set (audit section 11, 2026-12-12): the .im app
+        // host serves covers+reader and cdn4 serves covers — the shared
+        // validator confines page/cover URLs to this set, so the .im
+        // scan fixture needs them declared here exactly as in the
+        // signed live manifest.
         allowedHosts = setOf(
             "procomic.pro", "app.procomic.pro", "app.prochan.net",
-            "app.procomic.net", "cdn2.procomic.pro"
+            "app.procomic.net", "cdn2.procomic.pro",
+            "app.procomic.im", "cdn4.procomic.pro", "img2.procomic.im"
         ),
         timeoutMs = 30_000,
         maxResponseMb = 10,
@@ -332,6 +338,86 @@ class ProComicWasmTest {
             actual[1].url
         )
         assertEquals(expected, actual)
+    }
+
+    @Test
+    fun pagesHtmlAvifImParity() = runBlocking {
+        // 2026-12-12 scan-tier fix (audit section 11): reader pages serve
+        // from the .im app host. Both engines must scan all three hosts
+        // in document order, de-duplicated (fixture pins .im, .net, .im
+        // schemeless, then a duplicate .im). The builtin oracle runs its
+        // REAL regex over the same fixture — parity, not a re-implementation.
+        val imBodies = bodies().apply {
+            this[chapterUrl] = resourceBytes("procomic-chapter-avif-im.html")
+        }
+        val expected = builtinScraper(imBodies).getChapterPages(chapterUrl).getOrThrow()
+        val (wasm, _) = wasmScraper(imBodies)
+        val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
+
+        assertEquals(3, actual.size)
+        assertEquals(
+            "https://app.procomic.im/chapters/898/255703/p1/abc123-desktop.avif",
+            actual[0].url
+        )
+        assertEquals(
+            "https://app.procomic.net/chapters/898/255703/p2/def456-desktop.avif",
+            actual[1].url
+        )
+        assertEquals(
+            "https://app.procomic.im/chapters/898/255703/p3/ghi789-desktop.avif",
+            actual[2].url
+        )
+        assertEquals(expected, actual)
+    }
+
+    @Test
+    fun homeEmptyApiBodyFallsBackToHtmlGrid() = runBlocking {
+        // Deliberate guest divergence from the builtin home (which returns
+        // an empty home on a null/empty API body): mirroring search/browse,
+        // an empty-but-valid API body must not mask the DOM grid tier.
+        // Guest-only pin (the builtin would return empty here by design).
+        val emptyBodies = bodies().apply {
+            this[homeApiUrl] = "{\"data\":[]}".toByteArray(Charsets.UTF_8)
+        }
+        val (wasm, _) = wasmScraper(emptyBodies)
+        val actual = wasm.getHomeData().getOrThrow()
+
+        assertEquals(slug, actual.featured.first().slug)
+        assertEquals("All My Abilities Are Forbidden Spells", actual.featured.first().title)
+        assertEquals(2, actual.trending.size)
+    }
+
+    @Test
+    fun homeNonHttpsCoverThumbnailsUpgradedToHttps() = runBlocking {
+        // Fleet 9.9.2 device smoke: "coverUrl must be https" killed the
+        // whole home at the shared validator. Serving-family covers
+        // arriving http:// (row 1) or protocol-relative (row 2) must be
+        // upgraded guest-side; the validator stays strict (pinned in
+        // WasmScraperTest). Guest-only pin: the builtin DTO keeps the
+        // raw thumbnail spelling, so DTO parity does not apply here.
+        val searchJson = String(resourceBytes("procomic-series-search.json"), Charsets.UTF_8)
+            .replace(
+                "https://app.prochan.net/series-cards/950/originals/1796473381907-f2ug1z6x4lv.avif",
+                "http://app.procomic.im/series-cards/950/originals/abc123.avif"
+            )
+            .replace(
+                "https://app.prochan.net/series-cards/949/originals/1796471629483-bvm2ymmyndw.avif",
+                "//app.procomic.net/series-cards/949/originals/def456.avif"
+            )
+        val coverBodies = bodies().apply {
+            this[homeApiUrl] = searchJson.toByteArray(Charsets.UTF_8)
+        }
+        val (wasm, _) = wasmScraper(coverBodies)
+        val actual = wasm.getHomeData().getOrThrow()
+
+        assertEquals(
+            "https://app.procomic.im/series-cards/950/originals/abc123.avif",
+            actual.featured.first().coverUrl
+        )
+        assertEquals(
+            "https://app.procomic.net/series-cards/949/originals/def456.avif",
+            actual.trending[1].coverUrl
+        )
     }
 
     @Test

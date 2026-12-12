@@ -386,11 +386,14 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 /// Hand-scan equivalent of the builtin regex
-/// `(?:https?://)?(?:app\.)?procomic\.(?:pro|net)/chapters/[^\s\"<>]+?-\w+\.avif`
+/// `(?:https?://)?(?:app\.)?procomic\.(?:pro|net|im)/chapters/[^\s\"<>]+?-\w+\.avif`
 /// (case-sensitive): finds each match end at the first `.avif` whose
 /// preceding `-word` run is valid, extends the start over an optional
 /// `app.` / scheme prefix, prepends `https://` when schemeless (the
 /// builtin checks `startsWith("http")`), and de-duplicates in order.
+/// The `.im` needle is the live-audit fix (2026-12-12, audit section 11):
+/// reader pages now serve from the `.im` app host, which the old
+/// two-needle scan missed entirely, leaving only the img-tag last resort.
 pub(crate) fn scan_avif_urls(html: &str) -> StrList {
     let b = html.as_bytes();
     let mut out = StrList::new(1024);
@@ -398,11 +401,16 @@ pub(crate) fn scan_avif_urls(html: &str) -> StrList {
     loop {
         let h1 = find_subslice(b, b"procomic.pro/chapters/", pos);
         let h2 = find_subslice(b, b"procomic.net/chapters/", pos);
-        let p = match (h1, h2) {
-            (Some(a), Some(c)) => core::cmp::min(a, c),
-            (Some(a), None) => a,
-            (None, Some(c)) => c,
-            (None, None) => break,
+        let h3 = find_subslice(b, b"procomic.im/chapters/", pos);
+        let p = match (h1, h2, h3) {
+            (Some(a), Some(c), Some(d)) => core::cmp::min(a, core::cmp::min(c, d)),
+            (Some(a), Some(c), None) => core::cmp::min(a, c),
+            (Some(a), None, Some(d)) => core::cmp::min(a, d),
+            (None, Some(c), Some(d)) => core::cmp::min(c, d),
+            (Some(a), None, None) => a,
+            (None, Some(c), None) => c,
+            (None, None, Some(d)) => d,
+            (None, None, None) => break,
         };
         // First ".avif" at/after p whose char run before it is `-\w+`, with
         // at least one non-delimiter char before that '-' after /chapters/,
@@ -470,7 +478,12 @@ pub(crate) fn scan_avif_urls(html: &str) -> StrList {
             start -= 7;
         }
         let raw = &html[start..end];
-        let url: &'static str = if raw.starts_with("http") {
+        // http:// matches upgrade to https:// (every scan host is a
+        // serving-family host by construction; the host validator
+        // rejects http page URLs fail-loud, fleet class 2026-12-12).
+        let url: &'static str = if let Some(rest) = raw.strip_prefix("http://") {
+            arena_concat(&["https://", rest])
+        } else if raw.starts_with("http") {
             // SAFETY of 'static: html is an arena string.
             unsafe { core::mem::transmute::<&str, &'static str>(raw) }
         } else {

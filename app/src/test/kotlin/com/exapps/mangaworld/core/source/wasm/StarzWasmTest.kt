@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.source.wasm
 
+import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
 import com.exapps.mangaworld.core.data.remote.scraper.StarzScraper
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
@@ -168,9 +169,10 @@ class StarzWasmTest {
             ?: error("starz guest wasm missing from test resources")
 
     private fun wasmScraper(
-        bodies: MutableMap<String, ByteArray>
+        bodies: MutableMap<String, ByteArray>,
+        status: Int = 200
     ): Pair<WasmScraper, WasmTestSupport.FakeWasmFetcher> {
-        val fetcher = WasmTestSupport.FakeWasmFetcher(bodies)
+        val fetcher = WasmTestSupport.FakeWasmFetcher(bodies, defaultStatus = status)
         val bytes = guestBytes()
         val m = manifest(sha256Hex(bytes))
         val factory = WasmRunnerFactory(
@@ -218,6 +220,48 @@ class StarzWasmTest {
         assertTrue("home featured must be non-empty", actual.featured.isNotEmpty())
         assertTrue("home latest must be non-empty", actual.latestChapters.isNotEmpty())
         assertEquals(expected, actual)
+    }
+
+    // ─── Cloudflare surfacing (10.0.0): home recovers to an empty success
+    // on refusal (probing fetch) and detail traps after its probe ladder —
+    // both must surface the typed challenge, not empty/generic failures.
+
+    @Test
+    fun homeCloudflare403SurfacesTypedChallengeNotEmptySuccess() = runBlocking {
+        val cfBody = "<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val (wasm, _) = wasmScraper(
+            bodies().keys.associateWith { cfBody }.toMutableMap(), status = 403
+        )
+
+        val e = wasm.getHomeData().exceptionOrNull()
+
+        assertTrue(
+            "expected CloudflareChallengeException, got $e",
+            e is CloudflareChallengeException
+        )
+        assertEquals("starzmanga.com", (e as CloudflareChallengeException).domain)
+        assertEquals(base, e.targetUrl)
+    }
+
+    @Test
+    fun detailCloudflare403SurfacesTypedChallenge() = runBlocking {
+        val cfBody = "<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val (wasm, _) = wasmScraper(
+            bodies().keys.associateWith { cfBody }.toMutableMap(), status = 403
+        )
+
+        val e = wasm.getMangaDetail(slug).exceptionOrNull()
+
+        assertTrue(
+            "expected CloudflareChallengeException, got $e",
+            e is CloudflareChallengeException
+        )
+        // First probe candidate (/manga/<slug>/ on the .com base) is the
+        // recorded challenge target.
+        assertEquals("starzmanga.com", (e as CloudflareChallengeException).domain)
+        assertEquals("$base/manga/$slug/", e.targetUrl)
     }
 
     @Test

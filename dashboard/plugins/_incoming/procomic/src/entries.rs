@@ -1,10 +1,15 @@
 // List-like entries: home, search, browse, pages, genres — ported from
 // ProComicScraper.kt entry-for-entry, including the API-first /
 // SSR-HTML-fallback structure and which failures fall back vs propagate:
-//   - API null body (non-`{`) on home yields empty results (no fallback);
-//     generic API exceptions fall back to HTML; Turnstile traps.
+//   - Home: API rows when present; generic API exceptions, a null body
+//     and an empty-but-valid body all fall back to HTML; Turnstile traps.
 //   - Search/browse fall back to HTML when the API yields no items.
 //   - Genres propagates API exceptions but falls back on null/no-genres.
+// Home mirrors search/browse on an empty-but-valid API body (zero valid
+// rows) and on a null body: both fall through to the DOM grid tier
+// instead of returning an empty home while the DOM tier has data
+// (2026-12-12 live-audit fix; deliberate divergence from the builtin
+// home, which returns empty there — see README.md).
 // `getPopularManga`/`getMangaByGenre` have no guest entry of their own:
 // the shared `WasmScraper` adapter projects home `featured` for popular
 // and routes by-genre through browse (documented in README.md).
@@ -37,27 +42,34 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     w.s("{\"featured\":[");
     let mut first = true;
     let mut first_trending = true;
-    match api_get(url, base, true) {
-        ApiOut::Body(b) => {
+    let mut done = false;
+    if let ApiOut::Body(b) = api_get(url, base, true) {
+        // Only a Body with valid rows completes the entry (the search/
+        // browse gate): an empty-but-valid API body must not mask the
+        // DOM tier when it has data. Deliberate divergence from the
+        // builtin home (parseApiResults(null|empty) -> empty home, no
+        // fallback) — 2026-12-12 live-audit fix, pinned by
+        // ProComicWasmTest.homeEmptyApiBodyFallsBackToHtmlGrid.
+        if api_item_count(b) > 0 {
             let mut seen = StrList::new(256);
             write_api_results(&mut w, b, base, &mut seen, &mut first, 8);
             w.s("],\"latest\":[],\"trending\":[");
             let mut seen2 = StrList::new(256);
             write_api_results(&mut w, b, base, &mut seen2, &mut first_trending, usize::MAX);
+            done = true;
         }
-        ApiOut::Null => {
-            // apiGet returned null -> parseApiResults(null) is empty and
-            // NO HTML fallback runs in the builtin.
-            w.s("],\"latest\":[],\"trending\":[");
-        }
-        ApiOut::Fail => {
-            let grid_url = arena_concat(&[base, "/series"]);
-            let doc = fetch_html_doc(grid_url, base);
-            let items = collect_grid(doc, base);
-            write_grid_items(&mut w, &items, &mut first, 8);
-            w.s("],\"latest\":[],\"trending\":[");
-            write_grid_items(&mut w, &items, &mut first_trending, usize::MAX);
-        }
+    }
+    if !done {
+        // ApiOut::Fail (generic API exception — the builtin's HTML
+        // fallback), ApiOut::Null (non-`{` body) and empty Body all land
+        // here. fetch_html_doc traps on a Turnstile interstitial,
+        // matching the builtin's fetchDocument CF throw.
+        let grid_url = arena_concat(&[base, "/series"]);
+        let doc = fetch_html_doc(grid_url, base);
+        let items = collect_grid(doc, base);
+        write_grid_items(&mut w, &items, &mut first, 8);
+        w.s("],\"latest\":[],\"trending\":[");
+        write_grid_items(&mut w, &items, &mut first_trending, usize::MAX);
     }
     w.s("]}");
     w.packed()

@@ -2,6 +2,7 @@ package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.data.remote.scraper.AreaScansScraper
 import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
+import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
@@ -177,9 +178,10 @@ class AreaScansWasmTest {
             ?: error("areascans guest wasm missing from test resources")
 
     private fun wasmScraper(
-        bodies: MutableMap<String, ByteArray>
+        bodies: MutableMap<String, ByteArray>,
+        status: Int = 200
     ): Pair<WasmScraper, WasmTestSupport.FakeWasmFetcher> {
-        val fetcher = WasmTestSupport.FakeWasmFetcher(bodies)
+        val fetcher = WasmTestSupport.FakeWasmFetcher(bodies, defaultStatus = status)
         val bytes = guestBytes()
         val m = manifest(sha256Hex(bytes))
         val factory = WasmRunnerFactory(
@@ -232,6 +234,42 @@ class AreaScansWasmTest {
         )
         assertTrue("builtin home latest is intentionally empty", actual.latestChapters.isEmpty())
         assertEquals(expected, actual)
+    }
+
+    // ─── Cloudflare surfacing (10.0.0): the guest's probing home fetch
+    // recovers to an empty success on ANY refusal; host-side CF recording
+    // in the bridge + runner conversion must turn a CF 403 into the typed
+    // challenge (solver routing, health-excluded) while a plain 403 stays
+    // the Part A empty-home success.
+
+    @Test
+    fun homeCloudflare403SurfacesTypedChallengeNotEmptySuccess() = runBlocking {
+        val cfBody = "<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val (wasm, _) = wasmScraper(
+            mutableMapOf("$base/browse/" to cfBody), status = 403
+        )
+
+        val e = wasm.getHomeData().exceptionOrNull()
+
+        assertTrue(
+            "expected CloudflareChallengeException, got $e",
+            e is CloudflareChallengeException
+        )
+        assertEquals("ar.kenmanga.com", (e as CloudflareChallengeException).domain)
+        assertEquals("$base/browse/", e.targetUrl)
+    }
+
+    @Test
+    fun homePlain403StaysEmptySuccess() = runBlocking {
+        val (wasm, _) = wasmScraper(
+            mutableMapOf("$base/browse/" to "Forbidden".toByteArray(Charsets.UTF_8)),
+            status = 403
+        )
+
+        val home = wasm.getHomeData().getOrThrow()
+
+        assertTrue(home.featured.isEmpty() && home.latestChapters.isEmpty() && home.trending.isEmpty())
     }
 
     @Test

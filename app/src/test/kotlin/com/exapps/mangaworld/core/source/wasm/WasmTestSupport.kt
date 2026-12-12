@@ -66,7 +66,8 @@ object WasmTestSupport {
 
     class FakeWasmFetcher(
         val bodies: MutableMap<String, ByteArray> = mutableMapOf(),
-        var defaultStatus: Int = 200
+        var defaultStatus: Int = 200,
+        var defaultHeaders: Map<String, String> = emptyMap()
     ) : WasmFetcher {
 
         data class Seen(
@@ -91,7 +92,7 @@ object WasmTestSupport {
             seen += Seen(method, url, body, headers, allowedHosts)
             val bytes = bodies[url] ?: ByteArray(0)
             if (bytes.size > maxBytes) throw AssertionError("test double: budget bypassed")
-            return WasmFetcher.Response(defaultStatus, emptyMap(), bytes)
+            return WasmFetcher.Response(defaultStatus, defaultHeaders, bytes)
         }
     }
 

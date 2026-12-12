@@ -8,6 +8,7 @@ import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -120,18 +121,61 @@ class WasmRunner internal constructor(
 
     private fun executeGuest(entryId: Int, ctxBytes: ByteArray): String {
         val session = WasmBridgeSession(manifest, fetcher, logger)
-        val bytes = engine.invokeGuest(entryId, ctxBytes, session)
+        val bytes = try {
+            engine.invokeGuest(entryId, ctxBytes, session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // CF surfacing (10.0.0): a trapping guest whose fetch hit a
+            // Cloudflare challenge surfaces the typed challenge the theme
+            // path throws from fetchDocument, not the generic script HTTP
+            // failure — ViewModels route CloudflareChallengeException to
+            // the WebView solver and the health monitor excludes it from
+            // drift counting. Cancellation above always wins.
+            session.cloudflareChallenge?.let { throw it }
+            throw e
+        }
         val text = decodeGuestUtf8(bytes)
             ?: throw ScriptResultException("wasm result is not valid UTF-8")
-        validateJson(text)
+        val node = validateJson(text)
+        // Probing guests recover from a refused fetch by returning an empty
+        // primary result (areascans/starz home/browse/search/guests'
+        // try_fetch sites). When a CF challenge was recorded during the
+        // call, that empty success is the challenge wearing a success
+        // shape: surface it typed instead of letting it count as
+        // empty-home/pages drift (or passing the Part A empty-home smoke
+        // while serving nothing). A NON-empty result stands — a later
+        // probe succeeded within the same call (e.g. solver cookies were
+        // attached per hop), so the challenge record is probe noise.
+        session.cloudflareChallenge?.let { cf ->
+            if (isEmptyPrimaryResult(node)) throw cf
+        }
         return text
+    }
+
+    /**
+     * Empty-primary shape of a guest result: an empty array (search/browse/
+     * pages/genres entries), or a home object whose featured/latest/trending
+     * arrays are all empty/absent. Detail objects never match (they trap on
+     * fetch failure instead), and neither do diagnostic payloads.
+     */
+    private fun isEmptyPrimaryResult(node: JsonNode): Boolean = when {
+        node.isArray -> node.size() == 0
+        node.isObject -> {
+            val keys = listOf("featured", "latest", "trending")
+            keys.any { node.has(it) } && keys.all { k ->
+                val v = node.get(k)
+                v == null || (v.isArray && v.size() == 0)
+            }
+        }
+        else -> false
     }
 
     /**
      * Slice-1 result check: strict JSON parse with duplicate keys rejected
      * (freeze §1.6 decoder rules). DTO mapping/validators are slice 2.
      */
-    private fun validateJson(text: String) {
+    private fun validateJson(text: String): JsonNode {
         try {
             val factory = JsonFactory().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             val node = ObjectMapper(factory).readTree(text)
@@ -140,6 +184,7 @@ class WasmRunner internal constructor(
             if (node == null || node.isMissingNode) {
                 throw ScriptResultException("wasm result is not valid JSON")
             }
+            return node
         } catch (e: ScriptResultException) {
             throw e
         } catch (e: Exception) {

@@ -79,6 +79,14 @@ gated procomic fails closed instead of silently returning empty content
 — which is the same user-visible posture as the builtin's pre-solver
 behaviour. Cookies remain host-attached per hop by the bridge.
 
+**Update (2026-12-12, 10.0.0 cutover train):** the host now records a
+Cloudflare challenge per `mw_fetch` in `WasmBridgeSession` and
+`WasmRunner` surfaces it as the typed `CloudflareChallengeException`
+(both trapping entries and empty-primary recoveries), so gated guests
+route to the WebView solver like theme-path scrapers. A guest trap with
+a recorded challenge therefore reaches the solver instead of failing
+closed with a generic script exception.
+
 ## Host-side / not-ported dispositions
 
 - **Popular**: `WasmScraper.getPopularManga` projects home `featured`
@@ -124,6 +132,30 @@ behaviour. Cookies remain host-attached per hop by the bridge.
   occurs only in RSC payloads), so the HTML grid fallback returns empty
   live today. `procomic-series-grid.html` is captured-style from live
   card URLs/thumbnails in the exact anchor shape the selector consumes.
+- **2026-12-12 cover-scheme fix (device logcat, 9.9.2):** smoke died
+  with `coverUrl must be https` — a serving-family cover arriving as
+  http://, protocol-relative or schemeless passed through the old
+  `fix_cover` else-branch untouched and the shared validator rejected
+  the whole home list. `fix_cover` now trims, upgrades serving-family
+  hosts (base ∪ procomic/prochan families) to https:// in all three
+  forms, and blanks foreign/relative forms; the avif scan likewise
+  upgrades http:// matches (pinned guest-side in
+  `ProComicWasmTest.homeNonHttpsCoverThumbnailsUpgradedToHttps`). The
+  validator itself is unchanged (strict https stays fail-loud for
+  foreign hosts; `WasmScraperTest` pins it).
+- **2026-12-12 scan/home fixes (live audit §11):** the chapter-page avif
+  scan gains the `.im` needle (`procomic.im/chapters/`, min-of-three) —
+  reader pages serve from the `.im` app host, which the two-needle scan
+  missed (fixture `procomic-chapter-avif-im.html`). Home now mirrors
+  search/browse: a null or empty-but-valid API body falls through to
+  the DOM grid tier instead of returning an empty home (deliberate
+  divergence from the builtin home; pinned guest-side only). The
+  dormant API-images `cdn_path` construction (default `cdn3`) is
+  **unchanged**: live detail APIs carry no `metadata.images`
+  (2026-12-11), and the sampled `cdn4.procomic.pro` cover in §11 is a
+  cover host, not evidence about the API `cdn_path` value — changing
+  the default without API evidence could break the captured-style
+  images path for no evidenced gain.
 
 ## Fixtures
 

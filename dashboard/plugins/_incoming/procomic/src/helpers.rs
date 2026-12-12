@@ -8,10 +8,44 @@
 use crate::json::{StrList, Writer};
 use crate::{arena_alloc, arena_concat, str_of};
 
-/// Cover scheme normalisation (Issue 4): http:// covers for the base host
-/// upgrade to https://; http:// for any other host blank (per-image
-/// placeholder) instead of failing the whole list in the host validator.
+/// Serving-family host check for cover scheme normalisation: the base host
+/// or any procomic-family serving host (audit §11 host tally: `.pro` /
+/// `.net` app hosts, the `.im` app host, `app.prochan.net`). Hostname
+/// suffix checks are on the raw (lowercase in live payloads) host token;
+/// an uppercase variant simply blanks, the safe fallback.
+fn is_serving_host(host: &str, base: &str) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    let base_host = base
+        .strip_prefix("https://")
+        .or_else(|| base.strip_prefix("http://"))
+        .unwrap_or(base)
+        .split('/')
+        .next()
+        .unwrap_or("");
+    host.eq_ignore_ascii_case(base_host)
+        || host == "procomic.pro"
+        || host == "procomic.im"
+        || host == "procomic.net"
+        || host == "prochan.net"
+        || host.ends_with(".procomic.pro")
+        || host.ends_with(".procomic.im")
+        || host.ends_with(".procomic.net")
+        || host.ends_with(".prochan.net")
+}
+
+/// Cover scheme normalisation (Issue 4, extended 2026-12-12): the host
+/// validator rejects ANY non-https coverUrl and fails the whole home
+/// list — fleet 9.9.2 smoke died on exactly that ("coverUrl must be
+/// https", device logcat) for a serving-family cover arriving as http://,
+/// protocol-relative or schemeless, which the old passthrough branch
+/// forwarded untouched. Now: trim first (padded values defeated every
+/// prefix check); http:// / `//` / schemeless forms for SERVING hosts
+/// upgrade to https://; foreign-host http forms blank (per-image
+/// placeholder) instead of failing the list; relative paths blank.
 pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
+    let url = url.trim();
     if url.is_empty() || url.starts_with("https://") {
         // SAFETY: url is an arena/host slice for the whole invoke (the same
         // widening every helper in this guest already relies on); callers
@@ -20,19 +54,26 @@ pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
     }
     if let Some(rest) = url.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
-        let base_host = base
-            .strip_prefix("https://")
-            .or_else(|| base.strip_prefix("http://"))
-            .unwrap_or(base)
-            .split('/')
-            .next()
-            .unwrap_or("");
-        if !base_host.is_empty() && host.eq_ignore_ascii_case(base_host) {
+        if is_serving_host(host, base) {
             return crate::arena_concat(&["https://", rest]);
         }
         return "";
     }
-    unsafe { core::mem::transmute::<&str, &'static str>(url) }
+    if let Some(rest) = url.strip_prefix("//") {
+        let host = rest.split('/').next().unwrap_or("");
+        if is_serving_host(host, base) {
+            return crate::arena_concat(&["https://", rest]);
+        }
+        return "";
+    }
+    // Schemeless serving-host form ("app.<host>/..."): upgrade. Anything
+    // else (relative path, foreign schemeless host) blanks rather than
+    // poisoning the whole list at the validator.
+    let host = url.split('/').next().unwrap_or("");
+    if is_serving_host(host, base) {
+        return crate::arena_concat(&["https://", url]);
+    }
+    ""
 }
 
 pub(crate) fn find_index_str(list: &StrList, needle: &str) -> Option<usize> {

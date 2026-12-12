@@ -123,8 +123,66 @@ class WasmBridgeSessionTest {
         assertTrue(fetcher.seen.isEmpty())
     }
 
+    // ─── Cloudflare challenge recording (10.0.0 CF surfacing) ───────────────
+    // The guest-visible refusal is unchanged (ScriptHttpException); the
+    // session additionally records the typed challenge for WasmRunner.
+
     @Test
-    fun fetchNon2xxIsHttpExceptionWithStatus() {
+    fun fetch403InterstitialRecordsCloudflareChallenge() {
+        val url = "https://wasm.example/browse/"
+        val cfBody = "<html><head><title>Just a moment...</title></head>" +
+            "<body>__cf_chl_abc</body></html>".toByteArray(Charsets.UTF_8)
+        val fetcher = WasmTestSupport.FakeWasmFetcher(
+            bodies = mutableMapOf(url to cfBody), defaultStatus = 403
+        )
+        val session = WasmTestSupport.session(fetcher = fetcher)
+
+        try {
+            session.fetch("GET", url, null, emptyMap())
+            fail("expected ScriptHttpException")
+        } catch (e: ScriptHttpException) {
+            assertEquals("HTTP 403", e.message)
+        }
+        assertEquals("wasm.example", session.cloudflareChallenge?.domain)
+        assertEquals(url, session.cloudflareChallenge?.targetUrl)
+    }
+
+    @Test
+    fun fetchPlain403RecordsNoChallenge() {
+        val url = "https://wasm.example/browse/"
+        val fetcher = WasmTestSupport.FakeWasmFetcher(
+            bodies = mutableMapOf(url to "Forbidden".toByteArray(Charsets.UTF_8)),
+            defaultStatus = 403
+        )
+        val session = WasmTestSupport.session(fetcher = fetcher)
+
+        try {
+            session.fetch("GET", url, null, emptyMap())
+            fail("expected ScriptHttpException")
+        } catch (e: ScriptHttpException) {
+            assertEquals("HTTP 403", e.message)
+        }
+        assertEquals(null, session.cloudflareChallenge)
+    }
+
+    @Test
+    fun fetch200WithCfMitigatedHeaderRecordsChallengeAndReturnsBody() {
+        val url = "https://wasm.example/browse/"
+        val fetcher = WasmTestSupport.FakeWasmFetcher(
+            bodies = mutableMapOf(url to "interstitial".toByteArray(Charsets.UTF_8)),
+            defaultHeaders = mapOf("Cf-Mitigated" to "challenge")
+        )
+        val session = WasmTestSupport.session(fetcher = fetcher)
+
+        val body = session.fetch("GET", url, null, emptyMap())
+
+        assertEquals("interstitial", body.toString(Charsets.UTF_8))
+        assertEquals("wasm.example", session.cloudflareChallenge?.domain)
+        assertEquals(url, session.cloudflareChallenge?.targetUrl)
+    }
+
+    @Test
+    fun fetch404IsHttpExceptionWithStatus() {
         val fetcher = WasmTestSupport.FakeWasmFetcher(defaultStatus = 404)
         val session = WasmTestSupport.session(fetcher = fetcher)
         try {
