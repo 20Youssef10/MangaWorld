@@ -5,10 +5,10 @@
 use crate::ctx::Ctx;
 use crate::grid::{parse_grid, parse_home, seen_push, write_cards, Cards};
 use crate::helpers::{
-    absolute_url_base, clean_text, encode_for_header, encode_for_url, first_img_raw, form_encode,
-    preferred_at, preferred_raw, to_static,
+    absolute_url_base, clean_text, encode_for_header, encode_for_url, first_img_raw, fix_cover,
+    form_encode, preferred_at, preferred_raw, to_static,
 };
-use crate::host::{fetch_get, fetch_get_h, parse_doc, select_attr, select_html, select_text};
+use crate::host::{fetch_get, fetch_get_h, parse_doc, select_attr, select_html, select_text, try_fetch_get_h};
 use crate::json::{StrList, Writer};
 use crate::{arena_concat, arena_copy, str_of};
 
@@ -109,7 +109,7 @@ fn parse_popular(doc: i32, base: &str) -> Cards {
         };
         cards.slugs.push(arena_copy(slug.as_bytes()));
         cards.titles.push(arena_copy(title.as_bytes()));
-        cards.covers.push(arena_copy(cover.as_bytes()));
+        cards.covers.push(arena_copy(fix_cover(base, cover).as_bytes()));
         cards.urls.push(arena_copy(href.as_bytes()));
         cards.types.push(arena_copy(b""));
     }
@@ -118,7 +118,14 @@ fn parse_popular(doc: i32, base: &str) -> Cards {
 
 pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let base = ctx.base();
-    let doc = parse_doc(fetch_get(base), Some(base));
+    let doc = match try_fetch_get_h(base, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(64);
+            w.s("{\"featured\":[],\"latest\":[],\"trending\":[]}");
+            return w.packed();
+        }
+    };
     let (cards, latest) = parse_home(doc, base);
     let popular = parse_popular(doc, base);
 
@@ -177,7 +184,14 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
         "&post_type=wp-manga&paged=",
         page_text(ctx),
     ]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let cards = parse_grid(doc, base);
     let mut w = Writer::new(32 * 1024);
     w.push(b'[');
@@ -205,7 +219,14 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             url = arena_concat(&[url, "&genre=", form_encode(genre)]);
         }
     }
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let cards = parse_grid(doc, base);
     let mut w = Writer::new(32 * 1024);
     w.push(b'[');
@@ -278,7 +299,14 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
 pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let url = arena_concat(&[base, "/manga/"]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let texts = select_text(doc, "ul.genre-scroll-list li a, .genres-content a");
     let mut seen = StrList::new(texts.len().max(1));
     let mut out = StrList::new(texts.len().max(1));

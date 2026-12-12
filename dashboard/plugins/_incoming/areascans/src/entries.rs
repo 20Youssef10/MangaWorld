@@ -57,7 +57,14 @@ fn write_cards(w: &mut Writer, cards: &Cards, start: usize, end: usize) {
 pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let url = arena_concat(&[base, "/browse/"]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(64);
+            w.s("{\"featured\":[],\"latest\":[],\"trending\":[]}");
+            return w.packed();
+        }
+    };
     let cards = parse_manga_cards(doc, base);
     let mut w = Writer::new(32 * 1024);
     w.s("{\"featured\":[");
@@ -86,7 +93,14 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             url = arena_concat(&[url, "&genre[]=", form_encode(genre)]);
         }
     }
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let cards = parse_manga_cards(doc, base);
     let mut w = Writer::new(32 * 1024);
     w.push(b'[');
@@ -108,7 +122,14 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
         let page_s = str_of(unsafe { core::slice::from_raw_parts(pw.ptr, pw.len) });
         arena_concat(&[base, "/page/", page_s, "/?s=", encoded])
     };
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let cards = parse_manga_cards(doc, base);
     if cards.len() > 0 {
         let mut w = Writer::new(16 * 1024);
@@ -300,7 +321,14 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
 pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let url = arena_concat(&[base, "/browse/"]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let texts = select_text(doc, ".genre-tag, .quickfilter .genre-item label");
     let mut seen = StrList::new(texts.len());
     let mut out = StrList::new(texts.len());

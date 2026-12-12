@@ -21,7 +21,7 @@ pub(crate) struct ItemFields<'a> {
     pub(crate) url: &'a str,
 }
 
-pub(crate) fn write_item(w: &mut Writer, first: &mut bool, f: &ItemFields) {
+pub(crate) fn write_item(w: &mut Writer, first: &mut bool, f: &ItemFields, base: &str) {
     if !*first {
         w.push(b',');
     }
@@ -33,7 +33,7 @@ pub(crate) fn write_item(w: &mut Writer, first: &mut bool, f: &ItemFields) {
     w.s(",\"title\":");
     w.quoted(f.title);
     w.s(",\"coverUrl\":");
-    w.quoted(f.cover);
+    w.quoted(crate::helpers::fix_cover(base, f.cover));
     if let Some(g) = f.genres {
         w.s(",\"genres\":[");
         for i in 0..g.len() {

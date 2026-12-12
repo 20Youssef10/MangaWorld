@@ -53,7 +53,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
         ApiOut::Fail => {
             let grid_url = arena_concat(&[base, "/series"]);
             let doc = fetch_html_doc(grid_url, base);
-            let items = collect_grid(doc);
+            let items = collect_grid(doc, base);
             write_grid_items(&mut w, &items, &mut first, 8);
             w.s("],\"latest\":[],\"trending\":[");
             write_grid_items(&mut w, &items, &mut first_trending, usize::MAX);
@@ -89,7 +89,7 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
     if !done {
         let html_url = arena_concat(&[base, "/series?search=", encoded, "&page=", page_text(ctx)]);
         let doc = fetch_html_doc(html_url, base);
-        let items = collect_grid(doc);
+        let items = collect_grid(doc, base);
         let mut first = true;
         write_grid_items(&mut w, &items, &mut first, usize::MAX);
     }
@@ -131,7 +131,7 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
     if !done {
         let html_url = arena_concat(&[base, "/series?page=", page_text(ctx)]);
         let doc = fetch_html_doc(html_url, base);
-        let items = collect_grid(doc);
+        let items = collect_grid(doc, base);
         let mut first = true;
         write_grid_items(&mut w, &items, &mut first, usize::MAX);
     }

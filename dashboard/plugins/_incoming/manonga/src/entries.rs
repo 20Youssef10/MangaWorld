@@ -3,16 +3,16 @@
 
 use crate::ctx::Ctx;
 use crate::helpers::{
-    encode_component, find_index, first_num, genre_cat, last_segment, pick_src,
+    encode_component, find_index, first_num, fix_cover, genre_cat, last_segment, pick_src,
     second_last_segment, starts_with_data_ci,
 };
-use crate::host::{fetch_get, log_line, parse_doc, resolve_url, select_attr, select_text};
+use crate::host::{fetch_get, fetch_opt, log_line, parse_doc, resolve_url, select_attr, select_text};
 use crate::json::{decode_string, skip_value, skip_ws, StrList, Writer};
 use crate::{arena_concat, arena_copy, str_of, trap};
 
 // ─── Entries ─────────────────────────────────────────────────────────────────
 
-fn write_manga_item(w: &mut Writer, slug: &str, title: &str, cover: &str, first: bool) {
+fn write_manga_item(w: &mut Writer, slug: &str, title: &str, cover: &str, first: bool, base: &str) {
     if !first {
         w.push(b',');
     }
@@ -23,7 +23,7 @@ fn write_manga_item(w: &mut Writer, slug: &str, title: &str, cover: &str, first:
     w.s(",\"title\":");
     w.quoted(title);
     w.s(",\"coverUrl\":");
-    w.quoted(cover);
+    w.quoted(fix_cover(base, cover));
     w.push(b'}');
 }
 
@@ -34,7 +34,14 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     log_line("info", "manonga-canary");
     let base = ctx.base();
     let url = arena_concat(&[base, "/"]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match fetch_opt(url) {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(64);
+            w.s("{\"featured\":[],\"latest\":[],\"trending\":[]}");
+            return w.packed();
+        }
+    };
 
     let titles = select_text(doc, ".manga-item .manga-heading a");
     let hrefs = select_attr(doc, ".manga-item .manga-heading a", "href");
@@ -72,6 +79,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
             f_titles.get_str(i),
             f_covers.get_str(i),
             i == 0,
+            base,
         );
     }
     w.s("],\"latest\":[");
@@ -118,6 +126,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
             f_titles.get_str(i),
             f_covers.get_str(i),
             i == 0,
+            base,
         );
     }
     w.s("]}");
@@ -144,7 +153,14 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             }
         }
     }
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match fetch_opt(url) {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let titles = select_text(doc, ".col-sm-4 .media-heading a");
     let hrefs = select_attr(doc, ".col-sm-4 .media-heading a", "href");
     let cover_ds = select_attr(doc, ".col-sm-4 .chapter-image img", "data-src");
@@ -161,7 +177,7 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             continue;
         }
         let cover = pick_src(doc, &cover_ds, &cover_ss, i);
-        write_manga_item(&mut w, slug, title, cover, first);
+        write_manga_item(&mut w, slug, title, cover, first, base);
         first = false;
     }
     w.push(b']');
@@ -301,7 +317,14 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let query = ctx.query.unwrap_or("");
     let url = arena_concat(&[base, "/search?query=", encode_component(query)]);
-    let body = fetch_get(url);
+    let body = match fetch_opt(url) {
+        Some(b) => b,
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let (titles, slugs) = parse_suggestions(body);
     let mut w = Writer::new(16 * 1024);
     w.push(b'[');
@@ -375,7 +398,14 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
 pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let url = arena_concat(&[base, "/manga-list"]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match fetch_opt(url) {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let names = select_text(doc, "a[href*=\"cat=\"]");
     let mut seen = StrList::new(names.len());
     let mut out = StrList::new(names.len());

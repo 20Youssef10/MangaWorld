@@ -3,7 +3,7 @@
 // fragment and selects card-scoped (builtin-faithful); the doc-wide
 // parallel-list variant below is the >99-card fallback (see README).
 
-use crate::helpers::{clean_text, preferred_at, slug_from_href};
+use crate::helpers::{clean_text, fix_cover, preferred_at, slug_from_href};
 use crate::host::{parse_doc, select_attr, select_html, select_text};
 use crate::json::{StrList, Writer};
 use crate::{arena_concat, arena_copy};
@@ -48,7 +48,7 @@ pub(crate) fn parse_manga_cards(doc: i32, base: &str) -> Cards {
     // path below (documented alignment limits apply there).
     let card_htmls = select_html(doc, "div.manga-card");
     if card_htmls.len() > 99 {
-        return parse_manga_cards_parallel(doc);
+        return parse_manga_cards_parallel(doc, base);
     }
     let mut cards = Cards {
         slugs: StrList::new(card_htmls.len()),
@@ -95,7 +95,7 @@ pub(crate) fn parse_manga_cards(doc: i32, base: &str) -> Cards {
         let img_ds = select_attr(frag, "img", "data-src");
         let img_lz = select_attr(frag, "img", "data-lazy-src");
         let img_srcs = select_attr(frag, "img", "src");
-        let cover = preferred_at(0, (&img_ds, &img_lz, &img_srcs));
+        let cover = fix_cover(base, preferred_at(0, (&img_ds, &img_lz, &img_srcs)));
         // Type: first .manga-meta span:first-child text.
         let types = select_text(frag, ".manga-meta span:first-child");
         let type_raw: &'static str = if !types.is_empty() {
@@ -114,7 +114,7 @@ pub(crate) fn parse_manga_cards(doc: i32, base: &str) -> Cards {
 
 /// Doc-wide parallel-list variant (fallback for >99-card pages; see the
 /// scoped path above for why alignment here is best-effort).
-fn parse_manga_cards_parallel(doc: i32) -> Cards {
+fn parse_manga_cards_parallel(doc: i32, base: &str) -> Cards {
     // Builtin per card: link = a.card-link-wrap[href*='/manga/'] else
     // a[href*='/manga/']. The wrap anchor also matches the wider selector,
     // so the wider list is the aligned primary (see README).
@@ -158,7 +158,7 @@ fn parse_manga_cards_parallel(doc: i32) -> Cards {
         } else {
             slug
         };
-        let cover = preferred_at(i, (&img_ds, &img_lz, &img_srcs));
+        let cover = fix_cover(base, preferred_at(i, (&img_ds, &img_lz, &img_srcs)));
         let type_raw: &'static str = if i < types.len() {
             clean_text(types.get_str(i))
         } else {

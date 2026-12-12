@@ -7,7 +7,7 @@
 use crate::chapters::{chapter_date, parse_admin_json, parts_value, Chapters, Related};
 use crate::ctx::Ctx;
 use crate::helpers::{
-    absolute_url_base, clean_text, contains_ci_ascii, contains_sub, encode_for_header,
+    absolute_url_base, clean_text, contains_ci_ascii, contains_sub, encode_for_header, fix_cover,
     extract_views, first_img_raw, first_num, float_id_str, last_segment_number, list_contains,
     parse_chapter_title, preferred_raw, split_alt_titles, to_static, USER_AGENT,
 };
@@ -109,7 +109,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         ""
     } else {
         match first_img_raw(cover_htmls.get_str(0), None) {
-            Some((ds, lz, sr)) => absolute_url_base(base, preferred_raw(ds, lz, sr)),
+            Some((ds, lz, sr)) => fix_cover(base, absolute_url_base(base, preferred_raw(ds, lz, sr))),
             None => "",
         }
     };

@@ -200,7 +200,7 @@ pub(crate) fn write_series_item(
     w.s(",\"title\":");
     w.quoted(title);
     w.s(",\"coverUrl\":");
-    w.quoted(poster_url(body, obj));
+    w.quoted(crate::helpers::fix_cover(base, poster_url(body, obj)));
     let genres = genres_of(body, obj);
     w.s(",\"genres\":[");
     write_str_list(w, &genres);

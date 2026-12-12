@@ -2,7 +2,7 @@
 
 use crate::host::resolve_url;
 use crate::json::StrList;
-use crate::{arena_alloc, str_of};
+use crate::{arena_alloc, arena_concat, str_of};
 
 // ─── JS-logic helpers ────────────────────────────────────────────────────────
 
@@ -119,6 +119,32 @@ pub(crate) fn pick_src(doc: i32, data_srcs: &StrList, srcs: &StrList, index: usi
         return "";
     }
     resolve_url(doc, raw)
+}
+
+/// Cover scheme normalisation (Issue 4): http:// covers for the base host
+/// are upgraded to https:// (cleartext can never load on device, and the
+/// host validator rejects http); http:// covers for any other host are
+/// blanked (per-image placeholder) instead of failing the whole list.
+/// https/relative-resolved covers pass through unchanged.
+pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
+    if url.is_empty() || url.starts_with("https://") {
+        return url;
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let host = rest.split('/').next().unwrap_or("");
+        let base_host = base
+            .strip_prefix("https://")
+            .or_else(|| base.strip_prefix("http://"))
+            .unwrap_or(base)
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if !base_host.is_empty() && host.eq_ignore_ascii_case(base_host) {
+            return arena_concat(&["https://", rest]);
+        }
+        return "";
+    }
+    url
 }
 
 pub(crate) fn find_index(list: &StrList, needle: &str) -> Option<usize> {

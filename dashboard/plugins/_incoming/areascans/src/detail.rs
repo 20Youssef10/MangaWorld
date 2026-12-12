@@ -7,7 +7,8 @@ use crate::ctx::Ctx;
 use crate::grid::seen_push;
 use crate::helpers::{
     char_len, clean_text, contains_ci_ascii, find_sub, first_num, float_id_str,
-    last_segment_number, parse_full_num, preferred_at, replace_all, status_from, to_static,
+    fix_cover, last_segment_number, parse_full_num, preferred_at, replace_all, status_from,
+    to_static,
 };
 use crate::host::{fetch_get, parse_doc, select_attr, select_text};
 use crate::json::{StrList, Writer};
@@ -67,7 +68,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     let c_styles = select_attr(doc, cover_sel, "style");
     let mut cover: &'static str = "";
     if !c_srcs.is_empty() {
-        cover = preferred_at(0, (&c_ds, &c_lz, &c_srcs));
+        cover = fix_cover(base, preferred_at(0, (&c_ds, &c_lz, &c_srcs)));
     }
     if cover.is_empty() && !c_styles.is_empty() {
         cover = style_url(c_styles.get_str(0));

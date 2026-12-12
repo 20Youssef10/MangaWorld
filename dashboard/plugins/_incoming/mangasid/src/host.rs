@@ -41,6 +41,28 @@ pub(crate) fn fetch_get_headers(url: &str, headers_json: &str) -> &'static [u8] 
     slice_static(p, l)
 }
 
+/// Fallible fetch (None on import error): list entries degrade to empty
+/// DTOs instead of trapping (Issue 3); detail/pages keep fetch_get.
+pub(crate) fn fetch_opt(url: &str) -> Option<&'static [u8]> {
+    let (mp, ml) = ptr_len("GET");
+    let (up, ul) = ptr_len(url);
+    let (hp, hl) = ptr_len("{}");
+    let body_ptr = core::ptr::addr_of!(EMPTY) as usize as i32;
+    let v = unsafe { mw_fetch(mp, ml, up, ul, body_ptr, 0, hp, hl) };
+    let (p, l) = unpack(v);
+    if p == 0 { None } else { Some(slice_static(p, l)) }
+}
+
+pub(crate) fn fetch_opt_headers(url: &str, headers_json: &str) -> Option<&'static [u8]> {
+    let (mp, ml) = ptr_len("GET");
+    let (up, ul) = ptr_len(url);
+    let (hp, hl) = ptr_len(headers_json);
+    let body_ptr = core::ptr::addr_of!(EMPTY) as usize as i32;
+    let v = unsafe { mw_fetch(mp, ml, up, ul, body_ptr, 0, hp, hl) };
+    let (p, l) = unpack(v);
+    if p == 0 { None } else { Some(slice_static(p, l)) }
+}
+
 pub(crate) fn parse_doc(html: &'static [u8], base: Option<&str>) -> i32 {
     let (bp, bl) = match base {
         Some(b) => ptr_len(b),

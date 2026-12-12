@@ -287,4 +287,81 @@ class ManongaWasmTest {
 
     private fun itemsNotEmpty(items: List<com.exapps.mangaworld.domain.model.MangaItem>) =
         items.isNotEmpty()
+
+    // ─── Issue 3/4: fetch-failure degradation + cover http normalisation ─────
+    // REQUIRES rebuilt guest binaries (wasm-guest-build workflow) placed at
+    // /wasm/manonga/source.wasm — against stale prebuilt bytes these fail by
+    // design (the old guest traps, the old cover path passes http through).
+
+    private class ThrowingWasmFetcher : WasmFetcher {
+        override suspend fun fetch(
+            method: String,
+            url: String,
+            body: ByteArray?,
+            headers: Map<String, String>,
+            maxBytes: Long,
+            timeoutMs: Int,
+            allowedHosts: Set<String>
+        ): WasmFetcher.Response =
+            throw com.exapps.mangaworld.core.source.script.ScriptHttpException("fetch failed (simulated)")
+    }
+
+    private fun wasmScraperWith(fetcher: WasmFetcher): WasmScraper {
+        val bytes = guestBytes()
+        val m = manifest(SourceEngine.WASM, wasmSha256 = sha256Hex(bytes))
+        val factory = WasmRunnerFactory(
+            WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger,
+            ChicoryGuestEngineFactory()
+        )
+        val runner = factory.create(m, bytes, sha256Hex(bytes)).getOrThrow()
+        return WasmScraper(
+            sourceId = "manonga",
+            pluginDescriptor = m,
+            invoker = runner,
+            telemetry = RecordingPluginTelemetry()
+        )
+    }
+
+    @Test
+    fun listEntriesDegradeToEmptyOnFetchFailure() = runBlocking {
+        val wasm = wasmScraperWith(ThrowingWasmFetcher())
+        val home = wasm.getHomeData().getOrThrow()
+        assertTrue(home.featured.isEmpty() && home.latestChapters.isEmpty() && home.trending.isEmpty())
+        assertTrue(wasm.searchManga("naruto", 1).getOrThrow().isEmpty())
+        assertTrue(
+            wasm.browseManga(page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST)
+                .getOrThrow().isEmpty()
+        )
+        assertTrue(wasm.getGenres().getOrThrow().isEmpty())
+    }
+
+    @Test
+    fun detailAndPagesStillSurfaceFetchFailure() = runBlocking {
+        val wasm = wasmScraperWith(ThrowingWasmFetcher())
+        assertTrue(wasm.getMangaDetail(detailSlug).isFailure)
+        assertTrue(wasm.getChapterPages(chapter44).isFailure)
+    }
+
+    @Test
+    fun httpCoversNormalisedSameHostUpgradedForeignBlanked() = runBlocking {
+        val homeHtml = """
+            <html><head><title>Manonga</title></head><body>
+            <div class="manga-item">
+              <div class="manga-heading"><a href="/manga/one-piece/">One Piece</a></div>
+              <div class="right-image"><img data-src="http://manonga.online/covers/onepiece.jpg"></div>
+            </div>
+            <div class="manga-item">
+              <div class="manga-heading"><a href="/manga/naruto/">Naruto</a></div>
+              <div class="right-image"><img data-src="http://foreign.example/naruto.jpg"></div>
+            </div>
+            </body></html>
+        """.trimIndent()
+        val fetcher = WasmTestSupport.FakeWasmFetcher(
+            mutableMapOf("$base/" to homeHtml.toByteArray(Charsets.UTF_8))
+        )
+        val wasm = wasmScraperWith(fetcher)
+        val covers = wasm.getHomeData().getOrThrow().featured.associate { it.slug to it.coverUrl }
+        assertEquals("https://manonga.online/covers/onepiece.jpg", covers["one-piece"])
+        assertEquals("", covers["naruto"])
+    }
 }

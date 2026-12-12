@@ -4,10 +4,10 @@
 use crate::ctx::Ctx;
 use crate::grid::{parse_grid, seen_push, write_item, BOX_SEL};
 use crate::helpers::{
-    clean_text, encode_for_url, encode_header_url, first_num, form_encode, parse_full_num,
+    clean_text, encode_for_url, encode_header_url, first_num, fix_cover, form_encode, parse_full_num,
     parse_i64_full, preferred_at, slug_after_series, slug_from_href, to_static, type_from,
 };
-use crate::host::{fetch_get, fetch_get_h, parse_doc, select_attr, select_text};
+use crate::host::{fetch_get, fetch_get_h, parse_doc, select_attr, select_text, try_fetch_get_h};
 use crate::json::{StrList, Writer};
 use crate::{arena_alloc, arena_concat, arena_copy, str_of};
 
@@ -22,7 +22,14 @@ fn page_text(ctx: &Ctx) -> &'static str {
 
 pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let base = ctx.base();
-    let doc = parse_doc(fetch_get(base), Some(base));
+    let doc = match try_fetch_get_h(base, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(64);
+            w.s("{\"featured\":[],\"latest\":[],\"trending\":[]}");
+            return w.packed();
+        }
+    };
 
     // Latest updates (builtin: first 40 boxes, skip incomplete cards,
     // distinctBy chapterUrl).
@@ -228,6 +235,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
             p_slugs.get_str(i),
             p_titles.get_str(i),
             p_covers.get_str(i),
+            base,
             "",
             "",
             "",
@@ -247,7 +255,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
         w.s(",\"mangaTitle\":");
         w.quoted(l_titles.get_str(i));
         w.s(",\"coverUrl\":");
-        w.quoted(l_covers.get_str(i));
+        w.quoted(fix_cover(base, l_covers.get_str(i)));
         w.s(",\"chapterNumber\":");
         let frac = l_fracs.get_str(i);
         w.number_parts(
@@ -275,6 +283,7 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
             p_slugs.get_str(i),
             p_titles.get_str(i),
             p_covers.get_str(i),
+            base,
             "",
             "",
             "",
@@ -297,7 +306,14 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
         "&page=",
         page_text(ctx),
     ]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let items = parse_grid(doc);
     let mut w = Writer::new(32 * 1024);
     w.push(b'[');
@@ -308,6 +324,7 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
             items.slugs.get_str(i),
             items.titles.get_str(i),
             items.covers.get_str(i),
+            base,
             items.statuses.get_str(i),
             items.types.get_str(i),
             items.latest_ints.get_str(i),
@@ -362,7 +379,14 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             }
         }
     }
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let items = parse_grid(doc);
     let sort = ctx.sort.unwrap_or("LATEST");
 
@@ -431,6 +455,7 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             items.slugs.get_str(idx),
             items.titles.get_str(idx),
             items.covers.get_str(idx),
+            base,
             items.statuses.get_str(idx),
             items.types.get_str(idx),
             items.latest_ints.get_str(idx),
@@ -509,7 +534,14 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
 pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let url = arena_concat(&[base, "/series"]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match try_fetch_get_h(url, "{}") {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let texts = select_text(doc, "a.subtitle[href*=\"genre\"]");
     let mut seen = StrList::new(texts.len());
     let mut out = StrList::new(texts.len());

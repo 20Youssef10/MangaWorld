@@ -16,6 +16,30 @@ fn transmute_static(s: &str) -> &'static str {
 // ─── cleanText / case helpers (BaseScraper.kt:183, Models.kt:26-57) ─────────
 
 /// Kotlin `String.trim()` approx: leading/trailing whitespace removed.
+/// Cover scheme normalisation (Issue 4): http:// covers for the base host
+/// upgrade to https://; http:// for any other host blank (per-image
+/// placeholder) instead of failing the whole list in the host validator.
+pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
+    if url.is_empty() || url.starts_with("https://") {
+        return url;
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let host = rest.split('/').next().unwrap_or("");
+        let base_host = base
+            .strip_prefix("https://")
+            .or_else(|| base.strip_prefix("http://"))
+            .unwrap_or(base)
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if !base_host.is_empty() && host.eq_ignore_ascii_case(base_host) {
+            return crate::arena_concat(&["https://", rest]);
+        }
+        return "";
+    }
+    url
+}
+
 pub(crate) fn trim(s: &str) -> &'static str {
     transmute_static(s.trim())
 }

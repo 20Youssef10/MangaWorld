@@ -8,8 +8,8 @@
 // the 99-fragment cap — see README "Alignment").
 
 use crate::helpers::{
-    absolute_url_base, clean_text, first_img_raw, first_num, parse_full_num, preferred_raw,
-    slug_from_href,
+    absolute_url_base, clean_text, first_img_raw, first_num, fix_cover, parse_full_num,
+    preferred_raw, slug_from_href,
 };
 use crate::host::{parse_doc, select_attr, select_html, select_text};
 use crate::json::{StrList, Writer};
@@ -106,7 +106,7 @@ pub(crate) fn parse_home(doc: i32, base: &str) -> (Cards, HomeLatest) {
             Some(s) => s,
             None => continue,
         };
-        let cover = absolute_url_base(base, preferred_raw(ds, lz, src_raw));
+        let cover = fix_cover(base, absolute_url_base(base, preferred_raw(ds, lz, src_raw)));
         let title_texts = select_text(
             frag,
             ".post-title a, .post-title h3 a, .item-summary .post-title a",
@@ -186,7 +186,7 @@ pub(crate) fn parse_grid(doc: i32, base: &str) -> Cards {
         if title.is_empty() {
             continue;
         }
-        let cover = absolute_url_base(base, preferred_raw(ds, lz, src_raw));
+        let cover = fix_cover(base, absolute_url_base(base, preferred_raw(ds, lz, src_raw)));
         cards.push(slug, title, cover, href, "");
     }
     cards

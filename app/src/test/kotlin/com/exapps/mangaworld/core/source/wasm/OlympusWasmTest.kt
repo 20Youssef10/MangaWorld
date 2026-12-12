@@ -332,6 +332,48 @@ class OlympusWasmTest {
         assertEquals(expected, wasm.getGenres().getOrThrow())
     }
 
+    // ─── Issue 3: fetch-failure degradation (requires rebuilt guest binary) ──
+
+    private class ThrowingWasmFetcher : WasmFetcher {
+        override suspend fun fetch(
+            method: String,
+            url: String,
+            body: ByteArray?,
+            headers: Map<String, String>,
+            maxBytes: Long,
+            timeoutMs: Int,
+            allowedHosts: Set<String>
+        ): WasmFetcher.Response =
+            throw com.exapps.mangaworld.core.source.script.ScriptHttpException("fetch failed (simulated)")
+    }
+
+    @Test
+    fun listEntriesDegradeToEmptyOnFetchFailure() = runBlocking {
+        val bytes = guestBytes()
+        val m = manifest(sha256Hex(bytes))
+        val factory = WasmRunnerFactory(
+            WasmTestSupport.newDispatcher(), ThrowingWasmFetcher(), WasmTestSupport.logger,
+            ChicoryGuestEngineFactory()
+        )
+        val runner = factory.create(m, bytes, sha256Hex(bytes)).getOrThrow()
+        val wasm = WasmScraper(
+            sourceId = "olympus",
+            pluginDescriptor = m,
+            invoker = runner,
+            telemetry = RecordingPluginTelemetry()
+        )
+        val home = wasm.getHomeData().getOrThrow()
+        assertTrue(home.featured.isEmpty() && home.latestChapters.isEmpty() && home.trending.isEmpty())
+        assertTrue(wasm.searchManga("x", 1).getOrThrow().isEmpty())
+        assertTrue(
+            wasm.browseManga(page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST)
+                .getOrThrow().isEmpty()
+        )
+        assertTrue(wasm.getGenres().getOrThrow().isEmpty())
+        // Detail/pages primary fetches still surface (no blanket swallow).
+        assertTrue(wasm.getMangaDetail(detailSlug).isFailure)
+    }
+
     @Test
     fun genresParitySynthetic() = runBlocking {
         // The pre-existing captured-style genre sample exercises the

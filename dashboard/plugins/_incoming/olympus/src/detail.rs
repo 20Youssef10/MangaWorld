@@ -6,7 +6,7 @@
 use crate::ctx::Ctx;
 use crate::helpers::{
     char_len, clean_text, contains_ci_ascii, contains_sub, encode_for_url, extract_views,
-    float_id_str, parse_full_num, parse_i64_full, preferred_at,
+    fix_cover, float_id_str, parse_full_num, parse_i64_full, preferred_at,
 };
 use crate::host::{fetch_get, parse_doc, select_attr, select_text, try_fetch_get_h};
 use crate::json::{StrList, Writer};
@@ -421,7 +421,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     w.s(",\"title\":");
     w.quoted(title);
     w.s(",\"coverUrl\":");
-    w.quoted(cover);
+    w.quoted(fix_cover(base, cover));
     if !artist.is_empty() {
         w.s(",\"artistName\":");
         w.quoted(artist);

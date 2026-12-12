@@ -102,6 +102,7 @@ pub(crate) fn write_item(
     slug: &str,
     title: &str,
     cover: &str,
+    base: &str,
     status: &str,
     type_: &str,
     latest_int: &str,
@@ -118,7 +119,7 @@ pub(crate) fn write_item(
     w.s(",\"title\":");
     w.quoted(title);
     w.s(",\"coverUrl\":");
-    w.quoted(cover);
+    w.quoted(crate::helpers::fix_cover(base, cover));
     if !status.is_empty() {
         w.s(",\"status\":");
         w.quoted(status);

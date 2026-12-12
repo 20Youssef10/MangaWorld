@@ -10,7 +10,10 @@ use crate::helpers::{
     from_type, list_contains, lower_owned, parse_i64_full, push_distinct, slug_from_href,
     starts_with_data_ci, take_chars, trim,
 };
-use crate::host::{fetch_get, fetch_get_headers, parse_doc, select_attr, select_html, select_text};
+use crate::host::{
+    fetch_get, fetch_get_headers, fetch_opt, fetch_opt_headers, parse_doc, select_attr,
+    select_html, select_text,
+};
 use crate::items::{f64_token, rating_tok, write_item, ItemFields};
 use crate::json::{StrList, Writer};
 use crate::wire::{
@@ -75,6 +78,7 @@ fn write_island_item(
             latest: None,
             url,
         },
+        base,
     );
 }
 
@@ -82,10 +86,18 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let headers =
         "{\"Accept\":\"text/html,application/xhtml+xml\",\"Accept-Language\":\"ar,en;q=0.9\"}";
-    let raw = fetch_get_headers(base, headers);
-    if str_of(raw).trim().is_empty() {
-        trap(); // builtin: error("Azora home HTML unavailable") on isBlank()
-    }
+    let raw = match fetch_opt_headers(base, headers) {
+        Some(b) if !str_of(b).trim().is_empty() => b,
+        // Guest degradation (Issue 3): a failed/blank home fetch yields an
+        // empty home DTO instead of trapping (builtin errors on blank;
+        // the guest surface prefers empty-list degradation for list-like
+        // entries — detail/pages still surface).
+        _ => {
+            let mut w = Writer::new(64);
+            w.s("{\"featured\":[],\"latest\":[],\"trending\":[]}");
+            return w.packed();
+        }
+    };
 
     // Latest chapters <- ChapterUpdatesSectionIsland.items
     let mut latest_w = Writer::new(16 * 1024);
@@ -379,7 +391,14 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
         base,
         "/\"}",
     ]);
-    let body: &'static [u8] = fetch_get_headers(url, headers);
+    let body: &'static [u8] = match fetch_opt_headers(url, headers) {
+        Some(b) => b,
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let text = str_of(body);
     if text.trim().is_empty() || !text.trim_start().starts_with('{') {
         trap(); // builtin: error("Azora API unavailable")
@@ -430,6 +449,7 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
                     latest: None,
                     url: item_url,
                 },
+                base,
             );
         }
     }
@@ -583,7 +603,14 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             url = arena_concat(&[url, "&genres=%2B", form_encode(g)]);
         }
     }
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match fetch_opt(url) {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let items = parse_series_list(doc, base);
 
     // Filter (UNKNOWN passes, as in the builtin) then sort.
@@ -630,6 +657,7 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
                 latest: None,
                 url: arena_concat(&[base, "/series/", slug]),
             },
+            base,
         );
     }
     w.push(b']');
@@ -662,7 +690,14 @@ fn sort_kept_by_title(idx: &mut StrList, titles: &StrList) {
 pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let url = arena_concat(&[base, "/series"]);
-    let doc = parse_doc(fetch_get(url), Some(base));
+    let doc = match fetch_opt(url) {
+        Some(body) => parse_doc(body, Some(base)),
+        None => {
+            let mut w = Writer::new(16);
+            w.s("[]");
+            return w.packed();
+        }
+    };
     let names = select_text(doc, "a[href*='/series?genres='], a[href*='genres=']");
     let mut out = StrList::new(names.len().max(1));
     for i in 0..names.len() {

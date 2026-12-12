@@ -365,7 +365,7 @@ pub(crate) fn write_card_item(
             id: arena_concat(&["mangasid_", slug]),
             slug,
             title: cards.titles.get_str(i),
-            cover: cards.covers.get_str(i),
+            cover: crate::helpers::fix_cover(base, cards.covers.get_str(i)),
             genres: Some(&genres),
             status: Some(cards.statuses.get_str(i)),
             type_: None,

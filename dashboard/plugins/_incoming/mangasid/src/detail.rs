@@ -426,7 +426,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     w.s(",\"title\":");
     w.quoted(title);
     w.s(",\"coverUrl\":");
-    w.quoted(cover);
+    w.quoted(crate::helpers::fix_cover(base, cover));
     w.s(",\"alternativeTitles\":[");
     for i in 0..alt_titles.len() {
         if i > 0 {

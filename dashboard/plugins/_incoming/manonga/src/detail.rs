@@ -1,7 +1,7 @@
 // Detail entry and its h3/title helpers; moved verbatim, see README.md.
 
 use crate::ctx::Ctx;
-use crate::helpers::{contains_ci_ascii, first_num};
+use crate::helpers::{contains_ci_ascii, first_num, fix_cover};
 use crate::host::{fetch_get, parse_doc, resolve_url, select_attr, select_text};
 use crate::json::{StrList, Writer};
 use crate::{arena_alloc, arena_concat, arena_copy, str_of, trap};
@@ -159,7 +159,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     w.s(",\"title\":");
     w.quoted(title);
     w.s(",\"coverUrl\":");
-    w.quoted(cover);
+    w.quoted(fix_cover(base, cover));
     w.s(",\"authorName\":");
     w.quoted(author);
     w.s(",\"artistName\":");

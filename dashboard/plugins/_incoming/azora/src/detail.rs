@@ -88,6 +88,7 @@ fn write_detail(
     chapters: &Chapters,
     related_json: Option<&'static [u8]>,
     url: &str,
+    base: &str,
 ) -> i64 {
     let mut w = Writer::new(64 * 1024);
     w.s("{\"id\":");
@@ -97,7 +98,7 @@ fn write_detail(
     w.s(",\"title\":");
     w.quoted(title);
     w.s(",\"coverUrl\":");
-    w.quoted(cover);
+    w.quoted(crate::helpers::fix_cover(base, cover));
     if let Some(alts) = alt_titles {
         w.s(",\"alternativeTitles\":[");
         for i in 0..alts.len() {
@@ -393,6 +394,7 @@ fn detail_from_island(
         &chapters,
         related_slice,
         url,
+        base,
     )
 }
 
@@ -656,6 +658,7 @@ fn detail_from_static(doc: i32, raw: &'static [u8], slug: &str, url: &str, base:
         &chapters,
         None,
         url,
+        base,
     )
 }
 

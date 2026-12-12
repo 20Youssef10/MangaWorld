@@ -117,7 +117,7 @@ pub(crate) fn item_fields(body: &'static [u8], obj: usize, base: &str) -> Option
         return None;
     }
     let title = clean_text(crate::jsonx::obj_str_def(body, obj, "title", slug));
-    let cover = encode_for_url(obj_str(body, obj, "thumbnail"));
+    let cover = crate::helpers::fix_cover(base, encode_for_url(obj_str(body, obj, "thumbnail")));
     let mut genres = StrList::new(128);
     let metadata = obj_get(body, obj, "metadata");
     let mut type_raw: &'static str = "";
@@ -257,7 +257,7 @@ fn zip_str(list: &StrList, i: usize) -> &'static str {
 /// Cap the zip index at the href count (all four lists are selected over
 /// the same anchor set; h3/img sub-lists can only shrink or shift when an
 /// anchor lacks the child — the documented manonga-class limitation).
-pub(crate) fn collect_grid(doc: i32) -> GridItems {
+pub(crate) fn collect_grid(doc: i32, base: &str) -> GridItems {
     let hrefs = select_attr(doc, "a[href^='/series/']", "href");
     let titles = select_text(doc, "a[href^='/series/'] h3");
     let cover_ds = select_attr(doc, "a[href^='/series/'] img", "data-src");
@@ -320,7 +320,7 @@ pub(crate) fn collect_grid(doc: i32) -> GridItems {
         ] {
             let t = cand.trim();
             if !t.is_empty() && !t.starts_with("data:") {
-                cover = encode_for_url(t);
+                cover = crate::helpers::fix_cover(base, encode_for_url(t));
                 break;
             }
         }

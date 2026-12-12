@@ -8,6 +8,30 @@
 use crate::json::{StrList, Writer};
 use crate::{arena_alloc, arena_concat, str_of};
 
+/// Cover scheme normalisation (Issue 4): http:// covers for the base host
+/// upgrade to https://; http:// for any other host blank (per-image
+/// placeholder) instead of failing the whole list in the host validator.
+pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
+    if url.is_empty() || url.starts_with("https://") {
+        return url;
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let host = rest.split('/').next().unwrap_or("");
+        let base_host = base
+            .strip_prefix("https://")
+            .or_else(|| base.strip_prefix("http://"))
+            .unwrap_or(base)
+            .split('/')
+            .next()
+            .unwrap_or("");
+        if !base_host.is_empty() && host.eq_ignore_ascii_case(base_host) {
+            return crate::arena_concat(&["https://", rest]);
+        }
+        return "";
+    }
+    url
+}
+
 pub(crate) fn find_index_str(list: &StrList, needle: &str) -> Option<usize> {
     for i in 0..list.len() {
         if list.get_str(i) == needle {
