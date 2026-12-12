@@ -326,17 +326,20 @@ service cloud.firestore {
         allow read, write: if owner(userId);
       }
 
-      match /preferences/{document=**} {
-        // Legacy `preferences/achievements` is carved out below (server-owned
-        // since the achievements cutover); every other preference doc stays
-        // owner read/write. The carve-out keys off request.path, NOT the
-        // recursive-wildcard variable: emulator verification showed the
-        // `document` binding for `**` does not compare equal to the final
-        // segment, so `document != 'achievements'` silently granted the
-        // legacy doc. The path check also covers any forged subcollection
-        // under it.
-        allow read, write: if owner(userId)
-          && !request.path.matches('.*/preferences/achievements(/.*)?');
+      // Preference docs are DIRECT children only (reader, reading_positions_*
+      // — no subcollections exist under any preference doc in app or
+      // dashboard code), so this is a single-segment match: its `document`
+      // binding DOES equal the final segment, unlike the `{document=**}`
+      // binding (emulator-verified: `**` never compared equal, and a
+      // request.path regex over-denied ordinary docs — both abandoned).
+      // Read is split from write so collection LIST queries (position
+      // pull/sweep over the whole preferences collection) stay provable;
+      // the legacy achievements doc is read-owned below but never writable.
+      // Deeper paths match nothing here and default-deny — that includes
+      // forged subcollections under preferences/achievements.
+      match /preferences/{document} {
+        allow read: if owner(userId);
+        allow write: if owner(userId) && document != 'achievements';
       }
 
       // Legacy achievements sync doc: frozen read-only history. The app no
