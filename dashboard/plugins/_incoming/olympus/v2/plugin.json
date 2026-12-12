@@ -1,0 +1,29 @@
+{
+  "allowedHosts": [
+    "olympustaff.com",
+    "fareeqx.com",
+    "cdn.fareeqx.com",
+    "i.ibb.co"
+  ],
+  "baseUrl": "https://olympustaff.com",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "olympus",
+  "issuedAt": "2026-12-12T01:17:42Z",
+  "logo": "olympus/v2/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "تيم اكس",
+    "en": "Olympus"
+  },
+  "requiresPermission": false,
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 2,
+  "wasmApi": 1,
+  "wasmSha256": "9de0800aa745954a32418c2f1dfe91735a2f22b9a1c972b1710a626eda646cb2",
+  "signature": "ed25519:official-1:cILnqGdhbzRryF/86jLG1jwHRd84VeEIOjVl80RaR9fZvWVNB+d4ZTOaAPdFM/Fvi5dToOchvjE0w4TnzY1rCw=="
+}
