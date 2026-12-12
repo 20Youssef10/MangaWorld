@@ -1,0 +1,27 @@
+{
+  "allowedHosts": [
+    "meshmanga.com",
+    "appswat.com"
+  ],
+  "baseUrl": "https://meshmanga.com",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "meshmanga",
+  "issuedAt": "2026-12-12T01:17:42Z",
+  "logo": "meshmanga/v2/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا سوات",
+    "en": "MeshManga"
+  },
+  "requiresPermission": false,
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 2,
+  "wasmApi": 1,
+  "wasmSha256": "a89a49fc00f43454bfa1f730d0036a80f40ad5827620191ddc2c5a5f435212d9",
+  "signature": "ed25519:official-1:mF0vrtZRb7Y4iDMBaK4c+Pb88pJ31k1Xvo9QaTZnyTfzKJS3HW8jCkzyPkh0oTblNfdxBMIzXwpNJvDyaMtYAA=="
+}
