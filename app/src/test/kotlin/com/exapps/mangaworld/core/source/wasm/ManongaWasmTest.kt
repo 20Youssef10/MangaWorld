@@ -4,13 +4,11 @@ import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.MangaType
 import com.exapps.mangaworld.domain.model.SortBy
 import java.io.File
 import java.security.MessageDigest
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -157,7 +155,7 @@ class ManongaWasmTest {
         assertTrue("expected load-gate success, got $result", result.isSuccess)
     }
 
-    // ─── entry-by-entry DTO parity against the JS oracle ─────────────────────
+    // ─── entry-by-entry guest spot checks (oracle retired with Rhino) ───────
 
     @Test
     fun homeParity() = runBlocking {
@@ -179,8 +177,6 @@ class ManongaWasmTest {
 
     @Test
     fun browseParity() = runBlocking {
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-        ).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
@@ -193,9 +189,6 @@ class ManongaWasmTest {
 
     @Test
     fun browseGenreParity() = runBlocking {
-            page = 1, genre = "أكشن", status = MangaStatus.ONGOING,
-            type = MangaType.MANGA, sortBy = SortBy.POPULARITY
-        ).getOrThrow()
         val (wasm, fetcher) = wasmScraper()
         val actual = wasm.browseManga(
             page = 1, genre = "أكشن", status = MangaStatus.ONGOING,
