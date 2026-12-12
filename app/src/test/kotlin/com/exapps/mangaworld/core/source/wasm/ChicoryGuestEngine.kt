@@ -17,7 +17,6 @@ import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
 import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
 import com.exapps.mangaworld.core.source.scriptshared.ScriptException
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
-import java.util.concurrent.atomic.AtomicReference
 import java.util.stream.Collectors
 import kotlinx.coroutines.CancellationException
 
@@ -43,20 +42,28 @@ internal class ChicoryGuestEngine(
     private val maxGuestMemoryPages: Int = WasmContract.WASM_MAX_GUEST_MEMORY_PAGES
 ) : GuestEngine {
 
-    private val executingThread = AtomicReference<Thread?>(null)
+    // Same shared-state flaw as the former WamrGuestEngine shape (fixed
+    // there with TerminationTracker): a single-slot thread reference lets a
+    // concurrent call overwrite the timeout target and a finally-block
+    // null-out another call's registration. Track the SET of executing
+    // threads instead; onTimeout interrupts a snapshot of all of them
+    // (the runner watchdog names no specific call — same semantics as the
+    // production terminate-all).
+    private val executingThreads = java.util.concurrent.ConcurrentHashMap.newKeySet<Thread>()
 
     override fun onTimeout() {
-        executingThread.get()?.interrupt()
+        executingThreads.toList().forEach { it.interrupt() }
     }
 
     override fun invokeGuest(entryId: Int, ctxBytes: ByteArray, session: WasmBridgeSession): ByteArray {
-        executingThread.set(Thread.currentThread())
+        val self = Thread.currentThread()
+        executingThreads.add(self)
         try {
             return invokeGuestInternal(entryId, ctxBytes, session)
         } catch (e: ChicoryInterruptedException) {
             throw CancellationException("wasm interrupted")
         } finally {
-            executingThread.set(null)
+            executingThreads.remove(self)
             Thread.interrupted()
         }
     }

@@ -77,9 +77,9 @@ internal object WamrNative {
  *
  * Timeout mapping (slice 7): `WasmRunner` keeps the wall-clock
  * `withTimeout`; on expiry it calls [onTimeout], which flags the call and
- * invokes `wasm_runtime_terminate` for the in-flight instance (token map in
+ * invokes `wasm_runtime_terminate` for the in-flight instances (token map in
  * the shim). The native call then unwinds as a trap, recognised here via
- * [terminateRequested] and converted to [CancellationException] so the
+ * the call's own termination flag and converted to [CancellationException] so the
  * runner's original timeout/cancellation propagates unchanged.
  *
  * Fuel (freeze Q2): `WAMR_BUILD_INSTRUCTION_METERING=1` counts executed
@@ -89,21 +89,55 @@ internal object WamrNative {
  * selector result). Wall-clock remains the primary CPU bound. PROVISIONAL
  * until measured against real guests on device.
  */
+/**
+ * Per-invocation termination tracking (fleet race fix): each in-flight call
+ * owns an [java.util.concurrent.atomic.AtomicBoolean] flag keyed by its
+ * registration token. The previous shape — one shared `currentToken` +
+ * `terminateRequested` pair on the engine — raced under concurrent calls
+ * on the same engine: call B's registration reset A's flag and overwrote
+ * A's token, so A's watchdog termination landed in A's catch with the flag
+ * cleared and surfaced as a spurious `ScriptResultException` non-fatal
+ * instead of `CancellationException` (and symmetrically a timeout could
+ * terminate the wrong instance). `terminateAll` semantics are unchanged
+ * (the runner's watchdog has no token to name — it terminates everything
+ * in flight), but each call now consults ONLY its own flag, and calls
+ * registering after the snapshot are unaffected.
+ */
+internal class TerminationTracker {
+    private val active = java.util.concurrent.ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicBoolean>()
+
+    fun register(token: Long): java.util.concurrent.atomic.AtomicBoolean {
+        val flag = java.util.concurrent.atomic.AtomicBoolean(false)
+        active[token] = flag
+        return flag
+    }
+
+    fun unregister(token: Long) {
+        active.remove(token)
+    }
+
+    /** Marks every currently-registered flag and returns the token snapshot. */
+    fun terminateAll(): List<Long> {
+        val snapshot = active.entries.toList()
+        snapshot.forEach { it.value.set(true) }
+        return snapshot.map { it.key }
+    }
+}
+
+/** Defence-in-depth match: WAMR's user-termination trap detail. Narrow on purpose. */
+internal fun isWasmUserTerminated(message: String?): Boolean =
+    message?.contains("terminated by user", ignoreCase = true) == true
+
 internal class WamrGuestEngine(
     private val moduleHandle: Long,
     private val maxPages: Int
 ) : GuestEngine {
 
-    @Volatile
-    private var currentToken: Long = 0
-
-    @Volatile
-    private var terminateRequested: Boolean = false
+    private val terminations = TerminationTracker()
 
     override fun invokeGuest(entryId: Int, ctxBytes: ByteArray, session: WasmBridgeSession): ByteArray {
         val token = WasmBridgeDispatch.register(session)
-        currentToken = token
-        terminateRequested = false
+        val terminateRequested = terminations.register(token)
         try {
             return WamrNative.invoke(
                 moduleHandle = moduleHandle,
@@ -123,7 +157,7 @@ internal class WamrGuestEngine(
         } catch (e: WasmNativeException) {
             return when (e.code) {
                 WasmNativeException.CODE_TRAP_FUEL ->
-                    if (terminateRequested) {
+                    if (terminateRequested.get() || isWasmUserTerminated(e.message)) {
                         // Watchdog fired concurrently with the fuel trap: the
                         // caller's timeout/cancellation is the outcome.
                         throw CancellationException("wasm terminated")
@@ -149,21 +183,26 @@ internal class WamrGuestEngine(
                 WasmNativeException.CODE_INSTANTIATE_FAILED ->
                     throw ScriptCompileException(e.message ?: "wasm instantiate failed")
                 WasmNativeException.CODE_TRAP_GENERIC -> {
-                    if (terminateRequested) throw CancellationException("wasm terminated")
+                    // Defence in depth: user-termination detail maps to
+                    // CancellationException even if this call's flag was
+                    // never marked (registration/termination race windows).
+                    if (terminateRequested.get() || isWasmUserTerminated(e.message)) {
+                        throw CancellationException("wasm terminated")
+                    }
                     trapResultOrThrow(session, entryId, "wasm guest trapped (${e.message})")
                 }
                 else -> throw ScriptResultException(e.message ?: "wasm native failure ${e.code}")
             }
         } finally {
-            currentToken = 0
+            terminations.unregister(token)
             WasmBridgeDispatch.unregister(token)
         }
     }
 
     override fun onTimeout() {
-        terminateRequested = true
-        val token = currentToken
-        if (token != 0L) {
+        // Snapshot first, then terminate each: calls registering after the
+        // snapshot are unaffected (their own flag starts false).
+        terminations.terminateAll().forEach { token ->
             try {
                 WamrNative.terminateByToken(token)
             } catch (_: LinkageError) {
@@ -172,6 +211,7 @@ internal class WamrGuestEngine(
             }
         }
     }
+
 }
 
 /**
