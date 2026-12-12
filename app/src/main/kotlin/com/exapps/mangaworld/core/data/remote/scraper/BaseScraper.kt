@@ -110,7 +110,11 @@ abstract class BaseScraperImpl(
 
     protected suspend fun fetchDocument(url: String, extraHeaders: Map<String, String> = emptyMap()): Document =
         withContext(Dispatchers.IO) {
-            val effectiveUrl = upgradeHttpForDeclaredHost(url)
+            // Defensive trim: stored chapter URLs written before the
+            // extraction-side trims (or by other paths) can carry padding;
+            // trim centrally here without touching redirect/host-gate
+            // semantics downstream (the gate sees the same canonical URL).
+            val effectiveUrl = upgradeHttpForDeclaredHost(url.trim())
             // Strict URI parsing throws on non-ASCII/space characters that are
             // perfectly legal for OkHttp — guard it so scraped Arabic hrefs don't
             // become hard failures (M-review; root amplifier of genre bugs).

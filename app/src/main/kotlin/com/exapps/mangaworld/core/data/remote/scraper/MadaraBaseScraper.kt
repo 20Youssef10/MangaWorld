@@ -222,9 +222,13 @@ open class MadaraBaseScraper(
             .mapNotNull { img ->
                 // For lazy-loaded images, src may be a base64 placeholder or SVG.
                 // Always prefer data-src if present, otherwise use abs:src but skip data: URIs.
-                val dataSrc = img.attr("data-src").ifEmpty { null }
-                val absSrc = img.attr("abs:src").ifEmpty { null }
-                val src = img.attr("src").ifEmpty { null }
+                // Trim FIRST (audit 2026-12-12: live reader attrs carry
+                // leading spaces/tabs/newlines; padded values defeat the
+                // data:/startsWith guards below and poison stored page URLs).
+                val dataSrc = img.attr("data-src").trim().ifEmpty { null }
+                    ?.takeIf { !it.startsWith("data:") }
+                val absSrc = img.attr("abs:src").trim().ifEmpty { null }
+                val src = img.attr("src").trim().ifEmpty { null }
                 val actualSrc = dataSrc
                     ?: absSrc?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
                     ?: src?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }

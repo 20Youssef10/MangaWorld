@@ -121,9 +121,11 @@ open class MangaReaderBaseScraper(
         )?.let { img ->
             // For lazy-loaded images, src may be a base64 placeholder or SVG.
             // Always prefer data-src if present, otherwise use abs:src but skip data: URIs.
-            val dataSrc = img.attr("data-src").ifEmpty { null }?.takeIf { !it.startsWith("data:") }
-            val absSrc = img.attr("abs:src").ifEmpty { null }
-            val src = img.attr("src").ifEmpty { null }
+            // Trim FIRST (audit 2026-12-12: leading whitespace in attrs
+            // defeats the data:/startsWith guards and poisons stored URLs).
+            val dataSrc = img.attr("data-src").trim().ifEmpty { null }?.takeIf { !it.startsWith("data:") }
+            val absSrc = img.attr("abs:src").trim().ifEmpty { null }
+            val src = img.attr("src").trim().ifEmpty { null }
             val realSrc = dataSrc
                 ?: absSrc?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
                 ?: src?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
@@ -247,9 +249,11 @@ open class MangaReaderBaseScraper(
             .mapNotNull { img ->
                 // For lazy-loaded images, src may be a base64 placeholder or SVG.
                 // Always prefer data-src if present, otherwise use abs:src but skip data: URIs.
-                val dataSrc = img.attr("data-src").ifEmpty { null }?.takeIf { !it.startsWith("data:") }
-                val absSrc = img.attr("abs:src").ifEmpty { null }
-                val src = img.attr("src").ifEmpty { null }
+                // Trim FIRST (audit 2026-12-12: leading whitespace in attrs
+                // defeats the data:/startsWith guards and poisons stored URLs).
+                val dataSrc = img.attr("data-src").trim().ifEmpty { null }?.takeIf { !it.startsWith("data:") }
+                val absSrc = img.attr("abs:src").trim().ifEmpty { null }
+                val src = img.attr("src").trim().ifEmpty { null }
                 val actualSrc = dataSrc
                     ?: absSrc?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
                     ?: src?.takeIf { !it.startsWith("data:") && !it.contains("readerarea.svg") }
@@ -327,7 +331,7 @@ open class MangaReaderBaseScraper(
             }
         }
         return slots.mapIndexedNotNull { index, img ->
-            val cdnUrl = img.attr("abs:data-cdn-url").ifEmpty { img.attr("data-cdn-url") }
+            val cdnUrl = img.attr("abs:data-cdn-url").trim().ifEmpty { img.attr("data-cdn-url").trim() }
             if (cdnUrl.isBlank()) return@mapIndexedNotNull null
             val url = if (cdnUrl.startsWith("http")) cdnUrl else cdnUrl.absoluteUrl()
             ChapterPage(index = index, url = url, headers = buildImageHeaders(url, chapterUrl))

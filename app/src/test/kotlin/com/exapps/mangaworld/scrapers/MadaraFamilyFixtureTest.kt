@@ -3,8 +3,16 @@ package com.exapps.mangaworld.scrapers
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.core.data.remote.scraper.MadaraBaseScraper
 import com.exapps.mangaworld.domain.repository.SettingsRepository
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -23,11 +31,15 @@ import org.junit.Test
  */
 class MadaraFamilyFixtureTest {
 
+    private val settings: SettingsRepository = mockk {
+        every { getCookies(any()) } returns flowOf(null)
+    }
+
     private val scraper = MadaraBaseScraper(
         OkHttpClient(),
         "lekmanga",
         "https://mangalik.net",
-        mockk<SettingsRepository>(relaxed = true)
+        settings
     )
 
     private fun detailDoc() = Jsoup.parse(
@@ -85,6 +97,48 @@ class MadaraFamilyFixtureTest {
         val title = chapters[12f]?.title.orEmpty()
         assertTrue(!title.contains("الفصل"))
     }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun readerPagesTrimPaddedAttrsAndSkipPaddedPlaceholders() = runTest {
+        // Live-audit evidence (2026-12-12): reader src/data-src values on
+        // Madara-family sites carry leading spaces/tabs/newlines. Trimming
+        // must happen BEFORE the data: placeholder guard and startsWith
+        // checks, or padded placeholders leak and padded URLs poison DTOs.
+        val html = """
+            <html><head><title>سبايدر مانجا 1</title></head><body>
+            <div class="reading-content">
+              <div class="page-break"><img data-src="  https://mangalik.net/wp-content/uploads/p1.jpg  " src="data:image/gif;base64,AAAA"></div>
+              <div class="page-break"><img data-src=" data:image/gif;base64,BBBB" src="https://mangalik.net/wp-content/uploads/p2.jpg"></div>
+              <div class="page-break"><img src="	https://mangalik.net/wp-content/uploads/p3.jpg
+"></div>
+            </div>
+            </body></html>
+        """.trimIndent()
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("stub")
+                    .body(html.toByteArray(Charsets.UTF_8).toResponseBody("text/html".toMediaType()))
+                    .build()
+            }
+            .build()
+        val pages = MadaraBaseScraper(client, "lekmanga", "https://mangalik.net", settings)
+            .getChapterPages("https://mangalik.net/manga/one-piece/1/").getOrThrow()
+        assertEquals(
+            listOf(
+                "https://mangalik.net/wp-content/uploads/p1.jpg",
+                "https://mangalik.net/wp-content/uploads/p2.jpg",
+                "https://mangalik.net/wp-content/uploads/p3.jpg"
+            ),
+            pages.map { it.url }
+        )
+    }
+
     @Test
     fun `live mangalik admin-ajax HTML chapters parse through real parser`() {
         // Live capture: mangalik.net manga_get_chapters returns RAW HTML

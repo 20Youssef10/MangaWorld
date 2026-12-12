@@ -58,4 +58,25 @@ class MangaReaderThemeFixtureTest {
 
         assertTrue(cards.all { it.coverUrl.startsWith("https://hijala.com/") })
     }
+
+    @Test
+    fun `padded cover attrs are trimmed through real parser`() {
+        // Live-audit evidence (2026-12-12): cover data-src/src values carry
+        // leading whitespace on Madara/MangaReader-family sites; the stored
+        // coverUrl must be the trimmed value (placeholder data: still skipped).
+        val doc = Jsoup.parse(
+            """
+            <html><body>
+            <div class="listupd"><div class="bs"><div class="bsx">
+              <a href="https://hijala.com/naruto/"><img data-src="  https://hijala.com/wp-content/uploads/naruto.jpg " src="data:image/gif;base64,AAAA"></a>
+              <div class="tt">ناروتو</div>
+            </div></div></div>
+            </body></html>
+            """.trimIndent(),
+            "https://hijala.com"
+        )
+        val cards = scraper.cards(doc)
+        assertEquals(1, cards.size)
+        assertEquals("https://hijala.com/wp-content/uploads/naruto.jpg", cards[0].coverUrl)
+    }
 }

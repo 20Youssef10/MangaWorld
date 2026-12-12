@@ -223,6 +223,12 @@ class CloudflareDetectorTest {
         FetchProbe(client).fetch("http://example.com/series/solo/")
         assertEquals(listOf("https://example.com/series/solo/"), seen)
 
+        // Defensive trim (stored chapter URLs from before the extraction-side
+        // trims): padded URLs go on the wire trimmed (and upgraded above).
+        seen.clear()
+        FetchProbe(client).fetch("  http://example.com/series/solo/  ")
+        assertEquals(listOf("https://example.com/series/solo/"), seen)
+
         val probe = FetchProbe(client)
         assertEquals("https://example.com/x", probe.absolutize("http://example.com/x"))
         assertEquals("http://foreign.example/x", probe.absolutize("http://foreign.example/x"))
