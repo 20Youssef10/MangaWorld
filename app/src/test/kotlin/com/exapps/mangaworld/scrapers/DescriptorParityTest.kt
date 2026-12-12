@@ -218,12 +218,17 @@ class DescriptorParityTest {
         builtin = { LinkMangaScraper(it, settings) }
     )
 
+    // Mangaleko v2 (2026-12-12): live site now canonical on mangaleknet.com
+    // (/manga/ paths; device egress redirects manga-leko.site there and the
+    // v1 host gate rejected the hop). Fixtures recaptured from the new
+    // origin; the builtin's hardcoded old baseUrl is bridged by the
+    // host-blind path stub + absolute hrefs, as in the mangalionz case.
     private val mangaleko = Spec(
-        id = "mangaleko", slug = "wanna-go-grocery-shopping-together",
-        detailPath = "/manhwa/wanna-go-grocery-shopping-together/",
-        chapterPath = "/manhwa/wanna-go-grocery-shopping-together/59/",
-        chapterUrl = "https://manga-leko.site/manhwa/wanna-go-grocery-shopping-together/59/",
-        manifestRes = "manifests/mangaleko_v1_plugin.json", expectDetailChapters = true,
+        id = "mangaleko", slug = "ceres-the-time-healer",
+        detailPath = "/manga/ceres-the-time-healer/",
+        chapterPath = "/manga/ceres-the-time-healer/40/",
+        chapterUrl = "https://mangaleknet.com/manga/ceres-the-time-healer/40/",
+        manifestRes = "manifests/mangaleko_v2_plugin.json", expectDetailChapters = true,
         builtin = { MangaLekoScraper(it, settings) }
     )
 
