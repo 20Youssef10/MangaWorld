@@ -60,7 +60,7 @@ object SourceUiTestFixtures {
         return m
     }
 
-    private fun fakePlugin(id: String, scraper: MangaScraper? = null): SourcePlugin {
+    private fun fakePlugin(id: String, scraper: MangaScraper? = null, logo: String? = null): SourcePlugin {
         val manifest = PluginManifest(
             id = SourceId(id),
             version = 1,
@@ -68,7 +68,7 @@ object SourceUiTestFixtures {
             issuedAt = "2026-09-24T00:00:00Z",
             bridgeApi = null,
             names = mapOf("ar" to id),
-            logo = null,
+            logo = logo,
             engine = SourceEngine.MADARA,
             engineApi = 1,
             baseUrl = "https://$id.example",
@@ -102,6 +102,6 @@ object SourceUiTestFixtures {
      * A standalone fake plugin for [id] — used by tests that register a source
      * into an existing registry (late registration / observable rows).
      */
-    fun newPlugin(id: String, scraper: MangaScraper? = null): SourcePlugin =
-        fakePlugin(id, scraper)
+    fun newPlugin(id: String, scraper: MangaScraper? = null, logo: String? = null): SourcePlugin =
+        fakePlugin(id, scraper, logo)
 }

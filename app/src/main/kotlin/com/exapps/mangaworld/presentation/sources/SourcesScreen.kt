@@ -198,7 +198,11 @@ private fun SourceGridCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Real site logo
+            // Real site logo. A failed Coil load must fall through to the
+            // drawable/letter branches below — AsyncImage alone draws
+            // nothing on error, which blanked the tile whenever the
+            // manifest logo URL 404'd (the Dec 2026 promotion window).
+            var logoFailed by remember(source.logoUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .size(56.dp)
@@ -213,10 +217,10 @@ private fun SourceGridCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (source.logoUrl != null) {
+                if (source.logoUrl != null && !logoFailed) {
                     // Logo-as-data (slice 4): Coil loads the manifest logo on
-                    // the shared client; on error it draws nothing and the
-                    // letter avatar beneath remains. Host-gate NOT widened.
+                    // the shared client; on error the state flips to the
+                    // drawable/letter fallback below. Host-gate NOT widened.
                     AsyncImage(
                         model = source.logoUrl,
                         contentDescription = source.name,
@@ -224,7 +228,10 @@ private fun SourceGridCard(
                             .size(40.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .then(if (!isEnabled) Modifier.background(Color.Black.copy(alpha = 0.3f)) else Modifier),
-                        contentScale = ContentScale.Fit
+                        contentScale = ContentScale.Fit,
+                        onState = { state ->
+                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                        }
                     )
                 } else if (source.logoRes != 0) {
                     Image(

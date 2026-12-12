@@ -65,12 +65,16 @@ fun SourceSettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (source.logoUrl != null) {
+                var logoFailed by remember(source.logoUrl) { mutableStateOf(false) }
+                if (source.logoUrl != null && !logoFailed) {
                     AsyncImage(
                         model = source.logoUrl,
                         contentDescription = source.name,
                         modifier = Modifier.size(36.dp).padding(end = 12.dp),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        onState = { state ->
+                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                        }
                     )
                 } else if (source.logoRes != 0) {
                     androidx.compose.foundation.Image(

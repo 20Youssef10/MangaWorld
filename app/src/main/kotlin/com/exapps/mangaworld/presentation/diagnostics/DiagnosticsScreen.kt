@@ -46,7 +46,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -482,6 +484,7 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
 
             Spacer(Modifier.width(10.dp))
 
+            var logoFailed by remember(status.source.logoUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -489,14 +492,17 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
                     .background(brandColor),
                 contentAlignment = Alignment.Center
             ) {
-                if (status.source.logoUrl != null) {
+                if (status.source.logoUrl != null && !logoFailed) {
                     coil.compose.AsyncImage(
                         model = status.source.logoUrl,
                         contentDescription = status.source.name,
                         modifier = Modifier
                             .size(32.dp)
                             .clip(RoundedCornerShape(8.dp)),
-                        contentScale = ContentScale.Fit
+                        contentScale = ContentScale.Fit,
+                        onState = { state ->
+                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                        }
                     )
                 } else if (status.source.logoRes != 0) {
                     androidx.compose.foundation.Image(

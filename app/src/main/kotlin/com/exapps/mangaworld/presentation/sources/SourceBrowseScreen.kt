@@ -86,11 +86,21 @@ fun SourceBrowseScreen(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        // A failed logo load falls back to the drawable (or
+                        // nothing) instead of leaving a blank slot.
+                        var logoFailed by remember(uiState.sourceEntry?.logoUrl) { mutableStateOf(false) }
                         AsyncImage(
-                            model = uiState.sourceEntry?.logoUrl ?: uiState.sourceEntry?.logoRes ?: 0,
+                            model = if (logoFailed) {
+                                uiState.sourceEntry?.logoRes ?: 0
+                            } else {
+                                uiState.sourceEntry?.logoUrl ?: uiState.sourceEntry?.logoRes ?: 0
+                            },
                             contentDescription = uiState.sourceEntry?.name ?: uiState.source.value,
                             modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)),
-                            contentScale = ContentScale.Crop
+                            contentScale = ContentScale.Crop,
+                            onState = { state ->
+                                if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                            }
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(uiState.sourceEntry?.name ?: stringResource(R.string.unknown), color = MangaColors.OnSurface)

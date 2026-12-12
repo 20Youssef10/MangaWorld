@@ -224,4 +224,44 @@ class SourceRowsReactiveTest {
         runCurrent()
         assertEquals(1, mapper.entries().count { it.id == "dupe" })
     }
+
+    // ── logo-as-data: manifest logo reaches the row as an absolute URL ─────
+
+    @Test
+    fun remoteEntryCarriesResolvedManifestLogoUrl() = runTest {
+        val registry = SourceUiTestFixtures.registry()
+        val mapper = SourceUiMapper(
+            registry = registry,
+            resolver = SourceDisplayResolver(context()),
+            indexStore = SignalingIndex(),
+            scope = CoroutineScope(StandardTestDispatcher(testScheduler))
+        )
+        runCurrent()
+
+        // Version-pinned dashboard-relative ref (the areascans/mangalionz/
+        // starz/procomic fleet report shape): the entry must expose the
+        // distribution-joined absolute URL with logoRes 0 (remote display),
+        // so screens take the Coil branch — and, on load error, the
+        // drawable/letter fallback.
+        registry.registerVerified(
+            SourceUiTestFixtures.newPlugin("areascans", logo = "areascans/v1/logo.png"),
+            PluginOrigin.OFFICIAL
+        )
+        runCurrent()
+        val entry = mapper.entry("areascans")
+        assertNotNull(entry)
+        assertEquals(
+            "https://mangaworld-admin.vercel.app/plugins/areascans/v1/logo.png",
+            entry?.logoUrl
+        )
+        assertEquals(0, entry?.logoRes)
+
+        // Null manifest logo (manonga): no URL branch — letter avatar path.
+        registry.registerVerified(
+            SourceUiTestFixtures.newPlugin("manonga"),
+            PluginOrigin.OFFICIAL
+        )
+        runCurrent()
+        assertNull(mapper.entry("manonga")?.logoUrl)
+    }
 }
