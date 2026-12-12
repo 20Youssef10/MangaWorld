@@ -113,6 +113,24 @@ describe("PUT /api/settings", () => {
     expect(publishedTemplate.parameters.a).toEqual({ defaultValue: { value: "1" }, valueType: "NUMBER" });
   });
 
+  it("shares the transport ceiling: >2000-char kill-switch accepted, >65536 rejected", async () => {
+    const { rc, published } = fakeRc(structuredClone(TEMPLATE));
+    vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);
+
+    const payload = "x".repeat(5000);
+    expect((await PUT(req({ settings: { plugin_kill_switch: payload } }))).status).toBe(200);
+    const publishedTemplate = published[0] as {
+      parameters: Record<string, { defaultValue: { value: string }; valueType: string }>;
+    };
+    expect(publishedTemplate.parameters.plugin_kill_switch).toEqual({
+      defaultValue: { value: payload },
+      valueType: "STRING",
+    });
+
+    expect((await PUT(req({ settings: { plugin_kill_switch: "x".repeat(65537) } }))).status).toBe(400);
+    expect((await PUT(req({ settings: { greeting: "x".repeat(2001) } }))).status).toBe(400);
+  });
+
   it("rejects injection attempts with 400", async () => {
     const { rc } = fakeRc(structuredClone(TEMPLATE));
     vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);

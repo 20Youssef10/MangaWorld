@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Settings2, Search, ChevronDown, Upload, CheckCircle2, Loader2, Palette, Radio, Smartphone, Globe } from "lucide-react";
+import { Settings2, Search, ChevronDown, Upload, CheckCircle2, Loader2, Palette, Smartphone } from "lucide-react";
 import { PageHeader, Toggle } from "@/components/ui";
 import { api, isAbortError } from "@/lib/api-client";
 
@@ -8,19 +8,19 @@ interface RCParam {
   key: string; defaultValue: string; valueType: string; description: string;
 }
 
+// Post-cutover grouping: the per-source/scraper families were removed
+// from Remote Config in the 10.0.0 cutover, so there is no "sources" or
+// "network" bucket left to maintain — any legacy live key falls to
+// "general" until the live-template deletion slice removes it.
 function assignGroup(key: string): string {
   const k = key.toLowerCase();
-  if (k.includes("source") || k.includes("scraper") || k.includes("manga")) return "sources";
   if (k.includes("ui") || k.includes("theme") || k.includes("color") || k.includes("dark")) return "ui";
-  if (k.includes("network") || k.includes("timeout") || k.includes("retry")) return "network";
   if (k.includes("app") || k.includes("version") || k.includes("update") || k.includes("force")) return "app";
   return "general";
 }
 
 const GROUP_META: Record<string, { label: string; icon: React.ComponentType<any> }> = {
-  sources: { label: "المصادر",        icon: Radio       },
   ui:      { label: "الواجهة",        icon: Palette     },
-  network: { label: "الشبكة",         icon: Globe       },
   app:     { label: "إعدادات التطبيق", icon: Smartphone  },
   general: { label: "عام",            icon: Settings2   },
 };

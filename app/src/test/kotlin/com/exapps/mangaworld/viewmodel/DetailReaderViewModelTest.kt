@@ -10,7 +10,6 @@ import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.core.firebase.FirebaseTelemetry
 import com.exapps.mangaworld.core.firebase.FirebaseTopicManager
@@ -119,7 +118,6 @@ class DetailReaderViewModelTest {
     private val readingStatsStore = mockk<ReadingStatsStore>(relaxed = true)
     private val achievementManager = mockk<AchievementManager>(relaxed = true)
     private val imagePrefetcher = mockk<ImagePrefetcher>(relaxed = true)
-    private val remoteConfigManager = mockk<FirebaseRemoteConfigManager>(relaxed = true)
     private val positionSyncManager = mockk<ReadingPositionSyncManager>(relaxed = true)
     private val imageLoader = mockk<coil.ImageLoader>(relaxed = true)
 
@@ -188,7 +186,6 @@ class DetailReaderViewModelTest {
         firebaseSyncManager = firebaseSyncManager,
         widgetShortcutCoordinator = widgetShortcutCoordinator,
         analyticsManager = analyticsManager,
-        remoteConfigManager = remoteConfigManager,
         positionSyncManager = positionSyncManager,
         imageLoader = imageLoader,
         ioDispatcher = dispatcher,

@@ -179,9 +179,10 @@ class LocalBackupManager @Inject constructor(
             JSONObject().put("mangaId", mangaId)
                 .put("items", JSONArray(items.map { it.toJson() }))
         }))
-        // Persist the RAW stored source set: getAppSettings() applies a Remote-Config filter
-        // whose filtered view must never be written back, or a temporarily server-disabled
-        // source would become permanently disabled after a backup round-trip.
+        // Persist the RAW stored source set. getAppSettings() is a pure
+        // passthrough since the 10.0.0 cutover removed its former
+        // Remote-Config filter, so this copy is belt-and-braces: a backup
+        // round-trip must never rewrite the user's stored set.
         put(
             "appSettings",
             settingsRepository.getAppSettings().first()

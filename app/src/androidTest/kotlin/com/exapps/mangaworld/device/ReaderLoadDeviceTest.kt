@@ -11,7 +11,6 @@ import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.data.ReadingPositionSyncManager
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.core.widget.WidgetShortcutCoordinator
@@ -161,7 +160,6 @@ class ReaderLoadDeviceTest {
             firebaseSyncManager = mockk<FirebaseSyncManager>(relaxed = true),
             widgetShortcutCoordinator = mockk<WidgetShortcutCoordinator>(relaxed = true),
             analyticsManager = mockk<FirebaseAnalyticsManager>(relaxed = true),
-            remoteConfigManager = mockk<FirebaseRemoteConfigManager>(relaxed = true),
             positionSyncManager = mockk<ReadingPositionSyncManager>(relaxed = true),
             imageLoader = mockk(relaxed = true),
             ioDispatcher = kotlinx.coroutines.Dispatchers.IO,

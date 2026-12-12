@@ -25,6 +25,20 @@ export function isValidEmail(value: unknown): value is string {
 /** Remote Config keys: conservative identifier charset, bounded length. */
 const RC_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
+/** Default string ceiling for every Remote Config parameter. */
+const RC_STRING_MAX = 2000;
+
+/**
+ * Signed-distribution transports (`plugin_kill_switch`, `plugin_key_rotation`)
+ * are the one exception: the app accepts their JSON up to 64 KiB
+ * (`PluginKillSwitch.MAX_KILLSWITCH_JSON_BYTES` /
+ * `PluginTrust.MAX_ROTATION_JSON_BYTES` in the Android app), so an emergency
+ * revocation payload longer than the default ceiling must still be
+ * publishable here. Everything else keeps the 2000-char ceiling.
+ */
+const RC_TRANSPORT_STRING_MAX = 65536;
+const RC_TRANSPORT_KEYS = new Set(["plugin_kill_switch", "plugin_key_rotation"]);
+
 interface ParamValidationResult {
   ok: boolean;
   error?: string;
@@ -51,8 +65,9 @@ export function validateRemoteConfigParams(parameters: unknown): ParamValidation
     if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
       return { ok: false, error: `parameter ${key} must be string/number/boolean` };
     }
-    if (typeof value === "string" && value.length > 2000) {
-      return { ok: false, error: `parameter ${key} exceeds 2000 characters` };
+    const stringMax = RC_TRANSPORT_KEYS.has(key) ? RC_TRANSPORT_STRING_MAX : RC_STRING_MAX;
+    if (typeof value === "string" && value.length > stringMax) {
+      return { ok: false, error: `parameter ${key} exceeds ${stringMax} characters` };
     }
   }
   return { ok: true };

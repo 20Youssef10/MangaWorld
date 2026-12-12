@@ -240,7 +240,6 @@ class SyncStorageViewModelTest {
         coEvery { manager.countDownloadedChapters(any(), any()) } returns chapterCount
         val vm = LocalStorageViewModel(
             manager = manager,
-            remoteConfigManager = mockk(relaxed = true),
             analyticsManager = mockk(relaxed = true),
             context = context,
             sourceUiMapper = SourceUiTestFixtures.mapper()

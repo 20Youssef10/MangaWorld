@@ -75,9 +75,10 @@ interface SettingsRepository {
     fun getAppSettings(): Flow<AppSettings>
 
     /**
-     * The enabled-sources set exactly as stored, WITHOUT the Remote-Config filter applied by
-     * [getAppSettings]. Backups must persist this raw value so a temporarily server-disabled
-     * source is not permanently disabled after a backup round-trip.
+     * The enabled-sources set exactly as stored. [getAppSettings] is a pure
+     * passthrough of the same stored value since the 10.0.0 cutover removed
+     * its former Remote-Config filter; backups persist this raw value so a
+     * backup round-trip never rewrites the user's stored set.
      */
     suspend fun getStoredEnabledSources(): Set<String>
     suspend fun updateTheme(theme: AppTheme)

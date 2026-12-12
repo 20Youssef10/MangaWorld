@@ -20,7 +20,6 @@ import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.download.ChapterDownloadWorker
 import com.exapps.mangaworld.core.data.download.ChapterCleanupWorker
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
@@ -148,7 +147,6 @@ class ReaderViewModel @Inject constructor(
     private val firebaseSyncManager: FirebaseSyncManager,
     private val widgetShortcutCoordinator: WidgetShortcutCoordinator,
     private val analyticsManager: FirebaseAnalyticsManager,
-    private val remoteConfigManager: FirebaseRemoteConfigManager,
     private val positionSyncManager: ReadingPositionSyncManager,
     private val imageLoader: coil.ImageLoader,
     // Injected (not hardcoded) so tests run fully virtual — no real IO/Default

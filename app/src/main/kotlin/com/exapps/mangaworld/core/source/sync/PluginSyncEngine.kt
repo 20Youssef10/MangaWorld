@@ -508,9 +508,9 @@ class PluginSyncEngine @Inject constructor(
             val record = indexStore.get(rev.id) ?: continue
             val active = record.activeVersion ?: continue
             if (rev.version != null && rev.version != active) continue
-            // Remote/custom installs are removed from every serving map;
-            // builtins simply resume (their kill-switch stays
-            // `source_<id>_enabled`).
+            // Remote/custom installs are removed from every serving map and
+            // marked REVOKED; there is no per-source RC kill-switch to fall
+            // back on (removed in the 10.0.0 cutover).
             registry.removeAll(rev.id)
             indexStore.put(record.copy(status = PluginStatus.REVOKED))
             applied += rev.id
@@ -532,9 +532,9 @@ class PluginSyncEngine @Inject constructor(
      * Engine-level kill-switch on ACTIVES (F-review: the candidate gate in
      * `syncEntry` never sees UpToDate records). Any served remote payload whose
      * manifest engine is disabled is unregistered and marked REVOKED — the same
-     * removal primitives as revocation. Pure builtins (no index record) keep
-     * their existing per-source `source_<id>_enabled` kill-switch; an engine
-     * kill never disables APK-shipped scrapers (that path stays an app release).
+     * removal primitives as revocation. Payloads with no index record are
+     * untouched: there is no per-source Remote Config kill-switch any more
+     * (removed in the 10.0.0 cutover), so that path stays an app release.
      */
     private suspend fun enforceEngineKills(policy: PluginKillSwitch.Policy): List<String> {
         if (policy.disabledEngines.isEmpty()) return emptyList()

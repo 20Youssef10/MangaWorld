@@ -98,13 +98,12 @@ confine out every cover/page/chapter URL. The base URL stays
   `BaseScraperImpl.fetchDocument` (host code); the guest relies on the
   host fetcher. Descriptor `requiresVerification=false` is carried into
   the staging manifest unchanged.
-- **Remote Config (host):** base-URL overrides
-  (`SourceDomainOverrides`) arrive via the manifest `baseUrl` in ctx;
-  **remote selector overrides (`RemoteSelectorOverridesStore` /
-  `remoteSelector(...)`) are NOT portable** — the guest bakes the
-  builtin's default selectors. An RC selector override would silently
-  stop applying on the WASM route; treat selector changes as a guest
-  version bump.
+- **Remote Config (host):** there is no RC override left to port —
+  base URLs arrive via the manifest `baseUrl` in ctx (the former
+  `SourceDomainOverrides` surface was removed in the 10.0.0 cutover),
+  and the guest bakes the builtin's default selectors rather than the
+  host's manifest-resolved `remoteSelector(...)` values. Treat
+  selector changes as a guest version bump.
 - **Cookies (host):** fetch cookies attach per hop in the host fetcher;
   the builtin's `buildImageHeaders` Cookie (from settings) cannot be
   emitted by a guest at all — the shared page-header validator denies

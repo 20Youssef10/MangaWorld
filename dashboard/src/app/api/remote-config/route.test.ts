@@ -109,6 +109,31 @@ describe("PUT /api/remote-config", () => {
     });
   });
 
+  it("publishes a >2000-char kill-switch transport (app accepts up to 64 KiB)", async () => {
+    const { rc, published } = fakeRc(structuredClone(TEMPLATE));
+    vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);
+
+    const payload = "x".repeat(5000);
+    const res = await PUT(req({ parameters: { plugin_kill_switch: payload } }));
+    expect(res.status).toBe(200);
+
+    const template = published[0] as {
+      parameters: Record<string, { defaultValue: { value: string }; valueType: string }>;
+    };
+    expect(template.parameters.plugin_kill_switch).toEqual({
+      defaultValue: { value: payload },
+      valueType: "STRING",
+    });
+  });
+
+  it("rejects a kill-switch transport over the 65536-char ceiling with 400", async () => {
+    const { rc } = fakeRc(structuredClone(TEMPLATE));
+    vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);
+
+    expect((await PUT(req({ parameters: { plugin_kill_switch: "x".repeat(65537) } }))).status).toBe(400);
+    expect(rc.publishTemplate).not.toHaveBeenCalled();
+  });
+
   it("rejects config-injection attempts with 400", async () => {
     const { rc } = fakeRc(structuredClone(TEMPLATE));
     vi.mocked(getAdminRemoteConfig).mockReturnValue(rc as never);

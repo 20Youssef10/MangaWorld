@@ -145,10 +145,7 @@ class FirebaseRemoteConfigManager @Inject constructor(
         // at the GitHub Releases page because the app is NOT on Play.
         "min_supported_version" to "",
         "latest_version" to "",
-        "update_url" to DEFAULT_UPDATE_URL,
-        // Read by a dependency via getValue(), which logs a warning on EVERY launch
-        // when the key is absent from both the template and the defaults.
-        "enable_push_monitor_broadcast" to false
+        "update_url" to DEFAULT_UPDATE_URL
     )
 
     suspend fun refresh() {

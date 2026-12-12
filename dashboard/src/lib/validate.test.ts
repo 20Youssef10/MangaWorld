@@ -123,6 +123,25 @@ describe("validateRemoteConfigParams", () => {
     const over = validateRemoteConfigParams({ k: "x".repeat(2001) });
     expect(over.ok).toBe(false);
     expect(over.error).toMatch(/2000/);
+    // Ordinary named parameters keep the default ceiling too.
+    expect(validateRemoteConfigParams({ remote_alert_message: "x".repeat(2001) }).ok).toBe(false);
+  });
+
+  it("allows signed-distribution transports past 2000 chars up to 65536", () => {
+    // The app accepts plugin_kill_switch / plugin_key_rotation JSON up to
+    // 64 KiB, so an emergency revocation payload must be publishable here.
+    for (const key of ["plugin_kill_switch", "plugin_key_rotation"]) {
+      expect(validateRemoteConfigParams({ [key]: "x".repeat(2001) }).ok).toBe(true);
+      expect(validateRemoteConfigParams({ [key]: "x".repeat(65536) }).ok).toBe(true);
+    }
+  });
+
+  it("rejects signed-distribution transports over 65536 chars", () => {
+    for (const key of ["plugin_kill_switch", "plugin_key_rotation"]) {
+      const over = validateRemoteConfigParams({ [key]: "x".repeat(65537) });
+      expect(over.ok).toBe(false);
+      expect(over.error).toMatch(/65536/);
+    }
   });
 });
 

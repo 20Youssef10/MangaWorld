@@ -48,7 +48,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
 import com.exapps.mangaworld.domain.model.CommunityChatMessage
 import com.exapps.mangaworld.domain.repository.CommunityRepository
@@ -78,8 +77,7 @@ class CommunityChatViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val communityRepository: CommunityRepository,
     private val sessionManager: FirebaseSessionManager,
-    private val analyticsManager: FirebaseAnalyticsManager,
-    private val remoteConfigManager: FirebaseRemoteConfigManager
+    private val analyticsManager: FirebaseAnalyticsManager
 ) : ViewModel() {
     val roomId: String = java.net.URLDecoder.decode(savedStateHandle["roomId"] ?: "global", "UTF-8")
     val title: String = java.net.URLDecoder.decode(savedStateHandle["title"] ?: context.getString(R.string.live_chat), "UTF-8")

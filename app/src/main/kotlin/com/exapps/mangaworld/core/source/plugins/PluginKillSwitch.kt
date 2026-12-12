@@ -10,10 +10,11 @@ import com.fasterxml.jackson.databind.ObjectMapper
  * fail-closed (disabling) direction, so an authenticated-dashboard transport is
  * sufficient; installation/updates still require signatures either way.
  *
- * Scope discipline (2B): revocation applies to REMOTE/OVERRIDE payloads only.
- * Shipped builtins keep their existing Remote Config `source_<id>_enabled`
- * kill-switch; an engine kill never disables APK-shipped scrapers (that path
- * stays an app release + the per-source flag).
+ * Scope discipline (2B): revocation applies to REMOTE/OVERRIDE payloads only
+ * (records in the plugin index). The former Remote Config
+ * `source_<id>_enabled` per-source kill-switch was removed in the 10.0.0
+ * cutover and no RC per-source switch remains; a payload with no index
+ * record can only be disabled by an app release.
  *
  * Pure JVM-safe.
  */

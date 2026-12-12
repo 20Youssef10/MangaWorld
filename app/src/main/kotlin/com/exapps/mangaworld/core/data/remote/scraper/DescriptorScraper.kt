@@ -24,8 +24,9 @@ import okhttp3.OkHttpClient
  * deviation axes threaded from `config` are honored —
  * - `baseUrl` (entry points, Referers, Jsoup base URIs),
  * - `config[listPath]` (archive path; validated shape, safe default),
- * - selector deviations via the manifest `config` map, consulted BEFORE the
- *   Remote Config override store (signed + versioned beats ambient),
+ * - selector deviations via the manifest `config` map (signed + versioned;
+ *   no Remote Config override store remains — absent a manifest value the
+ *   compiled theme default applies),
  * - Madara chapter ladder: `chapterListStrategy` / `chapterAjaxPath` /
  *   `chapterAction` (Train A slice 3; absent = today's ladder unchanged),
  * - reader-image Referer policy (`imageRefererPolicy`; absent/`chapter` =

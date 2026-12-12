@@ -73,8 +73,9 @@ resources (`/wasm/meshmanga/source.wasm`) for `MeshmangaWasmTest`.
 
 ## Host-side / not-ported dispositions
 
-- **API host pin**: the builtin reads `source_meshmanga_api_host` (RC,
-  default `appswat.com`). Guests have no RC access, so `appswat.com` is
+- **API host pin**: the builtin pins `appswat.com` (the former RC
+  `source_meshmanga_api_host` override was removed in the 10.0.0
+  cutover). Guests have no RC access, so `appswat.com` is
   pinned in `api.rs` and the manifest `baseUrl` still drives site URLs
   and Referer. A moved API host requires a new signed guest version.
   (Live 2026-12-11: the same API path on `meshmanga.com` is CF-403.)

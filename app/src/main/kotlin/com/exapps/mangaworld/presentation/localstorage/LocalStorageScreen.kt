@@ -32,7 +32,6 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.presentation.components.GradientDivider
@@ -48,7 +47,6 @@ import javax.inject.Inject
 @HiltViewModel
 class LocalStorageViewModel @Inject constructor(
     private val manager: DownloadQueueManager,
-    private val remoteConfigManager: FirebaseRemoteConfigManager,
     private val analyticsManager: FirebaseAnalyticsManager,
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val sourceUiMapper: com.exapps.mangaworld.core.source.plugins.SourceUiMapper

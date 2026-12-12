@@ -137,10 +137,23 @@ function writableTemplate(template) {
  * deliberately no longer critical: they are inert in current builds and
  * their live deletion is a later slice, so this guard must not require
  * them (or block publishing once they are gone).
+ *
+ * MIN_PARAMETERS sits safely below the post-deletion live set: the app
+ * reads 11 parameters (the 9 repo-template keys plus the two live-only
+ * signed-distribution transports below), so once the legacy inert
+ * families are deleted the template holds ~11 — a floor of 20 would then
+ * refuse every publish, including emergency update-gate raises. The
+ * critical list instead names the keys whose loss would be catastrophic:
+ * the update-gate trio, community moderation, and both transports.
  */
-const MIN_PARAMETERS = 20;
+const MIN_PARAMETERS = 8;
 const CRITICAL_PARAMETERS = [
+  "min_supported_version",
+  "latest_version",
+  "update_url",
   "community_banned_keywords",
+  "plugin_kill_switch",
+  "plugin_key_rotation",
 ];
 
 function assertTemplateLooksComplete(params) {

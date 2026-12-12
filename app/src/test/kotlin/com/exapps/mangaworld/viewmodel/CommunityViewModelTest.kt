@@ -24,7 +24,6 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
-import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.CommunityChatMessage
@@ -71,7 +70,6 @@ class CommunityViewModelTest {
     private val mangaCacheDao = mockk<MangaCacheDao>(relaxed = true)
     private val sessionManager = mockk<FirebaseSessionManager>(relaxed = true)
     private val analyticsManager = mockk<FirebaseAnalyticsManager>(relaxed = true)
-    private val remoteConfigManager = mockk<FirebaseRemoteConfigManager>(relaxed = true)
 
     @Before
     fun setup() {
@@ -79,7 +77,7 @@ class CommunityViewModelTest {
         // hermetic; default stubs are re-applied below.
         clearMocks(
             communityRepo, settingsRepo, mangaCacheDao,
-            sessionManager, analyticsManager, remoteConfigManager
+            sessionManager, analyticsManager
         )
         every { settingsRepo.getAppSettings() } returns flowOf(AppSettings())
         every { communityRepo.observeMangaComments(any()) } returns flowOf(emptyList())
@@ -126,8 +124,7 @@ class CommunityViewModelTest {
         context = mockk<Context>(relaxed = true),
         communityRepository = communityRepo,
         sessionManager = sessionManager,
-        analyticsManager = analyticsManager,
-        remoteConfigManager = remoteConfigManager
+        analyticsManager = analyticsManager
     )
 
     private fun newModerationVm() = ModerationDashboardViewModel(

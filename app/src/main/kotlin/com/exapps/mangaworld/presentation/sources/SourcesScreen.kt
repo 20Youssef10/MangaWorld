@@ -258,7 +258,7 @@ private fun SourceGridCard(
                 modifier = Modifier.weight(1f).padding(vertical = 4.dp)
             )
 
-            // Domain hint (effective — follows Remote Config overrides)
+            // Domain hint (descriptor-derived display host)
             Text(
                 text = source.hostHint.take(18),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),

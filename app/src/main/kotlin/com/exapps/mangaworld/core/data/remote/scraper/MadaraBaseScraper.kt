@@ -430,8 +430,9 @@ open class MadaraBaseScraper(
         val allChapters = mutableListOf<Chapter>()
 
         // Parse inline chapters first. The row selector is manifest-overridable
-        // (`config[chapterListSelector]`, consulted before Remote Config): a
-        // signed descriptor can retarget chapter rows without an app release.
+        // (`config[chapterListSelector]`, resolved by `remoteSelector` from the
+        // signed manifest or the compiled default): a signed descriptor can
+        // retarget chapter rows without an app release.
         // Default is byte-identical to the historical theme selector.
         doc.select(
             remoteSelector(

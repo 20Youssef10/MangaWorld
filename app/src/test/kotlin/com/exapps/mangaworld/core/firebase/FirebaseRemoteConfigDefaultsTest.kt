@@ -82,6 +82,9 @@ class FirebaseRemoteConfigDefaultsTest {
         assertTrue(fake.defaults.containsKey("plugin_kill_switch"))
         assertTrue(fake.defaults.containsKey("plugin_key_rotation"))
         assertTrue(fake.defaults.containsKey("community_banned_keywords"))
+        // The seeded-only push-monitor key was removed: no app code (and no
+        // named current dependency) reads it, so it must not be re-seeded.
+        assertFalse(fake.defaults.containsKey("enable_push_monitor_broadcast"))
     }
 
     @Test

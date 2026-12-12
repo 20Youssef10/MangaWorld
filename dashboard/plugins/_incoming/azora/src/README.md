@@ -93,8 +93,8 @@ live, and so does this guest; the static detail path is live-verified).
 - **Series title fallback**: blank title attribute falls back to the slug
   (the builtin reads the next sibling's text, unreachable host-side).
 - **API host**: hardcoded `api.azorafly.com` (the manifest pins hosts;
-  Remote-Config `source_azora_api_host` overrides are a builtin/host
-  concern with no WASM ctx field).
+  the former Remote-Config `source_azora_api_host` override was
+  removed in the 10.0.0 cutover and has no WASM ctx field).
 - **decodeStr on composite values** returns `""` (Kotlin renders a Map);
   no builtin call site reads a composite this way.
 - **Live RSC home payload** is intentionally not parsed: the builtin
