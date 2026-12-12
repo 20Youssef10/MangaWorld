@@ -17,7 +17,7 @@ import javax.inject.Singleton
  * Read-only view over the SERVER-OWNED achievement tree. The app renders
  * these streams and nothing more: definitions come from
  * `achievementDefinitions` (dashboard-admin managed), progress + counters
- * from `users/{uid}/achievements/**` (written only by the dashboard events
+ * from the `users/{uid}` achievements subcollection (written only by the dashboard events
  * endpoint; firestore.rules deny every client write). There is deliberately
  * no local store, no counter and no award logic in this class.
  */

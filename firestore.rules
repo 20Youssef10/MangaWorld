@@ -329,9 +329,14 @@ service cloud.firestore {
       match /preferences/{document=**} {
         // Legacy `preferences/achievements` is carved out below (server-owned
         // since the achievements cutover); every other preference doc stays
-        // owner read/write. The wildcard variable is the full remainder
-        // path, so nested docs (reading_positions_*, reader, …) pass.
-        allow read, write: if owner(userId) && document != 'achievements';
+        // owner read/write. The carve-out keys off request.path, NOT the
+        // recursive-wildcard variable: emulator verification showed the
+        // `document` binding for `**` does not compare equal to the final
+        // segment, so `document != 'achievements'` silently granted the
+        // legacy doc. The path check also covers any forged subcollection
+        // under it.
+        allow read, write: if owner(userId)
+          && !request.path.matches('.*/preferences/achievements(/.*)?');
       }
 
       // Legacy achievements sync doc: frozen read-only history. The app no

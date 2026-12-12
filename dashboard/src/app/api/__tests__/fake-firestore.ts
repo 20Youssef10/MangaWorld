@@ -173,7 +173,8 @@ export function createFakeDb(): FakeDb {
             kind === "group" && typeof d.data.__refPath === "string"
               ? d.data.__refPath
               : `${parentPath}/${d.id}`;
-          return snapshotOf(d.id, d.data, chainFor(refPath));
+          // Snapshot id is the LAST SEGMENT (putGroupAt keys are full paths).
+          return snapshotOf(lastSegment(d.id), d.data, chainFor(refPath));
         }),
         empty: docs.length === 0,
         size: docs.length,
@@ -289,8 +290,11 @@ export function createFakeDb(): FakeDb {
      * (e.g. users/{uid}/preferences/achievements) so `ref.parent.parent.id`
      * resolves to the uid.
      */
-    putGroupAt: (group: string, docId: string, data: FakeData, refPath: string) =>
-      groupFor(group).set(docId, { ...data, __refPath: refPath }),
+    putGroupAt: (group: string, _docId: string, data: FakeData, refPath: string) =>
+      // Keyed by FULL PATH, like real Firestore collectionGroup results:
+      // two users' `_metrics` (or any same-id doc) must not collide into one
+      // slot. Snapshot ids are derived as the last path segment in `get()`.
+      groupFor(group).set(refPath, { ...data, __refPath: refPath }),
     setCount: (path: string, count: number) => counts.set(path, count),
     read: (path: string, docId: string) => storeFor(path).get(docId),
     writesFor: (path: string) => writes.filter((w) => w.path === path),
