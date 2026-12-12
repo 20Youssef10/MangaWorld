@@ -37,7 +37,8 @@ payload, and gates what is already published. Usage:
   python3 sign-plugin.py --promote <id> [--dry-run]
       Lands an already-signed staged payload in the publish path: copies
       `dashboard/plugins/_incoming/<id>/plugin.json` (+ `source.js` for script
-      kinds, + `source.wasm` for wasm kinds) into
+      kinds, + `source.wasm` for wasm kinds, + `logo.png` when the staging
+      dir carries one) into
       `dashboard/public/plugins/<id>/v<version>/` after re-verifying
       its signature with the pin read from `dashboard/lib/plugin-keys.ts`. Refuses
       to overwrite an existing version dir — versions are immutable on device, so a
@@ -1065,6 +1066,21 @@ def cmd_promote(pid, dry_run=False):
                 "source.wasm",
                 os.path.join(src, "source.wasm"),
                 os.path.join(dst_dir, "source.wasm"),
+            )
+        )
+    # Logo rides along when staged (unpinned and unscanned by design — the
+    # gates above never look at it): without this move the promoted
+    # manifest's declared logo path 404s in production. Absent logo is the
+    # letter-avatar design, never a refusal. The dst_dir refuse-overwrite
+    # above already covers the destination file, and the read-back loop
+    # below byte-verifies whatever lands.
+    logo_src = os.path.join(src, "logo.png")
+    if os.path.isfile(logo_src):
+        moves.append(
+            (
+                "logo.png",
+                logo_src,
+                os.path.join(dst_dir, "logo.png"),
             )
         )
 
