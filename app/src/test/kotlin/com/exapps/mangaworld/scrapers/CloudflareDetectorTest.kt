@@ -162,6 +162,8 @@ class CloudflareDetectorTest {
             Result.failure(NotImplementedError())
 
         suspend fun fetch(url: String): Document = fetchDocument(url)
+
+        fun absolutize(url: String): String = url.absoluteUrl()
     }
 
     private fun stubClient(body: String): OkHttpClient = OkHttpClient.Builder()
@@ -190,6 +192,41 @@ class CloudflareDetectorTest {
         val doc = FetchProbe(stubClient(body)).fetch("https://example.com/")
         assertEquals("مانجا العاشق | مانجا مترجمة للعربية", doc.title())
         assertEquals("One Piece", doc.selectFirst("h1")?.text())
+    }
+
+    /**
+     * Cleartext regression (fleet 9.9.x azora trace): an http:// URL for a
+     * DECLARED host (the probe's base host example.com) must go on the wire
+     * as https, and absolutisation must upgrade it the same way; a foreign
+     * http host is left untouched.
+     */
+    @Test
+    fun fetchDocumentUpgradesDeclaredHttpToHttps() = runTest {
+        val seen = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                seen += req.url.toString()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("stub")
+                    .body(
+                        "<html><head><title>Ok</title></head><body>hi</body></html>"
+                            .toByteArray(Charsets.UTF_8).toResponseBody("text/html".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+        FetchProbe(client).fetch("http://example.com/series/solo/")
+        assertEquals(listOf("https://example.com/series/solo/"), seen)
+
+        val probe = FetchProbe(client)
+        assertEquals("https://example.com/x", probe.absolutize("http://example.com/x"))
+        assertEquals("http://foreign.example/x", probe.absolutize("http://foreign.example/x"))
+        assertEquals("https://example.com/x", probe.absolutize("https://example.com/x"))
     }
 
     /** (b) Genuine interstitial: title + __cf_chl_ form body still throws. */

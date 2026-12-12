@@ -84,18 +84,45 @@ abstract class BaseScraperImpl(
     protected val resolvedBaseUrl: String
         get() = SourceDomainOverrides.baseUrlFor(sourceId, defaultBaseUrl)
 
+    /**
+     * Cleartext upgrade for DECLARED hosts (fleet 9.9.x azora trace:
+     * `UnknownServiceException: CLEARTEXT communication to azorafly.com`).
+     * Base URLs are https by construction (RC overrides are https-only via
+     * `normalizeBaseUrl`), but scraped absolute hrefs can carry `http://`
+     * for the same host — and `usesCleartextTraffic=false` makes every such
+     * fetch fail on device. For a host this source declares (its resolved
+     * base host + signed manifest effectiveHosts), rewrite the scheme to
+     * https; foreign http URLs are left untouched (they fail per-resource
+     * downstream exactly as before, never silently rewritten to a host
+     * that may not serve TLS).
+     */
+    private fun declaredHosts(): Set<String> {
+        val hosts = mutableSetOf<String>()
+        runCatching { java.net.URI(resolvedBaseUrl).host }
+            .getOrNull()?.let { hosts += it.lowercase() }
+        pluginDescriptor?.effectiveHosts?.forEach { hosts += it.lowercase() }
+        return hosts
+    }
+
+    private fun upgradeHttpForDeclaredHost(url: String): String {
+        if (!url.startsWith("http://")) return url
+        val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: return url
+        return if (host in declaredHosts()) "https://" + url.removePrefix("http://") else url
+    }
+
     protected suspend fun fetchDocument(url: String, extraHeaders: Map<String, String> = emptyMap()): Document =
         withContext(Dispatchers.IO) {
+            val effectiveUrl = upgradeHttpForDeclaredHost(url)
             // Strict URI parsing throws on non-ASCII/space characters that are
             // perfectly legal for OkHttp — guard it so scraped Arabic hrefs don't
             // become hard failures (M-review; root amplifier of genre bugs).
-            val domain = runCatching { java.net.URI(url).host }
+            val domain = runCatching { java.net.URI(effectiveUrl).host }
                 .getOrNull()
                 ?: resolvedBaseUrl.removePrefix("https://").removePrefix("http://")
-            val cookies = resolveCookieForUrl(settingsRepo, url)
+            val cookies = resolveCookieForUrl(settingsRepo, effectiveUrl)
 
             val requestBuilder = Request.Builder()
-                .url(url)
+                .url(effectiveUrl)
                 .header("User-Agent", USER_AGENT)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "ar,en;q=0.9")
@@ -123,7 +150,7 @@ abstract class BaseScraperImpl(
                 body = response.body?.string() ?: ""
                 code = response.code
                 val headers = response.headers
-                val doc = Jsoup.parse(body, url)
+                val doc = Jsoup.parse(body, effectiveUrl)
                 val title = doc.title().lowercase()
                 // Narrowed (v9.5.9, review 2026-11-07): the previous matcher fired on
                 // passive embeds that ship on normal pages (RUM jsd/main.js via
@@ -155,7 +182,10 @@ abstract class BaseScraperImpl(
     protected fun String.absoluteUrl(base: String = resolvedBaseUrl): String {
         val t = trim()
         return when {
-            t.startsWith("http://") || t.startsWith("https://") -> t
+            // http:// for a declared host is upgraded (cleartext can never
+            // load on device); foreign http passes through untouched.
+            t.startsWith("http://") -> upgradeHttpForDeclaredHost(t)
+            t.startsWith("https://") -> t
             t.startsWith("//") -> "https:$t"
             t.startsWith("/") -> "$base$t"
             // Explicit: callers must filter data: URIs before persisting;
