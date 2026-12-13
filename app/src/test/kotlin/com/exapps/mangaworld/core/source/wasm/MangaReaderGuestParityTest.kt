@@ -258,7 +258,7 @@ class MangaReaderGuestParityTest {
     /** Surfaces the guest's mw_log checkpoints on failure (the bridge
      *  records only the freeze error code, so CI traps otherwise carry no
      *  location). Assertions/module behaviour are unchanged. */
-    private fun <T> withGuestLogs(spec: Spec, block: () -> T): T = try {
+    private suspend fun <T> withGuestLogs(spec: Spec, block: suspend () -> T): T = try {
         block()
     } catch (e: Exception) {
         throw AssertionError(
