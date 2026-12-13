@@ -64,6 +64,19 @@ pub(crate) fn try_fetch_post(url: &str, body: &str, headers_json: &str) -> Optio
 }
 
 pub(crate) fn parse_doc(html: &'static [u8], base: Option<&str>) -> i32 {
+    // Empty/blank bodies parse as an empty document, mirroring
+    // `Jsoup.parse("")` in the Kotlin base: the bridge refuses blank
+    // `mw_parse` input (requiredString), which otherwise traps probing
+    // fetches that legitimately return empty bodies (the
+    // lekmangaonline `/manga/` probe miss, CI run 49113803592).
+    let html: &'static [u8] = if html
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        b"<html></html>"
+    } else {
+        html
+    };
     let (bp, bl) = match base {
         Some(b) => ptr_len(b),
         None => (0, 0),

@@ -299,6 +299,14 @@ fn attr_value<'a>(tag_inner: &'a str, name: &str) -> Option<&'a str> {
             {
                 i += 1;
             }
+            if i == start {
+                // Boundary byte that cannot start a name ('<', '"', '=',
+                // '/'…): advance explicitly — without this the loop
+                // revisits the same index forever (the iteration-3 tail
+                // hang: every row's `<li …>` starts exactly here).
+                i += 1;
+                continue;
+            }
             if i > start && &tag_inner[start..i] == name {
                 let mut j = i;
                 while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r') {
@@ -421,7 +429,9 @@ fn extract_inner_text(html: &'static str, from: usize, tag: &str) -> &'static st
 
 /// Scoped row extraction: (raw href, anchor text, date text if a DATE_SEL
 /// element exists). First anchor / first date candidate in document order.
-fn parse_tail_row(html: &'static str) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+fn parse_tail_row(
+    html: &'static str,
+) -> Option<(&'static str, &'static str, Option<&'static str>)> {
     let bytes = html.as_bytes();
     // Ancestor stack (tag, class) — chapter rows nest shallowly.
     let mut stack: [(&str, &str); 48] = [("", ""); 48];
