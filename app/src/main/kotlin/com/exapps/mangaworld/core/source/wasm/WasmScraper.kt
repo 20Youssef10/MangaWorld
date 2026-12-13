@@ -1,8 +1,12 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
+import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
+import com.exapps.mangaworld.core.source.plugins.PluginConfigKeys
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultMapping
 import com.exapps.mangaworld.domain.model.ChapterPage
@@ -17,6 +21,7 @@ import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import kotlinx.coroutines.CancellationException
+import okhttp3.OkHttpClient
 
 /**
  * `MangaScraper` over a Wasm guest (Train A slice 2) — the Wasm twin of
@@ -50,12 +55,54 @@ import kotlinx.coroutines.CancellationException
  * runner, and a [ScriptResultException] reaching this adapter is the
  * absent-entry shape, so it degrades identically. Caller cancellation
  * still escapes (catch order below).
+ *
+ * Stellar flavour hook (stellarsaber WASM route): a flavour guest emits
+ * `.bin` slot URLs but must never see key material — decryption is
+ * app-side. When the signed manifest enables `stellarFlavourReader` and
+ * the app-side wiring below is present, [getChapterPages] fetches the
+ * chapter document app-side and stores the per-chapter key via
+ * [StellarFlavourKeyFetcher] BEFORE invoking the guest (see
+ * [fetchStellarFlavourKeyIfNeeded]). The wiring params are
+ * nullable-with-default so existing manual (test) constructions keep
+ * compiling unchanged; production wiring is
+ * `PluginRunnerFactory.createWasm` → `WasmPluginLoader.load` → here.
+ * When any of store/fetcher/client is absent the hook is skipped
+ * entirely — the guest serves its slots keyless, exactly the
+ * descriptor route's unwired-store posture.
  */
 class WasmScraper(
     override val sourceId: String,
     override val pluginDescriptor: PluginManifest,
     private val invoker: WasmEntryInvoker,
-    private val telemetry: PluginTelemetry
+    private val telemetry: PluginTelemetry,
+    /**
+     * App-side Stellar key store for the flavour hook — the SAME
+     * singleton the Coil decrypt interceptor reads. Nullable-with-default
+     * (see class KDoc).
+     */
+    private val stellarKeyStore: StellarKeyStore? = null,
+    /**
+     * Shared flavour key fetcher (nonce extraction + key POST). The
+     * production instance carries the manifest base URL + settings repo;
+     * [chapterDocumentClient] is passed per call so the chapter-document
+     * fetch and the key POST ride the same host-gated client.
+     * Nullable-with-default (see class KDoc).
+     */
+    private val stellarKeyFetcher: StellarFlavourKeyFetcher? = null,
+    /**
+     * Host-gated app-side client for the chapter-document fetch (and the
+     * key POST): `HostGateInterceptor(manifest.effectiveHosts)` over the
+     * shared client, built by the factory exactly as `DescriptorScraper`
+     * builds its gated client. Nullable-with-default (see class KDoc).
+     */
+    private val chapterDocumentClient: OkHttpClient? = null,
+    /**
+     * Wasm log sink for the hook's swallowed-failure log line (the
+     * `wasm:<id>` tag twin of the bridge session's). Nullable-with-default
+     * so manual constructions keep compiling; the loader supplies the
+     * shared `ScriptLogger` singleton in production.
+     */
+    private val logger: ScriptLogger? = null
 ) : MangaScraper {
 
     private val manifest: PluginManifest get() = pluginDescriptor
@@ -73,11 +120,64 @@ class WasmScraper(
             mapOf(WasmContract.CTX_BASE_URL to manifest.baseUrl, WasmContract.CTX_SLUG to slug)
         ) { raw -> ScriptResultMapping.mapDetail(raw, manifest) }
 
-    override suspend fun getChapterPages(chapterUrl: String): Result<List<ChapterPage>> =
-        invoke(
+    override suspend fun getChapterPages(chapterUrl: String): Result<List<ChapterPage>> {
+        // Stellar flavour hook: store the per-chapter key BEFORE the
+        // guest runs / pages return (store-before-return is the
+        // contract — Coil reads the store at image load). No-op unless
+        // the manifest is flavour-flagged AND fully wired.
+        fetchStellarFlavourKeyIfNeeded(chapterUrl)
+        return invoke(
             WasmContract.ENTRY_PAGES,
             mapOf(WasmContract.CTX_BASE_URL to manifest.baseUrl, WasmContract.CTX_CHAPTER_URL to chapterUrl)
         ) { raw -> ScriptResultMapping.mapPages(raw, manifest) }
+    }
+
+    /**
+     * Stellar flavour key trigger for the WASM route — the app-side
+     * twin of `MangaReaderBaseScraper.flavourChapterPages`' key fetch:
+     *
+     * - Gate: `manifest.config["stellarFlavourReader"] == "true"` — the
+     *   exact predicate `DescriptorScraper.stellarFlavourReaderEnabled()`
+     *   applies — plus full app-side wiring (store + fetcher +
+     *   host-gated client). Any absence is a silent no-op: non-flavour
+     *   manifests never touch the network here, and an unwired flavour
+     *   scraper keeps today's keyless posture.
+     * - Body: fetch the chapter document app-side via the host-gated
+     *   client (`HostGateInterceptor(manifest.effectiveHosts)` over the
+     *   shared client, `DescriptorScraper`'s gated-client pattern),
+     *   extract the nonce inputs the same way `flavourChapterPages`
+     *   does, and run the shared key fetch into [stellarKeyStore].
+     * - Failure posture mirrors the descriptor base exactly: any
+     *   non-cancellation failure (document fetch, nonce extraction, key
+     *   POST) is logged via [logger] and swallowed — the guest is still
+     *   invoked below and its pages return (their images simply cannot
+     *   decrypt: the fail-open surface). Cancellation propagates: a
+     *   cancelled pages call never invokes the guest.
+     *
+     * Cost: one extra chapter-document fetch per flavour pages call
+     * (the guest fetches the same document over the bridge). The
+     * descriptor base parses its nonces from the document it already
+     * fetched; on the WASM route the guest owns that fetch, so the
+     * app-side copy is the unavoidable price of keeping keys off the
+     * bridge — stellarsaber-only, accepted in the guest's design note.
+     */
+    private suspend fun fetchStellarFlavourKeyIfNeeded(chapterUrl: String) {
+        if (manifest.config[PluginConfigKeys.STELLAR_FLAVOUR_READER] != "true") return
+        val store = stellarKeyStore ?: return
+        val fetcher = stellarKeyFetcher ?: return
+        val client = chapterDocumentClient ?: return
+        try {
+            val doc = fetcher.fetchChapterDocument(client, chapterUrl)
+            fetcher.fetchKeyIntoStore(client, store, chapterUrl, doc)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger?.log(
+                "warn", "wasm:$sourceId",
+                "stellar flavour key fetch failed; invoking guest without a stored key: ${e.message}"
+            )
+        }
+    }
 
     override suspend fun searchManga(query: String, page: Int): Result<List<MangaItem>> =
         invoke(

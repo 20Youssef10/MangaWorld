@@ -1,15 +1,29 @@
 package com.exapps.mangaworld.core.source.wasm
 
+import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
+import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.MangaType
 import com.exapps.mangaworld.domain.model.SortBy
+import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.jsoup.nodes.Document
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -287,5 +301,199 @@ class WasmScraperTest {
         val result = scraper(invoker).searchManga("q", 1)
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is ScriptResultException)
+    }
+
+    // ─── Stellar flavour key hook (WASM route) ───────────────────────────────
+    //
+    // A flavour-flagged guest emits .bin slots but must never see key
+    // material: WasmScraper fetches the chapter document app-side and
+    // stores the per-chapter key BEFORE invoking entry 2 (the Coil
+    // decrypt interceptor reads the store at image load). Failure is
+    // swallowed (guest still invoked, logged); cancellation propagates
+    // (guest never invoked); non-flavour manifests are untouched.
+
+    private val flavourChapterUrl = "https://wasm.example/ch/1"
+
+    private fun flavourManifest() = WasmTestSupport.manifest().copy(
+        config = mapOf("stellarFlavourReader" to "true")
+    )
+
+    private fun flavourSettings(cookies: String?): SettingsRepository = mockk {
+        every { getCookies(any()) } returns flowOf(cookies)
+    }
+
+    /**
+     * Stub app-side HTTP for the hook: GET serves the flavour chapter
+     * document ("doc" event), POST admin-ajax serves [keyResponse]
+     * ("key" event). [events] is shared with the fake invoker so the
+     * doc → key → guest ordering is directly asserted.
+     */
+    private fun flavourDocClient(
+        events: MutableList<String>,
+        seen: MutableList<Request>,
+        keyResponse: Pair<Int, ByteArray>
+    ): OkHttpClient {
+        val html = """
+            <html><head><title>Chapter 1</title></head><body>
+            <script>var flavorReaderData = {chapterId: 42, cdnNonce: "nonce-xyz", "nonce": "ajax-xyz"};</script>
+            <img class="reader__page" data-cdn-url="https://cdn.wasm.example/p1.bin">
+            </body></html>
+        """.trimIndent()
+        return OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                seen += req
+                val (code, bytes, media) = when {
+                    req.method == "POST" && req.url.encodedPath.endsWith("admin-ajax.php") -> {
+                        events += "key"
+                        Triple(keyResponse.first, keyResponse.second, "application/json")
+                    }
+                    else -> {
+                        events += "doc"
+                        Triple(200, html.toByteArray(Charsets.UTF_8), "text/html")
+                    }
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("stub")
+                    .body(bytes.toResponseBody(media.toMediaType()))
+                    .build()
+            }
+            .build()
+    }
+
+    private fun flavourScraper(
+        invoker: FakeInvoker,
+        client: OkHttpClient,
+        store: StellarKeyStore,
+        fetcher: StellarFlavourKeyFetcher,
+        manifest: PluginManifest = flavourManifest(),
+        logs: MutableList<Triple<String, String, String>> = mutableListOf()
+    ) = WasmScraper(
+        sourceId = "wasmpilot",
+        pluginDescriptor = manifest,
+        invoker = invoker,
+        telemetry = RecordingPluginTelemetry(),
+        stellarKeyStore = store,
+        stellarKeyFetcher = fetcher,
+        chapterDocumentClient = client,
+        logger = ScriptLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
+    )
+
+    @Test
+    fun flavourPagesFetchKeyBeforeGuestInvoke() = runBlocking {
+        val events = mutableListOf<String>()
+        val seen = mutableListOf<Request>()
+        val keyBytes = ByteArray(16) { it.toByte() }
+        val keyB64 = java.util.Base64.getEncoder().encodeToString(keyBytes)
+        val client = flavourDocClient(
+            events, seen,
+            200 to """{"success":true,"data":{"key":"$keyB64"}}""".toByteArray(Charsets.UTF_8)
+        )
+        val store = StellarKeyStore()
+        val invoker = FakeInvoker { _, _ ->
+            events += "guest"
+            """[{"url":"https://cdn.wasm.example/p1.bin"}]"""
+        }
+        val fetcher = StellarFlavourKeyFetcher(
+            "https://wasm.example", flavourSettings("cf_clearance=test-cookie")
+        )
+
+        val pages = flavourScraper(invoker, client, store, fetcher)
+            .getChapterPages(flavourChapterUrl).getOrThrow()
+
+        // Store-before-return ordering: document, key POST, then guest.
+        assertEquals(listOf("doc", "key", "guest"), events)
+        assertEquals(listOf("https://cdn.wasm.example/p1.bin"), pages.map { it.url })
+        assertTrue(store.get(flavourChapterUrl)?.contentEquals(keyBytes) == true)
+        // Both app-side calls ride on the gated client with solver cookies.
+        val keyReq = seen.first { it.method == "POST" }
+        assertEquals("cf_clearance=test-cookie", keyReq.header("Cookie"))
+        val docReq = seen.first { it.method == "GET" }
+        assertEquals("cf_clearance=test-cookie", docReq.header("Cookie"))
+    }
+
+    @Test
+    fun flavourKeyFailureSwallowedGuestStillInvoked() = runBlocking {
+        val events = mutableListOf<String>()
+        val seen = mutableListOf<Request>()
+        val logs = mutableListOf<Triple<String, String, String>>()
+        val client = flavourDocClient(
+            events, seen,
+            403 to "<html><title>Just a moment...</title></html>".toByteArray(Charsets.UTF_8)
+        )
+        val store = StellarKeyStore()
+        val invoker = FakeInvoker { _, _ ->
+            events += "guest"
+            """[{"url":"https://cdn.wasm.example/p1.bin"}]"""
+        }
+        val fetcher = StellarFlavourKeyFetcher(
+            "https://wasm.example", flavourSettings("cf_clearance=test-cookie")
+        )
+
+        val result = flavourScraper(invoker, client, store, fetcher, logs = logs)
+            .getChapterPages(flavourChapterUrl)
+
+        // Fail-open exactly like the descriptor base: slots still serve.
+        assertTrue("guest pages must still return, got $result", result.isSuccess)
+        assertEquals(listOf("https://cdn.wasm.example/p1.bin"), result.getOrThrow().map { it.url })
+        assertEquals(listOf("doc", "key", "guest"), events)
+        assertTrue(store.get(flavourChapterUrl) == null)
+        assertTrue(
+            "swallowed key failure must be logged",
+            logs.any { it.first == "warn" && it.second == "wasm:wasmpilot" && it.third.contains("stellar flavour key") }
+        )
+    }
+
+    @Test
+    fun nonFlavourManifestDoesNotFetchKey() = runBlocking {
+        // Fully wired hook, unflagged manifest: zero app-side network
+        // calls — the gate is the signed config, not the wiring.
+        val events = mutableListOf<String>()
+        val seen = mutableListOf<Request>()
+        val client = flavourDocClient(events, seen, 200 to "{}".toByteArray(Charsets.UTF_8))
+        val store = StellarKeyStore()
+        val invoker = FakeInvoker { _, _ ->
+            events += "guest"
+            """[{"url":"https://cdn.wasm.example/p1.bin"}]"""
+        }
+        val fetcher = StellarFlavourKeyFetcher(
+            "https://wasm.example", flavourSettings("cf_clearance=test-cookie")
+        )
+
+        val pages = flavourScraper(
+            invoker, client, store, fetcher, manifest = WasmTestSupport.manifest()
+        ).getChapterPages(flavourChapterUrl).getOrThrow()
+
+        assertEquals(listOf("guest"), events)
+        assertTrue(seen.isEmpty())
+        assertEquals(1, pages.size)
+        assertTrue(store.get(flavourChapterUrl) == null)
+    }
+
+    @Test
+    fun flavourKeyCancellationPropagatesAndGuestNotInvoked() = runBlocking {
+        val invoker = FakeInvoker { _, _ -> "[]" }
+        val cancelling = object : StellarFlavourKeyFetcher(
+            "https://wasm.example", mockk<SettingsRepository>(relaxed = true)
+        ) {
+            override suspend fun fetchChapterDocument(
+                client: OkHttpClient, chapterUrl: String
+            ): Document = throw CancellationException("caller gone")
+        }
+
+        var cancelled = false
+        try {
+            flavourScraper(invoker, OkHttpClient(), StellarKeyStore(), cancelling)
+                .getChapterPages(flavourChapterUrl)
+        } catch (e: CancellationException) {
+            cancelled = true
+        }
+
+        assertTrue("cancellation must escape getChapterPages", cancelled)
+        assertTrue("guest must not be invoked after cancellation", invoker.calls.isEmpty())
     }
 }

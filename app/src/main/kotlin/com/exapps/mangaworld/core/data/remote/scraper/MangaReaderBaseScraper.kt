@@ -347,23 +347,19 @@ open class MangaReaderBaseScraper(
     ): List<ChapterPage>? {
         val slots = doc.select("img.reader__page[data-cdn-url]")
         if (slots.isEmpty()) return null
-        val scripts = doc.select("script").map { it.html() }
-        val chapterId = scripts.firstNotNullOfOrNull { html ->
-            Regex("""chapterId\s*[:=]\s*["']?(\d+)""").find(html)?.groupValues?.get(1)
-        } ?: doc.selectFirst("[data-chapter-id]")?.attr("data-chapter-id")?.ifBlank { null }
-        val cdnNonce = scripts.firstNotNullOfOrNull { html ->
-            Regex("""cdnNonce\s*[:=]\s*["']([^"']+)""").find(html)?.groupValues?.get(1)
-        }
-        val ajaxNonce = scripts.firstNotNullOfOrNull { html ->
-            Regex("""["']nonce["']\s*:\s*["']([^"']+)""").find(html)?.groupValues?.get(1)
-        }
         val store = stellarKeyStore()
-        if (store != null && !chapterId.isNullOrBlank() && !cdnNonce.isNullOrBlank()) {
-            // Failure here must not fail the chapter: fall back to the base path below.
-            // U-13: cancellation-aware — a cancelled key fetch aborts the
+        if (store != null) {
+            // Failure here must not fail the chapter: fall back to
+            // returning the slots keyless below. U-13:
+            // cancellation-aware — a cancelled key fetch aborts the
             // chapter instead of silently continuing with a missing key.
+            // The nonce extraction + key POST live in the shared
+            // StellarFlavourKeyFetcher (also driven by the WASM route);
+            // this path's behaviour is unchanged — same document, same
+            // client, same cookie store.
             suspendRunCatching {
-                store.put(chapterUrl, fetchCdnKey(chapterId, cdnNonce, ajaxNonce, chapterUrl))
+                StellarFlavourKeyFetcher(resolvedBaseUrl, settingsRepo)
+                    .fetchKeyIntoStore(client, store, chapterUrl, doc)
             }
         }
         return slots.mapIndexedNotNull { index, img ->
@@ -374,51 +370,6 @@ open class MangaReaderBaseScraper(
             val url = cdnUrl.absoluteUrl()
             ChapterPage(index = index, url = url, headers = buildImageHeaders(url, chapterUrl))
         }.ifEmpty { null }
-    }
-
-    /**
-     * `POST admin-ajax.php action=flavor_cdn_get_key` → base64 16-byte key.
-     * Throws on any deviation (caught by the caller's suspendRunCatching →
-     * base-path fallback): volatile nonces and keys must never hard-fail
-     * the chapter. The key is returned to the caller for app-side storage
-     * only; it never enters a DTO or config.
-     */
-    private suspend fun fetchCdnKey(
-        chapterId: String,
-        cdnNonce: String,
-        ajaxNonce: String?,
-        chapterUrl: String
-    ): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
-            .addFormDataPart("action", "flavor_cdn_get_key")
-            .addFormDataPart("chapter_id", chapterId)
-            .addFormDataPart("nonce", cdnNonce)
-        if (!ajaxNonce.isNullOrBlank()) form.addFormDataPart("_ajax_nonce", ajaxNonce)
-        // Solver cookies MUST ride along: the endpoint sits behind the same
-        // Cloudflare gate as the chapter page, and fetchDocument (the path
-        // that cleared the challenge) attaches them via
-        // resolveCookieForUrl — this raw call previously sent none, so on
-        // CF-gated flavour sources the key POST drew a 403 interstitial
-        // (non-JSON → refused → slots returned keyless → .bin undecryptable:
-        // "CF cleared but fully broken", stellarsaber user report).
-        val keyCookies = getCookiesForDomain("$resolvedBaseUrl/wp-admin/admin-ajax.php")
-        val request = okhttp3.Request.Builder()
-            .url("$resolvedBaseUrl/wp-admin/admin-ajax.php")
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/json")
-            .header("Referer", chapterUrl.encodeForHeader())
-            .header("X-Requested-With", "XMLHttpRequest")
-            .apply { if (!keyCookies.isNullOrBlank()) header("Cookie", keyCookies) }
-            .post(form.build())
-            .build()
-        val body = client.newCall(request).execute().use { it.body?.string().orEmpty() }
-        val json = runCatching { JSONObject(body) }.getOrNull()
-            ?: error("stellar: key endpoint returned non-JSON")
-        if (!json.optBoolean("success", false)) error("stellar: key endpoint refused")
-        val keyB64 = json.optJSONObject("data")?.optString("key").orEmpty()
-        val key = runCatching { java.util.Base64.getDecoder().decode(keyB64) }.getOrNull()
-        require(key != null && key.size == StellarCrypto.KEY_BYTES) { "stellar: bad key bytes" }
-        key
     }
 
     // ─── Search ───────────────────────────────────────────────────────────────

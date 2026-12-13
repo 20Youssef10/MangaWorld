@@ -3,6 +3,7 @@ package com.exapps.mangaworld.core.source.plugins
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
 import com.exapps.mangaworld.domain.repository.SettingsRepository
@@ -37,14 +38,15 @@ class PluginRunnerFactory @Inject constructor(
      */
     private val wasmLoader: WasmPluginLoader? = null,
     /**
-     * App-side Stellar key store for flavour-reader descriptors (Wave 3).
+     * App-side Stellar key store for flavour-reader runners (Wave 3
+     * descriptors; WASM guests via [createWasm]'s flavour hook).
      * Nullable-with-default so existing manual (test) constructions keep
      * compiling unchanged; Hilt always supplies the real singleton (its own
      * `@Singleton` + `@Inject` constructor) — the SAME instance
-     * `StellarDecryptInterceptor` reads keys from. Passed to every
-     * descriptor unconditionally: only a manifest carrying
-     * `stellarFlavourReader=true` ever touches it (the base class's flavour
-     * gate controls use), so non-stellar descriptors are unaffected.
+     * `StellarDecryptInterceptor` reads keys from. Passed to every runner
+     * unconditionally: only a manifest carrying
+     * `stellarFlavourReader=true` ever touches it (the flavour gate on
+     * each route controls use), so non-stellar runners are unaffected.
      */
     private val stellarKeyStore: StellarKeyStore? = null
 ) {
@@ -73,7 +75,26 @@ class PluginRunnerFactory @Inject constructor(
         }
         val loader = wasmLoader
             ?: return Result.failure(IllegalStateException("wasm loader not configured"))
-        return loader.load(manifest, wasmBytes)
+        // Stellar flavour wiring, mirroring createDescriptor: the store
+        // (already injected above), a per-manifest key fetcher, and a
+        // host-gated client (DescriptorScraper's gatedClient pattern —
+        // HostGateInterceptor over the shared client) pass through
+        // unconditionally. Only a manifest carrying
+        // stellarFlavourReader=true ever touches them (WasmScraper's
+        // flavour gate controls use, keyed on the signed config), so
+        // non-stellar wasm guests are unaffected — this is what lets a
+        // WASM stellarsaber decrypt its .bin pages app-side while the
+        // guest itself never sees key material.
+        val gatedClient = client.newBuilder()
+            .addNetworkInterceptor(HostGateInterceptor(manifest.effectiveHosts))
+            .build()
+        return loader.load(
+            manifest,
+            wasmBytes,
+            stellarKeyStore = stellarKeyStore,
+            stellarKeyFetcher = StellarFlavourKeyFetcher(manifest.baseUrl, settingsRepo),
+            chapterDocumentClient = gatedClient
+        )
     }
 
     /**

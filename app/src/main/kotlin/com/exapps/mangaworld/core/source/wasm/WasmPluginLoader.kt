@@ -1,11 +1,15 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
+import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
 import com.exapps.mangaworld.core.source.scriptshared.ScriptException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import javax.inject.Inject
 import javax.inject.Singleton
+import okhttp3.OkHttpClient
 
 /**
  * Train A slice-2 Wasm install gate — the mirror of `ScriptPluginLoader`:
@@ -26,14 +30,35 @@ import javax.inject.Singleton
  *
  * Pure apart from the injected factory — JVM-testable with a fake fetcher
  * inside the runner (see `WasmScraperTest`).
+ *
+ * The flavour-hook wiring (`stellarKeyStore` / `stellarKeyFetcher` /
+ * `chapterDocumentClient` on [load]) is supplied per manifest by
+ * `PluginRunnerFactory.createWasm` — mirroring how `createDescriptor`
+ * passes the store to `DescriptorScraper` — and forwarded untouched
+ * into the built `WasmScraper`. All three are nullable-with-default so
+ * existing manual (test) constructions keep compiling; when absent,
+ * the built scraper's flavour hook is skipped entirely.
  */
 @Singleton
 class WasmPluginLoader @Inject constructor(
     private val runnerFactory: WasmRunnerFactory,
-    private val telemetry: PluginTelemetry
+    private val telemetry: PluginTelemetry,
+    /**
+     * Wasm log sink forwarded into each built `WasmScraper` (its
+     * flavour hook's swallowed-failure log line). Nullable-with-default
+     * so existing manual (test) constructions keep compiling; Hilt
+     * always supplies the shared singleton from `WasmModule`.
+     */
+    private val logger: ScriptLogger? = null
 ) {
 
-    fun load(manifest: PluginManifest, wasmBytes: ByteArray): Result<MangaScraper> {
+    fun load(
+        manifest: PluginManifest,
+        wasmBytes: ByteArray,
+        stellarKeyStore: StellarKeyStore? = null,
+        stellarKeyFetcher: StellarFlavourKeyFetcher? = null,
+        chapterDocumentClient: OkHttpClient? = null
+    ): Result<MangaScraper> {
         if (manifest.engine != com.exapps.mangaworld.core.source.plugins.SourceEngine.WASM) {
             return Result.failure(IllegalArgumentException("not a wasm manifest"))
         }
@@ -55,7 +80,11 @@ class WasmPluginLoader @Inject constructor(
                         sourceId = manifest.id.value,
                         pluginDescriptor = manifest,
                         invoker = runner,
-                        telemetry = telemetry
+                        telemetry = telemetry,
+                        stellarKeyStore = stellarKeyStore,
+                        stellarKeyFetcher = stellarKeyFetcher,
+                        chapterDocumentClient = chapterDocumentClient,
+                        logger = logger
                     )
                 )
             },
