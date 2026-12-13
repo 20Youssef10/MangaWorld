@@ -13,7 +13,7 @@ use crate::helpers::{
     clean_text, encode_header_url, first_num, float_id_str, form_encode, parse_full_num, to_static,
     USER_AGENT,
 };
-use crate::host::{parse_doc, select_attr, select_html, select_text, try_fetch_post};
+use crate::host::{parse_doc, resolve_url, select_attr, select_html, select_text, try_fetch_post};
 use crate::json::{StrList, Writer};
 use crate::text::{i64_to_string, parse_arabic_date, strip_chapter_prefix, upgrade_confined};
 use crate::{arena_alloc, arena_concat, arena_copy, str_of};
@@ -171,100 +171,347 @@ fn append_chapter(
     true
 }
 
-/// Appends a comma-suffix to every alternative of a selector union (a
-/// suffix appended to the whole string binds only to the last one).
-fn suffixed(selector: &str, suffix: &str) -> &'static str {
-    let mut out = arena_concat(&[
-        selector.split(',').next().unwrap_or(selector).trim(),
-        suffix,
-    ]);
-    for part in selector.split(',').skip(1) {
-        out = arena_concat(&[out, ", ", part.trim(), suffix]);
+// ─── Row-HTML string extraction (budget tail) ────────────────────────────────
+//
+// Beyond the fragment budget, rows are parsed from their outerHTML strings
+// (host `mw_select_html` output) with a small tag scanner instead of
+// doc-wide cursor lists: cursors provably desync when rows lack anchors/
+// dates or the row selector also matches non-chapter rows (CI runs
+// 49106857219/49111325253 — lekmanga lost its first chapter through the
+// AJAX tail, likemanga dates lagged by consumed rows; the generated
+// cross-product date selector also exceeded the bridge's 500-char cap).
+// Scoped extraction mirrors the fragment path row-for-row: first `a[href]`
+// (raw href resolved via the host against the payload document, exactly
+// like fragment `select_attr`), its inner text, and the first DATE_SEL
+// element in document order — no document quota consumed, no generated
+// selector at all.
+
+fn decode_entities(s: &str) -> &'static str {
+    if !s.contains('&') {
+        return to_static(s);
     }
-    out
+    let bytes = s.as_bytes();
+    let out = arena_alloc(bytes.len() + 1);
+    let mut w = 0usize;
+    let mut i = 0usize;
+    // Byte-wise scan: '&' and ';' are ASCII, never inside multi-byte
+    // sequences, so byte indexes here cannot split a char (the entity
+    // span itself is ASCII-delimited).
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            let mut j = i + 1;
+            while j < bytes.len() && j - i <= 10 && bytes[j] != b';' && bytes[j] != b'&' {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b';' && j > i + 1 {
+                let ent = &s[i + 1..j];
+                let cp: Option<u32> = match ent {
+                    "amp" => Some('&' as u32),
+                    "lt" => Some('<' as u32),
+                    "gt" => Some('>' as u32),
+                    "quot" => Some('"' as u32),
+                    "apos" => Some('\'' as u32),
+                    "nbsp" => Some(' ' as u32),
+                    _ => {
+                        if let Some(hex) = ent.strip_prefix("#x").or_else(|| ent.strip_prefix("#X"))
+                        {
+                            u32::from_str_radix(hex, 16).ok()
+                        } else if let Some(dec) = ent.strip_prefix('#') {
+                            dec.parse::<u32>().ok()
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some(cp) = cp.filter(|c| *c < 0x110000) {
+                    if let Some(ch) = core::char::from_u32(cp) {
+                        let mut buf = [0u8; 4];
+                        let enc = ch.encode_utf8(&mut buf);
+                        unsafe {
+                            core::ptr::copy_nonoverlapping(enc.as_ptr(), out.add(w), enc.len());
+                        }
+                        w += enc.len();
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        unsafe {
+            *out.add(w) = bytes[i];
+        }
+        w += 1;
+        i += 1;
+    }
+    crate::str_of(unsafe { core::slice::from_raw_parts(out, w) })
 }
 
-const DATE_SEL_PARTS: &[&str] = &[
-    ".chapter-release-date .timediff i",
-    ".chapter-release-date i",
-    ".chapter-release-date span",
-    ".post-on",
-];
-
-/// Cross-product `{rowPart} {datePart}` union (a suffix appended to a
-/// union binds only to its last alternative, and DATE_SEL itself is a
-/// union — the previous single-suffix build leaked bare `.post-on`
-/// matches from outside the rows into the date list, shifting every
-/// subsequent date by cursor, CI run 49106857219).
-fn prefixed_union(row_selector: &str, suffix_parts: &[&str]) -> &'static str {
-    let first_row = row_selector
-        .split(',')
-        .next()
-        .unwrap_or(row_selector)
-        .trim();
-    let mut out = arena_concat(&[first_row, " ", suffix_parts[0]]);
-    for sp in &suffix_parts[1..] {
-        out = arena_concat(&[out, ", ", first_row, " ", sp]);
+/// Index just past the `>` closing the tag starting at `lt` (quote-aware).
+fn tag_end(bytes: &[u8], mut i: usize) -> Option<usize> {
+    let mut quote: u8 = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quote != 0 {
+            if b == quote {
+                quote = 0;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = b;
+        } else if b == b'>' {
+            return Some(i + 1);
+        }
+        i += 1;
     }
-    for part in row_selector.split(',').skip(1) {
-        let p = part.trim();
-        for sp in suffix_parts {
-            out = arena_concat(&[out, ", ", p, " ", sp]);
+    None
+}
+
+/// Tag name slice for a tag starting at `lt` (`<name…` or `</name…`).
+fn tag_name<'a>(bytes: &'a [u8], lt: usize) -> Option<(&'a str, bool)> {
+    let mut i = lt + 1;
+    let closing = if i < bytes.len() && bytes[i] == b'/' {
+        i += 1;
+        true
+    } else {
+        false
+    };
+    let start = i;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    Some((
+        crate::str_of(unsafe { core::slice::from_raw_parts(bytes.as_ptr().add(start), i - start) }),
+        closing,
+    ))
+}
+
+fn attr_value<'a>(tag_inner: &'a str, name: &str) -> Option<&'a str> {
+    let bytes = tag_inner.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Attribute names start at a word boundary (start, whitespace, '/').
+        if i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'\r' | 0x0C | b'/') {
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+            {
+                i += 1;
+            }
+            if i > start && &tag_inner[start..i] == name {
+                let mut j = i;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'=' {
+                    j += 1;
+                    while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r') {
+                        j += 1;
+                    }
+                    if j < bytes.len() {
+                        if bytes[j] == b'"' || bytes[j] == b'\'' {
+                            let q = bytes[j];
+                            let vs = j + 1;
+                            let mut k = vs;
+                            while k < bytes.len() && bytes[k] != q {
+                                k += 1;
+                            }
+                            return Some(&tag_inner[vs..k]);
+                        }
+                        let vs = j;
+                        let mut k = vs;
+                        while k < bytes.len()
+                            && !matches!(bytes[k], b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')
+                        {
+                            k += 1;
+                        }
+                        return Some(&tag_inner[vs..k]);
+                    }
+                }
+                return None;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn class_has(cls: &str, tok: &str) -> bool {
+    cls.split_whitespace().any(|t| t == tok)
+}
+
+fn is_void_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+/// Inner text of the element whose content starts at `from` (just past its
+/// start tag): nested tags stripped (depth-counted on the same tag name),
+/// entities decoded. Mirrors Jsoup `Element.text()` closely enough for
+/// chapter-row fragments (single text nodes / simple spans).
+fn extract_inner_text(html: &'static str, from: usize, tag: &str) -> &'static str {
+    let bytes = html.as_bytes();
+    if from >= bytes.len() || is_void_tag(tag) {
+        return "";
+    }
+    let mut texts: StrList = StrList::new(16);
+    let mut depth = 1usize;
+    let mut i = from;
+    let mut seg_start = from;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            if i > seg_start {
+                texts.push(decode_entities(&html[seg_start..i]).as_bytes());
+            }
+            let end = match tag_end(bytes, i) {
+                Some(e) => e,
+                None => break,
+            };
+            match tag_name(bytes, i) {
+                Some((name, closing)) => {
+                    if name.eq_ignore_ascii_case(tag) {
+                        if closing {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        } else if !is_void_tag(name) && !(end >= 2 && bytes[end - 2] == b'/') {
+                            depth += 1;
+                        }
+                    }
+                }
+                None => {}
+            }
+            i = end;
+            seg_start = i;
+        } else {
+            i += 1;
         }
     }
-    out
+    if seg_start < i && depth > 0 {
+        texts.push(decode_entities(&html[seg_start..i]).as_bytes());
+    }
+    let mut joined: &'static str = "";
+    for t in 0..texts.len() {
+        joined = if joined.is_empty() {
+            texts.get_str(t)
+        } else {
+            arena_concat(&[joined, " ", texts.get_str(t)])
+        };
+    }
+    joined
 }
 
-/// Doc-wide parallel tail for rows beyond the fragment budget: rows
-/// `start..` are appended with inner-anchor/date cursors pre-advanced
-/// past what the fragment head consumed. Self-link hrefs win, else
-/// inner anchors consumed in row order (areascans pattern); a tail row
-/// without an anchor/date element still shifts later cursors
-/// (documented residual — the head is exact, the tail best-effort).
-#[allow(clippy::too_many_arguments)]
+/// Scoped row extraction: (raw href, anchor text, date text if a DATE_SEL
+/// element exists). First anchor / first date candidate in document order.
+fn parse_tail_row(html: &'static str) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+    let bytes = html.as_bytes();
+    // Ancestor stack (tag, class) — chapter rows nest shallowly.
+    let mut stack: [(&str, &str); 48] = [("", ""); 48];
+    let mut depth = 0usize;
+    let mut anchor: Option<(&'static str, usize)> = None; // (raw href, content_from)
+    let mut anchor_tag: &'static str = "";
+    let mut date_cand: Option<(&'static str, usize)> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if i + 1 < bytes.len() && (bytes[i + 1] == b'!' || bytes[i + 1] == b'?') {
+            i = tag_end(bytes, i).unwrap_or(bytes.len());
+            continue;
+        }
+        let end = match tag_end(bytes, i) {
+            Some(e) => e,
+            None => break,
+        };
+        let (name, closing) = match tag_name(bytes, i) {
+            Some(v) => v,
+            None => {
+                i = end;
+                continue;
+            }
+        };
+        if closing {
+            // Pop to the matching open frame (tolerant of misnesting).
+            let mut k = depth;
+            while k > 0 {
+                k -= 1;
+                if stack[k].0.eq_ignore_ascii_case(name) {
+                    depth = k;
+                    break;
+                }
+            }
+            i = end;
+            continue;
+        }
+        let inner: &'static str = &html[i..end];
+        let cls: &'static str = attr_value(inner, "class").unwrap_or("");
+        let self_closing = end >= 2 && bytes[end - 2] == b'/';
+        if anchor.is_none() && name.eq_ignore_ascii_case("a") {
+            if let Some(href) = attr_value(inner, "href") {
+                anchor = Some((decode_entities(href), end));
+                anchor_tag = name;
+            }
+        }
+        if date_cand.is_none() {
+            let in_crd = stack[..depth]
+                .iter()
+                .any(|(_, c)| class_has(c, "chapter-release-date"));
+            let is_date = class_has(cls, "post-on")
+                || (in_crd
+                    && (name.eq_ignore_ascii_case("i") || name.eq_ignore_ascii_case("span")));
+            if is_date {
+                date_cand = Some((name, end));
+            }
+        }
+        if anchor.is_some() && date_cand.is_some() {
+            break;
+        }
+        if !is_void_tag(name) && !self_closing && depth < 48 {
+            stack[depth] = (name, cls);
+            depth += 1;
+        }
+        i = end;
+    }
+    let (raw_href, content_from) = anchor?;
+    let anchor_text = extract_inner_text(html, content_from, anchor_tag);
+    let date_text = date_cand.map(|(tag, from)| extract_inner_text(html, from, tag));
+    Some((raw_href, anchor_text, date_text))
+}
+
 fn parse_chapter_rows_tail(
     doc: i32,
-    selector: &str,
     base: &str,
     lists: &mut ChapterLists,
     seen: &mut StrList,
+    row_htmls: &StrList,
     start: usize,
-    mut inner_cursor: usize,
-    mut date_cursor: usize,
 ) {
-    let outer_hrefs = select_attr(doc, selector, "href");
-    let inner_sel = suffixed(selector, " a[href]");
-    let inner_hrefs = select_attr(doc, &inner_sel, "href");
-    let inner_texts = select_text(doc, &inner_sel);
-    let date_sel = prefixed_union(selector, DATE_SEL_PARTS);
-    let dates = select_text(doc, &date_sel);
-    let row_texts = select_text(doc, selector);
-    let cap = outer_hrefs.len();
-    for i in start..cap {
-        let href: &'static str = if !outer_hrefs.get_str(i).is_empty() {
-            outer_hrefs.get_str(i)
-        } else if inner_cursor < inner_hrefs.len() {
-            let h = inner_hrefs.get_str(inner_cursor);
-            inner_cursor += 1;
-            h
-        } else {
+    for i in start..row_htmls.len() {
+        let html = row_htmls.get_str(i);
+        let Some((raw_href, text, date_text)) = parse_tail_row(html) else {
             continue;
         };
-        let text: &'static str = if !outer_hrefs.get_str(i).is_empty() {
-            // Self-link row: its own text is the row text at index i.
-            row_texts.get_str(i)
-        } else if inner_cursor > 0 && inner_cursor - 1 < inner_texts.len() {
-            inner_texts.get_str(inner_cursor - 1)
-        } else {
-            ""
-        };
-        let date_text: Option<&'static str> = if date_cursor < dates.len() {
-            let t = dates.get_str(date_cursor);
-            date_cursor += 1;
-            Some(t)
-        } else {
-            None
-        };
+        let href = resolve_url(doc, raw_href);
         append_chapter(lists, seen, base, href, text, date_text);
     }
 }
@@ -288,19 +535,12 @@ pub(crate) fn parse_chapter_rows(
     let mut lists = ChapterLists::new(cap);
     let mut seen = StrList::new(cap);
     let frag_rows = core::cmp::min(cap, frag_budget);
-    let mut consumed_inner = 0usize;
-    let mut consumed_dates = 0usize;
     for i in 0..frag_rows {
         let frag = parse_doc(row_htmls.get_str(i).as_bytes(), Some(frag_base));
         let hrefs = select_attr(frag, "a[href]", "href");
         if hrefs.is_empty() || hrefs.get_str(0).is_empty() {
             continue;
         }
-        // Madara row selectors match <li> rows (no own href), so every
-        // anchored fragment row consumed exactly one doc-wide inner
-        // anchor (and its date element if present) — the tail cursors
-        // start exactly there.
-        consumed_inner += 1;
         let texts = select_text(frag, "a[href]");
         let text: &'static str = if texts.is_empty() {
             ""
@@ -311,7 +551,6 @@ pub(crate) fn parse_chapter_rows(
         let date_text: Option<&'static str> = if dates.is_empty() {
             None
         } else {
-            consumed_dates += 1;
             Some(dates.get_str(0))
         };
         append_chapter(
@@ -324,16 +563,7 @@ pub(crate) fn parse_chapter_rows(
         );
     }
     if frag_rows < cap {
-        parse_chapter_rows_tail(
-            doc,
-            selector,
-            base,
-            &mut lists,
-            &mut seen,
-            frag_rows,
-            consumed_inner,
-            consumed_dates,
-        );
+        parse_chapter_rows_tail(doc, base, &mut lists, &mut seen, &row_htmls, frag_rows);
     }
     (lists, frag_rows)
 }

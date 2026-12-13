@@ -8,9 +8,9 @@
 // bear cannot be minted guest-side (README divergence).
 
 use crate::helpers::{clean_text, preferred_at, to_static};
+use crate::helpers::{first_num, parse_full_num};
 use crate::host::{parse_doc, select_attr, select_html, select_text};
 use crate::json::{StrList, Writer};
-use crate::helpers::{first_num, parse_full_num};
 use crate::text::{upgrade_confined, upgrade_pass};
 use crate::{arena_concat, arena_copy};
 
@@ -224,10 +224,23 @@ pub(crate) fn parse_manga_grid(doc: i32, page_url: &str, base: &str) -> Cards {
     cards
 }
 
+/// Parallel-path card parts with the two alternatives subsumed by
+/// `.page-item-detail` dropped (`div.page-item-detail.manga` and
+/// `.c-blog-listing .page-item-detail` match subsets of it; Jsoup union
+/// dedupes elements, so the prefixed unions are identical) — this keeps
+/// every generated selector ≤412 chars, under the bridge's 500-char cap
+/// (the full 6-part prefixing measured 521–635, CI run 49111325253).
+const GRID_PARALLEL_PARTS: &[&str] = &[
+    "div.c-tabs-item__content",
+    "div.row.c-tabs-item__content",
+    "div.c-image-hover",
+    ".page-item-detail",
+];
+
 fn parse_manga_grid_parallel(doc: i32, _page_url: &str, base: &str) -> Cards {
-    let link_sel = prefixed(GRID_SEL_PARTS, GRID_LINK_SEL);
-    let img_sel = prefixed(GRID_SEL_PARTS, GRID_IMG_SEL);
-    let title_sel = prefixed(GRID_SEL_PARTS, GRID_TITLE_SEL);
+    let link_sel = prefixed(GRID_PARALLEL_PARTS, GRID_LINK_SEL);
+    let img_sel = prefixed(GRID_PARALLEL_PARTS, GRID_IMG_SEL);
+    let title_sel = prefixed(GRID_PARALLEL_PARTS, GRID_TITLE_SEL);
     let links = select_attr(doc, &link_sel, "href");
     let link_titles = select_attr(doc, &link_sel, "title");
     let titles = select_text(doc, &title_sel);

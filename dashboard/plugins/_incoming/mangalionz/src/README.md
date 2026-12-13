@@ -207,13 +207,18 @@ Final list: distinct by URL (first wins), stable descending by number.
    parse identically (UTC-midnight epoch ms).
 10. **Oversized lists.** Chapter parsing is document-budget aware
     (host quota 100 parsed documents per call, tracked across probes,
-    meta rows and AJAX payloads): fragment-scoped (exact) rows first,
-    then a doc-wide parallel tail whose anchor/date cursors are
-    pre-advanced past the fragment-consumed elements — tail rows
-    lacking an anchor/date element can still shift later tail fields
-    by cursor (head rows are always exact). Cards use the same
-    fragment-then-parallel shape at 80. The validator's 500-item cap
-    also truncates guest results the base would return whole
+    meta rows and AJAX payloads): fragment-scoped rows first, then a
+    tail parsed from each row's outerHTML string with a small tag
+    scanner (first anchor + first date element per row, mirroring the
+    fragment path row-for-row; no generated selectors — the earlier
+    cross-product date union both misaligned dates by cursor and
+    exceeded the bridge's 500-char selector cap). The scanner is a
+    simplification of Jsoup on well-formed theme markup (entity
+    decoding for the common named/numeric forms). Cards keep the
+    fragment-then-parallel shape at 80, with subsumed card-selector
+    alternatives dropped in the parallel prefixing to stay under the
+    500-char selector cap. The validator's 500-item cap also
+    truncates guest results the base would return whole
     (adapter-inherent, all guests).
 12. **Non-ASCII URL encoding.** The host bridge absolutises URL
     attributes with `URI.resolve(...).toASCIIString()`, percent-encoding
