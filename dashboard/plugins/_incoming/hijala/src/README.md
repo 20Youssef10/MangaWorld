@@ -40,7 +40,8 @@ Layout (split for the 900-line new-file gate; every `.rs` under it):
 - `ctx.rs` — ctx parsing (areascans base) + Phase 8 `config` object +
   validated `list_path()` / `ownership_enabled()` / `stellar_flavour()` +
   `source_prefix()` (see §Source prefix).
-- `helpers.rs` — Kotlin helper ports (areascans verbatim):
+- `helpers.rs` — Kotlin helper ports (areascans verbatim, plus
+  `percent_decode_nonascii` — see Divergences):
   `cleanText`, `preferredImageUrl`, `slugFromHref`, `firstChapterNumber`,
   `parseFullNum`, `float_id_str`, `fix_cover`, `encodeForUrl`,
   `encodeForHeader`, `absolute_url_base`, `MangaStatus/Type.from`.
@@ -214,6 +215,11 @@ the ctx (or `config`) host-side; a future id whose host label differs
 
 ## Divergences (guest vs DescriptorScraper/MangaReaderBaseScraper)
 
+Host absolutisation percent-encodes non-ASCII URL bytes
+(`URI.toASCIIString()`) where the base's Jsoup `abs:` keeps raw UTF-8
+(e.g. Korean/Arabic cover/page filenames): `fix_cover`/`fix_page_url`
+percent-decode valid all-non-ASCII `%XX` runs back to raw characters to
+restore DTO parity (ASCII triples such as `%20` stay encoded).
 Host-validator-forced (ScriptResultMapping): blank cover URLs pass;
 foreign-http covers are blanked via `fix_cover` (base keeps them in the
 DTO; Coil cannot load cleartext, and the validator would fail the whole

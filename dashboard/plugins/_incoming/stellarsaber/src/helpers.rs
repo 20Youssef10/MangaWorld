@@ -440,12 +440,84 @@ pub(crate) fn type_from(text: &str) -> &'static str {
 /// Cover scheme normalisation (Issue 4): http:// covers for the base host
 /// upgrade to https://; http:// for any other host blank (per-image
 /// placeholder) instead of failing the whole list in the host validator.
+/// Percent-decodes runs of `%XX` triples whose bytes are all non-ASCII
+/// and form valid UTF-8, restoring the raw characters the Kotlin base
+/// emits (Jsoup `abs:src` keeps e.g. Korean/Arabic filename characters,
+/// while the bridge's `URI.toASCIIString()` absolutisation percent-
+/// encodes them). ASCII triples (`%20`, `%2F`, …) and invalid runs pass
+/// through unchanged (re-emitted uppercase, matching toASCIIString).
+pub(crate) fn percent_decode_nonascii(s: &str) -> &'static str {
+    let bytes = s.as_bytes();
+    if !bytes.contains(&b'%') {
+        return to_static(s);
+    }
+    fn hexv(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    const HEXU: &[u8; 16] = b"0123456789ABCDEF";
+    let out = arena_alloc(bytes.len() + 1);
+    let run = arena_alloc(bytes.len() + 1);
+    let mut w = 0usize;
+    let mut run_len = 0usize;
+    fn flush(out: *mut u8, w: &mut usize, run: *mut u8, run_len: &mut usize) {
+        if *run_len == 0 {
+            return;
+        }
+        let rb = unsafe { core::slice::from_raw_parts(run, *run_len) };
+        if core::str::from_utf8(rb).is_ok() {
+            unsafe {
+                core::ptr::copy_nonoverlapping(run, out.add(*w), *run_len);
+            }
+            *w += *run_len;
+        } else {
+            for &b in rb {
+                unsafe {
+                    *out.add(*w) = b'%';
+                    *out.add(*w + 1) = HEXU[(b >> 4) as usize];
+                    *out.add(*w + 2) = HEXU[(b & 15) as usize];
+                }
+                *w += 3;
+            }
+        }
+        *run_len = 0;
+    }
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hexv(bytes[i + 1]), hexv(bytes[i + 2])) {
+                let v = (h << 4) | l;
+                if v >= 0x80 {
+                    unsafe {
+                        *run.add(run_len) = v;
+                    }
+                    run_len += 1;
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        flush(out, &mut w, run, &mut run_len);
+        unsafe {
+            *out.add(w) = bytes[i];
+        }
+        w += 1;
+        i += 1;
+    }
+    flush(out, &mut w, run, &mut run_len);
+    str_of(unsafe { core::slice::from_raw_parts(out, w) })
+}
+
 pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
     if url.is_empty() || url.starts_with("https://") {
         // SAFETY: url is an arena/host slice for the whole invoke (the same
         // widening every helper in this guest already relies on); callers
         // consume the result synchronously into the output JSON.
-        return to_static(url);
+        return percent_decode_nonascii(to_static(url));
     }
     if let Some(rest) = url.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
@@ -457,11 +529,11 @@ pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
             .next()
             .unwrap_or("");
         if !base_host.is_empty() && host.eq_ignore_ascii_case(base_host) {
-            return crate::arena_concat(&["https://", rest]);
+            return percent_decode_nonascii(crate::arena_concat(&["https://", rest]));
         }
         return "";
     }
-    to_static(url)
+    percent_decode_nonascii(to_static(url))
 }
 
 pub(crate) fn preferred_at(i: usize, lists: (&StrList, &StrList, &StrList)) -> &'static str {

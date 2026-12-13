@@ -255,6 +255,17 @@ class MangaReaderGuestParityTest {
         return scraper to fetcher
     }
 
+    /** Surfaces the guest's mw_log checkpoints on failure (the bridge
+     *  records only the freeze error code, so CI traps otherwise carry no
+     *  location). Assertions/module behaviour are unchanged. */
+    private fun <T> withGuestLogs(spec: Spec, block: () -> T): T = try {
+        block()
+    } catch (e: Exception) {
+        throw AssertionError(
+            "${spec.id} guest call failed; guest logs=${WasmTestSupport.logs.takeLast(30)}", e
+        )
+    }
+
     // ─── load gate ───────────────────────────────────────────────────────────
 
     @Test
@@ -283,7 +294,7 @@ class MangaReaderGuestParityTest {
         for (spec in specs) {
             val expected = descriptorScraper(spec).getHomeData().getOrThrow()
             val (wasm, _) = wasmScraper(spec)
-            val actual = wasm.getHomeData().getOrThrow()
+            val actual = withGuestLogs(spec) { wasm.getHomeData().getOrThrow() }
             assertEquals("${spec.id} home DTOs must match", expected, actual)
         }
     }
@@ -295,7 +306,10 @@ class MangaReaderGuestParityTest {
         for (spec in specs) {
             val expected = descriptorScraper(spec).getHomeData().getOrThrow().featured
             val (wasm, _) = wasmScraper(spec)
-            assertEquals("${spec.id} popular (adapter shape)", expected, wasm.getPopularManga().getOrThrow())
+            assertEquals(
+                "${spec.id} popular (adapter shape)", expected,
+                withGuestLogs(spec) { wasm.getPopularManga().getOrThrow() }
+            )
         }
     }
 
@@ -304,7 +318,7 @@ class MangaReaderGuestParityTest {
         for (spec in specs) {
             val expected = descriptorScraper(spec).getMangaDetail(spec.slug).getOrThrow()
             val (wasm, _) = wasmScraper(spec)
-            val actual = wasm.getMangaDetail(spec.slug).getOrThrow()
+            val actual = withGuestLogs(spec) { wasm.getMangaDetail(spec.slug).getOrThrow() }
             assertEquals("${spec.id} detail DTOs must match", expected, actual)
             if (spec.expectDetailChapters) {
                 assertTrue("${spec.id} detail fixture must yield chapters", actual.chapters.isNotEmpty())
@@ -352,9 +366,11 @@ class MangaReaderGuestParityTest {
                 page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
             ).getOrThrow()
             val (wasm, _) = wasmScraper(spec)
-            val actual = wasm.browseManga(
-                page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-            ).getOrThrow()
+            val actual = withGuestLogs(spec) {
+                wasm.browseManga(
+                    page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
+                ).getOrThrow()
+            }
             assertEquals("${spec.id} browse DTOs must match", expected, actual)
         }
     }

@@ -24,15 +24,13 @@ pub(crate) fn parse_p1_parallel(doc: i32, base: &str, count: usize) -> Cards {
     let img_lz = select_attr(doc, img_sel, "data-lazy-src");
     let img_srcs = select_attr(doc, img_sel, "src");
     let img_alts = select_attr(doc, img_sel, "alt");
+    // NB: the base's `.bigor .tt` alternative is dropped here — its matches
+    // are a subset of the `.tt` suffix's (Jsoup de-duplicates union
+    // members), and keeping it pushed this selector past the bridge's
+    // 500-char cap (548 chars), which refuses the whole select.
     let tsel = suffixed_union(
         P1_PARTS,
-        &[
-            " .tt",
-            " .bigor .tt",
-            " h3 a",
-            " .entry-title",
-            " .post-title a",
-        ],
+        &[" .tt", " h3 a", " .entry-title", " .post-title a"],
     );
     let t_elems = select_text(doc, tsel);
     let mut cards = Cards::new(count);
@@ -294,8 +292,11 @@ pub(crate) fn parse_sidebar_parallel(doc: i32, base: &str, count: usize) -> Card
     let img_ds = select_attr(doc, img_sel, "data-src");
     let img_lz = select_attr(doc, img_sel, "data-lazy-src");
     let img_srcs = select_attr(doc, img_sel, "src");
+    // Reduced part set (the full SIDEBAR_PARTS union × 4 title suffixes
+    // exceeds the bridge 500-char selector cap; `.popular-item-wrap` alone
+    // covers the widget/sidebar-nested alternatives, Jsoup de-duplicates).
     let tsel = suffixed_union(
-        SIDEBAR_PARTS,
+        &[".popular-item-wrap", ".serieslist.pop li"],
         &[" .post-title a", " .popular-title", " h3 a", " h2 a"],
     );
     let t_elems = select_text(doc, tsel);

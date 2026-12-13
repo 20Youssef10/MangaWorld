@@ -5,7 +5,7 @@
 // encode_header_url, absolute_url_base, form_encode) live in helpers.rs,
 // copied from the areascans guest.
 
-use crate::helpers::{parse_full_num, replace_all, to_static};
+use crate::helpers::{parse_full_num, percent_decode_nonascii, replace_all, to_static};
 use crate::{arena_concat, str_of};
 
 // ─── slug extraction: MangaReaderBaseScraper.parseLatestChapters /
@@ -119,13 +119,13 @@ pub(crate) fn host_of(url: &str) -> &'static str {
 pub(crate) fn fix_page_url(base: &str, url: &str) -> &'static str {
     let t = url.trim();
     if t.starts_with("https://") {
-        return to_static(t);
+        return percent_decode_nonascii(to_static(t));
     }
     if let Some(rest) = t.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
         let base_host = host_of(base);
         if !base_host.is_empty() && host.eq_ignore_ascii_case(base_host) {
-            return arena_concat(&["https://", rest]);
+            return percent_decode_nonascii(arena_concat(&["https://", rest]));
         }
         return "";
     }

@@ -10,7 +10,7 @@ use crate::ctx::Ctx;
 use crate::grid::{parse_manga_cards, seen_push, write_cards_range, Budget};
 use crate::helpers::{clean_text, form_encode};
 use crate::home::parse_home;
-use crate::host::{parse_doc, select_text, try_fetch_get_h};
+use crate::host::{log_line, parse_doc, select_text, try_fetch_get_h};
 use crate::json::{StrList, Writer};
 use crate::{arena_concat, str_of, trap};
 
@@ -86,8 +86,10 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
             return w.packed();
         }
     };
+    log_line("info", "home: doc parsed");
     let mut budget = Budget { used: 1 };
     let rows = parse_home(doc, base, base, &mut budget);
+    log_line("info", "home: rows parsed");
     let mut w = Writer::new(64 * 1024);
     w.s("{\"featured\":[");
     let featured = core::cmp::min(rows.popular.len(), 8);
@@ -143,6 +145,7 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
     };
     let mut budget = Budget { used: 1 };
     let cards = parse_manga_cards(doc, base, base, &mut budget);
+    log_line("info", "browse: cards parsed");
     let mut w = Writer::new(32 * 1024);
     w.push(b'[');
     write_cards_range(&mut w, &cards, prefix, 0, cards.len());

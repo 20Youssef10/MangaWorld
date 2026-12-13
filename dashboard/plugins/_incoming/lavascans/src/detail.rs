@@ -18,7 +18,8 @@ use crate::helpers::{
     to_static,
 };
 use crate::host::{
-    fetch_get, parse_doc, resolve_url, select_attr, select_html, select_text, try_fetch_get_h,
+    fetch_get, log_line, parse_doc, resolve_url, select_attr, select_html, select_text,
+    try_fetch_get_h,
 };
 use crate::json::{StrList, Writer};
 use crate::mr::{
@@ -132,6 +133,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         doc = parse_doc(fetch_get(url), Some(url));
         resolved_url = url;
     }
+    log_line("info", "detail: doc resolved");
 
     // Cover: sequential selector priority (base coverFrom per selector).
     let mut cover: &'static str = "";
@@ -202,6 +204,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         title = if t.is_empty() { slug } else { t };
     }
 
+    log_line("info", "detail: cover+title done");
     let desc_texts = select_text(
         doc,
         ".entry-content, .seriestucont .seriestucontr .wd-full, div.description, \
@@ -250,6 +253,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         }
     }
 
+    log_line("info", "detail: status done");
     // Genres (base union, cleaned, distinct, blanks dropped).
     let genre_texts = select_text(
         doc,
@@ -299,6 +303,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         suffixed_union(CHAPTER_PARTS, &[" .chapterdate", " .ch-date", " .dt a"]),
     );
 
+    log_line("info", "detail: chapter lists done");
     let cap = outer_hrefs.len();
     let mut cols = ChapterCols {
         negs: StrList::new(cap),
@@ -561,5 +566,6 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     w.s("],\"url\":");
     w.quoted(resolved_url);
     w.s("}");
+    log_line("info", "detail: done");
     w.packed()
 }
