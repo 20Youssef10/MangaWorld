@@ -64,6 +64,16 @@ pub(crate) fn try_fetch_post(url: &str, body: &str, headers_json: &str) -> Optio
 }
 
 pub(crate) fn parse_doc(html: &'static [u8], base: Option<&str>) -> i32 {
+    // The bridge refuses blank parse input (requiredString rejects blank
+    // strings), while the Kotlin base parses an empty 200 body into an
+    // empty Jsoup document (all selects empty). Substitute a minimal
+    // empty document so probing paths degrade exactly like the base
+    // instead of trapping on an empty body.
+    let html: &[u8] = if html.is_empty() {
+        b"<html><head></head><body></body></html>"
+    } else {
+        html
+    };
     let (bp, bl) = match base {
         Some(b) => ptr_len(b),
         None => (0, 0),

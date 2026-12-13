@@ -7,10 +7,9 @@
 use crate::arena_copy;
 use crate::grid::{
     build_latest, build_p1, build_p2, build_p3, build_sidebar, collect_cards, containing_pruned,
-    extract_fragments, seen_push, union_sel, Budget, Cards, Latest, Rows, LATEST_PARTS, P1_PARTS,
-    P3_PARTS, SIDEBAR_PARTS,
+    contains_normalised, extract_fragments, seen_push, union_sel, Budget, Cards, Latest, Rows,
+    LATEST_PARTS, P1_PARTS, P3_PARTS, SIDEBAR_PARTS,
 };
-use crate::helpers::find_sub;
 use crate::host::select_html;
 use crate::json::StrList;
 use crate::parallel::{
@@ -131,7 +130,7 @@ fn idx_list(htmls: &StrList, distinct: &StrList, needles: &StrList) -> StrList {
             // row of the contained `.bsx` needle fragment.
             for j in 0..needles.len() {
                 let n = needles.get_str(j);
-                if find_sub(h, n).is_some() {
+                if contains_normalised(h, n) {
                     for d in 0..distinct.len() {
                         if distinct.get_str(d) == n {
                             pos = Some(d);

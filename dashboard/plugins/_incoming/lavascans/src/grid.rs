@@ -583,6 +583,29 @@ where
 /// per-call document quota on pages whose union matches both wrappers
 /// and children (hijala home: 112 union elements, 56 after pruning).
 /// Fragments equal to a needle are kept; order is preserved.
+/// Whitespace-insensitive containment: Jsoup's pretty-printed outerHTML
+/// indents by nesting depth, so a child fragment's verbatim text differs
+/// from its embedded form inside a parent (verified on hijala home:
+/// verbatim containment prunes 0 of 112, normalised prunes 56). Stripping
+/// all ASCII whitespace from both sides makes the embedded form match.
+pub(crate) fn contains_normalised(hay: &str, needle: &str) -> bool {
+    fn normalised(s: &str) -> &'static str {
+        let bytes = s.as_bytes();
+        let out = crate::arena_alloc(bytes.len() + 1);
+        let mut w = 0usize;
+        for &b in bytes {
+            if !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
+                unsafe {
+                    *out.add(w) = b;
+                }
+                w += 1;
+            }
+        }
+        crate::str_of(unsafe { core::slice::from_raw_parts(out, w) })
+    }
+    find_sub(normalised(hay), normalised(needle)).is_some()
+}
+
 pub(crate) fn containing_pruned(htmls: &StrList, needles: &StrList) -> StrList {
     let mut out = StrList::new(htmls.len());
     for i in 0..htmls.len() {
@@ -590,7 +613,7 @@ pub(crate) fn containing_pruned(htmls: &StrList, needles: &StrList) -> StrList {
         let mut skip = false;
         for j in 0..needles.len() {
             let n = needles.get_str(j);
-            if h != n && find_sub(h, n).is_some() {
+            if h != n && contains_normalised(h, n) {
                 skip = true;
                 break;
             }
