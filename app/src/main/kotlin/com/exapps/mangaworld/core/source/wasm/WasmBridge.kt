@@ -331,7 +331,7 @@ class WasmBridgeSession(
 
         /**
          * CF detection over a fetch response — the narrowed signal set of
-         * `BaseScraperImpl.isCloudflareChallenge` (BaseScraper.kt) adapted to
+         * the deleted `BaseScraperImpl.isCloudflareChallenge` adapted to
          * raw bytes (no Jsoup title extraction; the interstitial title
          * phrases are searched in the body, which is where the `<title>`
          * lives): the `cf-mitigated: challenge` header (strongest) or the

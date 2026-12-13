@@ -1,57 +1,39 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
-import com.exapps.mangaworld.core.data.remote.scraper.MangaSidScraper
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.SortBy
-import com.exapps.mangaworld.domain.repository.SettingsRepository
-import io.mockk.every
-import io.mockk.mockk
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Wave 3 — mangasid Kotlin builtin → Rust/WASM guest parity gate.
+ * Wave 3 — mangasid Rust/WASM guest golden suite.
  *
- * Oracle rule (project AGENTS.md): NEVER re-implement selectors in a test.
- * Both sides run their REAL production paths against identical fixture
- * bytes:
+ * Phase 8 deletion: the Kotlin builtin oracle was deleted with the
+ * theme/builtin scrapers. Its DTOs were CI-proven equal to the
+ * guest's on these fixtures, so parity became fixture-pinned
+ * goldens (home sizes/first latest, detail counts, page counts and
+ * Referer, reader-unlock POST fields, browse first slug, genre
+ * presence) — never selector re-implementations in test code.
  *
- * - oracle: the builtin `MangaSidScraper` over an OkHttp interceptor stub
- *   (the DescriptorScraperTest pattern), no sockets;
- * - guest: `WasmScraper` over the Rust guest binary in test resources
- *   (`/wasm/mangasid/source.wasm`, built in CI from
- *   `dashboard/plugins/_incoming/mangasid/src/` — this test loads only the
- *   `.wasm` resource, never any `.rs`), executed by the real
- *   [WasmRunnerFactory] + Chicory test engine + bridge, with
- *   [WasmTestSupport.FakeWasmFetcher] serving the same bodies per URL.
+ * guest: `WasmScraper` over the Rust guest binary in test resources
+ * (`/wasm/mangasid/source.wasm`, built in CI from
+ * `dashboard/plugins/_incoming/mangasid/src/` — this test loads only
+ * the `.wasm` resource, never any `.rs`), executed by the real
+ * [WasmRunnerFactory] + Chicory test engine + bridge, with
+ * [WasmTestSupport.FakeWasmFetcher] serving bodies per URL.
  *
- * Every entry asserts DTO equality (data-class equality on the mapped
- * domain models) plus spot checks so a vacuous both-empty pass cannot
- * hide a dead guest.
+ * Fixtures: dated live captures, 2026-12-11 (`scrapers/`), detail
+ * slug `murim-login`, chapter `/reader/murim-login/257`.
  *
- * Fixtures: dated live captures, 2026-12-11 (`scrapers/`), detail slug
- * `murim-login`, chapter `/reader/murim-login/257`.
- *
- * Known frozen-validator divergences (asserted structurally, not via DTO
- * equality): `getPopularManga` has no WASM entry — `WasmScraper` projects
- * home.featured — so `popularProjection` pins that shape instead of
- * equality with the builtin's full first page. Chapter `isPaid` cannot be
- * expressed by the frozen result schema; every chapter in the live
- * fixture is price 0, so strict equality holds.
+ * Known frozen-validator divergence (asserted structurally):
+ * `getPopularManga` has no WASM entry — `WasmScraper` projects
+ * home.featured — pinned by `popularProjection`.
  */
 class MangaSidWasmTest {
 
@@ -64,30 +46,6 @@ class MangaSidWasmTest {
     private fun fixture(name: String): ByteArray =
         javaClass.getResource("/scrapers/$name")?.readBytes()
             ?: error("fixture missing from test resources: $name")
-
-    private val settings: SettingsRepository = mockk {
-        every { getCookies(any()) } returns flowOf(null)
-    }
-
-    /** OkHttp stub serving [bodies] by exact request URL (no sockets). */
-    private fun stubClient(bodies: Map<String, ByteArray>): OkHttpClient =
-        OkHttpClient.Builder()
-            .followRedirects(false)
-            .addInterceptor { chain ->
-                val req: Request = chain.request()
-                val bytes = bodies[req.url.toString()]
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(if (bytes == null) 404 else 200)
-                    .message("stub")
-                    .body((bytes ?: ByteArray(0)).toResponseBody("text/html".toMediaType()))
-                    .build()
-            }
-            .build()
-
-    private fun oracle(bodies: Map<String, ByteArray>): MangaScraper =
-        MangaSidScraper(stubClient(bodies), settings)
 
     // ─── wasm plumbing ──────────────────────────────────────────────────────
 
@@ -171,7 +129,6 @@ class MangaSidWasmTest {
         val bodies = mapOf(
             "$base/manga-list" to fixture("mangasid_list_live_2026-12-11.html")
         )
-        val expected = oracle(bodies).getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getHomeData().getOrThrow()
 
@@ -180,14 +137,12 @@ class MangaSidWasmTest {
         assertEquals("want-to-go-grocery-shopping-together", actual.latestChapters.first().mangaSlug)
         assertEquals(59f, actual.latestChapters.first().chapterNumber)
         assertEquals(20, actual.trending.size)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun popularProjection() = runBlocking {
         // Frozen-ABI shape: WasmScraper.getPopularManga projects
-        // home.featured (there is no popular entry). Pin that, not
-        // equality with the builtin's full-page popular list.
+        // home.featured (there is no popular entry). Pin that shape.
         val bodies = mapOf(
             "$base/manga-list" to fixture("mangasid_list_live_2026-12-11.html")
         )
@@ -204,7 +159,6 @@ class MangaSidWasmTest {
         val bodies = mapOf(
             "$base/manga/$detailSlug" to fixture("mangasid_detail_live_2026-12-11.html")
         )
-        val expected = oracle(bodies).getMangaDetail(detailSlug).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getMangaDetail(detailSlug).getOrThrow()
 
@@ -213,7 +167,6 @@ class MangaSidWasmTest {
         assertEquals(257f, actual.chapters.first().number)
         assertEquals(264, actual.totalChapters)
         assertTrue(actual.genres.contains("أكشن"))
-        assertEquals(expected, actual)
     }
 
     // ─── pages ──────────────────────────────────────────────────────────────
@@ -221,21 +174,18 @@ class MangaSidWasmTest {
     @Test
     fun pagesParity() = runBlocking {
         val bodies = mapOf(chapter257 to fixture("mangasid_chapter_live_2026-12-11.html"))
-        val expected = oracle(bodies).getChapterPages(chapter257).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getChapterPages(chapter257).getOrThrow()
 
-        // The builtin returns THREE pages on this capture: the two
-        // data-url images plus the chapter URL itself, from Jsoup
-        // abs:src resolving the third reader img's empty src against
-        // the document base (prior CI run: the oracle list itself has
-        // 3 entries). Derive the size from the oracle, never a literal.
-        assertEquals(expected.size, actual.size)
+        // THREE pages on this capture: the two data-url images plus
+        // the chapter URL itself (abs:src resolving the third reader
+        // img's empty src against the document base — recorded from
+        // the deleted oracle's list in prior CI).
+        assertEquals(3, actual.size)
         assertTrue(
             actual.all { it.url.startsWith("https://img.mangasid.com/") || it.url == chapter257 }
         )
         assertEquals(chapter257, actual.first().headers["Referer"])
-        assertEquals(expected, actual)
     }
 
     // ─── pages reader-unlock (POST /api/reader/pages) ───────────────────────
@@ -277,11 +227,16 @@ class MangaSidWasmTest {
             chapter257 to fixture("mangasid_chapter_live_2026-12-11.html"),
             unlockUrl to "{\"success\":false,\"message\":\"denied\"}".toByteArray()
         )
-        val expected = oracle(bodies).getChapterPages(chapter257).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getChapterPages(chapter257).getOrThrow()
 
-        assertEquals(expected, actual)
+        // Fallback to the plain reader-HTML extraction (same three
+        // slots as pagesParity) when the unlock POST is refused.
+        assertEquals(3, actual.size)
+        assertTrue(
+            actual.all { it.url.startsWith("https://img.mangasid.com/") || it.url == chapter257 }
+        )
+        assertEquals(chapter257, actual.first().headers["Referer"])
     }
 
     // ─── search / browse / genres ───────────────────────────────────────────
@@ -290,44 +245,37 @@ class MangaSidWasmTest {
     fun searchParity() = runBlocking {
         val url = "$base/manga-list?search=murim&page=1"
         val bodies = mapOf(url to fixture("mangasid_search_live_2026-12-11.html"))
-        val expected = oracle(bodies).searchManga("murim", 1).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.searchManga("murim", 1).getOrThrow()
 
         assertTrue(actual.isNotEmpty())
         assertTrue(actual.any { it.slug == "murim-login" })
-        assertEquals(expected, actual)
     }
 
     @Test
     fun browseParity() = runBlocking {
         val url = "$base/manga-list?page=1&sort=latest"
         val bodies = mapOf(url to fixture("mangasid_browse_live_2026-12-11.html"))
-        val expected = oracle(bodies).browseManga(
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-        ).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
 
         assertTrue(actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals("the-seventh-prince-wants-to-bail", actual.first().slug)
     }
 
     @Test
     fun browseGenreParity() = runBlocking {
-        // The builtin spells getMangaByGenre as ?genres=...&page=... while
-        // the WASM browse entry builds ?page=...&sort=latest&genres=...
-        // (WasmScraper routes getMangaByGenre through browse). Same HTML
-        // stands in for both spellings; DTO equality is the assertion.
+        // The WASM browse entry builds ?page=...&sort=latest&genres=...
+        // (WasmScraper routes getMangaByGenre through browse); the guest
+        // must fetch exactly that URL (asserted via the fetcher log).
         val enc = java.net.URLEncoder.encode("أكشن", "UTF-8")
         val list = fixture("mangasid_browse_live_2026-12-11.html")
         val bodies = mapOf(
             "$base/manga-list?genres=$enc&page=1" to list,
             "$base/manga-list?page=1&sort=latest&genres=$enc" to list
         )
-        val expected = oracle(bodies).getMangaByGenre("أكشن", 1).getOrThrow()
         val (wasm, fetcher) = wasmScraper(bodies)
         val actual = wasm.browseManga(
             page = 1, genre = "أكشن", status = null, type = null, sortBy = SortBy.LATEST
@@ -337,7 +285,8 @@ class MangaSidWasmTest {
             "wasm guest never fetched the genre URL: ${fetcher.seen.map { it.url }}",
             fetcher.seen.any { it.url == "$base/manga-list?page=1&sort=latest&genres=$enc" }
         )
-        assertEquals(expected, actual)
+        assertTrue(actual.isNotEmpty())
+        assertEquals("the-seventh-prince-wants-to-bail", actual.first().slug)
     }
 
     @Test
@@ -345,11 +294,10 @@ class MangaSidWasmTest {
         val bodies = mapOf(
             "$base/genres" to fixture("mangasid_genres_live_2026-12-11.html")
         )
-        val expected = oracle(bodies).getGenres().getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getGenres().getOrThrow()
 
         assertTrue(actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertTrue(actual.contains("دراما"))
     }
 }

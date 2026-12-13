@@ -16,8 +16,8 @@ import com.exapps.mangaworld.core.source.sync.PostSmoke
 import com.fasterxml.jackson.databind.node.ObjectNode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
-import okhttp3.OkHttpClient
-import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
+import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
+import java.security.MessageDigest
 import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.domain.model.HomeData
@@ -71,7 +71,7 @@ class PluginSyncEngineTest {
         }
     }
 
-    private class FakeFetcher(
+    private inner class FakeFetcher(
         val bodies: MutableMap<String, ByteArray>,
         var indexEtag: String? = "E1",
         val requests: MutableList<String> = mutableListOf(),
@@ -94,6 +94,11 @@ class PluginSyncEngineTest {
                 )
             }
             manifestRequests++
+            if (url.endsWith("/source.wasm") && bodies[url] == null) {
+                // Wasm sibling lane: serve the pinned test payload so
+                // wasm-fixture tests need no per-test sibling body.
+                return PluginFetcher.FetchResult(wasmPayload, url, null)
+            }
             return PluginFetcher.FetchResult(
                 bodies[url] ?: throw PluginFetcher.FetchFailure.Http(404, url),
                 url, null
@@ -106,7 +111,8 @@ class PluginSyncEngineTest {
     private val host = HostCapabilities(
         appVersion = "8.10.0",
         supportedEngines = SourceEngine.entries.associateWith { 1..99 },
-        supportedBridgeApi = 9
+        supportedBridgeApi = 9,
+        supportedWasmApi = 1
     )
 
     private fun nowIso(): String = Instant.now().toString()
@@ -126,6 +132,27 @@ class PluginSyncEngineTest {
         return PluginTestFixtures.signManifest(node, "k1", kp.private)
     }
 
+    private val wasmPayload = byteArrayOf(1, 2, 3, 4, 5)
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun wasmManifestBytes(
+        id: String,
+        version: Int,
+        mutate: (ObjectNode) -> Unit = {}
+    ): ByteArray =
+        manifestBytes(id, version) {
+            it.put("engine", "wasm")
+            it.put("wasmApi", 1)
+            it.put("wasmSha256", sha256Hex(wasmPayload))
+            it.remove("config")
+            it.remove("bridgeApi")
+            it.remove("scriptSha256")
+            mutate(it)
+        }
+
     private fun indexJson(vararg entries: Triple<String, Int, String>): ByteArray {
         val body = entries.joinToString(",") { (id, version, url) ->
             """{"id":"$id","version":$version,"kind":"descriptor","minAppVersion":"8.9.0","manifestUrl":"$url"}"""
@@ -137,7 +164,7 @@ class PluginSyncEngineTest {
     // Phase 3: the engine pairs runners + honors enabledByDefault. Existing drills
     // use a runner-less factory (historical deferral behavior) and a no-op settings.
     private fun nullRunners(): PluginRunnerFactory = mockk {
-        every { createDescriptor(any()) } returns null
+        every { createWasm(any(), any()) } returns null
     }
 
     /**
@@ -147,8 +174,8 @@ class PluginSyncEngineTest {
      */
     private fun scrapingRunners(): PluginRunnerFactory =
         mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
-        every { factory.createDescriptor(any()) } returns
-            mockk<com.exapps.mangaworld.core.data.remote.scraper.MangaScraper>(relaxed = true)
+        every { factory.createWasm(any(), any()) } returns
+            Result.success(mockk<MangaScraper>(relaxed = true))
     }
 
     private fun silentSettings(): SettingsRepository = mockk(relaxed = true)
@@ -187,9 +214,10 @@ class PluginSyncEngineTest {
         index: FakeIndex = FakeIndex(),
         etags: FakeEtag = FakeEtag(),
         fetcher: FakeFetcher = FakeFetcher(bodies),
-        runners: PluginRunnerFactory = nullRunners()
+        runners: PluginRunnerFactory = nullRunners(),
+        engines: Map<String, SourceEngine> = emptyMap()
     ): Harness {
-        val registry = SourceUiTestFixtures.registry(*registryIds)
+        val registry = SourceUiTestFixtures.registry(*registryIds, engines = engines)
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val telemetry = RecordingPluginTelemetry()
         val engine = PluginSyncEngine(index, store, registry, fetcher, etags, runners, silentSettings(), telemetry, kotlinx.coroutines.Dispatchers.Unconfined)
@@ -310,7 +338,7 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2) {
+            manifestUrl to wasmManifestBytes("hijala", 2) {
                 it.put("baseUrl", "https://hijala-moved.example")
                 it.putArray("allowedHosts")
                     .add("starzmanga.com").add("cdn.starzmanga.com").add("hijala-moved.example")
@@ -318,15 +346,15 @@ class PluginSyncEngineTest {
         )
         val index = FakeIndex()
         index.put(PluginIndexRecord("hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null))
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans", engines = mapOf("hijala" to SourceEngine.WASM))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val fetcher = FakeFetcher(bodies)
-        // Real factory (not nullRunners): 9.9.x managed migration serves the
-        // DescriptorScraper built from the signed manifest.
-        val runners = PluginRunnerFactory(
-            client = OkHttpClient(),
-            settingsRepo = silentSettings(),
-        )
+        // Mock factory pairing the wasm candidate (createWasm stub):
+        // the SERVING runner is the paired candidate instance.
+        val fakeScraper = mockk<MangaScraper>(relaxed = true)
+        val runners = mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
+            every { factory.createWasm(any(), any()) } returns Result.success(fakeScraper)
+        }
         val engine = PluginSyncEngine(
             index, store, registry, fetcher, FakeEtag(), runners, silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
         )
@@ -341,10 +369,10 @@ class PluginSyncEngineTest {
         assertEquals(PluginSyncEngine.EntryOutcome.Updated(hostsExpanded = true), result.outcomes["hijala"])
         // Plan §8.9 non-blocking notice is logged and reported.
         assertTrue(logs.any { it.contains("expands host set") })
-        // Domain moved with no APK: the SERVING scraper is now the descriptor
-        // runner built from the signed manifest (not the builtin instance).
+        // Domain moved with no APK: the SERVING scraper is now the wasm
+        // runner paired from the signed manifest (not the seeded instance).
         assertEquals("https://hijala-moved.example", registry.descriptorFor("hijala")!!.baseUrl)
-        assertTrue(registry.scraperFor("hijala") is DescriptorScraper)
+        assertTrue(registry.scraperFor("hijala") === fakeScraper)
         assertTrue(registry.scraperFor("hijala") !== scraperBefore)
         assertTrue(registry.isOverridden("hijala"))
         val record = index.get("hijala")!!
@@ -363,7 +391,7 @@ class PluginSyncEngineTest {
             coEvery { getHomeData() } returns home
         }
         return mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
-            every { factory.createDescriptor(any()) } returns scraper
+            every { factory.createWasm(any(), any()) } returns Result.success(scraper)
         }
     }
 
@@ -375,7 +403,7 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/smokeempty/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("smokeempty", 1, manifestUrl)),
-            manifestUrl to manifestBytes("smokeempty", 1)
+            manifestUrl to wasmManifestBytes("smokeempty", 1)
         )
         val h = harness(bodies, runners = smokeRunners(Result.success(HomeData())))
         val result = h.engine.sync(
@@ -395,7 +423,7 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/smokefail/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("smokefail", 1, manifestUrl)),
-            manifestUrl to manifestBytes("smokefail", 1)
+            manifestUrl to wasmManifestBytes("smokefail", 1)
         )
         val h = harness(
             bodies,
@@ -519,14 +547,14 @@ class PluginSyncEngineTest {
     fun downgradeRefusedActiveStays() = runTest {
         val v2Url = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val v1Url = "https://cdn.example/plugins/hijala/v1/plugin.json"
-        val v2 = manifestBytes("hijala", 2) { it.put("baseUrl", "https://hijala-v2.example") }
+        val v2 = wasmManifestBytes("hijala", 2) { it.put("baseUrl", "https://hijala-v2.example") }
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, v2Url)),
             v2Url to v2
         )
         val index = FakeIndex()
         index.put(PluginIndexRecord("hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null))
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans", engines = mapOf("hijala" to SourceEngine.WASM))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val fetcher = FakeFetcher(bodies)
         val etags = FakeEtag()
@@ -557,11 +585,11 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2)
+            manifestUrl to wasmManifestBytes("hijala", 2)
         )
         val index = FakeIndex()
         index.put(PluginIndexRecord("hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null))
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans", engines = mapOf("hijala" to SourceEngine.WASM))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val engine = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(), scrapingRunners(), silentSettings(), RecordingPluginTelemetry(),
@@ -596,11 +624,11 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2)
+            manifestUrl to wasmManifestBytes("hijala", 2)
         )
         val index = FakeIndex()
         index.put(PluginIndexRecord("hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null))
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans", engines = mapOf("hijala" to SourceEngine.WASM))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val etags = FakeEtag()
         val engine = PluginSyncEngine(
@@ -671,12 +699,12 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2)
+            manifestUrl to wasmManifestBytes("hijala", 2)
         )
         val fetcher = FakeFetcher(bodies)
         val etags = FakeEtag()
         val index = FakeIndex()
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans", engines = mapOf("hijala" to SourceEngine.WASM))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val engine = PluginSyncEngine(
             index, store, registry, fetcher, etags, scrapingRunners(), silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
@@ -725,9 +753,9 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2)
+            manifestUrl to wasmManifestBytes("hijala", 2)
         )
-        val h = harness(bodies, runners = scrapingRunners())
+        val h = harness(bodies, runners = scrapingRunners(), engines = mapOf("hijala" to SourceEngine.WASM))
         val result = h.sync()
         assertTrue(result.outcomes["hijala"] is PluginSyncEngine.EntryOutcome.Updated)
         // Gate 0: exactly one aggregate report per sweep, shaped for the fleet view.
@@ -744,9 +772,9 @@ class PluginSyncEngineTest {
     fun sweepLogsPerEntryOutcomesForLogcat() = runTest {        val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2)
+            manifestUrl to wasmManifestBytes("hijala", 2)
         )
-        val h = harness(bodies, runners = scrapingRunners())
+        val h = harness(bodies, runners = scrapingRunners(), engines = mapOf("hijala" to SourceEngine.WASM))
         h.sync()
         // v9.1.2: non-trivial outcomes get their own line; the summary always lands.
         assertTrue(h.logs.any { it.contains("sync hijala -> Updated") })
@@ -849,11 +877,11 @@ class PluginSyncEngineTest {
             .toByteArray(Charsets.UTF_8)
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to body,
-            manifestUrl to manifestBytes("hijala", 2)
+            manifestUrl to wasmManifestBytes("hijala", 2)
         )
-        val h = harness(bodies, runners = scrapingRunners())
+        val h = harness(bodies, runners = scrapingRunners(), engines = mapOf("hijala" to SourceEngine.WASM))
         val result = h.sync()
-        // Manifest (madara) wins over the stale "script" hint; update proceeds.
+        // Manifest (wasm) wins over the stale "script" hint; update proceeds.
         assertTrue(result.outcomes["hijala"] is PluginSyncEngine.EntryOutcome.Updated)
         assertTrue(h.logs.any { it.contains("manifest wins") })
     }
@@ -921,7 +949,7 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/newbie/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("newbie", 1, manifestUrl)),
-            manifestUrl to manifestBytes("newbie", 1)
+            manifestUrl to wasmManifestBytes("newbie", 1)
         )
         val h = harness(
             bodies,
@@ -972,7 +1000,7 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/newbie/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("newbie", 1, manifestUrl)),
-            manifestUrl to manifestBytes("newbie", 1)
+            manifestUrl to wasmManifestBytes("newbie", 1)
         )
         val h = harness(bodies, registryIds = arrayOf("hijala", "lavascans"), runners = scrapingRunners())
         assertTrue(h.sync().outcomes["newbie"] is PluginSyncEngine.EntryOutcome.Updated)
@@ -1002,7 +1030,7 @@ class PluginSyncEngineTest {
         val manifestUrl = "https://cdn.example/plugins/newbie/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to indexJson(Triple("newbie", 1, manifestUrl)),
-            manifestUrl to manifestBytes("newbie", 1)
+            manifestUrl to wasmManifestBytes("newbie", 1)
         )
         val h = harness(bodies, registryIds = arrayOf("hijala", "lavascans"), runners = scrapingRunners())
         assertTrue(h.sync().outcomes["newbie"] is PluginSyncEngine.EntryOutcome.Updated)

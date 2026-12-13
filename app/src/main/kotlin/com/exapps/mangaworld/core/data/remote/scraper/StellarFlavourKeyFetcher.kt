@@ -15,18 +15,14 @@ import org.jsoup.nodes.Document
 
 /**
  * Shared app-side Stellar flavour-reader key fetch, extracted from
- * `MangaReaderBaseScraper.fetchCdnKey` plus the nonce regexes that lived
- * in `flavourChapterPages` — behaviour-identical (same multipart
+ * the deleted `MangaReaderBaseScraper.fetchCdnKey` plus the nonce
+ * regexes that lived in its `flavourChapterPages` — behaviour-identical (same multipart
  * `flavor_cdn_get_key` POST, same solver-cookie attach via
  * [resolveCookieForUrl] — the store `fetchDocument` uses — same
  * [StellarCrypto.KEY_BYTES] length check; failures throw for the caller
  * to swallow, [CancellationException] always propagates).
  *
- * Both flavour routes funnel through here:
- * - descriptor/builtin: `MangaReaderBaseScraper.flavourChapterPages`
- *   already holds the chapter [Document] (its `fetchDocument` cleared
- *   any Cloudflare gate) and calls [fetchKeyIntoStore] with that
- *   document, keeping the descriptor path's behaviour unchanged;
+ * The one live flavour route funnels through here:
  * - WASM guest: `WasmScraper.getChapterPages` fetches the chapter
  *   document app-side first ([fetchChapterDocument], over its
  *   host-gated client) because the guest must never see key material —
@@ -117,7 +113,7 @@ open class StellarFlavourKeyFetcher(
             val cookies = resolveCookieForUrl(settingsRepo, effectiveUrl)
             val request = Request.Builder()
                 .url(effectiveUrl)
-                .header("User-Agent", BaseScraperImpl.USER_AGENT)
+                .header("User-Agent", SCRAPER_USER_AGENT)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "ar,en;q=0.9")
                 .header("Referer", "$baseUrl/")
@@ -161,7 +157,7 @@ open class StellarFlavourKeyFetcher(
         val keyCookies = resolveCookieForUrl(settingsRepo, "$baseUrl/wp-admin/admin-ajax.php")
         val request = Request.Builder()
             .url("$baseUrl/wp-admin/admin-ajax.php")
-            .header("User-Agent", BaseScraperImpl.USER_AGENT)
+            .header("User-Agent", SCRAPER_USER_AGENT)
             .header("Accept", "application/json")
             .header("Referer", chapterUrl.encodeForHeader())
             .header("X-Requested-With", "XMLHttpRequest")
@@ -184,9 +180,9 @@ open class StellarFlavourKeyFetcher(
     }
 
     /**
-     * Identical to `BaseScraperImpl.encodeForHeader` (an instance
-     * extension there, unreachable from this stateless helper): percent-
-     * encodes non-ASCII so the chapter URL is safe as a Referer header.
+     * Identical to the deleted `BaseScraperImpl.encodeForHeader`:
+     * percent-encodes non-ASCII so the chapter URL is safe as a
+     * Referer header.
      */
     private fun String.encodeForHeader(): String = runCatching {
         val u = java.net.URL(this)

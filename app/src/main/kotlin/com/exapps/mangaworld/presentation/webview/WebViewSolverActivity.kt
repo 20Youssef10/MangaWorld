@@ -23,7 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.exapps.mangaworld.core.data.remote.scraper.BaseScraperImpl
+import com.exapps.mangaworld.core.data.remote.scraper.SCRAPER_USER_AGENT
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import dagger.hilt.EntryPoint
@@ -194,7 +194,7 @@ private fun CloudflareWebView(
                         javaScriptEnabled  = true
                         domStorageEnabled  = true
                         databaseEnabled    = true
-                        userAgentString    = BaseScraperImpl.USER_AGENT
+                        userAgentString    = SCRAPER_USER_AGENT
                         loadWithOverviewMode = true
                         useWideViewPort    = true
                         allowContentAccess = false

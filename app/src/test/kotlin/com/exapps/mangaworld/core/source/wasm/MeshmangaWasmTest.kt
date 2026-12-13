@@ -1,52 +1,40 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.data.remote.scraper.MeshmangaScraper
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.SortBy
-import com.exapps.mangaworld.domain.repository.SettingsRepository
-import io.mockk.every
-import io.mockk.mockk
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import okhttp3.Interceptor
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Wave 3 — meshmanga Kotlin builtin -> Rust/WASM guest parity gate.
+ * Wave 3 — meshmanga Rust/WASM guest golden suite.
  *
- * Both engines run their REAL production paths against the SAME live
- * captures (`/scrapers/meshmanga-*.json`, captured 2026-12-11 from
- * appswat.com and trimmed to parser-used fields):
+ * Phase 8 deletion: the Kotlin builtin oracle was deleted with the
+ * theme/builtin scrapers. Both engines ran their REAL production
+ * paths against the same live captures and were CI-proven DTO-equal,
+ * so parity assertions became fixture-pinned goldens (home first
+ * title/slug, detail fields, page count/Referer, browse first slug
+ * and status-filter result, exact genre count).
  *
- * - builtin oracle: the real [MeshmangaScraper] over an OkHttp client
- *   whose interceptor serves the fixture bytes per exact URL (no
- *   network; cookies stubbed to none);
- * - WASM guest: [WasmScraper] over the real [WasmRunnerFactory] +
- *   bridge (`ChicoryGuestEngineFactory`, JVM test engine) and the guest
- *   binary in test resources (`/wasm/meshmanga/source.wasm`, built in
- *   CI from `dashboard/plugins/_incoming/meshmanga/src/` — this test
- *   loads only the `.wasm`, and is written but not run until that
- *   binary exists).
+ * Captures: `/scrapers/meshmanga-*.json`, captured 2026-12-11 from
+ * appswat.com and trimmed to parser-used fields.
  *
- * Assertions are DTO equality (data-class equality on mapped domain
- * models), mirroring `ManongaWasmTest`. The one documented adapter
- * divergence: `WasmScraper.getPopularManga` projects home `featured`
- * (frozen shared behaviour) while the builtin fetches
- * `is_hot&page_size=30`; with the 3-row fixture both lists coincide, so
- * the popular test additionally pins the projection explicitly.
+ * WASM guest: [WasmScraper] over the real [WasmRunnerFactory] +
+ * bridge (`ChicoryGuestEngineFactory`, JVM test engine) and the guest
+ * binary in test resources (`/wasm/meshmanga/source.wasm`, built in
+ * CI from `dashboard/plugins/_incoming/meshmanga/src/` — this test
+ * loads only the `.wasm`).
+ *
+ * Documented adapter divergence: `WasmScraper.getPopularManga`
+ * projects home `featured` (frozen shared behaviour), pinned
+ * structurally in `popularParity`.
  */
 class MeshmangaWasmTest {
 
@@ -170,44 +158,6 @@ class MeshmangaWasmTest {
         return scraper to fetcher
     }
 
-    /** Serves fixture bytes per exact URL to the REAL builtin. */
-    private class FixtureInterceptor(
-        private val bodies: Map<String, String>
-    ) : Interceptor {
-        override fun intercept(chain: Interceptor.Chain): Response {
-            val request = chain.request()
-            val url = request.url.toString()
-            val text = bodies[url]
-            val (code, body, media) = if (text == null) {
-                Triple(404, "", "text/plain")
-            } else {
-                val m = if (text.trimStart().startsWith("<")) "text/html" else "application/json"
-                Triple(200, text, m)
-            }
-            return Response.Builder()
-                .request(request)
-                .protocol(Protocol.HTTP_1_1)
-                .code(code)
-                .message(if (code == 200) "OK" else "Not Found")
-                .body(body.toResponseBody(media.toMediaType()))
-                .build()
-        }
-    }
-
-    /** The builtin oracle: real scraper, fixture-answering client. */
-    private fun builtinScraper(
-        bodies: MutableMap<String, ByteArray> = bodies()
-    ): MeshmangaScraper {
-        val textBodies = bodies.mapValues { String(it.value, Charsets.UTF_8) }
-        val client = OkHttpClient.Builder()
-            .addInterceptor(FixtureInterceptor(textBodies))
-            .build()
-        val repo = mockk<SettingsRepository>(relaxed = true)
-        // Explicit stub (AGENTS.md relaxed-mock trap): no solver cookies.
-        every { repo.getCookies(any()) } returns flowOf<String?>(null)
-        return MeshmangaScraper(client, repo)
-    }
-
     // ─── load gate ───────────────────────────────────────────────────────────
 
     @Test
@@ -226,11 +176,10 @@ class MeshmangaWasmTest {
         assertTrue("expected load-gate success, got $result", result.isSuccess)
     }
 
-    // ─── entry-by-entry DTO parity against the REAL builtin ─────────────────
+    // ─── entry-by-entry guest golden assertions ─────────────────────────────
 
     @Test
     fun homeParity() = runBlocking {
-        val expected = builtinScraper().getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getHomeData().getOrThrow()
 
@@ -240,27 +189,21 @@ class MeshmangaWasmTest {
         assertTrue(actual.latestChapters.isNotEmpty())
         assertEquals("1702736", actual.latestChapters.first().mangaSlug)
         assertEquals(40f, actual.latestChapters.first().chapterNumber)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun popularParity() = runBlocking {
         // Adapter divergence (documented): wasm popular projects home
-        // featured; builtin popular is its own is_hot&page_size=30 fetch.
-        // The 3-row fixture makes the two lists coincide, so equality is
-        // asserted here AND the projection pinned against builtin home.
-        val builtinPopular = builtinScraper().getPopularManga().getOrThrow()
-        val builtinHome = builtinScraper().getHomeData().getOrThrow()
+        // featured. Pin the projection guest-side.
         val (wasm, _) = wasmScraper()
         val actual = wasm.getPopularManga().getOrThrow()
 
-        assertEquals(builtinPopular, actual)
-        assertEquals(builtinHome.featured, actual)
+        assertEquals(wasm.getHomeData().getOrThrow().featured, actual)
+        assertEquals("1351114", actual.first().slug)
     }
 
     @Test
     fun detailParity() = runBlocking {
-        val expected = builtinScraper().getMangaDetail(seriesId).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getMangaDetail(seriesId).getOrThrow()
 
@@ -270,60 +213,45 @@ class MeshmangaWasmTest {
         assertEquals(3, actual.chapters.size)
         assertEquals(169f, actual.chapters.first().number)
         assertTrue(actual.chapters.first().url.endsWith("/cid-1769668/chapter-169"))
-        assertEquals(expected, actual)
     }
 
     @Test
     fun pagesParity() = runBlocking {
-        val expected = builtinScraper().getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertEquals(3, actual.size)
         assertTrue(actual.all { it.url.startsWith("https://appswat.com/v2/media/") })
         assertEquals("$base/", actual.first().headers["Referer"])
-        assertEquals(expected, actual)
     }
 
     @Test
     fun searchParity() = runBlocking {
-        val expected = builtinScraper().searchManga("Player", 1).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.searchManga("Player", 1).getOrThrow()
 
         assertTrue(actual.any { it.slug == "1351114" })
-        assertEquals(expected, actual)
     }
 
     @Test
     fun browseParity() = runBlocking {
-        val expected = builtinScraper()
-            .browseManga(page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST)
-            .getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
 
         assertTrue(actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals("1351114", actual.first().slug)
 
         // Client-side status filter (COMPLETED keeps only the مكتمل row).
-        val expectedFiltered = builtinScraper()
-            .browseManga(page = 1, genre = null, status = MangaStatus.COMPLETED, type = null, sortBy = SortBy.LATEST)
-            .getOrThrow()
         val actualFiltered = wasm.browseManga(
             page = 1, genre = null, status = MangaStatus.COMPLETED, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
         assertEquals(listOf("247366"), actualFiltered.map { it.slug })
-        assertEquals(expectedFiltered, actualFiltered)
     }
 
     @Test
     fun browseGenreParity() = runBlocking {
-        val expected = builtinScraper()
-            .browseManga(page = 1, genre = "أكشن", status = null, type = null, sortBy = SortBy.LATEST)
-            .getOrThrow()
         val (wasm, fetcher) = wasmScraper()
         val actual = wasm.browseManga(
             page = 1, genre = "أكشن", status = null, type = null, sortBy = SortBy.LATEST
@@ -338,23 +266,20 @@ class MeshmangaWasmTest {
             "wasm guest never fetched genre=32: ${fetcher.seen.map { it.url }}",
             fetcher.seen.any { it.url.contains("genre=32") }
         )
-        assertEquals(expected, actual)
+        assertTrue(actual.isNotEmpty())
+        assertEquals("1351114", actual.first().slug)
 
-        // getMangaByGenre adapter route (browse+LATEST) vs the builtin's
-        // dedicated genre endpoint — same fixture, DTO equality.
-        val builtinByGenre = builtinScraper().getMangaByGenre("أكشن", 1).getOrThrow()
+        // getMangaByGenre adapter route is browse+LATEST guest-side.
         val wasmByGenre = wasm.getMangaByGenre("أكشن", 1).getOrThrow()
-        assertEquals(builtinByGenre, wasmByGenre)
+        assertEquals(actual, wasmByGenre)
     }
 
     @Test
     fun genresParity() = runBlocking {
-        val expected = builtinScraper().getGenres().getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getGenres().getOrThrow()
 
         assertTrue(actual.contains("أكشن"))
         assertEquals(3, actual.size)
-        assertEquals(expected, actual)
     }
 }

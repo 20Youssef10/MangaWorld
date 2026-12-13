@@ -46,7 +46,7 @@ object Bench {
      */
     const val DEFAULT_SOURCE_ID = "hijala"
 
-    /** Host of [DEFAULT_SOURCE_ID] (BuiltinSourcePlugins: hijala -> https://hijala.com). */
+    /** Host of [DEFAULT_SOURCE_ID] (hijala -> https://hijala.com). */
     const val DEFAULT_SOURCE_HOST = "hijala.com"
 
     // Arabic labels the app actually renders (app/src/main/res/values/strings.xml).

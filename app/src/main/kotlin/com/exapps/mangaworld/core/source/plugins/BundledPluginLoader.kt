@@ -482,10 +482,11 @@ class BundledPluginLoader @Inject constructor(
         manifest: PluginManifest,
         dir: File
     ): RunnerBuild = when (manifest.engine) {
+        // Descriptor engines deleted at Phase 8 (all ids serve wasm guests);
+        // a stored descriptor payload fails closed here and the row stays
+        // visible via its index record until sync installs the wasm version.
         SourceEngine.MADARA, SourceEngine.MANGAREADER ->
-            runnerFactory.createDescriptor(manifest)
-                ?.let { RunnerBuild.Ok(it) }
-                ?: RunnerBuild.Failed("descriptor runner refused ${manifest.engine.serialName}")
+            RunnerBuild.Failed("descriptor engine removed ${manifest.engine.serialName}")
         // SCRIPT declined at 10.0.0 (Rhino removed): a stored script payload
         // on a downgraded-then-upgraded device fails closed here; the row
         // stays visible via its index record and sync will not re-drive it

@@ -2,7 +2,6 @@ package com.exapps.mangaworld.scrapers
 
 import com.exapps.mangaworld.core.data.remote.scraper.StellarDecryptInterceptor
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
-import com.exapps.mangaworld.core.data.remote.scraper.hijalaOwnsChapter
 import com.exapps.mangaworld.core.data.remote.scraper.sniffImageMime
 import io.mockk.every
 import io.mockk.mockk
@@ -125,27 +124,9 @@ class StellarDecryptInterceptorTest {
     }
 }
 
-/**
- * Hijala chapter-ownership rule (audit 2026-09-24): opaque chapter URLs must belong
- * to the series slug; cross-series rows are rejected, healthy lists unaffected.
- */
-class HijalaOwnershipTest {
+// Phase 8 deletion slice: the HijalaOwnershipTest that lived in this
+// file tested hijalaOwnsChapter in the deleted builtin scrapers. The
+// ownership rule is now guest-side (config chapterOwnershipPrefix);
+// its coverage is MangaReaderGuestParityTest's synthetic
+// hijalaOwnershipFiltersForeignChapterRows guest test.
 
-    @Test
-    fun ownChaptersAccepted() {
-        assertTrue(hijalaOwnsChapter("lookism", "https://hijala.com/lookism-625/"))
-        assertTrue(hijalaOwnsChapter("lookism", "https://hijala.com/lookism-625"))
-        assertTrue(hijalaOwnsChapter("wind-breaker", "https://hijala.com/wind-breaker-556-5/"))
-    }
-
-    @Test
-    fun foreignChaptersRejected() {
-        assertTrue(
-            !hijalaOwnsChapter(
-                "reveries-of-the-moonlight",
-                "https://hijala.com/top-1-fighting-tutoring-01-2/"
-            )
-        )
-        assertTrue(!hijalaOwnsChapter("lookism", "https://hijala.com/kokuma-musou-8/"))
-    }
-}

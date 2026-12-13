@@ -60,7 +60,12 @@ object SourceUiTestFixtures {
         return m
     }
 
-    private fun fakePlugin(id: String, scraper: MangaScraper? = null, logo: String? = null): SourcePlugin {
+    private fun fakePlugin(
+        id: String,
+        scraper: MangaScraper? = null,
+        logo: String? = null,
+        engine: SourceEngine = SourceEngine.MADARA
+    ): SourcePlugin {
         val manifest = PluginManifest(
             id = SourceId(id),
             version = 1,
@@ -69,7 +74,7 @@ object SourceUiTestFixtures {
             bridgeApi = null,
             names = mapOf("ar" to id),
             logo = logo,
-            engine = SourceEngine.MADARA,
+            engine = engine,
             engineApi = 1,
             baseUrl = "https://$id.example",
             requiresVerification = false,
@@ -80,6 +85,8 @@ object SourceUiTestFixtures {
             timeoutMs = 30_000,
             maxResponseMb = 10,
             scriptSha256 = null,
+            wasmApi = if (engine == SourceEngine.WASM) 1 else null,
+            wasmSha256 = if (engine == SourceEngine.WASM) "0".repeat(64) else null,
             signatureKeyId = "test"
         )
         val sc = scraper ?: mockk(relaxed = true)
@@ -93,9 +100,10 @@ object SourceUiTestFixtures {
     /** Real registry over fake plugins (scraper lookups, descriptor reads, guards). */
     fun registry(
         vararg ids: String = DEFAULT_IDS,
-        scrapers: Map<String, MangaScraper> = emptyMap()
+        scrapers: Map<String, MangaScraper> = emptyMap(),
+        engines: Map<String, SourceEngine> = emptyMap()
     ): SourceRegistry = SourceRegistry(
-        ids.associateWith { fakePlugin(it, scrapers[it]) }
+        ids.associateWith { fakePlugin(it, scrapers[it], engine = engines[it] ?: SourceEngine.MADARA) }
     )
 
     /**

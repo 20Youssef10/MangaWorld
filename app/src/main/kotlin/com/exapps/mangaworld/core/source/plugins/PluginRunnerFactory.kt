@@ -1,7 +1,6 @@
 package com.exapps.mangaworld.core.source.plugins
 
 import com.exapps.mangaworld.R
-import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
@@ -14,8 +13,8 @@ import javax.inject.Singleton
 /**
  * Phase 3 runner pairing: turns a VERIFIED manifest into a serving [MangaScraper].
  *
- * - MADARA / MANGAREADER → [DescriptorScraper] (signed baseUrl + listPath +
- *   selector deviations over the shared theme engines).
+ * - MADARA / MANGAREADER: no runner since the Phase 8 deletion (all ids
+ *   serve from WASM guests; descriptor payloads decline as NoRunner).
  * - WASM → [WasmPluginLoader]-built Chicory runner (needs the verified
  *   `source.wasm` bytes; hash re-checked at load — Train A slice 2).
  * - ASTRO / API / CUSTOM → null. No generic runners exist for those engines
@@ -51,17 +50,6 @@ class PluginRunnerFactory @Inject constructor(
     private val stellarKeyStore: StellarKeyStore? = null
 ) {
 
-    /** Descriptor runner, or null when the engine has no generic runner. */
-    fun createDescriptor(manifest: PluginManifest): MangaScraper? = try {
-        when (manifest.engine) {
-            SourceEngine.MADARA, SourceEngine.MANGAREADER ->
-                DescriptorScraper(manifest, client, settingsRepo, stellarKeyStore = stellarKeyStore)
-            else -> null
-        }
-    } catch (_: Exception) {
-        null
-    }
-
     /**
      * Wasm runner (Train A slice 2, freeze §4.1). Same contract as
      * null = wrong engine (deferral — consent holds and
@@ -75,10 +63,9 @@ class PluginRunnerFactory @Inject constructor(
         }
         val loader = wasmLoader
             ?: return Result.failure(IllegalStateException("wasm loader not configured"))
-        // Stellar flavour wiring, mirroring createDescriptor: the store
-        // (already injected above), a per-manifest key fetcher, and a
-        // host-gated client (DescriptorScraper's gatedClient pattern —
-        // HostGateInterceptor over the shared client) pass through
+        // Stellar flavour wiring: the store (already injected above),
+        // a per-manifest key fetcher, and a host-gated client
+        // (HostGateInterceptor over the shared client) pass through
         // unconditionally. Only a manifest carrying
         // stellarFlavourReader=true ever touches them (WasmScraper's
         // flavour gate controls use, keyed on the signed config), so

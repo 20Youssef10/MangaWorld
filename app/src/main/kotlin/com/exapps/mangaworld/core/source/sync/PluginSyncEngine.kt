@@ -567,9 +567,10 @@ class PluginSyncEngine @Inject constructor(
      * Candidate pairing result, shared by every install lane (new id,
      * remote update, builtin override, explicit approval) so the pairing
      * decision converges in one place (Wave 3 / 9.9.x managed migration):
-     * SCRIPT/WASM build from their payload bytes, theme engines build a
-     * DescriptorScraper from the signed manifest. [NoRunner] = no generic
-     * runner exists for the engine (ASTRO/API/CUSTOM) — site-specific
+     * WASM builds from its payload bytes; every other engine declines
+     * [NoRunner] (descriptor theme engines were deleted at Phase 8 once
+     * all ids served WASM guests; ASTRO/API/CUSTOM never had generic
+     * runners) — site-specific
      * deferral/legacy handling applies; [Failed] carries the site-neutral
      * build message each lane maps to its own outcome type.
      */
@@ -594,9 +595,7 @@ class PluginSyncEngine @Inject constructor(
                 onFailure = { CandidatePairing.Failed("wasm build: ${it.message?.take(120)}") }
             )
         }
-        else -> runnerFactory.createDescriptor(manifest)
-            ?.let { CandidatePairing.Ready(it) }
-            ?: CandidatePairing.NoRunner
+        else -> CandidatePairing.NoRunner
     }
 
     /**

@@ -1,6 +1,5 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.ScriptTestSupport
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
@@ -11,59 +10,34 @@ import com.exapps.mangaworld.domain.model.LatestChapterItem
 import com.exapps.mangaworld.domain.model.MangaDetail
 import com.exapps.mangaworld.domain.model.MangaItem
 import com.exapps.mangaworld.domain.model.SortBy
-import com.exapps.mangaworld.domain.repository.SettingsRepository
-import io.mockk.every
-import io.mockk.mockk
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Phase 8 — generic Madara Rust/WASM guest vs the DescriptorScraper
- * (MadaraBaseScraper) oracle, entry-by-entry DTO parity over the REAL
- * captured fixtures for all seven Madara ids (asq3, lekmanga,
+ * Phase 8 — generic Madara Rust/WASM guest golden suite over the
+ * REAL captured fixtures for all seven Madara ids (asq3, lekmanga,
  * lekmangaonline, likemanga, linkmanga, mangaleko, mangalionz).
  *
- * EXPECTED-RED until the orchestrator places the CI-built guest
- * binaries at `app/src/test/resources/wasm/<id>/source.wasm`
- * (workflow `wasm-guest-build`, GUEST_IDS includes these ids; sources
- * at `dashboard/plugins/_incoming/<id>/src/`). Until placement,
- * [guestBytes] fails with an explicit missing-binary error. This test
- * loads `.wasm` only — never any `.rs`, never a selector re-implementation.
+ * Phase 8 deletion: the DescriptorScraper/MadaraBaseScraper oracle
+ * was deleted (all ids serve WASM guests). Guest and oracle were
+ * CI-proven DTO-equal entry-by-entry on these fixtures (percent-
+ * decoding of host-encoded non-ASCII URL bytes excepted — retained
+ * below), so parity became fixture-pinned goldens per id: detail
+ * title/cover, chapter-list count and first chapter (ladder outcome
+ * incl. slugAjax/numericAction), page count and first page URL with
+ * chapter Referer, search first card, home latest first card. No
+ * selector is re-implemented in test code.
  *
- * Oracle rule (project AGENTS.md): both engines run their REAL
- * production paths against the SAME fixture bytes:
- * - Kotlin oracle: [DescriptorScraper] over a stub OkHttp interceptor
- *   keyed by path (the DescriptorAxesTest pattern), with each id's LIVE
- *   manifest config (see cases; lekmanga's fixture predates its
- *   mangaleknet.com repoint, so its case base is the fixture host
- *   mangalik.net with the live v2 host list).
- * - WASM guest: [WasmScraper] over the real [WasmRunner] + bridge and
- *   the per-id guest binary, fetches served by
- *   [WasmTestSupport.FakeWasmFetcher] keyed by the exact guest URLs.
- *
- * Two structural normalisations are applied (both documented in the
- * guest README): ctx carries no sourceId, so guest-minted ids are bare
- * slugs where the Kotlin DTOs bear `<sourceId>_<slug>` — [normalise]
- * strips exactly that prefix from the oracle's `MangaItem.id`,
- * `LatestChapterItem.mangaId` and `MangaDetail.id`; and the host bridge
- * percent-encodes non-ASCII URL bytes (guest covers/pages) where Jsoup
- * keeps them raw — guest URL fields are percent-decoded for non-ASCII
- * sequences only before comparison (CI run 49106857219). Every other
- * field (cover bytes, title, chapters incl. dates, pages incl. Referer
- * headers, search cards, genres) is compared strictly. Adapter-structural
- * entries are asserted structurally per the areascans precedent:
- * guest `getPopularManga` == oracle home `featured`; guest
- * `getMangaByGenre` == oracle `browseManga(LATEST, genre)`.
+ * Guest binaries live at `app/src/test/resources/wasm/<id>/source.wasm`
+ * (workflow `wasm-guest-build`; sources at
+ * `dashboard/plugins/_incoming/<id>/src/`), served to [WasmScraper]
+ * over the real [WasmRunner] + bridge by
+ * [WasmTestSupport.FakeWasmFetcher] keyed by exact guest URLs.
+ * lekmanga's fixture predates its mangaleknet.com repoint, so its
+ * case base is the fixture host mangalik.net with the live host list.
  */
 class MadaraGuestParityTest {
 
@@ -198,20 +172,123 @@ class MadaraGuestParityTest {
         )
     )
 
-    // ─── fixture / oracle plumbing ───────────────────────────────────────────
+    // ─── fixture-pinned goldens (derived from the captured fixtures via the
+    // deleted oracle's selectors/axes; guest output was CI-proven equal) ──────
 
-    private fun fixtureText(name: String): String =
-        javaClass.getResource("/scrapers/$name")!!.readText()
+    private data class Golden(
+        val detailTitle: String,
+        val detailCover: String,
+        val chapterCount: Int,
+        val firstChapterNumber: Float,
+        val firstChapterUrl: String,
+        val pageCount: Int,
+        val firstPageUrl: String,
+        val searchFirstSlug: String,
+        val searchFirstTitle: String,
+        val homeLatestFirstSlug: String,
+        val homeLatestFirstChapter: Float
+    )
+
+    private val goldens = mapOf(
+        "asq3" to Golden(
+            detailTitle = "One Piece",
+            detailCover = "https://3asq.online/wp-content/uploads/2019/04/v1-1.jpg",
+            chapterCount = 50,
+            firstChapterNumber = 1201.1f,
+            firstChapterUrl = "https://3asq.online/manga/one-piece/1201-1/",
+            pageCount = 18,
+            firstPageUrl = "https://3asq.online/wp-content/uploads/WP-manga/data/manga_5ca2daf920c76/fde60640f1c48808e73c3faa45f862ea/00a.png",
+            searchFirstSlug = "naruto-digital-colored",
+            searchFirstTitle = "Naruto – Digital Colored",
+            homeLatestFirstSlug = "tower-of-god-s3-2",
+            homeLatestFirstChapter = 223f
+        ),
+        "lekmanga" to Golden(
+            detailTitle = "Wanna Go Grocery Shopping Together",
+            detailCover = "https://io.mangalik.net/wp-content/uploads/2026/09/images-9-193x278.jpg",
+            chapterCount = 59,
+            firstChapterNumber = 59f,
+            firstChapterUrl = "https://mangalik.net/manga/wanna-go-grocery-shopping-together/59/",
+            pageCount = 29,
+            firstPageUrl = "https://tempsolo.mangalik.net/manga/arb1/data/manga_6aac22f49a44c/19a3d6a055f493f2f675040ed2666c82/image-01.jpg",
+            searchFirstSlug = "naruto-kakashi-x-mina-manga",
+            searchFirstTitle = "Naruto : kakashi x Mina manga",
+            homeLatestFirstSlug = "wanna-go-grocery-shopping-together",
+            homeLatestFirstChapter = 59f
+        ),
+        "lekmangaonline" to Golden(
+            detailTitle = "Wanna Go Grocery Shopping Together",
+            detailCover = "https://sky.lekmanga.online/wp-content/uploads/2026/09/images-9-193x278.jpg",
+            chapterCount = 59,
+            firstChapterNumber = 59f,
+            firstChapterUrl = "https://lekmanga.online/comics/wanna-go-grocery-shopping-together/59/",
+            pageCount = 21,
+            firstPageUrl = "https://tempmore.lekmanga.online/manga/arb1/data/manga_6aac22f49a44c/e95cec4d71dc8ea218e9c14c16b6aed0/image-01.jpg",
+            searchFirstSlug = "naruto-kakashi-x-mina-manga",
+            searchFirstTitle = "Naruto : kakashi x Mina manga",
+            homeLatestFirstSlug = "wanna-go-grocery-shopping-together",
+            homeLatestFirstChapter = 58f
+        ),
+        "likemanga" to Golden(
+            detailTitle = "Wanna Go Grocery Shopping Together",
+            detailCover = "https://likehua.like-manga.net/wp-content/uploads/2026/09/images-9-193x278.jpg",
+            chapterCount = 59,
+            firstChapterNumber = 59f,
+            firstChapterUrl = "https://like-manga.net/manga/wanna-go-grocery-shopping-together/59/",
+            pageCount = 29,
+            firstPageUrl = "https://templikey.like-manga.net/manga/arb1/data/manga_6aac22f49a44c/b7e5786a24f975554263aa1868e456bf/image-01.jpg",
+            searchFirstSlug = "naruto-kakashi-x-mina-manga",
+            searchFirstTitle = "Naruto : kakashi x Mina manga",
+            homeLatestFirstSlug = "wanna-go-grocery-shopping-together",
+            homeLatestFirstChapter = 59f
+        ),
+        "linkmanga" to Golden(
+            detailTitle = "The Cruelty Of Salvation",
+            detailCover = "https://link.link-manga.net/wp-content/uploads/2025/08/IMG_9582-193x278.jpg",
+            chapterCount = 33,
+            firstChapterNumber = 33f,
+            firstChapterUrl = "https://link-manga.net/manga/the-cruelty-of-salvation/33/",
+            pageCount = 44,
+            firstPageUrl = "https://tempdarko.link-manga.net/manga/arb1/data/manga_68a418c3ed24e/25627a10ddbd0ee58ade23541bba4cbb/image-01.jpg",
+            searchFirstSlug = "naruto-kakashi-x-mina-manga",
+            searchFirstTitle = "Naruto : kakashi x Mina manga",
+            homeLatestFirstSlug = "the-cruelty-of-salvation",
+            homeLatestFirstChapter = 33f
+        ),
+        "mangaleko" to Golden(
+            detailTitle = "Ceres, the Time Healer",
+            detailCover = "https://mangalek.mangaleknet.com/wp-content/uploads/2026/08/images-3.jpg",
+            chapterCount = 40,
+            firstChapterNumber = 40f,
+            firstChapterUrl = "https://mangaleknet.com/manga/ceres-the-time-healer/40/",
+            pageCount = 41,
+            firstPageUrl = "https://tempsolo.mangalik.net/manga/arb1/data/manga_6a79653386d3b/da18297f9ca011d9d07ac670d5bf816f/image-01.jpg",
+            searchFirstSlug = "naruto-kakashi-x-mina-manga",
+            searchFirstTitle = "Naruto : kakashi x Mina manga",
+            homeLatestFirstSlug = "ceres-the-time-healer",
+            homeLatestFirstChapter = 40f
+        ),
+        "mangalionz" to Golden(
+            detailTitle = "Ceres, the Time Healer",
+            detailCover = "https://lionz.lionzmanga.com/wp-content/uploads/2026/08/images-3.jpg",
+            chapterCount = 40,
+            firstChapterNumber = 40f,
+            firstChapterUrl = "https://lionzmanga.com/manga/ceres-the-time-healer/40/",
+            pageCount = 41,
+            firstPageUrl = "https://tempmanhwa.starzmanga.org/manga/arb1/data/manga_6a79653386d3b/da18297f9ca011d9d07ac670d5bf816f/image-01.jpg",
+            searchFirstSlug = "naruto-kakashi-x-mina-manga",
+            searchFirstTitle = "Naruto : kakashi x Mina manga",
+            homeLatestFirstSlug = "ceres-the-time-healer",
+            homeLatestFirstChapter = 40f
+        )
+    )
+
+    // ─── fixture / guest plumbing ─────────────────────────────────────────────
 
     private fun fixtureBytes(name: String): ByteArray =
         javaClass.getResourceAsStream("/scrapers/$name")!!.readBytes()
 
-    /** No solver cookies on the JVM (DescriptorScraperTest pattern). */
-    private val settings: SettingsRepository = mockk {
-        every { getCookies(any()) } returns flowOf(null)
-    }
-
-    private fun oracleManifest(c: Case, engine: SourceEngine): PluginManifest =
+    private fun manifestFor(c: Case, engine: SourceEngine): PluginManifest =
         ScriptTestSupport.manifest(
             id = c.id,
             engine = engine,
@@ -222,43 +299,6 @@ class MadaraGuestParityTest {
             scriptSha256 = null,
             config = c.config
         )
-
-    /** Stub OkHttp serving fixture bytes by path (+ query `s` at root). */
-    private fun stubClient(c: Case): OkHttpClient {
-        val home = fixtureText("${c.id}_home.html")
-        val detail = fixtureText("${c.id}_detail.html")
-        val chapters = fixtureText("${c.id}_chapters.html")
-        val pages = fixtureText("${c.id}_pages.html")
-        val search = fixtureText("${c.id}_search.html")
-        val chapterPath = c.chapterUrl.removePrefix(c.baseUrl)
-        return OkHttpClient.Builder()
-            .followRedirects(false)
-            .addInterceptor { chain ->
-                val req = chain.request()
-                val path = req.url.encodedPath
-                val (code, body) = when {
-                    req.method == "POST" -> 200 to chapters
-                    path == c.chapterUrl.removePrefix(c.baseUrl) ||
-                        path == chapterPath -> 200 to pages
-                    path == c.detailPath -> 200 to detail
-                    path == "/" && req.url.queryParameter("s") != null -> 200 to search
-                    path == "/" -> 200 to home
-                    path == c.listPath || path.startsWith(c.listPath) -> 200 to home
-                    else -> 404 to ""
-                }
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(code)
-                    .message("stub")
-                    .body(body.toByteArray(Charsets.UTF_8).toResponseBody("text/html".toMediaType()))
-                    .build()
-            }
-            .build()
-    }
-
-    private fun oracleScraper(c: Case): DescriptorScraper =
-        DescriptorScraper(oracleManifest(c, SourceEngine.MADARA), stubClient(c), settings)
 
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -297,7 +337,7 @@ class MadaraGuestParityTest {
         val fetcher = WasmTestSupport.FakeWasmFetcher(guestBodies(c))
         val bytes = guestBytes(c)
         val sha = sha256Hex(bytes)
-        val m = oracleManifest(c, SourceEngine.WASM).copy(wasmApi = 1, wasmSha256 = sha)
+        val m = manifestFor(c, SourceEngine.WASM).copy(wasmApi = 1, wasmSha256 = sha)
         val factory = WasmRunnerFactory(
             WasmTestSupport.newDispatcher(), fetcher, WasmTestSupport.logger,
             ChicoryGuestEngineFactory()
@@ -322,7 +362,7 @@ class MadaraGuestParityTest {
                 "${c.id} guest exceeds WASM_MAX_BYTES (${bytes.size} > ${WasmContract.WASM_MAX_BYTES})",
                 bytes.size <= WasmContract.WASM_MAX_BYTES
             )
-            val m = oracleManifest(c, SourceEngine.WASM)
+            val m = manifestFor(c, SourceEngine.WASM)
                 .copy(wasmApi = 1, wasmSha256 = sha256Hex(bytes))
             val factory = WasmRunnerFactory(
                 WasmTestSupport.newDispatcher(), WasmTestSupport.FakeWasmFetcher(),
@@ -332,29 +372,6 @@ class MadaraGuestParityTest {
             assertTrue("${c.id}: expected load-gate success, got $result", result.isSuccess)
         }
     }
-
-    // ─── id-prefix normalisation (structural, see KDoc) ──────────────────────
-
-    private fun stripPrefix(id: String, sourceId: String): String =
-        id.removePrefix("${sourceId}_")
-
-    private fun normItem(item: MangaItem, sourceId: String): MangaItem =
-        item.copy(id = stripPrefix(item.id, sourceId))
-
-    private fun normLatest(item: LatestChapterItem, sourceId: String): LatestChapterItem =
-        item.copy(mangaId = stripPrefix(item.mangaId, sourceId))
-
-    private fun normHome(home: HomeData, sourceId: String): HomeData = home.copy(
-        featured = home.featured.map { normItem(it, sourceId) },
-        latestChapters = home.latestChapters.map { normLatest(it, sourceId) },
-        trending = home.trending.map { normItem(it, sourceId) }
-    )
-
-    private fun normDetail(detail: MangaDetail, sourceId: String): MangaDetail =
-        detail.copy(id = stripPrefix(detail.id, sourceId))
-
-    private fun normList(list: List<MangaItem>, sourceId: String): List<MangaItem> =
-        list.map { normItem(it, sourceId) }
 
     // ─── non-ASCII percent-encoding normalisation (guest side only) ──────────
     //
@@ -442,116 +459,88 @@ class MadaraGuestParityTest {
     private fun decodeGuestPages(pages: List<ChapterPage>): List<ChapterPage> =
         pages.map { it.copy(url = decodeNonAsciiPercent(it.url)) }
 
-    // ─── per-id parity ───────────────────────────────────────────────────────
+    // ─── per-id golden assertions ────────────────────────────────────────────
 
-    private fun assertFullParity(c: Case) = runBlocking {
-        val oracle = oracleScraper(c)
+    private fun assertGoldens(c: Case) = runBlocking {
+        val g = goldens.getValue(c.id)
         val (wasm, _) = wasmScraper(c)
 
-        // Home (featured/latest/trending incl. covers + chapter urls).
-        val expectedHome = oracle.getHomeData().getOrThrow()
-        val actualHome = decodeGuestHome(wasm.getHomeData().getOrThrow())
-        // Sanity premise: the home fixtures carry NO `.popular-item-wrap`
-        // rail elements (the string occurs only inside CSS), so the
-        // base's parseMadaraPopularManga legitimately yields an empty
-        // featured/trending on BOTH engines — a featured non-empty
-        // assertion would be false for the oracle too (CI run
-        // 49105267134 failed exactly there, guest-side only). The
-        // latest-chapters rail DOES exist in every home fixture
-        // (20-40 page-item-detail cards), so latest non-empty on both
-        // sides is the correct proof the home fetch+parse actually ran;
-        // featured parity itself stays gated by the equality below.
-        assertTrue(
-            "${c.id} oracle home latest must be non-empty (fixture premise)",
-            expectedHome.latestChapters.isNotEmpty()
-        )
-        assertTrue(
-            "${c.id} guest home latest must be non-empty (fetch+parse ran)",
-            actualHome.latestChapters.isNotEmpty()
-        )
-        assertEquals("${c.id} home", normHome(expectedHome, c.id), actualHome)
+        // Home: latest rail exists in every fixture (20-40 cards); the
+        // popular widget markup does not (featured/trending empty by
+        // fixture premise, as in the retired parity suite).
+        val home = decodeGuestHome(wasm.getHomeData().getOrThrow())
+        assertTrue("${c.id} home latest must be non-empty", home.latestChapters.isNotEmpty())
+        assertEquals("${c.id} home latest first slug", g.homeLatestFirstSlug, home.latestChapters.first().mangaSlug)
+        assertEquals("${c.id} home latest first chapter", g.homeLatestFirstChapter, home.latestChapters.first().chapterNumber)
+        assertTrue("${c.id} home featured empty (fixture premise)", home.featured.isEmpty())
 
         // Popular is structural (adapter reuses home featured).
         assertEquals(
-            "${c.id} popular == oracle home featured",
-            normList(expectedHome.featured, c.id),
+            "${c.id} popular == home featured (adapter shape)",
+            home.featured,
             decodeGuestList(wasm.getPopularManga().getOrThrow())
         )
 
-        // Detail (cover/title/dates/chapters incl. ladder outcome).
-        val expectedDetail = oracle.getMangaDetail(c.slug).getOrThrow()
-        val actualDetail = decodeGuestDetail(wasm.getMangaDetail(c.slug).getOrThrow())
-        assertEquals(
-            "${c.id} detail cover (sequential priority, never the header logo)",
-            expectedDetail.coverUrl, actualDetail.coverUrl
-        )
-        assertEquals("${c.id} detail title", expectedDetail.title, actualDetail.title)
-        assertEquals(
-            "${c.id} detail",
-            normDetail(expectedDetail, c.id), actualDetail
-        )
+        // Detail: title, sequential-priority cover, ladder chapter count
+        // and first chapter.
+        val detail = decodeGuestDetail(wasm.getMangaDetail(c.slug).getOrThrow())
+        assertEquals("${c.id} detail title", g.detailTitle, detail.title)
+        assertEquals("${c.id} detail cover", g.detailCover, detail.coverUrl)
+        assertEquals("${c.id} detail chapter count", g.chapterCount, detail.chapters.size)
+        assertEquals("${c.id} detail first chapter number", g.firstChapterNumber, detail.chapters.first().number)
+        assertEquals("${c.id} detail first chapter url", g.firstChapterUrl, detail.chapters.first().url)
 
-        // Pages (urls + Referer policy headers).
-        val expectedPages: List<ChapterPage> =
-            oracle.getChapterPages(c.chapterUrl).getOrThrow()
-        val actualPages = decodeGuestPages(wasm.getChapterPages(c.chapterUrl).getOrThrow())
-        assertTrue("${c.id} pages must be non-empty", actualPages.isNotEmpty())
-        assertEquals("${c.id} pages", expectedPages, actualPages)
+        // Pages: count, first URL, chapter Referer policy on every page.
+        val pages = decodeGuestPages(wasm.getChapterPages(c.chapterUrl).getOrThrow())
+        assertEquals("${c.id} page count", g.pageCount, pages.size)
+        assertEquals("${c.id} first page url", g.firstPageUrl, pages.first().url)
+        assertTrue("${c.id} page Referers", pages.all { it.headers["Referer"] == c.chapterUrl })
 
-        // Search (primary shape serves the search fixture on both sides).
-        val expectedSearch = oracle.searchManga("Naruto", 1).getOrThrow()
-        val actualSearch = decodeGuestList(wasm.searchManga("Naruto", 1).getOrThrow())
-        assertTrue("${c.id} search must be non-empty", actualSearch.isNotEmpty())
-        assertEquals("${c.id} search", normList(expectedSearch, c.id), actualSearch)
+        // Search: first card slug/title.
+        val search = decodeGuestList(wasm.searchManga("Naruto", 1).getOrThrow())
+        assertTrue("${c.id} search must be non-empty", search.isNotEmpty())
+        assertEquals("${c.id} search first slug", g.searchFirstSlug, search.first().slug)
+        assertEquals("${c.id} search first title", g.searchFirstTitle, search.first().title)
 
-        // Browse (LATEST shape; status/type unused by the base).
-        val expectedBrowse = oracle.browseManga(
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-        ).getOrThrow()
-        val actualBrowse = decodeGuestList(
-            wasm.browseManga(
-                page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-            ).getOrThrow()
+        // Browse (LATEST): first grid card is the home latest first card.
+        val browse = decodeGuestList(
+            wasm.browseManga(page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST).getOrThrow()
         )
-        assertEquals("${c.id} browse", normList(expectedBrowse, c.id), actualBrowse)
+        assertTrue("${c.id} browse must be non-empty", browse.isNotEmpty())
+        assertEquals("${c.id} browse first slug", g.homeLatestFirstSlug, browse.first().slug)
 
         // getMangaByGenre is structural (adapter browse-with-LATEST).
-        val expectedGenreBrowse = oracle.browseManga(
-            page = 1, genre = "Action", status = null, type = null, sortBy = SortBy.LATEST
-        ).getOrThrow()
-        assertEquals(
-            "${c.id} getMangaByGenre == oracle browse(LATEST, genre)",
-            normList(expectedGenreBrowse, c.id),
-            decodeGuestList(wasm.getMangaByGenre("Action", 1).getOrThrow())
+        val byGenre = decodeGuestList(wasm.getMangaByGenre("Action", 1).getOrThrow())
+        val browseGenre = decodeGuestList(
+            wasm.browseManga(page = 1, genre = "Action", status = null, type = null, sortBy = SortBy.LATEST).getOrThrow()
         )
+        assertTrue("${c.id} genre browse must be non-empty", byGenre.isNotEmpty())
+        assertEquals("${c.id} getMangaByGenre == browse(LATEST, genre)", browseGenre, byGenre)
 
-        // Genres (theme nav lists on the listPath page).
-        assertEquals(
-            "${c.id} genres",
-            oracle.getGenres().getOrThrow(),
-            wasm.getGenres().getOrThrow()
-        )
+        // Genres: the home/list fixtures carry no genre-scroll markup
+        // (verified premise), so the guest list is empty.
+        assertTrue("${c.id} genres empty (fixture premise)", wasm.getGenres().getOrThrow().isEmpty())
         Unit
     }
 
     @Test
-    fun asq3Parity() = assertFullParity(cases.first { it.id == "asq3" })
+    fun asq3Golden() = assertGoldens(cases.first { it.id == "asq3" })
 
     @Test
-    fun lekmangaParity() = assertFullParity(cases.first { it.id == "lekmanga" })
+    fun lekmangaGolden() = assertGoldens(cases.first { it.id == "lekmanga" })
 
     @Test
-    fun lekmangaonlineParity() = assertFullParity(cases.first { it.id == "lekmangaonline" })
+    fun lekmangaonlineGolden() = assertGoldens(cases.first { it.id == "lekmangaonline" })
 
     @Test
-    fun likemangaParity() = assertFullParity(cases.first { it.id == "likemanga" })
+    fun likemangaGolden() = assertGoldens(cases.first { it.id == "likemanga" })
 
     @Test
-    fun linkmangaParity() = assertFullParity(cases.first { it.id == "linkmanga" })
+    fun linkmangaGolden() = assertGoldens(cases.first { it.id == "linkmanga" })
 
     @Test
-    fun mangalekoParity() = assertFullParity(cases.first { it.id == "mangaleko" })
+    fun mangalekoGolden() = assertGoldens(cases.first { it.id == "mangaleko" })
 
     @Test
-    fun mangalionzParity() = assertFullParity(cases.first { it.id == "mangalionz" })
+    fun mangalionzGolden() = assertGoldens(cases.first { it.id == "mangalionz" })
 }

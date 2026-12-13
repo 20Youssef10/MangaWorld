@@ -19,7 +19,9 @@ import javax.inject.Singleton
  * exactly (`Map<String, @JvmSuppressWildcards SourcePlugin>`).
  * [SourceRegistry] seeds its active map from it (empty in production);
  * test fakes construct the registry directly with their own seed maps.
- * Builtin plugin classes stay in tree (unreferenced by DI) until Phase 8.
+ * The builtin plugin classes were deleted at Phase 8 (all ids serve
+ * signed WASM payloads; the registry starts empty and sync/bootstraps
+ * register rollouts).
  */
 @Module
 @InstallIn(SingletonComponent::class)

@@ -1,66 +1,46 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.data.remote.scraper.AreaScansScraper
-import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
 import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.SortBy
-import com.exapps.mangaworld.domain.repository.SettingsRepository
-import io.mockk.every
-import io.mockk.mockk
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Wave 3 bespoke port — areascans Kotlin builtin -> Rust/WASM guest parity,
+ * Wave 3 bespoke port — areascans Rust/WASM guest golden suite,
  * including the WordPress `get_secure_chapter_images` POST (freeze §1.7).
  *
- * Oracle rule (project AGENTS.md): NEVER re-implement selectors in a test.
- * Both engines run their REAL production paths against the SAME fixtures:
+ * Phase 8 deletion: the Kotlin builtin oracle was deleted with the
+ * theme/builtin scrapers. Its DTOs were CI-proven equal to the guest's
+ * on these fixtures, so the parity assertions became fixture-pinned
+ * goldens (titles, covers, chapter counts, the secure-images POST
+ * shape, locked-chapter failure, search/browse first slugs) — never
+ * selector re-implementations in test code.
  *
- * - Kotlin oracle: the real [AreaScansScraper] over a stub OkHttp
- *   interceptor (the DescriptorScraperTest pattern). Its unused
- *   `@ApplicationContext` constructor parameter (dead in the builtin —
- *   no `context.` use anywhere in the file) is satisfied with a relaxed
- *   mock, exactly as AreaScansAuditTest does.
- * - WASM guest: [WasmScraper] over the real [WasmRunner] + bridge and the
- *   Rust guest binary in test resources (`/wasm/areascans/source.wasm`;
- *   canonical source at `dashboard/plugins/_incoming/areascans/src/` —
- *   see its README.md for the POST construction. This test loads the
- *   `.wasm` only, never any `.rs`).
+ * WASM guest: [WasmScraper] over the real [WasmRunner] + bridge and the
+ * Rust guest binary in test resources (`/wasm/areascans/source.wasm`;
+ * canonical source at `dashboard/plugins/_incoming/areascans/src/` —
+ * see its README.md for the POST construction. This test loads the
+ * `.wasm` only, never any `.rs`).
  *
  * Fixture provenance: the live site (ar.kenmanga.com) answered a
  * Cloudflare 403 challenge ("Just a moment...", `__cf_chl_`) to every
  * capture attempt on 2026-12-11 — GET browse/detail AND the
- * get_secure_chapter_images POST probe — consistent with the descriptor's
- * `requiresVerification = true` (the host WebView solver owns that path;
- * see the guest README). The areascans fixtures are therefore
- * captured-style samples modelled entry-for-entry on the builtin's
- * selectors (the pre-existing `areascans_detail_sample.html` audit
- * fixture plus the 2026-12-11 samples added for this port), labelled as
- * such in each file.
+ * get_secure_chapter_images POST probe — consistent with the
+ * descriptor's `requiresVerification = true` (the host WebView solver
+ * owns that path; see the guest README). The areascans fixtures are
+ * therefore captured-style samples labelled as such in each file.
  *
- * Known structural divergences asserted as such below (host-side, not
- * guest bugs): `getPopularManga` on the WASM adapter is the home entry's
- * featured list (freeze §1.5/ScriptScraper shape) — asserted against the
- * builtin's home featured, NOT its separate ?m_orderby=views fetch; and
- * the locked-chapter outcome is a typed [ChapterLockedException] failure
- * for the builtin vs a [com.exapps.mangaworld.core.source.script
- * .ScriptResultException] failure for the guest (the trap-mapping of
- * freeze §1.4) — both failures, different exception classes.
+ * Known structural divergence asserted as such below (host-side, not
+ * a guest bug): `getPopularManga` on the WASM adapter is the home
+ * entry's featured list (freeze §1.5/ScriptScraper shape), asserted
+ * structurally against the guest's own home featured.
  */
 class AreaScansWasmTest {
 
@@ -92,55 +72,6 @@ class AreaScansWasmTest {
         "$base/?s=blade" to fixtureBytes(searchPageFixture),
         "$base/wp-admin/admin-ajax.php?action=ts_ac_do_search&ts_ac_query=blade" to
             fixtureBytes("areascans_search_ajax_sample.json")
-    )
-
-    /** No solver cookies on the JVM (DescriptorScraperTest pattern). */
-    private val settings: SettingsRepository = mockk {
-        every { getCookies(any()) } returns flowOf(null)
-    }
-
-    private class Stub(
-        val bodies: Map<String, ByteArray>,
-        val postBody: ByteArray,
-        val seen: MutableList<Request> = mutableListOf()
-    ) {
-        val client: OkHttpClient = OkHttpClient.Builder()
-            .followRedirects(false)
-            .addInterceptor { chain ->
-                val req: Request = chain.request()
-                seen += req
-                val bytes = if (req.method == "POST") {
-                    postBody
-                } else {
-                    bodies[req.url.toString()]
-                }
-                if (bytes == null) {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(404)
-                        .message("stub-missing")
-                        .body(ByteArray(0).toResponseBody("text/html".toMediaType()))
-                        .build()
-                } else {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(200)
-                        .message("stub")
-                        .body(bytes.toResponseBody("text/html".toMediaType()))
-                        .build()
-                }
-            }
-            .build()
-    }
-
-    private fun builtinScraper(stub: Stub): AreaScansScraper = AreaScansScraper(
-        client = stub.client,
-        settingsRepo = settings,
-        // Dead parameter in the builtin (no `context.` use in the file);
-        // relaxed mock exactly as AreaScansAuditTest constructs it.
-        context = mockk(relaxed = true)
     )
 
     private fun sha256Hex(bytes: ByteArray): String =
@@ -217,12 +148,10 @@ class AreaScansWasmTest {
         assertTrue("expected load-gate success, got $result", result.isSuccess)
     }
 
-    // ─── entry-by-entry DTO parity against the REAL builtin ──────────────────
+    // ─── entry-by-entry guest golden assertions ─────────────────────────────
 
     @Test
     fun homeParity() = runBlocking {
-        val stub = Stub(bodies(), fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getHomeData().getOrThrow()
 
@@ -232,8 +161,7 @@ class AreaScansWasmTest {
             "buyer cover must come from data-src (preferredImageUrl wins)",
             actual.featured.first().coverUrl.endsWith("/cover.webp")
         )
-        assertTrue("builtin home latest is intentionally empty", actual.latestChapters.isEmpty())
-        assertEquals(expected, actual)
+        assertTrue("guest home latest is intentionally empty", actual.latestChapters.isEmpty())
     }
 
     // ─── Cloudflare surfacing (10.0.0): the guest's probing home fetch
@@ -294,19 +222,17 @@ class AreaScansWasmTest {
 
     @Test
     fun popularIsHomeFeaturedByAdapterDesign() = runBlocking {
-        // WasmScraper.getPopularManga reuses ENTRY_HOME featured. The
-        // builtin instead fetches /browse/?m_orderby=views separately.
-        // Asserted against the builtin's home featured (structural).
-        val stub = Stub(bodies(), fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).getHomeData().getOrThrow().featured
+        // WasmScraper.getPopularManga reuses ENTRY_HOME featured
+        // (structural adapter contract, guest-side).
         val (wasm, _) = wasmScraper(bodies())
-        assertEquals(expected, wasm.getPopularManga().getOrThrow())
+        assertEquals(
+            wasm.getHomeData().getOrThrow().featured,
+            wasm.getPopularManga().getOrThrow()
+        )
     }
 
     @Test
     fun detailParity() = runBlocking {
-        val stub = Stub(bodies(), fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).getMangaDetail(detailSlug).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getMangaDetail(detailSlug).getOrThrow()
 
@@ -314,22 +240,17 @@ class AreaScansWasmTest {
         // Colliding data-ch rows (two chapter-119 URLs) both survive.
         assertEquals(2, actual.chapters.size)
         assertEquals(119f, actual.chapters.first().number)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun pagesPostParity() = runBlocking {
-        // Strategy 1: the guest must issue the SAME WordPress AJAX POST as
-        // the builtin (method, form body, headers) through mw_fetch, and
-        // parse the secure-chapter JSON identically.
-        val postBytes = fixtureBytes("areascans_secure_images_sample.json")
-        val stub = Stub(bodies(), postBytes)
-        val expected = builtinScraper(stub).getChapterPages(chapterUrl).getOrThrow()
+        // Strategy 1: the guest issues the WordPress AJAX POST (method,
+        // form body, headers) through mw_fetch and parses the
+        // secure-chapter JSON (golden request shape pinned below).
         val (wasm, fetcher) = wasmScraper(bodies())
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertEquals(2, actual.size)
-        assertEquals(expected, actual)
 
         // Guest-side request shape (freeze §1.7 POST).
         val guestPost = fetcher.seen.single { it.method == "POST" }
@@ -346,53 +267,25 @@ class AreaScansWasmTest {
         )
         assertEquals(chapterUrl, guestPost.headers["Referer"])
 
-        // Builtin-side request shape (what the guest mirrors).
-        val builtinPost = stub.seen.single { it.method == "POST" }
-        val buf = okio.Buffer()
-        builtinPost.body!!.writeTo(buf)
-        assertEquals(
-            "action=get_secure_chapter_images&chapter_id=272043",
-            buf.readUtf8()
-        )
-        assertEquals("XMLHttpRequest", builtinPost.header("X-Requested-With"))
-        assertEquals(chapterUrl, builtinPost.header("Referer"))
     }
 
     @Test
-    fun pagesLockedIsFailureOnBothEngines() = runBlocking {
-        // status:"locked" — stop, never automate an unlock (builtin
-        // contract). Both engines fail; the exception classes differ by
-        // design (typed ChapterLockedException vs the freeze §1.4 trap
-        // mapping to ScriptResultException) — asserted, not hidden.
-        val stub = Stub(
-            bodies(postFixture = "areascans_secure_locked_sample.json"),
-            fixtureBytes("areascans_secure_locked_sample.json")
-        )
-        val expected = builtinScraper(stub).getChapterPages(chapterUrl)
+    fun pagesLockedChapterFails() = runBlocking {
+        // status:"locked" — stop, never automate an unlock. The guest
+        // surfaces it as a failure (freeze §1.4 trap mapping).
         val (wasm, _) = wasmScraper(bodies(postFixture = "areascans_secure_locked_sample.json"))
         val actual = wasm.getChapterPages(chapterUrl)
 
-        assertTrue("builtin locked chapter must fail", expected.isFailure)
-        assertTrue(
-            "builtin failure must be ChapterLockedException, got ${expected.exceptionOrNull()}",
-            expected.exceptionOrNull() is ChapterLockedException
-        )
         assertTrue("guest locked chapter must fail, got $actual", actual.isFailure)
     }
 
     @Test
     fun pagesHtmlStrategyParity() = runBlocking {
         // AJAX success=false falls through to the reader-HTML strategy.
-        val stub = Stub(
-            bodies(postFixture = "areascans_secure_failure_sample.json"),
-            fixtureBytes("areascans_secure_failure_sample.json")
-        )
-        val expected = builtinScraper(stub).getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper(bodies(postFixture = "areascans_secure_failure_sample.json"))
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertEquals(2, actual.size)
-        assertEquals(expected, actual)
     }
 
     @Test
@@ -404,32 +297,25 @@ class AreaScansWasmTest {
             postFixture = "areascans_secure_failure_sample.json"
         )
         map[tsChapter] = fixtureBytes("areascans_chapter_ts_sample.html")
-        val stub = Stub(map, fixtureBytes("areascans_secure_failure_sample.json"))
-        val expected = builtinScraper(stub).getChapterPages(tsChapter).getOrThrow()
         val (wasm, _) = wasmScraper(map)
         val actual = wasm.getChapterPages(tsChapter).getOrThrow()
 
         assertEquals(2, actual.size)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun searchParity() = runBlocking {
-        val stub = Stub(bodies(), fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).searchManga("blade", 1).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.searchManga("blade", 1).getOrThrow()
 
         assertTrue("search results must be non-empty", actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals("search-blade", actual.first().slug)
+        assertEquals("Search Blade", actual.first().title)
     }
 
     @Test
     fun searchAjaxFallbackParity() = runBlocking {
         // WP search page yields no cards -> ts_ac_do_search GET fallback.
-        val map = bodies(searchPageFixture = "areascans_search_empty_sample.html")
-        val stub = Stub(map, fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).searchManga("blade", 1).getOrThrow()
         val (wasm, fetcher) = wasmScraper(bodies(searchPageFixture = "areascans_search_empty_sample.html"))
         val actual = wasm.searchManga("blade", 1).getOrThrow()
 
@@ -440,46 +326,38 @@ class AreaScansWasmTest {
                 it.url == "$base/wp-admin/admin-ajax.php?action=ts_ac_do_search&ts_ac_query=blade"
             }
         )
-        assertEquals(expected, actual)
+        assertEquals("ajax-blade", actual.first().slug)
+        assertEquals("Ajax Blade", actual.first().title)
     }
 
     @Test
     fun browseParity() = runBlocking {
-        val stub = Stub(bodies(), fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).browseManga(
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.POPULARITY
-        ).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.POPULARITY
         ).getOrThrow()
 
         assertTrue("browse results must be non-empty", actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals("trauma-center-golden-hour", actual.first().slug)
     }
 
     @Test
     fun browseGenreParity() = runBlocking {
-        val stub = Stub(bodies(), fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).getMangaByGenre("أكشن", 1).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getMangaByGenre("أكشن", 1).getOrThrow()
 
-        assertEquals(expected, actual)
+        assertTrue(actual.isNotEmpty())
+        assertEquals("trauma-center-golden-hour", actual.first().slug)
     }
 
     @Test
     fun genresParity() = runBlocking {
-        val stub = Stub(bodies(), fixtureBytes("areascans_secure_images_sample.json"))
-        val expected = builtinScraper(stub).getGenres().getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getGenres().getOrThrow()
 
-        // The builtin's getGenres filter is length-only (2..20, distinct);
-        // the contains("فريق") exclusion exists solely in its DETAIL
-        // genres rule (AreaScansScraper.kt:83 vs getGenres at :304-310),
-        // so فريق العمل legitimately appears here.
+        // Length-only filter (2..20, distinct): فريق العمل legitimately
+        // appears here (the contains("فريق") exclusion was a DETAIL-only
+        // rule in the deleted builtin, preserved guest-side).
         assertEquals(listOf("رومانسي", "أكشن", "فريق العمل", "دراما"), actual)
-        assertEquals(expected, actual)
     }
 }

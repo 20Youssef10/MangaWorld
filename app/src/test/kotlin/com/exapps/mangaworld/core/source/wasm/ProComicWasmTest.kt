@@ -1,52 +1,39 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.data.remote.scraper.ProComicScraper
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
 import com.exapps.mangaworld.domain.model.SortBy
-import com.exapps.mangaworld.domain.repository.SettingsRepository
-import io.mockk.every
-import io.mockk.mockk
-import java.io.IOException
 import java.net.URLEncoder
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import okhttp3.Interceptor
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Wave 3 — procomic Kotlin builtin -> Rust/WASM guest parity gate.
+ * Wave 3 — procomic Rust/WASM guest golden suite.
  *
- * Both engines run their REAL production paths against the SAME
- * captures (`/scrapers/procomic-*`, captured live 2026-12-11; JSON
- * trimmed to parser-used fields, HTML pages captured-style per their
- * header notes — live-drift evidence in the guest README):
+ * Phase 8 deletion: the Kotlin builtin oracle was deleted with the
+ * theme/builtin scrapers. Both engines ran their REAL production
+ * paths against the same captures and were CI-proven DTO-equal, so
+ * parity became fixture-pinned goldens (featured slug/sizes, detail
+ * fields and chapter id, exact page URLs per strategy, cover
+ * upgrade spellings, browse first slug, genre presence/exact list).
  *
- * - builtin oracle: the real [ProComicScraper] over an OkHttp client
- *   whose interceptor serves fixture bytes per exact URL (throwing
- *   `IOException` for URLs in a per-test fail set to exercise the
- *   builtin's API-exception HTML fallbacks; cookies stubbed to none);
- * - WASM guest: [WasmScraper] over the real [WasmRunnerFactory] +
- *   bridge (`ChicoryGuestEngineFactory`) and the guest binary in test
- *   resources (`/wasm/procomic/source.wasm`, CI-built from
- *   `dashboard/plugins/_incoming/procomic/src/` — written, not run,
- *   until that binary exists).
+ * Captures (`/scrapers/procomic-*`, live 2026-12-11; JSON trimmed to
+ * parser-used fields, HTML pages captured-style per their header
+ * notes — live-drift evidence in the guest README).
  *
- * DTO equality mirrors `ManongaWasmTest`. Documented adapter
- * divergences pinned explicitly: popular projects home `featured`
- * (builtin fetches `sort=popular` separately), and by-genre routes
- * through browse (builtin uses a dedicated `genre=` endpoint).
+ * WASM guest: [WasmScraper] over the real [WasmRunnerFactory] +
+ * bridge (`ChicoryGuestEngineFactory`) and the guest binary in test
+ * resources (`/wasm/procomic/source.wasm`, CI-built from
+ * `dashboard/plugins/_incoming/procomic/src/`).
+ *
+ * Documented adapter divergences pinned explicitly: popular
+ * projects home `featured`, and by-genre routes through browse.
  * Turnstile detection is guest-side (trap); the WebView solver stays
  * host-side — no solver test is possible or faked here.
  */
@@ -189,47 +176,6 @@ class ProComicWasmTest {
         return scraper to fetcher
     }
 
-    /** Serves fixture bytes per exact URL; throws for fail-set URLs. */
-    private class FixtureInterceptor(
-        private val bodies: Map<String, String>,
-        private val failUrls: Set<String> = emptySet()
-    ) : Interceptor {
-        override fun intercept(chain: Interceptor.Chain): Response {
-            val request = chain.request()
-            val url = request.url.toString()
-            if (url in failUrls) throw IOException("fixture failure for $url")
-            val text = bodies[url]
-            val (code, body, media) = if (text == null) {
-                Triple(404, "", "text/plain")
-            } else {
-                val m = if (text.trimStart().startsWith("<")) "text/html" else "application/json"
-                Triple(200, text, m)
-            }
-            return Response.Builder()
-                .request(request)
-                .protocol(Protocol.HTTP_1_1)
-                .code(code)
-                .message(if (code == 200) "OK" else "Not Found")
-                .body(body.toResponseBody(media.toMediaType()))
-                .build()
-        }
-    }
-
-    /** The builtin oracle: real scraper, fixture-answering client. */
-    private fun builtinScraper(
-        bodies: MutableMap<String, ByteArray> = bodies(),
-        failUrls: Set<String> = emptySet()
-    ): ProComicScraper {
-        val textBodies = bodies.mapValues { String(it.value, Charsets.UTF_8) }
-        val client = OkHttpClient.Builder()
-            .addInterceptor(FixtureInterceptor(textBodies, failUrls))
-            .build()
-        val repo = mockk<SettingsRepository>(relaxed = true)
-        // Explicit stub (AGENTS.md relaxed-mock trap): no solver cookies.
-        every { repo.getCookies(any()) } returns flowOf<String?>(null)
-        return ProComicScraper(client, repo)
-    }
-
     // ─── load gate ───────────────────────────────────────────────────────────
 
     @Test
@@ -248,11 +194,10 @@ class ProComicWasmTest {
         assertTrue("expected load-gate success, got $result", result.isSuccess)
     }
 
-    // ─── entry-by-entry DTO parity against the REAL builtin ─────────────────
+    // ─── entry-by-entry guest golden assertions ─────────────────────────────
 
     @Test
     fun homeParity() = runBlocking {
-        val expected = builtinScraper().getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getHomeData().getOrThrow()
 
@@ -260,35 +205,32 @@ class ProComicWasmTest {
         assertEquals(slug, actual.featured.first().slug)
         assertEquals(2, actual.trending.size)
         assertTrue(actual.latestChapters.isEmpty())
-        assertEquals(expected, actual)
     }
 
     @Test
     fun homeHtmlFallbackParity() = runBlocking {
-        // Generic API exception -> builtin falls back to SSR grid HTML.
-        val expected = builtinScraper(failUrls = setOf(homeApiUrl))
-            .getHomeData().getOrThrow()
+        // Generic API exception -> guest falls back to SSR grid HTML.
         val (wasm, _) = wasmScraper(failUrls = setOf(homeApiUrl))
         val actual = wasm.getHomeData().getOrThrow()
 
         assertEquals(slug, actual.featured.first().slug)
         assertEquals("All My Abilities Are Forbidden Spells", actual.featured.first().title)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun popularAdapterParity() = runBlocking {
-        // Adapter divergence (documented): wasm popular == home featured;
-        // the builtin's own popular endpoint (sort=popular) is a separate
-        // fetch the guest entry cannot express. Pin the projection.
-        val builtinHome = builtinScraper().getHomeData().getOrThrow()
+        // Adapter divergence (documented): wasm popular == home featured
+        // (the separate sort=popular fetch cannot be expressed). Pin the
+        // projection guest-side.
         val (wasm, _) = wasmScraper()
-        assertEquals(builtinHome.featured, wasm.getPopularManga().getOrThrow())
+        assertEquals(
+            wasm.getHomeData().getOrThrow().featured,
+            wasm.getPopularManga().getOrThrow()
+        )
     }
 
     @Test
     fun detailParity() = runBlocking {
-        val expected = builtinScraper().getMangaDetail(slug).getOrThrow()
         val (wasm, fetcher) = wasmScraper()
         val actual = wasm.getMangaDetail(slug).getOrThrow()
 
@@ -301,37 +243,33 @@ class ProComicWasmTest {
         assertEquals(2f, actual.chapters.first().number)
         assertEquals("${slug}_265863_2.0", actual.chapters.first().id)
         assertTrue(actual.chapters.first().url.endsWith("/265863"))
-        assertEquals(expected, actual)
     }
 
     @Test
     fun pagesApiParity() = runBlocking {
         // Captured-style detail variant carrying metadata.images (absent
-        // live 2026-12-11): exercises the builtin's CDN-image path.
+        // live 2026-12-11): exercises the CDN-image path.
         val apiBodies = bodies().apply {
             this[detailApiUrl] = resourceBytes("procomic-series-detail-images.json")
         }
-        val expected = builtinScraper(apiBodies).getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper(apiBodies)
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertEquals(2, actual.size)
         assertTrue(actual.all { it.url.startsWith("https://cdn2.procomic.pro/chapters/950/265858/") })
         assertEquals(chapterUrl, actual.first().headers["Referer"])
-        assertEquals(expected, actual)
     }
 
     @Test
     fun pagesHtmlAvifParity() = runBlocking {
         // Live-true detail (no images) -> HTML avif regex path.
-        val expected = builtinScraper().getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertEquals(2, actual.size)
         // Apex chapter hosts 404 live (app.<apex> serves image/avif,
         // curl-verified 2026-12-12): bare-apex scan matches rewrite to
-        // the app host in both engines, hence app.procomic.pro here.
+        // the app host, hence app.procomic.pro here.
         assertEquals(
             "https://app.procomic.pro/chapters/950/265858/p1/abc123-desktop.avif",
             actual[0].url
@@ -340,20 +278,17 @@ class ProComicWasmTest {
             "https://app.procomic.pro/chapters/950/265858/p2/def456-desktop.avif",
             actual[1].url
         )
-        assertEquals(expected, actual)
     }
 
     @Test
     fun pagesHtmlAvifImParity() = runBlocking {
         // 2026-12-12 scan-tier fix (audit section 11): reader pages serve
-        // from the .im app host. Both engines must scan all three hosts
-        // in document order, de-duplicated (fixture pins .im, .net, .im
-        // schemeless, then a duplicate .im). The builtin oracle runs its
-        // REAL regex over the same fixture — parity, not a re-implementation.
+        // from the .im app host. The guest must scan all three hosts in
+        // document order, de-duplicated (fixture pins .im, .net, .im
+        // schemeless, then a duplicate .im) — exact URLs pinned below.
         val imBodies = bodies().apply {
             this[chapterUrl] = resourceBytes("procomic-chapter-avif-im.html")
         }
-        val expected = builtinScraper(imBodies).getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper(imBodies)
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
@@ -370,15 +305,14 @@ class ProComicWasmTest {
             "https://app.procomic.im/chapters/898/255703/p3/ghi789-desktop.avif",
             actual[2].url
         )
-        assertEquals(expected, actual)
     }
 
     @Test
     fun homeEmptyApiBodyFallsBackToHtmlGrid() = runBlocking {
-        // Deliberate guest divergence from the builtin home (which returns
-        // an empty home on a null/empty API body): mirroring search/browse,
-        // an empty-but-valid API body must not mask the DOM grid tier.
-        // Guest-only pin (the builtin would return empty here by design).
+        // Deliberate guest divergence from the deleted builtin home
+        // (which returned an empty home on a null/empty API body):
+        // mirroring search/browse, an empty-but-valid API body must not
+        // mask the DOM grid tier.
         val emptyBodies = bodies().apply {
             this[homeApiUrl] = "{\"data\":[]}".toByteArray(Charsets.UTF_8)
         }
@@ -397,8 +331,7 @@ class ProComicWasmTest {
         // /ar/series/…); only /ar/chapter/<slug>-<number>-<id> serves.
         // The guest must retry that route (derived from the matched
         // detail chapter) instead of trapping on the primary fetch.
-        // Guest-only pin: the builtin has no such retry (its DTO parity
-        // path is dead on the cutover train).
+        // Guest-only pin (the deleted builtin had no such retry).
         val routeUrl = "$base/ar/chapter/$slug-1-265858"
         val routeBodies = bodies().apply {
             this[routeUrl] = resourceBytes("procomic-chapter-avif-im.html")
@@ -419,8 +352,7 @@ class ProComicWasmTest {
         // whole home at the shared validator. Serving-family covers
         // arriving http:// (row 1) or protocol-relative (row 2) must be
         // upgraded guest-side; the validator stays strict (pinned in
-        // WasmScraperTest). Guest-only pin: the builtin DTO keeps the
-        // raw thumbnail spelling, so DTO parity does not apply here.
+        // WasmScraperTest).
         val searchJson = String(resourceBytes("procomic-series-search.json"), Charsets.UTF_8)
             .replace(
                 "https://app.prochan.net/series-cards/950/originals/1796473381907-f2ug1z6x4lv.avif",
@@ -451,85 +383,68 @@ class ProComicWasmTest {
         val imgBodies = bodies().apply {
             this[chapterUrl] = resourceBytes("procomic-chapter-img.html")
         }
-        val expected = builtinScraper(imgBodies).getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper(imgBodies)
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
         assertEquals(2, actual.size)
         assertTrue(actual[0].url.endsWith(".jpg"))
         assertTrue(actual[1].url.endsWith(".webp"))
-        assertEquals(expected, actual)
     }
 
     @Test
     fun searchParity() = runBlocking {
-        val expected = builtinScraper().searchManga("abilities", 1).getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.searchManga("abilities", 1).getOrThrow()
 
         assertTrue(actual.any { it.slug == slug })
-        assertEquals(expected, actual)
     }
 
     @Test
     fun searchHtmlFallbackParity() = runBlocking {
-        val expected = builtinScraper(failUrls = setOf(searchApiUrl))
-            .searchManga("abilities", 1).getOrThrow()
         val (wasm, _) = wasmScraper(failUrls = setOf(searchApiUrl))
         val actual = wasm.searchManga("abilities", 1).getOrThrow()
 
         assertEquals(2, actual.size)
         assertEquals(slug, actual.first().slug)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun browseParity() = runBlocking {
-        val expected = builtinScraper()
-            .browseManga(page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST)
-            .getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
 
         assertTrue(actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals(slug, actual.first().slug)
     }
 
     @Test
     fun browseGenreAndByGenreParity() = runBlocking {
-        val expected = builtinScraper()
-            .browseManga(page = 1, genre = "أكشن", status = null, type = null, sortBy = SortBy.LATEST)
-            .getOrThrow()
         val (wasm, fetcher) = wasmScraper()
         val actual = wasm.browseManga(
             page = 1, genre = "أكشن", status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
 
-        // Guest browse carries the genre as search= (builtin browse does too).
+        // Guest browse carries the genre as search=.
         assertTrue(
             "wasm guest never fetched the genre search URL: ${fetcher.seen.map { it.url }}",
             fetcher.seen.any { it.url == browseGenreApiUrl }
         )
-        assertEquals(expected, actual)
+        assertTrue(actual.isNotEmpty())
+        assertEquals(slug, actual.first().slug)
 
-        // Adapter route: wasm by-genre == browse(genre, LATEST); the
-        // builtin's dedicated genre= endpoint yields the same DTO list
-        // under the shared fixture (documented divergence in shape only).
-        val builtinByGenre = builtinScraper().getMangaByGenre("أكشن", 1).getOrThrow()
+        // Adapter route: wasm by-genre == browse(genre, LATEST) guest-side.
         val wasmByGenre = wasm.getMangaByGenre("أكشن", 1).getOrThrow()
-        assertEquals(builtinByGenre, wasmByGenre)
+        assertEquals(actual, wasmByGenre)
     }
 
     @Test
     fun genresParity() = runBlocking {
-        val expected = builtinScraper().getGenres().getOrThrow()
         val (wasm, _) = wasmScraper()
         val actual = wasm.getGenres().getOrThrow()
 
         assertTrue(actual.contains("Fantasy"))
-        assertEquals(expected, actual)
     }
 
     @Test
@@ -538,11 +453,9 @@ class ProComicWasmTest {
         val emptyBodies = bodies().apply {
             this[genresApiUrl] = "{}".toByteArray(Charsets.UTF_8)
         }
-        val expected = builtinScraper(emptyBodies).getGenres().getOrThrow()
         val (wasm, _) = wasmScraper(emptyBodies)
         val actual = wasm.getGenres().getOrThrow()
 
         assertEquals(listOf("أكشن", "دراما"), actual)
-        assertEquals(expected, actual)
     }
 }

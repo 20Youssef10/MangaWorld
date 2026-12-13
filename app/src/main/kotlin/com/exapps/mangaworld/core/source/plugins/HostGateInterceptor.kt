@@ -5,11 +5,12 @@ import okhttp3.Interceptor
 import okhttp3.Response
 
 /**
- * C-5: per-hop host gate for descriptor (theme-engine) traffic.
+ * C-5: per-hop host gate for per-plugin runner traffic.
  *
  * Distribution and script fetchers validate every hop against the manifest
- * `effectiveHosts`; the theme path (`DescriptorScraper` → `fetchDocument` on
- * a shared auto-redirect client) had zero references to it — a signed
+ * `effectiveHosts`; the deleted theme path (`DescriptorScraper` →
+ * `fetchDocument` on a shared auto-redirect client) had zero references
+ * to it — a signed
  * manifest's allow-list was advisory, and OkHttp silently re-sent request
  * headers (including solver/CF cookies) across redirect hops.
  *

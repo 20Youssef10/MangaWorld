@@ -46,7 +46,7 @@ class FirebaseTelemetry @Inject constructor(
         // surfaced as generic ScriptHttpException non-fatals). The
         // logcat line + breadcrumb above keep CF failures diagnosable;
         // only genuine unexpected failures earn a non-fatal. Mirrors
-        // BaseScraperImpl.guarded(), which already excludes CF from
+        // the deleted BaseScraperImpl.guarded(), which excluded CF from
         // ScraperTelemetry failure logging for the same reason.
         if (!isCloudflareCause(throwable)) {
             crashlytics.recordException(throwable)

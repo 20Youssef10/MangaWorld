@@ -61,7 +61,15 @@
 
 # ── App models ─────────────────────────────────────────────────────────────────
 -keep class com.exapps.mangaworld.domain.model.** { *; }
--keep class com.exapps.mangaworld.core.data.remote.scraper.** { *; }
+# Phase 8 deletion: the theme/builtin scraper classes are gone; only the
+# stellarsaber flavour stack + shared text/telemetry helpers survive in
+# this package, kept explicitly (no blanket package keep remains).
+-keep class com.exapps.mangaworld.core.data.remote.scraper.StellarCrypto { *; }
+-keep class com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore { *; }
+-keep class com.exapps.mangaworld.core.data.remote.scraper.StellarDecryptInterceptor { *; }
+-keep class com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher { *; }
+-keep class com.exapps.mangaworld.core.data.remote.scraper.ScraperText { *; }
+-keep class com.exapps.mangaworld.core.data.remote.scraper.ScraperTelemetry { *; }
 
 # ── WAMR JNI entry points (release-only failure, run 48894543565) ─────────────
 # wasm_jni.cpp JNI_OnLoad looks classes up by LITERAL name via FindClass and

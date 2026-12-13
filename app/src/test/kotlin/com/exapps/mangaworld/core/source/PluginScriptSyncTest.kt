@@ -1,6 +1,5 @@
 package com.exapps.mangaworld.core.source
 
-import com.exapps.mangaworld.core.data.remote.scraper.DescriptorScraper
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.plugins.rowStateFor
 import com.exapps.mangaworld.core.source.plugins.PluginRowState
@@ -76,6 +75,9 @@ class PluginScriptSyncTest {
             maxBytes: Long,
             headers: Map<String, String>
         ): PluginFetcher.FetchResult {
+            if (url.endsWith("/source.wasm") && bodies[url] == null) {
+                return PluginFetcher.FetchResult(WasmTestSupport.guestBytes(), url, null)
+            }
             val body = bodies[url] ?: throw PluginFetcher.FetchFailure.Http(404, url)
             if (body.size > maxBytes) throw PluginFetcher.FetchFailure.TooLarge(body.size.toLong())
             return PluginFetcher.FetchResult(body, url, null)
@@ -87,7 +89,8 @@ class PluginScriptSyncTest {
     private val host = HostCapabilities(
         appVersion = "8.10.0",
         supportedEngines = SourceEngine.entries.associateWith { 1..99 },
-        supportedBridgeApi = 9
+        supportedBridgeApi = 9,
+        supportedWasmApi = 1
     )
     private val settings: SettingsRepository = mockk(relaxed = true)
 
@@ -116,10 +119,7 @@ class PluginScriptSyncTest {
     ): Triple<PluginSyncEngine, FakeIndex, SettingsRepository> {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
-        val runners = PluginRunnerFactory(
-            client = OkHttpClient(),
-            settingsRepo = settings,
-        )
+        val runners = wasmRunners()
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
             runners, settings, RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
@@ -138,22 +138,17 @@ class PluginScriptSyncTest {
         )
 
     @Test
-    fun descriptorNewSourceRegistersRunner() = runTest {
+    fun wasmNewSourceRegistersRunner() = runTest {
         val manifestUrl = "https://cdn.example/plugins/brandnew/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("brandnew", 1, manifestUrl)),
-            manifestUrl to manifestBytes("brandnew", 1) {
-                it.put("engine", "mangareader")
-                it.put("baseUrl", "https://brandnew.example")
-            }
+            manifestUrl to wasmManifestBytes("brandnew", 1)
         )
         val index = FakeIndex()
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
-        val runners = PluginRunnerFactory(
-            OkHttpClient(), settings
-        )
+        val runners = wasmRunners()
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
             runners, settings, RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
@@ -165,7 +160,7 @@ class PluginScriptSyncTest {
             postSmoke = PostSmoke.Custom({ true }), baseDir = tmp.root
         )
         assertTrue(result.outcomes["brandnew"] is PluginSyncEngine.EntryOutcome.Updated)
-        assertTrue(registry.scraperFor("brandnew") is DescriptorScraper)
+        assertEquals("WasmScraper", registry.scraperFor("brandnew")!!::class.simpleName)
         assertEquals("https://brandnew.example", registry.descriptorFor("brandnew")!!.baseUrl)
     }
 
@@ -175,9 +170,7 @@ class PluginScriptSyncTest {
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("quieter", 1, manifestUrl)),
-            manifestUrl to manifestBytes("quieter", 1) {
-                it.put("engine", "madara")
-                it.put("baseUrl", "https://quieter.example")
+            manifestUrl to wasmManifestBytes("quieter", 1) {
                 it.put("enabledByDefault", false)
             }
         )
@@ -216,9 +209,7 @@ class PluginScriptSyncTest {
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("quieter", 2, manifestUrl)),
-            manifestUrl to manifestBytes("quieter", 2) {
-                it.put("engine", "madara")
-                it.put("baseUrl", "https://quieter.example")
+            manifestUrl to wasmManifestBytes("quieter", 2) {
                 it.put("enabledByDefault", true)
             }
         )
@@ -243,17 +234,12 @@ class PluginScriptSyncTest {
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("fragile", 1, manifestUrl)),
-            manifestUrl to manifestBytes("fragile", 1) {
-                it.put("engine", "madara")
-                it.put("baseUrl", "https://fragile.example")
-            }
+            manifestUrl to wasmManifestBytes("fragile", 1)
         )
         val index = FakeIndex()
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
-        val runners = PluginRunnerFactory(
-            OkHttpClient(), settings
-        )
+        val runners = wasmRunners()
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
             runners, settings, RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
@@ -273,30 +259,6 @@ class PluginScriptSyncTest {
         assertEquals(1, index.get("fragile")?.activeVersion)
     }
 
-    @Test
-    fun engineChangeOnOverrideHeldForConsent() = runTest {
-        val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
-        val bodies = mutableMapOf(
-            "https://cdn.example/plugins/index.json" to
-                indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2) {
-                // Fixture hijala is MADARA; v2 claims MANGAREADER (as the real
-                // hijala is) — an engine change on override.
-                it.put("engine", "mangareader")
-                it.put("baseUrl", "https://hijala.example")
-            }
-        )
-        val index = FakeIndex()
-        index.put(PluginIndexRecord("hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null))
-        val h = engine(bodies, index)
-        val result = h.sync()
-        assertEquals(PluginSyncEngine.EntryOutcome.HeldForConsent, result.outcomes["hijala"])
-        // Pointer advances to the verified bytes (retained for review) while the
-        // registry keeps serving v1 — status DISABLED marks the hold.
-        assertEquals(2, h.second.get("hijala")!!.activeVersion)
-        assertEquals(PluginStatus.DISABLED, h.second.get("hijala")!!.status)
-    }
-
     // ─── 9.9.x managed migration: legacy builtin → WASM auto-pair ───────────
 
     private fun wasmRunners() = PluginRunnerFactory(
@@ -313,7 +275,11 @@ class PluginScriptSyncTest {
         )
     )
 
-    private fun wasmManifestBytes(id: String, version: Int): ByteArray =
+    private fun wasmManifestBytes(
+        id: String,
+        version: Int,
+        mutate: (ObjectNode) -> Unit = {}
+    ): ByteArray =
         manifestBytes(id, version) {
             it.put("engine", "wasm")
             it.put("wasmApi", 1)
@@ -322,6 +288,7 @@ class PluginScriptSyncTest {
             it.remove("config")
             it.remove("bridgeApi")
             it.remove("scriptSha256")
+            mutate(it)
         }
 
     @Test
@@ -512,16 +479,15 @@ class PluginScriptSyncTest {
 
     @Test
     fun overrideSmokeFailureRetainsCandidateFactsAndServingRow() = runTest {
-        // Issue 6: a same-engine descriptor override whose smoke fails rolls
-        // back to the builtin WITHOUT displacing it, and the record retains
+        // Issue 6: a same-engine wasm override whose smoke fails rolls
+        // back WITHOUT displacing the serving registration, and the record retains
         // the candidate manifest facts (sheet-visible) while the row state
         // stays SERVING for the still-serving builtin.
         val manifestUrl = "https://cdn.example/plugins/hijala/v2/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("hijala", 2, manifestUrl)),
-            manifestUrl to manifestBytes("hijala", 2) {
-                it.put("engine", "madara")
+            manifestUrl to wasmManifestBytes("hijala", 2) {
                 it.put("baseUrl", "https://hijala-moved.example")
                 it.putArray("allowedHosts")
                     .add("starzmanga.com").add("cdn.starzmanga.com").add("hijala-moved.example")
@@ -533,7 +499,7 @@ class PluginScriptSyncTest {
                 "hijala", 1, null, PluginOrigin.OFFICIAL, PluginStatus.ENABLED, null
             )
         )
-        val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
+        val registry = SourceUiTestFixtures.registry("hijala", "lavascans", engines = mapOf("hijala" to SourceEngine.WASM))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val e = PluginSyncEngine(
             index, store, registry, FakeFetcher(bodies), FakeEtag(),
@@ -549,8 +515,8 @@ class PluginScriptSyncTest {
             baseDir = tmp.root
         )
         assertEquals(PluginSyncEngine.EntryOutcome.RolledBack, result.outcomes["hijala"])
-        // Builtin still serving, untouched descriptor.
-        assertEquals(SourceEngine.MADARA, registry.descriptorFor("hijala")!!.engine)
+        // Serving registration still intact, untouched descriptor.
+        assertEquals(SourceEngine.WASM, registry.descriptorFor("hijala")!!.engine)
         assertEquals("https://hijala.example", registry.descriptorFor("hijala")!!.baseUrl)
         val record = index.get("hijala")!!
         assertEquals(1, record.activeVersion)
@@ -589,9 +555,7 @@ class PluginScriptSyncTest {
 
     // ─── Explicit approval (v9.1.0 consent surface, local until 9.0.1 tags) ──
 
-    private fun realRunners() = PluginRunnerFactory(
-        OkHttpClient(), settings
-    )
+    private fun realRunners() = wasmRunners()
 
     private fun approvalEngine(
         bodies: MutableMap<String, ByteArray>,
@@ -617,9 +581,7 @@ class PluginScriptSyncTest {
         // earlier-accepted hold sits on disk, with a fresh-enough-at-acquisition
         // date that is now old.
         val staleIso = Instant.now().minusSeconds(120L * 24 * 60 * 60).toString()
-        val staleBytes = manifestBytes("gated", 1) {
-            it.put("engine", "mangareader")
-            it.put("baseUrl", "https://gated.example")
+        val staleBytes = wasmManifestBytes("gated", 1) {
             it.put("requiresPermission", true)
             it.put("issuedAt", staleIso)
         }
@@ -629,6 +591,7 @@ class PluginScriptSyncTest {
         )
         dir.mkdirs()
         File(dir, "plugin.json").writeBytes(staleBytes)
+        File(dir, "source.wasm").writeBytes(WasmTestSupport.guestBytes())
         val index = FakeIndex()
         index.put(
             PluginIndexRecord(
@@ -650,14 +613,12 @@ class PluginScriptSyncTest {
     }
 
     @Test
-    fun approveDescriptorHoldRegistersAndEnables() = runTest {
+    fun approveWasmHoldRegistersAndEnables() = runTest {
         val manifestUrl = "https://cdn.example/plugins/gated/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("gated", 1, manifestUrl)),
-            manifestUrl to manifestBytes("gated", 1) {
-                it.put("engine", "mangareader")
-                it.put("baseUrl", "https://gated.example")
+            manifestUrl to wasmManifestBytes("gated", 1) {
                 it.put("requiresPermission", true)
             }
         )
@@ -681,7 +642,7 @@ class PluginScriptSyncTest {
             postSmoke = PostSmoke.Custom({ true })
         )
         assertEquals(PluginSyncEngine.ApproveOutcome.Approved, outcome)
-        assertTrue(registry.scraperFor("gated") is DescriptorScraper)
+        assertEquals("WasmScraper", registry.scraperFor("gated")!!::class.simpleName)
         assertEquals(PluginStatus.ENABLED, index.get("gated")!!.status)
         coVerify { settings.toggleSource("gated", true) }
     }
@@ -692,9 +653,7 @@ class PluginScriptSyncTest {
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("gated", 1, manifestUrl)),
-            manifestUrl to manifestBytes("gated", 1) {
-                it.put("engine", "mangareader")
-                it.put("baseUrl", "https://gated.example")
+            manifestUrl to wasmManifestBytes("gated", 1) {
                 it.put("requiresPermission", true)
             }
         )
@@ -791,9 +750,7 @@ class PluginScriptSyncTest {
         > {
         val index = FakeIndex()
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
-        val runners = PluginRunnerFactory(
-            OkHttpClient(), settings
-        )
+        val runners = wasmRunners()
         val e = PluginSyncEngine(
             index, PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined),
             registry, FakeFetcher(bodies), FakeEtag(),
@@ -818,17 +775,15 @@ class PluginScriptSyncTest {
     )
 
     @Test
-    fun remoteDescriptorUpdateRebuildsRunner() = runTest {
-        // F2/C-3: a descriptor update must serve the NEW metadata (baseUrl,
-        // listPath, selectors) — reusing the v1 runner reports Updated while
+    fun remoteWasmUpdateRebuildsRunner() = runTest {
+        // F2/C-3: a wasm update must serve the NEW metadata (baseUrl) —
+        // reusing the v1 runner reports Updated while
         // silently serving stale behavior.
         val manifestUrl = "https://cdn.example/plugins/descnew/v1/plugin.json"
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("descnew", 1, manifestUrl)),
-            manifestUrl to manifestBytes("descnew", 1) {
-                it.put("baseUrl", "https://descnew.example")
-            }
+            manifestUrl to wasmManifestBytes("descnew", 1)
         )
         val t = updateEngine(bodies)
         val (e, index, registry) = t
@@ -838,7 +793,7 @@ class PluginScriptSyncTest {
         val v2manifestUrl = "https://cdn.example/plugins/descnew/v2/plugin.json"
         bodies["https://cdn.example/plugins/index.json"] =
             indexJson(Triple("descnew", 2, v2manifestUrl))
-        bodies[v2manifestUrl] = manifestBytes("descnew", 2) {
+        bodies[v2manifestUrl] = wasmManifestBytes("descnew", 2) {
             it.put("baseUrl", "https://descnew-moved.example")
         }
         val second = t.syncUpdate()
@@ -857,9 +812,7 @@ class PluginScriptSyncTest {
         val bodies = mutableMapOf(
             "https://cdn.example/plugins/index.json" to
                 indexJson(Triple("slowpoke", 1, manifestUrl)),
-            manifestUrl to manifestBytes("slowpoke", 1) {
-                it.put("baseUrl", "https://slowpoke.example")
-            }
+            manifestUrl to wasmManifestBytes("slowpoke", 1)
         )
         val logs = mutableListOf<String>()
         val (engine, _, _) = updateEngine(bodies)

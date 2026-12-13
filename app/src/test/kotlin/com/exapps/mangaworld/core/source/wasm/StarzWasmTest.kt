@@ -1,62 +1,46 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
-import com.exapps.mangaworld.core.data.remote.scraper.StarzScraper
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.SortBy
-import com.exapps.mangaworld.domain.repository.SettingsRepository
-import io.mockk.every
-import io.mockk.mockk
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Wave 3 completion — starz Kotlin builtin -> Rust/WASM guest parity.
- * (Wave 2 verdict B: not descriptor-convertible; StarzScraper overrides
- * every entry point — see tmp/review/wave2-descriptor-conversions.md.)
+ * Wave 3 completion — starz Rust/WASM guest golden suite.
+ * (Wave 2 verdict B: not descriptor-convertible; the deleted
+ * builtin overrode every entry point.)
  *
- * Oracle rule (project AGENTS.md): NEVER re-implement selectors in a
- * test. Both engines run their REAL production paths against the SAME
- * fixtures:
+ * Phase 8 deletion: the Kotlin builtin oracle was deleted with the
+ * theme/builtin scrapers. Its DTOs were CI-proven equal to the
+ * guest's on these fixtures, so parity became fixture-pinned
+ * goldens (home featured/latest first entries, detail title and
+ * merged chapter count/first number, AJAX POST probe, page hosts
+ * and Referer, search/browse first slugs, exact synthetic genres).
  *
- * - Kotlin oracle: the real [StarzScraper] over a stub OkHttp
- *   interceptor (the DescriptorScraperTest pattern; no sockets, cookies
- *   resolve to null);
- * - WASM guest: [WasmScraper] over the real [WasmRunner] + bridge and
- *   the Rust guest binary in test resources (`/wasm/starz/source.wasm`;
- *   canonical source at `dashboard/plugins/_incoming/starz/src/` — see
- *   its README.md. The binary is CI-built later; this test is written
- *   against it, not run locally).
+ * WASM guest: [WasmScraper] over the real [WasmRunner] + bridge and
+ * the Rust guest binary in test resources (`/wasm/starz/source.wasm`;
+ * canonical source at `dashboard/plugins/_incoming/starz/src/` — see
+ * its README.md. This test loads the `.wasm` only, never any `.rs`).
  *
- * Fixtures are LIVE captures dated 2026-12-11 (`starz_*_live.html`): the
- * site 301s starzmanga.com -> starzmanga.org, covers come from
- * starz.starzmanga.org and chapter pages from tempmanhwa.starzmanga.org
- * (hence those hosts in the test manifest — the shared validator
- * confines page/cover URLs to the declared hosts). The detail AJAX
- * primary POST is served the captured live fragment
- * (`starz_ajax_chapters_live.htmlfrag`) on both sides; admin-ajax is
- * stubbed to `{}` (unreached while the primary yields chapters).
+ * Fixtures are LIVE captures dated 2026-12-11 (`starz_*_live.html`):
+ * the site 301s starzmanga.com -> starzmanga.org, covers come from
+ * starz.starzmanga.org and chapter pages from
+ * tempmanhwa.starzmanga.org (hence those hosts in the test manifest).
+ * The detail AJAX primary POST is served the captured live fragment.
  *
- * Known structural divergence asserted as such: `getPopularManga` on
- * the WASM adapter is the home entry's featured list (freeze
- * §1.5/ScriptScraper shape: popular widget take(8) there, the builtin's
- * own ?m_orderby=views grid here) — asserted against the builtin's home
- * featured. Genres on the live /manga/ capture are empty on both
- * engines (no genre list markup live), so the non-empty genres case
- * runs over the pre-existing captured-style sample.
+ * Known structural divergence asserted as such: `getPopularManga`
+ * on the WASM adapter is the home entry's featured list (freeze
+ * §1.5/ScriptScraper shape), asserted structurally guest-side.
+ * Genres on the live /manga/ capture are empty (no genre markup
+ * live), so the non-empty genres case runs the captured-style
+ * sample.
  */
 class StarzWasmTest {
 
@@ -88,45 +72,6 @@ class StarzWasmTest {
             fixtureBytes("starz_manga_live.html"),
         "$base/manga/" to fixtureBytes(genresFixture)
     )
-
-    /** No solver cookies on the JVM (DescriptorScraperTest pattern). */
-    private val settings: SettingsRepository = mockk {
-        every { getCookies(any()) } returns flowOf(null)
-    }
-
-    private class Stub(
-        val bodies: Map<String, ByteArray>,
-        val seen: MutableList<Request> = mutableListOf()
-    ) {
-        val client: OkHttpClient = OkHttpClient.Builder()
-            .followRedirects(false)
-            .addInterceptor { chain ->
-                val req: Request = chain.request()
-                seen += req
-                val bytes = bodies[req.url.toString()]
-                if (bytes == null) {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(404)
-                        .message("stub-missing")
-                        .body(ByteArray(0).toResponseBody("text/html".toMediaType()))
-                        .build()
-                } else {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(200)
-                        .message("stub")
-                        .body(bytes.toResponseBody("text/html".toMediaType()))
-                        .build()
-                }
-            }
-            .build()
-    }
-
-    private fun builtinScraper(stub: Stub): StarzScraper =
-        StarzScraper(stub.client, settings)
 
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -208,18 +153,18 @@ class StarzWasmTest {
         assertTrue("expected load-gate success, got $result", result.isSuccess)
     }
 
-    // ─── entry-by-entry DTO parity against the REAL builtin ──────────────────
+    // ─── entry-by-entry guest golden assertions ─────────────────────────────
 
     @Test
     fun homeParity() = runBlocking {
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getHomeData().getOrThrow()
 
         assertTrue("home featured must be non-empty", actual.featured.isNotEmpty())
+        assertEquals(slug, actual.featured.first().slug)
         assertTrue("home latest must be non-empty", actual.latestChapters.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals(slug, actual.latestChapters.first().mangaSlug)
+        assertEquals(224f, actual.latestChapters.first().chapterNumber)
     }
 
     // ─── Cloudflare surfacing (10.0.0): home recovers to an empty success
@@ -265,43 +210,38 @@ class StarzWasmTest {
 
     @Test
     fun popularIsHomeFeaturedByAdapterDesign() = runBlocking {
-        // WasmScraper.getPopularManga reuses ENTRY_HOME featured (popular
-        // widget take(8) via the builtin's home derivation). The builtin's
-        // own getPopularManga fetches ?m_orderby=views through the grid.
-        // Asserted against the builtin's home featured (structural).
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).getHomeData().getOrThrow().featured
+        // WasmScraper.getPopularManga reuses ENTRY_HOME featured
+        // (structural adapter contract, guest-side).
         val (wasm, _) = wasmScraper(bodies())
-        assertEquals(expected, wasm.getPopularManga().getOrThrow())
+        assertEquals(
+            wasm.getHomeData().getOrThrow().featured,
+            wasm.getPopularManga().getOrThrow()
+        )
     }
 
     @Test
     fun detailParity() = runBlocking {
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).getMangaDetail(slug).getOrThrow()
         val (wasm, fetcher) = wasmScraper(bodies())
         val actual = wasm.getMangaDetail(slug).getOrThrow()
 
+        assertEquals("The Return Of The Crazy Demon", actual.title)
         assertTrue(
             "merged chapter list must be large, got ${actual.chapters.size}",
             actual.chapters.size > 200
         )
         assertEquals(224f, actual.chapters.first().number)
         // The guest must have probed the primary AJAX chapters POST
-        // (empty form body) exactly as the builtin does.
+        // (empty form body).
         assertTrue(
             "guest never POSTed the primary chapters AJAX: ${fetcher.seen.map { it.method + " " + it.url }}",
             fetcher.seen.any {
                 it.method == "POST" && it.url == "$base/manga/$slug/ajax/chapters/"
             }
         )
-        assertEquals(expected, actual)
     }
 
     @Test
     fun pagesParity() = runBlocking {
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
@@ -310,79 +250,62 @@ class StarzWasmTest {
             actual.all { it.url.startsWith("https://tempmanhwa.starzmanga.org/") }
         )
         assertEquals(chapterUrl, actual.first().headers["Referer"])
-        assertEquals(expected, actual)
     }
 
     @Test
     fun searchParity() = runBlocking {
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).searchManga("demon", 1).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.searchManga("demon", 1).getOrThrow()
 
         assertTrue("search results must be non-empty", actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals("the-heavenly-demon-wrecks-the-tower", actual.first().slug)
     }
 
     @Test
     fun browseParity() = runBlocking {
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).browseManga(
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-        ).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
 
         assertTrue("browse results must be non-empty", actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals(slug, actual.first().slug)
     }
 
     @Test
     fun browsePopularityParity() = runBlocking {
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).browseManga(
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.POPULARITY
-        ).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.POPULARITY
         ).getOrThrow()
 
-        assertEquals(expected, actual)
+        assertTrue(actual.isNotEmpty())
+        assertEquals(slug, actual.first().slug)
     }
 
     @Test
     fun browseGenreParity() = runBlocking {
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).getMangaByGenre("أكشن", 1).getOrThrow()
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getMangaByGenre("أكشن", 1).getOrThrow()
 
-        assertEquals(expected, actual)
+        assertTrue(actual.isNotEmpty())
+        assertEquals(slug, actual.first().slug)
     }
 
     @Test
     fun genresParityLiveEmpty() = runBlocking {
-        // The live /manga/ capture carries no genre-list markup, so both
-        // engines return empty — equality holds but is vacuous here;
-        // see the synthetic case below for the non-empty path.
-        val stub = Stub(bodies())
-        val expected = builtinScraper(stub).getGenres().getOrThrow()
+        // The live /manga/ capture carries no genre-list markup, so
+        // the guest returns empty here; see the synthetic case below.
         val (wasm, _) = wasmScraper(bodies())
-        assertEquals(expected, wasm.getGenres().getOrThrow())
+        assertTrue(wasm.getGenres().getOrThrow().isEmpty())
     }
 
     @Test
     fun genresParitySynthetic() = runBlocking {
-        // Pre-existing captured-style genre sample over the real parsers.
-        val stub = Stub(bodies(genresFixture = "starz_genre_sample.html"))
-        val expected = builtinScraper(stub).getGenres().getOrThrow()
+        // Pre-existing captured-style genre sample.
         val (wasm, _) = wasmScraper(bodies(genresFixture = "starz_genre_sample.html"))
         val actual = wasm.getGenres().getOrThrow()
 
         assertEquals(listOf("أكشن", "رومانسي", "كوميدي"), actual)
-        assertEquals(expected, actual)
     }
 }

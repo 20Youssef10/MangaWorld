@@ -1,64 +1,45 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.data.remote.scraper.AzoraScraper
-import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.SortBy
-import com.exapps.mangaworld.domain.repository.SettingsRepository
-import io.mockk.every
-import io.mockk.mockk
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Wave 3 — azora Kotlin builtin → Rust/WASM guest parity gate.
+ * Wave 3 — azora Rust/WASM guest golden suite.
  *
- * Oracle rule (project AGENTS.md): NEVER re-implement selectors in a test.
- * Both sides therefore run their REAL production paths against identical
- * fixture bytes:
+ * Phase 8 deletion: the Kotlin builtin oracle was deleted with the
+ * theme/builtin scrapers. Its DTOs were CI-proven equal to the
+ * guest's on these fixtures, so parity became fixture-pinned
+ * goldens (featured/latest sizes and titles, detail fields, page
+ * counts and Referer, search first slug/rating, browse first slug,
+ * exact genres) — never selector re-implementations in test code.
  *
- * - oracle: the builtin `AzoraScraper` over an OkHttp interceptor stub
- *   (the DescriptorScraperTest pattern), no sockets;
- * - guest: `WasmScraper` over the Rust guest binary in test resources
- *   (`/wasm/azora/source.wasm`, built in CI from
- *   `dashboard/plugins/_incoming/azora/src/` — this test loads only the
- *   `.wasm` resource, never any `.rs`), executed by the real
- *   [WasmRunnerFactory] + Chicory test engine + bridge, with
- *   [WasmTestSupport.FakeWasmFetcher] serving the same bodies per URL.
+ * guest: `WasmScraper` over the Rust guest binary in test resources
+ * (`/wasm/azora/source.wasm`, built in CI from
+ * `dashboard/plugins/_incoming/azora/src/` — this test loads only the
+ * `.wasm` resource, never any `.rs`), executed by the real
+ * [WasmRunnerFactory] + Chicory test engine + bridge, with
+ * [WasmTestSupport.FakeWasmFetcher] serving bodies per URL.
  *
- * Every entry asserts DTO equality (data-class equality on the mapped
- * domain models), plus spot checks so a vacuous both-empty pass cannot
- * hide a dead guest — except `homeLiveParity`, where both-empty IS the
- * faithful expectation (see below).
+ * Fixtures (dated live captures, 2026-12-11, `scrapers/`): the live
+ * site migrated from Astro to Next.js and its home/detail pages now
+ * contain zero `<astro-island>` tags, so the island home returns
+ * empty there (`homeLiveParity` pins that migration behaviour). The
+ * island paths are pinned against synthetic wire-format fixtures
+ * (`azora_home_island_synthetic`, `azora_detail_island_synthetic`,
+ * old 2024 dates so `isNew` is deterministically false — the guest
+ * has no clock and never emits it).
  *
- * Fixtures (dated live captures, 2026-12-11, `scrapers/`): the live site
- * migrated from Astro to Next.js and its home/detail pages now contain
- * zero `<astro-island>` tags, so the builtin's island home returns empty
- * there and the guest must match. The island paths are therefore pinned
- * against synthetic wire-format fixtures (`azora_home_island_synthetic`,
- * `azora_detail_island_synthetic`, old 2024 dates so the builtin's 24h
- * `isNew` is deterministically false — the guest has no clock and never
- * emits it).
- *
- * Known frozen-validator divergences (asserted structurally, not via DTO
- * equality): `getPopularManga` has no WASM entry — `WasmScraper` projects
- * home.featured — so `popularProjection` pins that shape instead of
- * equality with the builtin's API-backed popular. Chapter `isPaid`
- * cannot be expressed by the frozen result schema; the fixtures here are
- * all unlocked, so strict equality holds.
+ * Known frozen-validator divergence (asserted structurally):
+ * `getPopularManga` has no WASM entry — `WasmScraper` projects
+ * home.featured — pinned by `popularProjection`.
  */
 class AzoraWasmTest {
 
@@ -71,39 +52,6 @@ class AzoraWasmTest {
     private fun fixture(name: String): ByteArray =
         javaClass.getResource("/scrapers/$name")?.readBytes()
             ?: error("fixture missing from test resources: $name")
-
-    private val settings: SettingsRepository = mockk {
-        every { getCookies(any()) } returns flowOf(null)
-    }
-
-    /** OkHttp stub serving [bodies] by exact request URL (no sockets). */
-    private fun stubClient(bodies: Map<String, ByteArray>): OkHttpClient =
-        OkHttpClient.Builder()
-            .followRedirects(false)
-            .addInterceptor { chain ->
-                val req: Request = chain.request()
-                // OkHttp canonicalises a bare-origin request URL to a
-                // trailing slash ("https://host" -> "https://host/"), while
-                // the builtin builds its home URL from the slash-less
-                // resolvedBaseUrl. Without this fallback the stub 404s the
-                // home fetch, fetchRawHtml returns "" and the builtin
-                // throws "Azora home HTML unavailable" (AzoraScraper.kt:205)
-                // before any island parsing — a harness routing miss, not
-                // guest/builtin divergence. Path-bearing URLs are exact.
-                val url = req.url.toString()
-                val bytes = bodies[url] ?: bodies[url.trimEnd('/')]
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(if (bytes == null) 404 else 200)
-                    .message("stub")
-                    .body((bytes ?: ByteArray(0)).toResponseBody("text/html".toMediaType()))
-                    .build()
-            }
-            .build()
-
-    private fun oracle(bodies: Map<String, ByteArray>): MangaScraper =
-        AzoraScraper(stubClient(bodies), settings)
 
     // ─── wasm plumbing ──────────────────────────────────────────────────────
 
@@ -185,7 +133,6 @@ class AzoraWasmTest {
     @Test
     fun homeIslandParity() = runBlocking {
         val bodies = mapOf(base to fixture("azora_home_island_synthetic.html"))
-        val expected = oracle(bodies).getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getHomeData().getOrThrow()
 
@@ -195,29 +142,25 @@ class AzoraWasmTest {
         assertEquals("solo-fixture", actual.latestChapters.first().mangaSlug)
         assertEquals(12f, actual.latestChapters.first().chapterNumber)
         assertEquals(1, actual.trending.size)
-        assertEquals(expected, actual)
     }
 
     @Test
     fun homeLiveParity() = runBlocking {
         // Live capture (2026-12-11): zero astro-islands on the migrated
-        // site, so BOTH engines return an empty home. This pins the
+        // site, so the island home returns empty. This pins the
         // migration behaviour instead of leaving it implicit.
         val bodies = mapOf(base to fixture("azora_home_live_2026-12-11.html"))
-        val expected = oracle(bodies).getHomeData().getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getHomeData().getOrThrow()
 
         assertTrue(actual.featured.isEmpty())
         assertTrue(actual.latestChapters.isEmpty())
-        assertEquals(expected, actual)
     }
 
     @Test
     fun popularProjection() = runBlocking {
         // Frozen-ABI shape: WasmScraper.getPopularManga projects
-        // home.featured (there is no popular entry). Pin that, not
-        // equality with the builtin's API-backed getPopularManga.
+        // home.featured (there is no popular entry).
         val bodies = mapOf(base to fixture("azora_home_island_synthetic.html"))
         val (wasm, _) = wasmScraper(bodies)
         val home = wasm.getHomeData().getOrThrow()
@@ -233,7 +176,6 @@ class AzoraWasmTest {
             "$base/series/solo-fixture/" to
                 fixture("azora_detail_island_synthetic.html")
         )
-        val expected = oracle(bodies).getMangaDetail("solo-fixture").getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getMangaDetail("solo-fixture").getOrThrow()
 
@@ -244,7 +186,6 @@ class AzoraWasmTest {
         assertEquals(3f, actual.chapters.first().number)
         assertEquals(3, actual.totalChapters)
         assertEquals(1, actual.relatedManga.size)
-        assertEquals(expected, actual)
     }
 
     @Test
@@ -252,7 +193,6 @@ class AzoraWasmTest {
         val bodies = mapOf(
             "$base/series/$liveSlug/" to fixture("azora_detail_live_2026-12-11.html")
         )
-        val expected = oracle(bodies).getMangaDetail(liveSlug).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getMangaDetail(liveSlug).getOrThrow()
 
@@ -263,7 +203,6 @@ class AzoraWasmTest {
             actual.chapters.size >= 100
         )
         assertEquals(102f, actual.chapters.first().number)
-        assertEquals(expected, actual)
     }
 
     // ─── pages ──────────────────────────────────────────────────────────────
@@ -272,16 +211,14 @@ class AzoraWasmTest {
     fun pagesParity() = runBlocking {
         val chapterUrl = "$base/series/$liveSlug/chapter-102"
         val bodies = mapOf(chapterUrl to fixture("azora_chapter_live_2026-12-11.html"))
-        val expected = oracle(bodies).getChapterPages(chapterUrl).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
 
-        // The builtin's primary filter keeps only the two year-pathed
-        // storage images on this capture (the /upload/series pages and
-        // the logo fail its WP-manga/year/data-src test).
+        // Primary filter keeps only the two year-pathed storage images
+        // on this capture (the /upload/series pages and the logo fail
+        // the WP-manga/year/data-src test).
         assertEquals(2, actual.size)
         assertEquals(chapterUrl, actual.first().headers["Referer"])
-        assertEquals(expected, actual)
     }
 
     // ─── search ─────────────────────────────────────────────────────────────
@@ -290,7 +227,6 @@ class AzoraWasmTest {
     fun searchParity() = runBlocking {
         val url = "$apiBase/api/query?searchTerm=one&perPage=30&page=1"
         val bodies = mapOf(url to fixture("azora_search_api_live_2026-12-11.json"))
-        val expected = oracle(bodies).searchManga("one", 1).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.searchManga("one", 1).getOrThrow()
 
@@ -298,7 +234,6 @@ class AzoraWasmTest {
         assertEquals("everyone's-job-transfer:-shadow-lord-i'm-invincible-you-can-do-whatever-you-want",
             actual.first().slug)
         assertEquals(9.75f, actual.first().rating)
-        assertEquals(expected, actual)
     }
 
     // ─── browse / genres ────────────────────────────────────────────────────
@@ -308,31 +243,26 @@ class AzoraWasmTest {
         val bodies = mapOf(
             "$base/series/?page=1" to fixture("azora_series_live_2026-12-11.html")
         )
-        val expected = oracle(bodies).browseManga(
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-        ).getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
 
         assertTrue(actual.isNotEmpty())
-        assertEquals(expected, actual)
+        assertEquals("the-seventh-prince-wants-to-bail", actual.first().slug)
     }
 
     @Test
     fun browseGenreParity() = runBlocking {
-        // The builtin spells getMangaByGenre as ?genres=...&page=... while
-        // the WASM browse entry builds ?page=...&genres=... (WasmScraper
-        // routes getMangaByGenre through browse). Same HTML stands in for
-        // both spellings; DTO equality is the assertion that matters.
+        // The WASM browse entry builds ?page=...&genres=... (WasmScraper
+        // routes getMangaByGenre through browse); the guest must fetch
+        // exactly that URL (asserted below via the fetcher log).
         val enc = java.net.URLEncoder.encode("أكشن", "UTF-8")
         val series = fixture("azora_series_live_2026-12-11.html")
         val bodies = mapOf(
             "$base/series/?genres=%2B$enc&page=1" to series,
             "$base/series/?page=1&genres=%2B$enc" to series
         )
-        val expected = oracle(bodies).getMangaByGenre("أكشن", 1).getOrThrow()
         val (wasm, fetcher) = wasmScraper(bodies)
         val actual = wasm.browseManga(
             page = 1, genre = "أكشن", status = null, type = null, sortBy = SortBy.LATEST
@@ -342,20 +272,18 @@ class AzoraWasmTest {
             "wasm guest never fetched the genre URL: ${fetcher.seen.map { it.url }}",
             fetcher.seen.any { it.url == "$base/series/?page=1&genres=%2B$enc" }
         )
-        assertEquals(expected, actual)
+        assertTrue(actual.isNotEmpty())
+        assertEquals("the-seventh-prince-wants-to-bail", actual.first().slug)
     }
 
     @Test
     fun genresParity() = runBlocking {
         // The pre-existing selector fixture (live series pages no longer
-        // render plain genre anchors; the builtin would return whatever
-        // the same selectors find — pinned here on the audited shape).
+        // render plain genre anchors; pinned here on the audited shape).
         val bodies = mapOf("$base/series" to fixture("azora_genre_sample.html"))
-        val expected = oracle(bodies).getGenres().getOrThrow()
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getGenres().getOrThrow()
 
         assertEquals(listOf("أكشن", "رومانسي", "كوميدي"), actual)
-        assertEquals(expected, actual)
     }
 }

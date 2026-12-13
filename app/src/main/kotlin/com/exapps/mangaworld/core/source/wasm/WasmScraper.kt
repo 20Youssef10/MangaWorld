@@ -92,8 +92,8 @@ class WasmScraper(
     /**
      * Host-gated app-side client for the chapter-document fetch (and the
      * key POST): `HostGateInterceptor(manifest.effectiveHosts)` over the
-     * shared client, built by the factory exactly as `DescriptorScraper`
-     * builds its gated client. Nullable-with-default (see class KDoc).
+     * shared client, built by the factory per manifest.
+     * Nullable-with-default (see class KDoc).
      */
     private val chapterDocumentClient: OkHttpClient? = null,
     /**
@@ -134,20 +134,21 @@ class WasmScraper(
 
     /**
      * Stellar flavour key trigger for the WASM route — the app-side
-     * twin of `MangaReaderBaseScraper.flavourChapterPages`' key fetch:
+     * successor of the deleted `MangaReaderBaseScraper.flavourChapterPages`
+     * key fetch:
      *
      * - Gate: `manifest.config["stellarFlavourReader"] == "true"` — the
-     *   exact predicate `DescriptorScraper.stellarFlavourReaderEnabled()`
-     *   applies — plus full app-side wiring (store + fetcher +
+     *   exact predicate the deleted descriptor runner applied — plus
+     *   full app-side wiring (store + fetcher +
      *   host-gated client). Any absence is a silent no-op: non-flavour
      *   manifests never touch the network here, and an unwired flavour
      *   scraper keeps today's keyless posture.
      * - Body: fetch the chapter document app-side via the host-gated
      *   client (`HostGateInterceptor(manifest.effectiveHosts)` over the
-     *   shared client, `DescriptorScraper`'s gated-client pattern),
+     *   shared client),
      *   extract the nonce inputs the same way `flavourChapterPages`
      *   does, and run the shared key fetch into [stellarKeyStore].
-     * - Failure posture mirrors the descriptor base exactly: any
+     * - Failure posture mirrors the deleted descriptor base exactly: any
      *   non-cancellation failure (document fetch, nonce extraction, key
      *   POST) is logged via [logger] and swallowed — the guest is still
      *   invoked below and its pages return (their images simply cannot
@@ -248,7 +249,7 @@ class WasmScraper(
         // map (PluginConfigKeys literals), omitted when empty so existing
         // guests' ctx shape is unchanged. Config-carrying guests (the
         // generic Madara/MangaReader guests) read their deviation axes
-        // from it with DescriptorScraper-identical validation; every
+        // from it with the deleted descriptor runner's validation; every
         // other guest ignores the unknown key (their ctx parsers skip
         // unknown keys/values — verified in the areascans guest).
         val effectiveCtx =

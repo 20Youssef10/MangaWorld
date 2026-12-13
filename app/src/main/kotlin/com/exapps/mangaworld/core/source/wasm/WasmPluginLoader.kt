@@ -33,8 +33,7 @@ import okhttp3.OkHttpClient
  *
  * The flavour-hook wiring (`stellarKeyStore` / `stellarKeyFetcher` /
  * `chapterDocumentClient` on [load]) is supplied per manifest by
- * `PluginRunnerFactory.createWasm` — mirroring how `createDescriptor`
- * passes the store to `DescriptorScraper` — and forwarded untouched
+ * `PluginRunnerFactory.createWasm` — and forwarded untouched
  * into the built `WasmScraper`. All three are nullable-with-default so
  * existing manual (test) constructions keep compiling; when absent,
  * the built scraper's flavour hook is skipped entirely.

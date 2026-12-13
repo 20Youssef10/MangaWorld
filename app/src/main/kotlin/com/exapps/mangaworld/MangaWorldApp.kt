@@ -101,7 +101,7 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
             // the headers a browser would send.
             .addInterceptor { chain ->
                 val req = chain.request().newBuilder()
-                    .header("User-Agent", com.exapps.mangaworld.core.data.remote.scraper.BaseScraperImpl.USER_AGENT)
+                    .header("User-Agent", com.exapps.mangaworld.core.data.remote.scraper.SCRAPER_USER_AGENT)
                     .header("Accept-Language", "ar,en;q=0.9")
                     .build()
                 chain.proceed(req)

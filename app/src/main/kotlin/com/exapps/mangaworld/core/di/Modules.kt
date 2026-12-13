@@ -115,8 +115,9 @@ object NetworkModule {
             .addInterceptor(firebaseNetworkInterceptor)
             // U-23: shared-client host gate (dynamic allow-list from the
             // registry, per-request — late-registered plugins are covered).
-            // Per-plugin DescriptorScraper keeps its stricter static gate;
-            // this one closes the built-in gap (https/userinfo/port +
+            // Per-plugin WASM runners keep their stricter static gate
+            // (HostGateInterceptor over the manifest hosts, built by the
+            // factory); this one closes the shared-client gap (https/userinfo/port +
             // cross-host Cookie-strip so cf_clearance never rides a redirect).
             .addNetworkInterceptor { chain ->
                 val request = chain.request()
@@ -164,7 +165,7 @@ object NetworkModule {
             .addInterceptor(stellarDecryptInterceptor)
             .addInterceptor { chain ->
                 val req = chain.request().newBuilder()
-                    .header("User-Agent", BaseScraperImpl.USER_AGENT)
+                    .header("User-Agent", SCRAPER_USER_AGENT)
                     .header("Accept-Language", "ar,en;q=0.9")
                     .build()
                 chain.proceed(req)
