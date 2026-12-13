@@ -3,8 +3,8 @@
 // would exceed the per-call document quota for fragment re-parses.
 
 use crate::grid::{
-    seen_push, suffixed, suffixed_union, Cards, Latest, LATEST_PARTS, P1_PARTS, P3_PARTS,
-    SIDEBAR_PARTS,
+    seen_push, suffixed, suffixed_union, union_sel, Cards, Latest, LATEST_PARTS, P1_PARTS,
+    P3_PARTS, SIDEBAR_PARTS,
 };
 use crate::helpers::{
     clean_text, first_num, fix_cover, parse_full_num, preferred_at, slug_from_href,

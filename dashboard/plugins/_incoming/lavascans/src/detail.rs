@@ -385,9 +385,11 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         cols.titles.push(arena_copy(title_val.as_bytes()));
         cols.has_title
             .push(arena_copy(if show_title { b"1" } else { b"0" }));
-        cols.dates.push(arena_copy(
-            epoch.map(|e| i64_to_str(e).as_bytes()).unwrap_or(b""),
-        ));
+        let epoch_bytes: &'static [u8] = match epoch {
+            Some(e) => i64_to_str(e).as_bytes(),
+            None => &[],
+        };
+        cols.dates.push(arena_copy(epoch_bytes));
         cols.date_texts.push(arena_copy(dt_clean.as_bytes()));
         cols.has_date_text
             .push(arena_copy(if dt_present { b"1" } else { b"0" }));

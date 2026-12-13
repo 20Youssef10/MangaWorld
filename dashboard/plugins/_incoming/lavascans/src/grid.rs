@@ -492,7 +492,7 @@ pub(crate) fn build_latest(
     rows: &Rows,
     i: usize,
     base: &str,
-    default_href: &str,
+    default_href: &'static str,
 ) -> Option<LatestRow> {
     if !has(&rows.link_present, i) {
         return None;
