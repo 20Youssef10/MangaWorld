@@ -167,9 +167,7 @@ fn parse_config_object(
         if pos >= ctx.len() {
             return pos;
         }
-        if key == "config" && ctx[pos] == b'{' {
-            pos = parse_config_object(ctx, pos, &mut out.cfg_keys, &mut out.cfg_vals);
-        } else if ctx[pos] == b'"' {
+        if ctx[pos] == b'"' {
             let (val_bytes, vnext) = match decode_string(ctx, pos) {
                 Some(v) => v,
                 None => return ctx.len(),
