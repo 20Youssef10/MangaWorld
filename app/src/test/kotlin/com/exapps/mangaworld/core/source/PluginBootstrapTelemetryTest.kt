@@ -317,11 +317,11 @@ class PluginBootstrapTelemetryTest {
      * version was overwritten by the bundled asset on every cold start: the
      * sync engine reported `Updated`, and the next boot reverted it.
      *
-     * Wave 2 raised the hijala floor asset to the signed v4 manifest
-     * (version field 4, shipped at the fixed `v1/` asset path), so the
-     * "synced newer record" premise is now seeded at v5: a v2 record would
-     * legitimately UPGRADE to the bundled v4 and would no longer exercise
-     * the never-backwards guard at all (CI run 48827680822 group 3).
+     * The hijala floor asset is now the signed wasm v5 manifest (version
+     * field 5, shipped at the fixed `v1/` asset path), so the "synced newer
+     * record" premise is seeded at v6: any record at or below the bundled
+     * version legitimately upgrades and would no longer exercise the
+     * never-backwards guard at all (CI runs 48827680822 group 3, 49123748125).
      */
     @Test
     fun bootstrapKeepsPointerNewerThanBundledAsset() = runTest {
@@ -329,7 +329,7 @@ class PluginBootstrapTelemetryTest {
         val index = FakeIndex()
         index.put(
             PluginIndexRecord(
-                "hijala", 5, 4,
+                "hijala", 6, 5,
                 com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL,
                 com.exapps.mangaworld.core.source.plugins.PluginStatus.ENABLED, null
             )
@@ -337,7 +337,7 @@ class PluginBootstrapTelemetryTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index).bootstrap()
         assertTrue(
-            "bundled v4 must not overwrite a synced v5: $outcomes",
+            "bundled v5 must not overwrite a synced v6: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Skipped &&
                     it.id == "hijala" && it.reason.contains("newer than bundled")
@@ -347,22 +347,22 @@ class PluginBootstrapTelemetryTest {
         // and Kotlin will not implicitly widen Int to the (long, long, String) form.
         assertEquals(
             "pointer must stay at the synced version",
-            5L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
+            6L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
         )
     }
 
     /**
      * Mangaleknet floor bump (addendum): a v1-serving record (the fleet
      * strand shape — a newer candidate smoke-failed/rolled back, pointer
-     * at v1, candidate facts retained) must activate the bundled v3 asset
-     * on cold start: the loader reads the manifest version field (3) from
+     * at v1, candidate facts retained) must activate the bundled v4 asset
+     * on cold start: the loader reads the manifest version field (4) from
      * the fixed `v1/` asset path, the never-backwards guard compares
-     * 1 < 3 (upgrade, not downgrade), and persist lands the v3 descriptor
-     * (audit §9: listPath /manga/ + CF flag). This is the deterministic
-     * un-strand for devices whose newer smoke keeps failing.
+     * 1 < 4 (upgrade, not downgrade), and persist lands the v4 wasm
+     * manifest + guest payload. This is the deterministic un-strand for
+     * devices whose newer smoke keeps failing.
      */
     @Test
-    fun bootstrapActivatesBumpedMangalekoV3FloorOverV1Record() = runTest {
+    fun bootstrapActivatesBumpedMangalekoV4FloorOverV1Record() = runTest {
         val telemetry = RecordingPluginTelemetry()
         val index = FakeIndex()
         index.put(
@@ -370,24 +370,31 @@ class PluginBootstrapTelemetryTest {
                 "mangaleko", 1, null,
                 com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL,
                 com.exapps.mangaworld.core.source.plugins.PluginStatus.ENABLED,
-                // Candidate facts shape left by a rolled-back v3 attempt.
+                // Candidate facts shape left by a rolled-back newer attempt.
                 assetBytes("plugins/mangaleko/v1/plugin.json").decodeToString()
             )
         )
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index, registry = registry).bootstrap()
         assertTrue(
-            "bundled mangaleko v3 must activate over the v1 record: $outcomes",
+            "bundled mangaleko v4 must activate over the v1 record: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Activated && it.id == "mangaleko"
             }
         )
         val record = index.get("mangaleko")!!
-        assertEquals(3, record.activeVersion)
+        assertEquals(4, record.activeVersion)
         assertEquals(1, record.previousVersion)
+        assertTrue(
+            java.io.File(tmp.root, "mangaleko/versions/4/source.wasm").isFile
+        )
         assertEquals(
             "https://mangaleknet.com",
             registry.descriptorFor("mangaleko")!!.baseUrl
+        )
+        assertEquals(
+            com.exapps.mangaworld.core.source.plugins.SourceEngine.WASM,
+            registry.descriptorFor("mangaleko")!!.engine
         )
     }
 

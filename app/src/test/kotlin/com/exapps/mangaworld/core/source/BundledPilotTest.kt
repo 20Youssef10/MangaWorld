@@ -76,13 +76,19 @@ class BundledPilotTest {
 
     @Test
     fun pilotDescriptorsMatchBuiltinFacts() {
+        // Wasm-era facts (hijala/lavascans floor assets are wasm v5 since
+        // the Phase 8 conversion): engine wasm at contract 1, the manifest
+        // wasmSha256 pins the bundled source.wasm bytes exactly, and the
+        // descriptor facts that still matter (base, hosts, guest config
+        // listPath, names, signing key) are unchanged.
         for (pilot in pilots) {
             val parser = ManifestParser(trustedKeys = PluginTrust.pinnedKeys(), host = host)
             val result = parser.parseAndVerify(pilotBytes(pilot.id))
             val manifest = (result as ManifestResult.Valid).manifest
             assertEquals(pilot.id, manifest.id.value)
-            assertEquals(SourceEngine.MANGAREADER, manifest.engine)
+            assertEquals(SourceEngine.WASM, manifest.engine)
             assertEquals(1, manifest.engineApi)
+            assertEquals(1, manifest.wasmApi)
             assertEquals("https://${pilot.baseHost}", manifest.baseUrl)
             assertEquals(pilot.allowedHosts, manifest.allowedHosts)
             assertEquals(pilot.listPath, manifest.config["listPath"])
@@ -90,6 +96,20 @@ class BundledPilotTest {
             assertEquals(PluginTrust.OFFICIAL_KEY_ID, manifest.signatureKeyId)
             // Base host always implied in effective matching.
             assertTrue(manifest.effectiveHosts.contains(pilot.baseHost))
+            // The pin binds the bundled guest payload bytes exactly.
+            val wasmBytes = pilotFile(pilot.id, "source.wasm").readBytes()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(wasmBytes)
+                .joinToString("") { "%02x".format(it) }
+            assertEquals(digest, manifest.wasmSha256)
         }
+    }
+
+    private fun pilotFile(id: String, name: String): File {
+        val candidates = listOf(
+            File("src/main/assets/plugins/$id/v1/$name"),
+            File(System.getProperty("user.dir"), "src/main/assets/plugins/$id/v1/$name")
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: error("bundled pilot asset missing for $id/$name (tried ${candidates.map { it.path }})")
     }
 }

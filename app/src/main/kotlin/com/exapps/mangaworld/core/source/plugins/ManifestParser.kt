@@ -358,7 +358,13 @@ class ManifestParser(
             SourceEngine.ASTRO to THEME_CONFIG_KEYS,
             SourceEngine.API to API_CONFIG_KEYS,
             SourceEngine.SCRIPT to emptySet(),
-            SourceEngine.WASM to emptySet(),
+            // Phase 8 converted guests are config-driven (one Madara guest +
+            // one MangaReader guest serve 10 ids via the additive ctx config
+            // object): their manifests legitimately carry the theme
+            // vocabulary. An empty whitelist here rejects every converted
+            // wasm manifest as SCHEMA_VIOLATION (found by BundledPilotTest
+            // after the floor bump — sync and floor bootstrap alike).
+            SourceEngine.WASM to THEME_CONFIG_KEYS,
             // Built-in custom scrapers take no remote config; present so the
             // whitelist lookup stays total over the enum.
             SourceEngine.CUSTOM to emptySet()
