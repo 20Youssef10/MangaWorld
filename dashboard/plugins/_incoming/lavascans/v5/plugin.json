@@ -10,7 +10,7 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "lavascans",
-  "issuedAt": "2026-12-13T13:09:50Z",
+  "issuedAt": "2026-12-13T13:31:58Z",
   "logo": "lavascans/v5/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -22,6 +22,6 @@
   "timeoutMs": 30000,
   "version": 5,
   "wasmApi": 1,
-  "wasmSha256": "ab65dc0b4ab9e9f2967509c7de3305d3f6ca5bb6305b4d45dd177644f7a0dd90",
-  "signature": "ed25519:official-1:AVLLnqKDGJhu5lKNj4jZZmdFYmEuolUMK9ftVV5lmbRYdqYlDjU3L8B9D2z925uCIbTlBv84h7/B59Ac9tUhDw=="
+  "wasmSha256": "89119af51da2a3f01dce8b17e1e6bfc4d849e792ba32f7410a276725ec39139c",
+  "signature": "ed25519:official-1:bjCi5QG4jmPN1K8Tpp9eh/Xc1Xjw3N8o0TYQNr+xeo8f/2uM1noyQUR0l/6YZXUZzqe5If/ZHe8vfMUea7DJAw=="
 }

@@ -13,7 +13,7 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "likemanga",
-  "issuedAt": "2026-12-13T13:09:50Z",
+  "issuedAt": "2026-12-13T13:31:58Z",
   "logo": "likemanga/v3/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -25,6 +25,6 @@
   "timeoutMs": 30000,
   "version": 3,
   "wasmApi": 1,
-  "wasmSha256": "c72d5c7d64a600a3dcb30ff3e7d3dad285416567540011394c354c258ace9e98",
-  "signature": "ed25519:official-1:Ymg+oLcopM6oIpG4rGAR5n+SnkofvqX8ppNoBdbZ80W3czcPclvsVa2kUFharPWuA5COF0flD4RcJkIVxCV/Cw=="
+  "wasmSha256": "492f5581263149a6b2c15fb52a04cc55162c980a5389913c64e2fe83c5093225",
+  "signature": "ed25519:official-1:9dTaqmn849usUyB5zOSAQ3i8Sfs6vTTzgkPczhcVveUURB1WiYnqwGNHU0qDZrmZQDauAW8vgpt0octzkSPoBA=="
 }
