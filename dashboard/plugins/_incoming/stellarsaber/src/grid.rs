@@ -96,7 +96,6 @@ pub(crate) fn union_sel(parts: &[&str]) -> &'static str {
 
 // ─── Columnar results ───────────────────────────────────────────────────────
 
-#[derive(Clone, Copy)]
 pub(crate) struct Cards {
     pub(crate) slugs: StrList,
     pub(crate) titles: StrList,
