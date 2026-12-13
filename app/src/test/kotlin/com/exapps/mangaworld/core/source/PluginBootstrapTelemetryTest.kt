@@ -386,7 +386,7 @@ class PluginBootstrapTelemetryTest {
         assertEquals(4, record.activeVersion)
         assertEquals(1, record.previousVersion)
         assertTrue(
-            java.io.File(tmp.root, "mangaleko/versions/4/source.wasm").isFile
+            java.io.File(tmp.root, "plugins/mangaleko/versions/4/source.wasm").isFile
         )
         assertEquals(
             "https://mangaleknet.com",
