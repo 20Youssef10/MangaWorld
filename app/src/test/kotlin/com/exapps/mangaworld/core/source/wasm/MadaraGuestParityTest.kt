@@ -362,7 +362,24 @@ class MadaraGuestParityTest {
         // Home (featured/latest/trending incl. covers + chapter urls).
         val expectedHome = oracle.getHomeData().getOrThrow()
         val actualHome = wasm.getHomeData().getOrThrow()
-        assertTrue("${c.id} home featured must be non-empty", actualHome.featured.isNotEmpty())
+        // Sanity premise: the home fixtures carry NO `.popular-item-wrap`
+        // rail elements (the string occurs only inside CSS), so the
+        // base's parseMadaraPopularManga legitimately yields an empty
+        // featured/trending on BOTH engines — a featured non-empty
+        // assertion would be false for the oracle too (CI run
+        // 49105267134 failed exactly there, guest-side only). The
+        // latest-chapters rail DOES exist in every home fixture
+        // (20-40 page-item-detail cards), so latest non-empty on both
+        // sides is the correct proof the home fetch+parse actually ran;
+        // featured parity itself stays gated by the equality below.
+        assertTrue(
+            "${c.id} oracle home latest must be non-empty (fixture premise)",
+            expectedHome.latestChapters.isNotEmpty()
+        )
+        assertTrue(
+            "${c.id} guest home latest must be non-empty (fetch+parse ran)",
+            actualHome.latestChapters.isNotEmpty()
+        )
         assertEquals("${c.id} home", normHome(expectedHome, c.id), actualHome)
 
         // Popular is structural (adapter reuses home featured).
