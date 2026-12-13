@@ -7,7 +7,7 @@
 use crate::arena_copy;
 use crate::grid::{
     build_latest, build_p1, build_p2, build_p3, build_sidebar, collect_cards, containing_pruned,
-    contains_normalised, extract_fragments, seen_push, union_sel, Budget, Cards, Latest, Rows,
+    extract_fragments, normalised_str, seen_push, union_sel, Budget, Cards, Latest, Rows,
     LATEST_PARTS, P1_PARTS, P3_PARTS, SIDEBAR_PARTS,
 };
 use crate::host::select_html;
@@ -115,6 +115,11 @@ where
 }
 
 fn idx_list(htmls: &StrList, distinct: &StrList, needles: &StrList) -> StrList {
+    // Normalised needles once (arena-leak note in grid.rs normalised_str).
+    let mut norm_needles = StrList::new(needles.len());
+    for j in 0..needles.len() {
+        norm_needles.push(normalised_str(needles.get_str(j)).as_bytes());
+    }
     let mut out = StrList::new(htmls.len());
     for i in 0..htmls.len() {
         let h = htmls.get_str(i);
@@ -127,10 +132,13 @@ fn idx_list(htmls: &StrList, distinct: &StrList, needles: &StrList) -> StrList {
         }
         if pos.is_none() {
             // Pruned wrapper (e.g. a swiper slide / .bs parent): reuse the
-            // row of the contained `.bsx` needle fragment.
+            // row of the contained `.bsx` needle fragment. Normalised
+            // needles are precomputed once in idx_list (see grid.rs
+            // normalised_str arena note); hn is computed once per html.
+            let hn = normalised_str(h);
             for j in 0..needles.len() {
                 let n = needles.get_str(j);
-                if contains_normalised(h, n) {
+                if crate::helpers::find_sub(hn, norm_needles.get_str(j)).is_some() {
                     for d in 0..distinct.len() {
                         if distinct.get_str(d) == n {
                             pos = Some(d);

@@ -588,32 +588,45 @@ where
 /// from its embedded form inside a parent (verified on hijala home:
 /// verbatim containment prunes 0 of 112, normalised prunes 56). Stripping
 /// all ASCII whitespace from both sides makes the embedded form match.
-pub(crate) fn contains_normalised(hay: &str, needle: &str) -> bool {
-    fn normalised(s: &str) -> &'static str {
-        let bytes = s.as_bytes();
-        let out = crate::arena_alloc(bytes.len() + 1);
-        let mut w = 0usize;
-        for &b in bytes {
-            if !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
-                unsafe {
-                    *out.add(w) = b;
-                }
-                w += 1;
+/// Whitespace-stripped copy of `s` in the bump arena. Callers comparing
+/// many pairs must normalise each side ONCE and reuse (see
+/// containing_pruned): re-normalising per comparison leaked ~2.6 KiB of
+/// never-freed arena per pair (≈28 MiB over hijala home's 191×56 pairs)
+/// and trapped the guest before distinct-set construction finished.
+pub(crate) fn normalised_str(s: &str) -> &'static str {
+    let bytes = s.as_bytes();
+    let out = crate::arena_alloc(bytes.len() + 1);
+    let mut w = 0usize;
+    for &b in bytes {
+        if !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) {
+            unsafe {
+                *out.add(w) = b;
             }
+            w += 1;
         }
-        crate::str_of(unsafe { core::slice::from_raw_parts(out, w) })
     }
-    find_sub(normalised(hay), normalised(needle)).is_some()
+    crate::str_of(unsafe { core::slice::from_raw_parts(out, w) })
+}
+
+pub(crate) fn contains_normalised(hay: &str, needle: &str) -> bool {
+    find_sub(normalised_str(hay), normalised_str(needle)).is_some()
 }
 
 pub(crate) fn containing_pruned(htmls: &StrList, needles: &StrList) -> StrList {
+    // Normalise each needle once and each haystack once (see
+    // normalised_str): per-pair normalisation leaked arena ~2.6 KiB/pair.
+    let mut norm_needles = StrList::new(needles.len());
+    for j in 0..needles.len() {
+        norm_needles.push(normalised_str(needles.get_str(j)).as_bytes());
+    }
     let mut out = StrList::new(htmls.len());
     for i in 0..htmls.len() {
         let h = htmls.get_str(i);
+        let hn = normalised_str(h);
         let mut skip = false;
         for j in 0..needles.len() {
             let n = needles.get_str(j);
-            if h != n && contains_normalised(h, n) {
+            if h != n && find_sub(hn, norm_needles.get_str(j)).is_some() {
                 skip = true;
                 break;
             }
