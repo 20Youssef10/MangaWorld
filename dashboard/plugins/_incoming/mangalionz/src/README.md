@@ -205,12 +205,25 @@ Final list: distinct by URL (first wins), stable descending by number.
    `date = null` guest-side; `SimpleDateFormat`'s lenient rollover in
    the base fallback would roll them into the next month. Valid dates
    parse identically (UTC-midnight epoch ms).
-10. **Oversized lists.** Scoped fragment parsing stops at 40 chapter
-    rows / 80 cards (host 100-document quota); beyond that, doc-wide
-    parallel lists apply and optional per-row fields (chapter dates,
-    latest times) align best-effort by cursor. The validator's
-    500-item cap also truncates guest results the base would return
-    whole (adapter-inherent, all guests).
+10. **Oversized lists.** Chapter parsing is document-budget aware
+    (host quota 100 parsed documents per call, tracked across probes,
+    meta rows and AJAX payloads): fragment-scoped (exact) rows first,
+    then a doc-wide parallel tail whose anchor/date cursors are
+    pre-advanced past the fragment-consumed elements — tail rows
+    lacking an anchor/date element can still shift later tail fields
+    by cursor (head rows are always exact). Cards use the same
+    fragment-then-parallel shape at 80. The validator's 500-item cap
+    also truncates guest results the base would return whole
+    (adapter-inherent, all guests).
+12. **Non-ASCII URL encoding.** The host bridge absolutises URL
+    attributes with `URI.resolve(...).toASCIIString()`, percent-encoding
+    non-ASCII bytes (Arabic-Indic digits, curly quotes in cover file
+    names) where Jsoup `abs:src` keeps them raw. Guest covers/pages
+    therefore arrive percent-encoded; the guest cannot distinguish
+    host-encoded sequences from source-literal ones, so it forwards
+    them as-is (functionally equivalent — encoded URLs load). The
+    parity test percent-decodes guest URL fields back for comparison
+    (non-ASCII sequences only; ASCII escapes such as `%20` untouched).
 11. **Adapter-structural entries.** `WasmScraper.getPopularManga`
     reuses home `featured` (base fetches `?m_orderby=views`);
     `getMangaByGenre` reuses browse shape (base `?genre=&page=`).

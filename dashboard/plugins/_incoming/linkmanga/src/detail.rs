@@ -146,7 +146,7 @@ impl MetaRows {
     }
 }
 
-fn collect_meta_rows(doc: i32, page_url: &str) -> MetaRows {
+fn collect_meta_rows(doc: i32, page_url: &str) -> (MetaRows, usize) {
     let row_htmls = select_html(doc, ".post-content_item");
     let mut rows = MetaRows {
         headings: StrList::new(row_htmls.len()),
@@ -181,7 +181,7 @@ fn collect_meta_rows(doc: i32, page_url: &str) -> MetaRows {
             rows.has_content
                 .push(arena_copy(if has { b"1" } else { b"0" }));
         }
-        return rows;
+        return (rows, 0);
     }
     for i in 0..row_htmls.len() {
         rows.row_htmls.push(row_htmls.get_bytes(i));
@@ -199,7 +199,8 @@ fn collect_meta_rows(doc: i32, page_url: &str) -> MetaRows {
             }
         }
     }
-    rows
+    let frags = row_htmls.len();
+    (rows, frags)
 }
 
 pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
@@ -234,12 +235,16 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     }
     probes.push(arena_copy(arena_concat(&[root, "/", slug, "/"]).as_bytes()));
     let mut winner: Option<(i32, &'static str)> = None;
+    // Document-budget accounting for the chapter ladder (host quota is
+    // 100 parsed documents per call): every successful probe parse counts.
+    let mut used_docs = 0usize;
     for pi in 0..probes.len() {
         let url = probes.get_str(pi);
         let Some(body) = try_fetch_get_h(url, "{}") else {
             continue;
         };
         let doc = parse_doc(body, Some(url));
+        used_docs += 1;
         if present(doc, NOT_FOUND_SEL) {
             continue;
         }
@@ -313,6 +318,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         let htmls = select_html(doc, ".post-title");
         if !htmls.is_empty() {
             let frag = parse_doc(htmls.get_str(0).as_bytes(), Some(url));
+            used_docs += 1;
             // Badge spans stripped by child selection (base removes
             // .manga-title-badges/.badge subtrees; deeper nesting than a
             // direct child is a documented approximation).
@@ -357,7 +363,8 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     };
 
     // ── Metadata rows ──
-    let rows = collect_meta_rows(doc, url);
+    let (rows, meta_frags) = collect_meta_rows(doc, url);
+    used_docs += meta_frags;
     let status_raw: &'static str = match rows.row_index(&["الحالة", "Status"]) {
         Some(i) if rows.has_content.get_str(i) == "1" => rows.contents.get_str(i),
         _ => "",
@@ -394,6 +401,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         }
     } else if let Some(ri) = rows.row_index(&["التصنيف", "Genre"]) {
         let frag = parse_doc(rows.row_htmls.get_bytes(ri), Some(url));
+        used_docs += 1;
         let links = select_text(frag, ".summary-content a");
         for i in 0..links.len() {
             let g = clean_text(links.get_str(i));
@@ -416,7 +424,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
             ""
         };
 
-    let chapters = collect_chapters(&cfg, doc, url, base);
+    let chapters = collect_chapters(&cfg, doc, url, base, used_docs);
     let views = extract_views(body_text);
 
     // ── JSON (validator-owned: source/tags defaulting stays host-side;

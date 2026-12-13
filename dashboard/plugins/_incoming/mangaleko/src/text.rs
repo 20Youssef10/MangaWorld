@@ -330,13 +330,18 @@ pub(crate) fn parse_arabic_date(text: &str) -> Option<i64> {
 /// (link text is already space-collapsed).
 pub(crate) fn strip_chapter_prefix(text: &str) -> &'static str {
     let bytes = text.as_bytes();
-    let needle = "الفصل";
+    // Byte-slice needle test ONLY: `text[i..]` panics at non-char-boundary
+    // indexes (i advances byte-by-byte through Arabic titles), and a Rust
+    // panic spins in the `loop {}` panic handler instead of trapping —
+    // the asq3 detail hang (CI run 49106857219). `bytes.starts_with`
+    // never slices `str`.
+    let needle = "الفصل".as_bytes();
     let out = arena_alloc(bytes.len() + 1);
     let mut w = 0usize;
     let mut i = 0usize;
     let is_ws = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r');
     while i < bytes.len() {
-        if text[i..].starts_with(needle) {
+        if bytes[i..].starts_with(needle) {
             let mut j = i + needle.len();
             while j < bytes.len() && is_ws(bytes[j]) {
                 j += 1;

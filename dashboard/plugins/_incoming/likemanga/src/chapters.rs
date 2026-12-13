@@ -27,11 +27,14 @@ const NUMERIC_ACTIONS: &[&str] = &[
     "wp-manga-get-chapters",
     "manga-get-chapters",
 ];
-// Fragment budget: the host allows 100 parsed documents per call and the
-// detail entry already spent up to 4 on probes + ~10 meta rows, and the
-// AJAX payload may itself need scoped rows — so scoped parsing stops at
-// 40 rows per list and the parallel path takes over beyond that.
-const FRAGMENT_ROW_LIMIT: usize = 40;
+// Fragment budget: the host allows 100 parsed documents per call
+// (WasmContract.MAX_DOCS_PER_CALL). Detail spends docs on probes, meta
+// rows and AJAX payloads before/instead of row fragments, so parsing is
+// budget-aware: fragment-scoped (exact) rows first, doc-wide parallel
+// tail with cursors pre-advanced past the fragment-consumed anchors and
+// dates (CI run 49106857219: a flat 40-row cap pushed 59-row lists into
+// the misaligning parallel path wholesale).
+const MAX_DOCS_PER_CALL: usize = 100;
 
 pub(crate) struct ChapterLists {
     pub(crate) negs: StrList,
@@ -181,28 +184,63 @@ fn suffixed(selector: &str, suffix: &str) -> &'static str {
     out
 }
 
-/// Doc-wide parallel fallback for long row lists (fragment quota):
-/// self-link hrefs win, else inner anchors consumed in row order (the
-/// areascans detail pattern); the optional date element is consumed by
-/// cursor too, so a row without one shifts later dates (documented).
-fn parse_chapter_rows_parallel(
+const DATE_SEL_PARTS: &[&str] = &[
+    ".chapter-release-date .timediff i",
+    ".chapter-release-date i",
+    ".chapter-release-date span",
+    ".post-on",
+];
+
+/// Cross-product `{rowPart} {datePart}` union (a suffix appended to a
+/// union binds only to its last alternative, and DATE_SEL itself is a
+/// union — the previous single-suffix build leaked bare `.post-on`
+/// matches from outside the rows into the date list, shifting every
+/// subsequent date by cursor, CI run 49106857219).
+fn prefixed_union(row_selector: &str, suffix_parts: &[&str]) -> &'static str {
+    let first_row = row_selector
+        .split(',')
+        .next()
+        .unwrap_or(row_selector)
+        .trim();
+    let mut out = arena_concat(&[first_row, " ", suffix_parts[0]]);
+    for sp in &suffix_parts[1..] {
+        out = arena_concat(&[out, ", ", first_row, " ", sp]);
+    }
+    for part in row_selector.split(',').skip(1) {
+        let p = part.trim();
+        for sp in suffix_parts {
+            out = arena_concat(&[out, ", ", p, " ", sp]);
+        }
+    }
+    out
+}
+
+/// Doc-wide parallel tail for rows beyond the fragment budget: rows
+/// `start..` are appended with inner-anchor/date cursors pre-advanced
+/// past what the fragment head consumed. Self-link hrefs win, else
+/// inner anchors consumed in row order (areascans pattern); a tail row
+/// without an anchor/date element still shifts later cursors
+/// (documented residual — the head is exact, the tail best-effort).
+#[allow(clippy::too_many_arguments)]
+fn parse_chapter_rows_tail(
     doc: i32,
     selector: &str,
     base: &str,
     lists: &mut ChapterLists,
     seen: &mut StrList,
+    start: usize,
+    mut inner_cursor: usize,
+    mut date_cursor: usize,
 ) {
     let outer_hrefs = select_attr(doc, selector, "href");
     let inner_sel = suffixed(selector, " a[href]");
     let inner_hrefs = select_attr(doc, &inner_sel, "href");
     let inner_texts = select_text(doc, &inner_sel);
-    let date_sel = suffixed(selector, &arena_concat(&[" ", DATE_SEL]));
+    let date_sel = prefixed_union(selector, DATE_SEL_PARTS);
     let dates = select_text(doc, &date_sel);
     let row_texts = select_text(doc, selector);
     let cap = outer_hrefs.len();
-    let mut inner_cursor = 0usize;
-    let mut date_cursor = 0usize;
-    for i in 0..cap {
+    for i in start..cap {
         let href: &'static str = if !outer_hrefs.get_str(i).is_empty() {
             outer_hrefs.get_str(i)
         } else if inner_cursor < inner_hrefs.len() {
@@ -232,30 +270,37 @@ fn parse_chapter_rows_parallel(
 }
 
 /// Parses chapter rows under `selector` in `doc` (inline list or an AJAX
-/// payload document): fragment-scoped per row up to the quota budget.
-/// `frag_base` is the base the host absolutises fragment URLs against
-/// (the detail page URL inline; the manifest baseUrl for AJAX payloads,
-/// matching `Jsoup.parse(body, resolvedBaseUrl)`).
+/// payload document): fragment-scoped (exact) for the first `frag_budget`
+/// rows, doc-wide parallel tail beyond it. `frag_base` is the base the
+/// host absolutises fragment URLs against (the detail page URL inline;
+/// the manifest baseUrl for AJAX payloads, matching
+/// `Jsoup.parse(body, resolvedBaseUrl)`). Returns the lists plus the
+/// number of fragment documents consumed, for the caller's budget.
 pub(crate) fn parse_chapter_rows(
     doc: i32,
     selector: &str,
     base: &str,
     frag_base: &str,
-) -> ChapterLists {
+    frag_budget: usize,
+) -> (ChapterLists, usize) {
     let row_htmls = select_html(doc, selector);
     let cap = row_htmls.len();
     let mut lists = ChapterLists::new(cap);
     let mut seen = StrList::new(cap);
-    if cap > FRAGMENT_ROW_LIMIT {
-        parse_chapter_rows_parallel(doc, selector, base, &mut lists, &mut seen);
-        return lists;
-    }
-    for i in 0..cap {
+    let frag_rows = core::cmp::min(cap, frag_budget);
+    let mut consumed_inner = 0usize;
+    let mut consumed_dates = 0usize;
+    for i in 0..frag_rows {
         let frag = parse_doc(row_htmls.get_str(i).as_bytes(), Some(frag_base));
         let hrefs = select_attr(frag, "a[href]", "href");
         if hrefs.is_empty() || hrefs.get_str(0).is_empty() {
             continue;
         }
+        // Madara row selectors match <li> rows (no own href), so every
+        // anchored fragment row consumed exactly one doc-wide inner
+        // anchor (and its date element if present) — the tail cursors
+        // start exactly there.
+        consumed_inner += 1;
         let texts = select_text(frag, "a[href]");
         let text: &'static str = if texts.is_empty() {
             ""
@@ -266,6 +311,7 @@ pub(crate) fn parse_chapter_rows(
         let date_text: Option<&'static str> = if dates.is_empty() {
             None
         } else {
+            consumed_dates += 1;
             Some(dates.get_str(0))
         };
         append_chapter(
@@ -277,7 +323,19 @@ pub(crate) fn parse_chapter_rows(
             date_text,
         );
     }
-    lists
+    if frag_rows < cap {
+        parse_chapter_rows_tail(
+            doc,
+            selector,
+            base,
+            &mut lists,
+            &mut seen,
+            frag_rows,
+            consumed_inner,
+            consumed_dates,
+        );
+    }
+    (lists, frag_rows)
 }
 
 fn headers_json(pairs: &[(&str, &str)]) -> &'static str {
@@ -297,12 +355,30 @@ fn headers_json(pairs: &[(&str, &str)]) -> &'static str {
 
 /// The full ladder. `page_url` is the resolved detail URL (probe winner);
 /// the slugAjax URL is `{pageUrl.trimEnd('/')}{chapterAjaxPath}`.
-pub(crate) fn collect_chapters(cfg: &Cfg, doc: i32, page_url: &str, base: &str) -> ChapterLists {
-    let inline = parse_chapter_rows(doc, cfg.chapter_list_selector, base, page_url);
+/// `used_docs` is the caller's already-spent document count (probes +
+/// meta fragments); each ladder step budgets its row fragments against
+/// the remaining quota, reserving one document per AJAX payload parse.
+pub(crate) fn collect_chapters(
+    cfg: &Cfg,
+    doc: i32,
+    page_url: &str,
+    base: &str,
+    used_docs: usize,
+) -> ChapterLists {
+    // Reserve: slugAjax payload doc (1) + numeric payload doc (1).
+    let inline_budget = MAX_DOCS_PER_CALL.saturating_sub(used_docs + 2);
+    let (inline, inline_frags) = parse_chapter_rows(
+        doc,
+        cfg.chapter_list_selector,
+        base,
+        page_url,
+        inline_budget,
+    );
     if cfg.strategy_embedded {
         return inline;
     }
     let mut current = inline;
+    let mut used = used_docs + inline_frags;
     // ── Step 2: slugAjax POST ──
     let ajax_url = arena_concat(&[page_url.trim_end_matches('/'), cfg.chapter_ajax_path]);
     let headers = headers_json(&[
@@ -317,7 +393,11 @@ pub(crate) fn collect_chapters(cfg: &Cfg, doc: i32, page_url: &str, base: &str) 
         let text = str_of(body);
         if !text.trim().is_empty() && text.contains("wp-manga-chapter") {
             let chap_doc = parse_doc(body, Some(base));
-            let ajax_lists = parse_chapter_rows(chap_doc, AJAX_ROW_SEL, base, base);
+            used += 1; // the payload document itself
+            let ajax_budget = MAX_DOCS_PER_CALL.saturating_sub(used + 1);
+            let (ajax_lists, ajax_frags) =
+                parse_chapter_rows(chap_doc, AJAX_ROW_SEL, base, base, ajax_budget);
+            used += ajax_frags;
             if ajax_lists.len() > 0 && ajax_lists.len() >= current.len() {
                 current = ajax_lists;
             }
@@ -359,7 +439,11 @@ pub(crate) fn collect_chapters(cfg: &Cfg, doc: i32, page_url: &str, base: &str) 
                     continue;
                 }
                 let chap_doc = parse_doc(payload.as_bytes(), Some(base));
-                let ajax_lists = parse_chapter_rows(chap_doc, AJAX_ROW_SEL, base, base);
+                used += 1;
+                let num_budget = MAX_DOCS_PER_CALL.saturating_sub(used);
+                let (ajax_lists, num_frags) =
+                    parse_chapter_rows(chap_doc, AJAX_ROW_SEL, base, base, num_budget);
+                used += num_frags;
                 if ajax_lists.len() > 0 {
                     current = ajax_lists;
                     break;

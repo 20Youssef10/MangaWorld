@@ -51,13 +51,16 @@ import org.junit.Test
  *   the per-id guest binary, fetches served by
  *   [WasmTestSupport.FakeWasmFetcher] keyed by the exact guest URLs.
  *
- * One structural normalisation is applied (documented in the guest
- * README): ctx carries no sourceId, so guest-minted ids are bare slugs
- * where the Kotlin DTOs bear `<sourceId>_<slug>`. [normalise] strips
- * exactly that prefix from the oracle's `MangaItem.id`,
- * `LatestChapterItem.mangaId` and `MangaDetail.id` — every other field
- * (cover, title, chapters incl. dates, pages incl. Referer headers,
- * search cards, genres) is compared strictly. Adapter-structural
+ * Two structural normalisations are applied (both documented in the
+ * guest README): ctx carries no sourceId, so guest-minted ids are bare
+ * slugs where the Kotlin DTOs bear `<sourceId>_<slug>` — [normalise]
+ * strips exactly that prefix from the oracle's `MangaItem.id`,
+ * `LatestChapterItem.mangaId` and `MangaDetail.id`; and the host bridge
+ * percent-encodes non-ASCII URL bytes (guest covers/pages) where Jsoup
+ * keeps them raw — guest URL fields are percent-decoded for non-ASCII
+ * sequences only before comparison (CI run 49106857219). Every other
+ * field (cover bytes, title, chapters incl. dates, pages incl. Referer
+ * headers, search cards, genres) is compared strictly. Adapter-structural
  * entries are asserted structurally per the areascans precedent:
  * guest `getPopularManga` == oracle home `featured`; guest
  * `getMangaByGenre` == oracle `browseManga(LATEST, genre)`.
@@ -353,6 +356,92 @@ class MadaraGuestParityTest {
     private fun normList(list: List<MangaItem>, sourceId: String): List<MangaItem> =
         list.map { normItem(it, sourceId) }
 
+    // ─── non-ASCII percent-encoding normalisation (guest side only) ──────────
+    //
+    // The host bridge absolutises URL attributes with
+    // `URI.resolve(...).toASCIIString()`, percent-encoding non-ASCII
+    // bytes (Arabic-Indic digits, curly quotes in cover file names)
+    // where Jsoup `abs:src`/`abs:href` in the oracle keep them raw.
+    // This is host-bridge behaviour shared by every WASM guest; the
+    // guest cannot tell host-encoded %XX from source-literal %XX, so
+    // it forwards them. CI run 49106857219 first divergences were
+    // exactly this (mangalionz/lekmangaonline/mangaleko/linkmanga
+    // covers). Decoding only maximal %XX runs whose bytes are all
+    // >= 0x80 and valid UTF-8 inverts precisely the host encoding;
+    // ASCII escapes (%20 etc.) and oracle strings are untouched.
+    // Documented in each guest README (divergence 12).
+
+    private fun decodeNonAsciiPercent(s: String): String {
+        if (!s.contains('%')) return s
+        val out = StringBuilder(s.length)
+        val run = mutableListOf<Byte>()
+        fun flush() {
+            if (run.isEmpty()) return
+            val bytes = run.toByteArray()
+            val decoded = String(bytes, Charsets.UTF_8)
+            val roundTrips = decoded.toByteArray(Charsets.UTF_8).contentEquals(bytes)
+            if (roundTrips && decoded.any { it.code > 127 }) {
+                out.append(decoded)
+            } else {
+                for (b in bytes) out.append("%%%02X".format(b.toInt() and 0xFF))
+            }
+            run.clear()
+        }
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '%' && i + 2 < s.length) {
+                val hi = Character.digit(s[i + 1], 16)
+                val lo = Character.digit(s[i + 2], 16)
+                if (hi >= 0 && lo >= 0) {
+                    val v = hi * 16 + lo
+                    if (v >= 0x80) {
+                        run += v.toByte()
+                        i += 3
+                        continue
+                    }
+                }
+            }
+            flush()
+            out.append(c)
+            i++
+        }
+        flush()
+        return out.toString()
+    }
+
+    private fun decodeGuestItem(item: MangaItem): MangaItem = item.copy(
+        coverUrl = decodeNonAsciiPercent(item.coverUrl),
+        url = decodeNonAsciiPercent(item.url)
+    )
+
+    private fun decodeGuestLatest(item: LatestChapterItem): LatestChapterItem = item.copy(
+        coverUrl = decodeNonAsciiPercent(item.coverUrl),
+        chapterUrl = decodeNonAsciiPercent(item.chapterUrl)
+    )
+
+    private fun decodeGuestHome(home: HomeData): HomeData = home.copy(
+        featured = home.featured.map { decodeGuestItem(it) },
+        latestChapters = home.latestChapters.map { decodeGuestLatest(it) },
+        trending = home.trending.map { decodeGuestItem(it) }
+    )
+
+    private fun decodeGuestDetail(detail: MangaDetail): MangaDetail = detail.copy(
+        coverUrl = decodeNonAsciiPercent(detail.coverUrl),
+        chapters = detail.chapters.map { ch ->
+            ch.copy(
+                url = decodeNonAsciiPercent(ch.url),
+                coverUrl = decodeNonAsciiPercent(ch.coverUrl)
+            )
+        }
+    )
+
+    private fun decodeGuestList(list: List<MangaItem>): List<MangaItem> =
+        list.map { decodeGuestItem(it) }
+
+    private fun decodeGuestPages(pages: List<ChapterPage>): List<ChapterPage> =
+        pages.map { it.copy(url = decodeNonAsciiPercent(it.url)) }
+
     // ─── per-id parity ───────────────────────────────────────────────────────
 
     private fun assertFullParity(c: Case) = runBlocking {
@@ -361,7 +450,7 @@ class MadaraGuestParityTest {
 
         // Home (featured/latest/trending incl. covers + chapter urls).
         val expectedHome = oracle.getHomeData().getOrThrow()
-        val actualHome = wasm.getHomeData().getOrThrow()
+        val actualHome = decodeGuestHome(wasm.getHomeData().getOrThrow())
         // Sanity premise: the home fixtures carry NO `.popular-item-wrap`
         // rail elements (the string occurs only inside CSS), so the
         // base's parseMadaraPopularManga legitimately yields an empty
@@ -386,12 +475,12 @@ class MadaraGuestParityTest {
         assertEquals(
             "${c.id} popular == oracle home featured",
             normList(expectedHome.featured, c.id),
-            wasm.getPopularManga().getOrThrow()
+            decodeGuestList(wasm.getPopularManga().getOrThrow())
         )
 
         // Detail (cover/title/dates/chapters incl. ladder outcome).
         val expectedDetail = oracle.getMangaDetail(c.slug).getOrThrow()
-        val actualDetail = wasm.getMangaDetail(c.slug).getOrThrow()
+        val actualDetail = decodeGuestDetail(wasm.getMangaDetail(c.slug).getOrThrow())
         assertEquals(
             "${c.id} detail cover (sequential priority, never the header logo)",
             expectedDetail.coverUrl, actualDetail.coverUrl
@@ -405,13 +494,13 @@ class MadaraGuestParityTest {
         // Pages (urls + Referer policy headers).
         val expectedPages: List<ChapterPage> =
             oracle.getChapterPages(c.chapterUrl).getOrThrow()
-        val actualPages = wasm.getChapterPages(c.chapterUrl).getOrThrow()
+        val actualPages = decodeGuestPages(wasm.getChapterPages(c.chapterUrl).getOrThrow())
         assertTrue("${c.id} pages must be non-empty", actualPages.isNotEmpty())
         assertEquals("${c.id} pages", expectedPages, actualPages)
 
         // Search (primary shape serves the search fixture on both sides).
         val expectedSearch = oracle.searchManga("Naruto", 1).getOrThrow()
-        val actualSearch = wasm.searchManga("Naruto", 1).getOrThrow()
+        val actualSearch = decodeGuestList(wasm.searchManga("Naruto", 1).getOrThrow())
         assertTrue("${c.id} search must be non-empty", actualSearch.isNotEmpty())
         assertEquals("${c.id} search", normList(expectedSearch, c.id), actualSearch)
 
@@ -419,9 +508,11 @@ class MadaraGuestParityTest {
         val expectedBrowse = oracle.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
-        val actualBrowse = wasm.browseManga(
-            page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
-        ).getOrThrow()
+        val actualBrowse = decodeGuestList(
+            wasm.browseManga(
+                page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
+            ).getOrThrow()
+        )
         assertEquals("${c.id} browse", normList(expectedBrowse, c.id), actualBrowse)
 
         // getMangaByGenre is structural (adapter browse-with-LATEST).
@@ -431,7 +522,7 @@ class MadaraGuestParityTest {
         assertEquals(
             "${c.id} getMangaByGenre == oracle browse(LATEST, genre)",
             normList(expectedGenreBrowse, c.id),
-            wasm.getMangaByGenre("Action", 1).getOrThrow()
+            decodeGuestList(wasm.getMangaByGenre("Action", 1).getOrThrow())
         )
 
         // Genres (theme nav lists on the listPath page).
