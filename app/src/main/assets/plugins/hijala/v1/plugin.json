@@ -9,11 +9,11 @@
     "listPath": "/manga/"
   },
   "enabledByDefault": true,
-  "engine": "mangareader",
+  "engine": "wasm",
   "engineApi": 1,
   "id": "hijala",
-  "issuedAt": "2026-12-11T16:17:55Z",
-  "logo": "hijala/v4/logo.png",
+  "issuedAt": "2026-12-13T14:08:48Z",
+  "logo": "hijala/v5/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -22,6 +22,8 @@
   },
   "requiresVerification": true,
   "timeoutMs": 30000,
-  "version": 4,
-  "signature": "ed25519:official-1:QcNXLUuROyuI0P8L7rC8vCr1hPoDUsJywWBYt01YMpi6PpRVEXdR7cFCYCAiwvztu/TU46xNqo+/JMYGmITEAQ=="
+  "version": 5,
+  "wasmApi": 1,
+  "wasmSha256": "9f0bba2e43b4efdf660d305b8a3c660f55df6776c4839b1eaf42c8e7e6b2bb08",
+  "signature": "ed25519:official-1:Scs5WrNDO1MVjq3zwu/z2r5RvCa+ckUuLYp/hev/LxvMsSQuS0N6WOmi55kZwtz6bwYRnqeuzO6LYL4hyVrsCQ=="
 }

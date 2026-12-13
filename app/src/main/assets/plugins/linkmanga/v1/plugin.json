@@ -10,11 +10,11 @@
     "searchAction": "wp-manga-search-manga"
   },
   "enabledByDefault": true,
-  "engine": "madara",
+  "engine": "wasm",
   "engineApi": 1,
   "id": "linkmanga",
-  "issuedAt": "2026-12-12T09:32:29Z",
-  "logo": "linkmanga/v2/logo.png",
+  "issuedAt": "2026-12-13T13:31:58Z",
+  "logo": "linkmanga/v3/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -23,6 +23,8 @@
   },
   "requiresVerification": true,
   "timeoutMs": 30000,
-  "version": 2,
-  "signature": "ed25519:official-1:O4LY8gxv38AMMhxN0ij7J0rGgglm7MOLui/AAX+CvqIoPcqjMT4Feivvvy02dJqEfKxGty6Y+07YChBDg8YvDw=="
+  "version": 3,
+  "wasmApi": 1,
+  "wasmSha256": "492f5581263149a6b2c15fb52a04cc55162c980a5389913c64e2fe83c5093225",
+  "signature": "ed25519:official-1:19uIVnb63UGjSctU4XDC92A/rcfH/16aQEfdfQWVjY/UlCqdSZBCt+yYkL3xsUGcFRM/Hv+mXK2am/kfqCH3AA=="
 }
