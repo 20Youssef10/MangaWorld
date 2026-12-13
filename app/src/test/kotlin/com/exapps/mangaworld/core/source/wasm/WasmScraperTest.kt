@@ -1,6 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
+import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
 import com.exapps.mangaworld.domain.model.MangaStatus
@@ -43,10 +44,11 @@ class WasmScraperTest {
 
     private fun scraper(
         invoker: FakeInvoker,
-        telemetry: RecordingPluginTelemetry = RecordingPluginTelemetry()
+        telemetry: RecordingPluginTelemetry = RecordingPluginTelemetry(),
+        manifest: PluginManifest = WasmTestSupport.manifest()
     ) = WasmScraper(
         sourceId = "wasmpilot",
-        pluginDescriptor = WasmTestSupport.manifest(),
+        pluginDescriptor = manifest,
         invoker = invoker,
         telemetry = telemetry
     )
@@ -229,6 +231,54 @@ class WasmScraperTest {
         assertEquals("search", sample.entry)
         assertEquals(true, sample.success)
         assertEquals(1, sample.version)
+    }
+
+    // ─── Phase 8 additive ctx "config" ───────────────────────────────────────
+
+    @Test
+    fun configCarryingManifestAddsConfigObjectToCtx() = runBlocking {
+        // The generic Madara guest reads its deviation axes (listPath,
+        // chapter strategy, referer policy) from ctx.config; entries must
+        // carry the manifest's exact string map, on every entry call.
+        val manifest = WasmTestSupport.manifest().copy(
+            config = mapOf(
+                "listPath" to "/comics/",
+                "chapterListStrategy" to "embedded",
+                "imageRefererPolicy" to "chapter"
+            )
+        )
+        val invoker = FakeInvoker { _, _ -> "[]" }
+        val scraper = scraper(invoker, manifest = manifest)
+        scraper.searchManga("q", 1)
+        scraper.getGenres()
+
+        assertEquals(2, invoker.calls.size)
+        for (call in invoker.calls) {
+            val ctx = ctxOf(call)
+            val config = ctx.get("config")
+            assertTrue("config object present", config != null && config.isObject)
+            assertEquals("/comics/", config.get("listPath")?.asText())
+            assertEquals("embedded", config.get("chapterListStrategy")?.asText())
+            assertEquals("chapter", config.get("imageRefererPolicy")?.asText())
+        }
+    }
+
+    @Test
+    fun emptyConfigOmitsConfigKeyFromCtx() = runBlocking {
+        // Existing guests (config = {}) must see the pre-Phase-8 ctx
+        // shape byte-for-byte: no "config" key at all.
+        val invoker = FakeInvoker { _, _ -> "[]" }
+        val scraper = scraper(invoker)
+        scraper.searchManga("q", 1)
+        scraper.getGenres()
+
+        assertEquals(2, invoker.calls.size)
+        for (call in invoker.calls) {
+            assertTrue(
+                "config must be absent for empty manifest config: ${call.ctxJson}",
+                !ctxOf(call).has("config")
+            )
+        }
     }
 
     @Test

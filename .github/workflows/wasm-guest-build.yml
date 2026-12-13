@@ -38,7 +38,7 @@ on:
   workflow_dispatch:
 
 env:
-  GUEST_IDS: manonga meshmanga procomic olympus areascans azora mangasid starz
+  GUEST_IDS: manonga meshmanga procomic olympus areascans azora mangasid starz asq3 lekmanga lekmangaonline likemanga linkmanga mangaleko mangalionz hijala lavascans stellarsaber
 
 concurrency:
   # Manual dispatch only; never cancel a build mid-flight.

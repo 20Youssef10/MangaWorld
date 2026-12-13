@@ -1,0 +1,7 @@
+# Pinned toolchain for byte-reproducible guest builds (see README.md).
+# rustc 1.100.0 (0ef1bc386 2026-11-09) — the version the Phase 0 spike and
+# Train A slice-1 contract guest were built with.
+[toolchain]
+channel = "1.100.0"
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

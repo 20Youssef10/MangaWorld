@@ -25,7 +25,10 @@ import kotlinx.coroutines.CancellationException
  * - Per entry, the SAME ctx shape `ScriptScraper` builds (freeze §1.5:
  *   `baseUrl` always; entry fields only when present — optional fields are
  *   absent, never null; enum values are Kotlin `.name` spellings), encoded
- *   as the ctx JSON document the guest ABI expects.
+ *   as the ctx JSON document the guest ABI expects. Phase 8 adds ONE
+ *   additive key: `"config"` with the manifest's `config` string map,
+ *   present only when non-empty (config-carrying generic guests read
+ *   their deviation axes from it; other guests ignore it).
  * - Execution goes through [WasmEntryInvoker] (production: [WasmRunner],
  *   which owns the wall-clock timeout/interruption and the guest-memory
  *   cap) with `manifest.timeoutMs` (freeze Q7).
@@ -141,8 +144,21 @@ class WasmScraper(
         // entry execution (success or failure-class only).
         val start = System.currentTimeMillis()
         val entryName = WasmContract.ENTRY_NAMES.getOrElse(entryId) { "entry-$entryId" }
+        // Phase 8 additive ctx key: the signed manifest's `config` string
+        // map (PluginConfigKeys literals), omitted when empty so existing
+        // guests' ctx shape is unchanged. Config-carrying guests (the
+        // generic Madara/MangaReader guests) read their deviation axes
+        // from it with DescriptorScraper-identical validation; every
+        // other guest ignores the unknown key (their ctx parsers skip
+        // unknown keys/values — verified in the areascans guest).
+        val effectiveCtx =
+            if (manifest.config.isNotEmpty() && CTX_CONFIG !in ctx) {
+                ctx + (CTX_CONFIG to manifest.config)
+            } else {
+                ctx
+            }
         return try {
-            val resultJson = invoker.invoke(entryId, ctxToJson(ctx), manifest.timeoutMs)
+            val resultJson = invoker.invoke(entryId, ctxToJson(effectiveCtx), manifest.timeoutMs)
             val tree = decodeResultTree(resultJson)
             val result = Result.success(map(tree))
             telemetry.logScriptCall(
@@ -230,5 +246,10 @@ class WasmScraper(
     private fun strictMapper(): ObjectMapper {
         val factory = JsonFactory().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
         return ObjectMapper(factory)
+    }
+
+    private companion object {
+        /** Additive ctx key carrying `manifest.config` (Phase 8; omitted when empty). */
+        const val CTX_CONFIG = "config"
     }
 }
