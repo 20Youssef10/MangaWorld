@@ -128,7 +128,7 @@ class MangaReaderGuestParityTest {
             firstChapterUrl = "https://hijala.com/solo-leveling-179/",
             pageCount = 34,
             firstPageUrl = "https://hijala.com/wp-content/uploads/manga/e505683f/image_0.jpg",
-            searchFirstSlug = "lookism",
+            searchFirstSlug = null,
             searchFirstTitle = null,
             browseFirstSlug = "lookism"
         ),
@@ -357,8 +357,12 @@ class MangaReaderGuestParityTest {
             val (wasm, _) = wasmScraper(spec)
             val actual = wasm.searchManga(spec.searchQuery, 1).getOrThrow()
             if (g.searchFirstSlug == null) {
-                // The lavascans search capture carries no result cards
-                // (fixture premise from the retired parity suite).
+                // Empty-search premises, parity-proven (guest==oracle at
+                // 49119827227, both vacuous-empty there): the lavascans
+                // capture carries no result cards, and the hijala capture
+                // is a no-results page (.listupd "nothing found"; its
+                // .serieslist sidebar links lack the /manga/ href the
+                // P3 pattern requires), so neither engine yields cards.
                 assertTrue("${spec.id} search empty (fixture premise)", actual.isEmpty())
             } else {
                 assertTrue("${spec.id} search must be non-empty", actual.isNotEmpty())

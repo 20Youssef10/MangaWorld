@@ -298,6 +298,15 @@ class MangaSidWasmTest {
         val actual = wasm.getGenres().getOrThrow()
 
         assertTrue(actual.isNotEmpty())
-        assertTrue(actual.contains("دراما"))
+        // Oracle selector a[href*='genres='] matches only the six combo
+        // links on the capture (the /genre/ singular links do not match);
+        // suffix-stripped, distinct, sorted — parity-proven shape.
+        assertEquals(
+            listOf(
+                "بطل غير اعتيادي + مغامرة", "تناسخ + نظام", "خيال + أكشن",
+                "رعب + نفسي", "رومانسي + حياة مدرسية", "وحوش + سحر"
+            ),
+            actual
+        )
     }
 }

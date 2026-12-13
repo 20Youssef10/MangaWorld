@@ -252,7 +252,10 @@ class OlympusWasmTest {
         ).getOrThrow()
 
         assertTrue(actual.isNotEmpty())
-        assertEquals("fast-break", actual.first().slug)
+        // OLDEST sorts by title.lowercase() (deleted oracle applyBrowseSort,
+        // mirrored guest-side); every card's type text maps UNKNOWN so the
+        // MANGA filter keeps all — alphabetically first title wins.
+        assertEquals("eternal-club", actual.first().slug)
     }
 
     @Test

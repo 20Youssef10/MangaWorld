@@ -418,6 +418,24 @@ class BundledPluginLoader @Inject constructor(
             // Override path: disabled stays with the builtin (never resurrected).
             return Outcome.Skipped(id, "disabled override")
         }
+        // Pre-build posture re-read (guard-order hardening): the snapshot
+        // record may already be stale — a sweep can isolate this payload
+        // after the boot snapshot (the B1 race). Evaluating the fresh
+        // pointer/posture BEFORE any payload handling keeps the safety
+        // verdict independent of whether the runner can even build: since
+        // the Phase 8 deletion a descriptor-era payload fails closed in
+        // buildResumeRunner, and that build failure must never mask the
+        // posture skip (previously the only guard sat after the build).
+        // The post-build re-read below still covers flips landing DURING
+        // the build.
+        val freshPre = index.get(id) ?: return Outcome.Skipped(id, "record gone mid-resume")
+        if (freshPre.activeVersion != record.activeVersion) {
+            return Outcome.Skipped(id, "superseded mid-resume")
+        }
+        if (freshPre.status !in RESUMABLE_STATUSES) {
+            log("boot $id: posture changed to ${freshPre.status} mid-resume — not registering")
+            return Outcome.Skipped(id, "posture ${freshPre.status}")
+        }
         val built = buildPluginFromDisk(id)
         val plugin: SourcePlugin
         val preserveDisabled: Boolean

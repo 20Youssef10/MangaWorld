@@ -186,7 +186,13 @@ class MadaraGuestParityTest {
         val searchFirstSlug: String,
         val searchFirstTitle: String,
         val homeLatestFirstSlug: String,
-        val homeLatestFirstChapter: Float
+        val homeLatestFirstChapter: Float,
+        // Browse (parseMangaGrid) first card — NOT always the latest-rail
+        // first card: grid validity is looser than the latest rail's
+        // (.item-thumb required there), so asq3's browse leads with
+        // one-piece while its latest rail leads with tower-of-god-s3-2
+        // (CI run 49134853631; guest==oracle parity-proven values).
+        val browseFirstSlug: String
     )
 
     private val goldens = mapOf(
@@ -201,7 +207,8 @@ class MadaraGuestParityTest {
             searchFirstSlug = "naruto-digital-colored",
             searchFirstTitle = "Naruto – Digital Colored",
             homeLatestFirstSlug = "tower-of-god-s3-2",
-            homeLatestFirstChapter = 223f
+            homeLatestFirstChapter = 223f,
+            browseFirstSlug = "one-piece"
         ),
         "lekmanga" to Golden(
             detailTitle = "Wanna Go Grocery Shopping Together",
@@ -214,7 +221,8 @@ class MadaraGuestParityTest {
             searchFirstSlug = "naruto-kakashi-x-mina-manga",
             searchFirstTitle = "Naruto : kakashi x Mina manga",
             homeLatestFirstSlug = "wanna-go-grocery-shopping-together",
-            homeLatestFirstChapter = 59f
+            homeLatestFirstChapter = 59f,
+            browseFirstSlug = "wanna-go-grocery-shopping-together"
         ),
         "lekmangaonline" to Golden(
             detailTitle = "Wanna Go Grocery Shopping Together",
@@ -227,7 +235,8 @@ class MadaraGuestParityTest {
             searchFirstSlug = "naruto-kakashi-x-mina-manga",
             searchFirstTitle = "Naruto : kakashi x Mina manga",
             homeLatestFirstSlug = "wanna-go-grocery-shopping-together",
-            homeLatestFirstChapter = 58f
+            homeLatestFirstChapter = 58f,
+            browseFirstSlug = "wanna-go-grocery-shopping-together"
         ),
         "likemanga" to Golden(
             detailTitle = "Wanna Go Grocery Shopping Together",
@@ -240,7 +249,8 @@ class MadaraGuestParityTest {
             searchFirstSlug = "naruto-kakashi-x-mina-manga",
             searchFirstTitle = "Naruto : kakashi x Mina manga",
             homeLatestFirstSlug = "wanna-go-grocery-shopping-together",
-            homeLatestFirstChapter = 59f
+            homeLatestFirstChapter = 59f,
+            browseFirstSlug = "wanna-go-grocery-shopping-together"
         ),
         "linkmanga" to Golden(
             detailTitle = "The Cruelty Of Salvation",
@@ -253,7 +263,8 @@ class MadaraGuestParityTest {
             searchFirstSlug = "naruto-kakashi-x-mina-manga",
             searchFirstTitle = "Naruto : kakashi x Mina manga",
             homeLatestFirstSlug = "the-cruelty-of-salvation",
-            homeLatestFirstChapter = 33f
+            homeLatestFirstChapter = 33f,
+            browseFirstSlug = "the-cruelty-of-salvation"
         ),
         "mangaleko" to Golden(
             detailTitle = "Ceres, the Time Healer",
@@ -266,7 +277,8 @@ class MadaraGuestParityTest {
             searchFirstSlug = "naruto-kakashi-x-mina-manga",
             searchFirstTitle = "Naruto : kakashi x Mina manga",
             homeLatestFirstSlug = "ceres-the-time-healer",
-            homeLatestFirstChapter = 40f
+            homeLatestFirstChapter = 40f,
+            browseFirstSlug = "ceres-the-time-healer"
         ),
         "mangalionz" to Golden(
             detailTitle = "Ceres, the Time Healer",
@@ -279,7 +291,8 @@ class MadaraGuestParityTest {
             searchFirstSlug = "naruto-kakashi-x-mina-manga",
             searchFirstTitle = "Naruto : kakashi x Mina manga",
             homeLatestFirstSlug = "ceres-the-time-healer",
-            homeLatestFirstChapter = 40f
+            homeLatestFirstChapter = 40f,
+            browseFirstSlug = "ceres-the-time-healer"
         )
     )
 
@@ -507,7 +520,7 @@ class MadaraGuestParityTest {
             wasm.browseManga(page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST).getOrThrow()
         )
         assertTrue("${c.id} browse must be non-empty", browse.isNotEmpty())
-        assertEquals("${c.id} browse first slug", g.homeLatestFirstSlug, browse.first().slug)
+        assertEquals("${c.id} browse first slug", g.browseFirstSlug, browse.first().slug)
 
         // getMangaByGenre is structural (adapter browse-with-LATEST).
         val byGenre = decodeGuestList(wasm.getMangaByGenre("Action", 1).getOrThrow())
