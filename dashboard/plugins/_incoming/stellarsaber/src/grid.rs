@@ -10,7 +10,7 @@
 // README.md), never to a quota trap.
 
 use crate::helpers::{
-    clean_text, first_num, fix_cover, parse_full_num, preferred_at, slug_from_href,
+    clean_text, find_sub, first_num, fix_cover, parse_full_num, preferred_at, slug_from_href,
 };
 use crate::host::{parse_doc, select_attr, select_html, select_text};
 use crate::json::{StrList, Writer};
@@ -575,14 +575,46 @@ where
 
 // ─── parseMangaCards (search/browse/genre/popular-fallback) ────────────────
 
+/// Drops wrapper fragments that strictly contain a needle fragment
+/// (e.g. a `.listupd .bs` parent whose only card content is its `.bsx`
+/// child): the base's card-scoped reads on the parent and the child
+/// coincide, and output de-duplicates by slug either way, so parsing the
+/// child fragment alone yields the same DTOs — while fitting the
+/// per-call document quota on pages whose union matches both wrappers
+/// and children (hijala home: 112 union elements, 56 after pruning).
+/// Fragments equal to a needle are kept; order is preserved.
+pub(crate) fn containing_pruned(htmls: &StrList, needles: &StrList) -> StrList {
+    let mut out = StrList::new(htmls.len());
+    for i in 0..htmls.len() {
+        let h = htmls.get_str(i);
+        let mut skip = false;
+        for j in 0..needles.len() {
+            let n = needles.get_str(j);
+            if h != n && find_sub(h, n).is_some() {
+                skip = true;
+                break;
+            }
+        }
+        if !skip {
+            out.push(arena_copy(h.as_bytes()));
+        }
+    }
+    out
+}
+
 pub(crate) fn parse_manga_cards(
     doc: i32,
     base: &str,
     page_url: &str,
     budget: &mut Budget,
 ) -> Cards {
-    // Pattern 1 — standard MangaReader `.bsx` cards.
-    let htmls1 = select_html(doc, union_sel(P1_PARTS));
+    // Pattern 1 — standard MangaReader `.bsx` cards. Wrapper elements
+    // (`.listupd .bs` parents wrapping a `.bsx` child) are pruned before
+    // fragment extraction so the exact scoped path fits the document
+    // budget; see containing_pruned.
+    let union_htmls = select_html(doc, union_sel(P1_PARTS));
+    let bsx_htmls = select_html(doc, ".bsx");
+    let htmls1 = containing_pruned(&union_htmls, &bsx_htmls);
     if !htmls1.is_empty() {
         if budget.can(htmls1.len()) {
             let rows = extract_fragments(&htmls1, page_url, "a[href]", "img", budget);

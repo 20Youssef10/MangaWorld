@@ -6,10 +6,11 @@
 
 use crate::arena_copy;
 use crate::grid::{
-    build_latest, build_p1, build_p2, build_p3, build_sidebar, collect_cards, extract_fragments,
-    seen_push, union_sel, Budget, Cards, Latest, Rows, LATEST_PARTS, P1_PARTS, P3_PARTS,
-    SIDEBAR_PARTS,
+    build_latest, build_p1, build_p2, build_p3, build_sidebar, collect_cards, containing_pruned,
+    extract_fragments, seen_push, union_sel, Budget, Cards, Latest, Rows, LATEST_PARTS, P1_PARTS,
+    P3_PARTS, SIDEBAR_PARTS,
 };
+use crate::helpers::find_sub;
 use crate::host::select_html;
 use crate::json::StrList;
 use crate::parallel::{
@@ -72,6 +73,9 @@ fn latest_from_rows(rows: &Rows, idxs: &StrList, base: &str) -> Latest {
     let mut seen = StrList::new(idxs.len());
     for k in 0..idxs.len() {
         let raw = idxs.get_str(k);
+        if raw == "X" {
+            continue;
+        }
         let i: usize = raw
             .bytes()
             .fold(0usize, |a, b| a * 10 + (b - b'0') as usize);
@@ -96,6 +100,9 @@ where
     let mut seen = StrList::new(idxs.len());
     for k in 0..idxs.len() {
         let raw = idxs.get_str(k);
+        if raw == "X" {
+            continue;
+        }
         let i: usize = raw
             .bytes()
             .fold(0usize, |a, b| a * 10 + (b - b'0') as usize);
@@ -108,17 +115,40 @@ where
     cards
 }
 
-fn idx_list(htmls: &StrList, distinct: &StrList) -> StrList {
+fn idx_list(htmls: &StrList, distinct: &StrList, needles: &StrList) -> StrList {
     let mut out = StrList::new(htmls.len());
     for i in 0..htmls.len() {
         let h = htmls.get_str(i);
-        let mut pos = 0usize;
+        let mut pos: Option<usize> = None;
         for d in 0..distinct.len() {
             if distinct.get_str(d) == h {
-                pos = d;
+                pos = Some(d);
                 break;
             }
         }
+        if pos.is_none() {
+            // Pruned wrapper (e.g. a swiper slide / .bs parent): reuse the
+            // row of the contained `.bsx` needle fragment.
+            for j in 0..needles.len() {
+                let n = needles.get_str(j);
+                if find_sub(h, n).is_some() {
+                    for d in 0..distinct.len() {
+                        if distinct.get_str(d) == n {
+                            pos = Some(d);
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        let pos = match pos {
+            Some(p) => p,
+            None => {
+                out.push(arena_copy(b"X"));
+                continue;
+            }
+        };
         // Decimal row index as bytes (small counts; arena-copied).
         let mut buf = [0u8; 8];
         let mut n = pos;
@@ -145,30 +175,38 @@ pub(crate) fn parse_home(doc: i32, base: &str, page_url: &str, budget: &mut Budg
 
     // Distinct fragment set across latest + Pattern 1 (+ sidebar when the
     // sidebar selector matched anything — otherwise popular reuses cards).
+    // Wrapper fragments containing a `.bsx` needle are pruned (grid.rs
+    // containing_pruned) so the exact fragment path fits the document
+    // budget on wrapper-heavy pages; idx_list maps pruned wrappers back
+    // to their contained needle row.
+    let needles = select_html(doc, ".bsx");
     let mut distinct = StrList::new(latest_htmls.len() + p1_htmls.len() + side_htmls.len());
-    for i in 0..latest_htmls.len() {
-        seen_push(&mut distinct, latest_htmls.get_str(i));
+    let latest_kept = containing_pruned(&latest_htmls, &needles);
+    for i in 0..latest_kept.len() {
+        seen_push(&mut distinct, latest_kept.get_str(i));
     }
-    for i in 0..p1_htmls.len() {
-        seen_push(&mut distinct, p1_htmls.get_str(i));
+    let p1_kept = containing_pruned(&p1_htmls, &needles);
+    for i in 0..p1_kept.len() {
+        seen_push(&mut distinct, p1_kept.get_str(i));
     }
     if side_present {
-        for i in 0..side_htmls.len() {
-            seen_push(&mut distinct, side_htmls.get_str(i));
+        let side_kept = containing_pruned(&side_htmls, &needles);
+        for i in 0..side_kept.len() {
+            seen_push(&mut distinct, side_kept.get_str(i));
         }
     }
 
     if budget.can(distinct.len()) {
         let rows = extract_fragments(&distinct, page_url, "a[href]", "img", budget);
-        let latest_idx = idx_list(&latest_htmls, &distinct);
+        let latest_idx = idx_list(&latest_htmls, &distinct, &needles);
         let latest = latest_from_rows(&rows, &latest_idx, base);
-        let p1_idx = idx_list(&p1_htmls, &distinct);
+        let p1_idx = idx_list(&p1_htmls, &distinct, &needles);
         let p1_cards = cards_from_rows(&rows, &p1_idx, base, build_p1);
         // Popular fallback chain mirrors parsePopularManga -> parseMangaCards:
         // sidebar (when built non-empty) else Patterns 1 -> 2 -> 3.
         let mut popular: Option<Cards> = None;
         if side_present {
-            let side_idx = idx_list(&side_htmls, &distinct);
+            let side_idx = idx_list(&side_htmls, &distinct, &needles);
             let side_cards = cards_from_rows(&rows, &side_idx, base, build_sidebar);
             if !side_cards.slugs.is_empty() {
                 popular = Some(take_cards(&side_cards, 10));

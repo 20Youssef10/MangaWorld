@@ -120,8 +120,12 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     for path in ["/manga/", "/"] {
         let try_url = arena_concat(&[base, path, slug, "/"]);
         if let Some(body) = try_fetch_get_h(try_url, "{}") {
+            log_line("info", "detail: probe fetch ok");
             let d = parse_doc(body, Some(try_url));
-            if is_detail_shape(d) {
+            log_line("info", "detail: probe parsed");
+            let shape_ok = is_detail_shape(d);
+            log_line("info", "detail: probe shape checked");
+            if shape_ok {
                 resolved_url = try_url;
                 doc = d;
                 break;
@@ -129,6 +133,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         }
     }
     if doc == 0 {
+        log_line("info", "detail: final fetch");
         let url = arena_concat(&[base, "/manga/", slug, "/"]);
         doc = parse_doc(fetch_get(url), Some(url));
         resolved_url = url;
