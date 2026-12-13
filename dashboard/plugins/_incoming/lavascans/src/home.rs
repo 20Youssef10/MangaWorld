@@ -195,8 +195,10 @@ pub(crate) fn parse_home(doc: i32, base: &str, page_url: &str, budget: &mut Budg
         }
     }
 
+    crate::host::log_line("info", "home: distinct built");
     if budget.can(distinct.len()) {
         let rows = extract_fragments(&distinct, page_url, "a[href]", "img", budget);
+        crate::host::log_line("info", "home: fragments extracted");
         let latest_idx = idx_list(&latest_htmls, &distinct, &needles);
         let latest = latest_from_rows(&rows, &latest_idx, base);
         let p1_idx = idx_list(&p1_htmls, &distinct, &needles);

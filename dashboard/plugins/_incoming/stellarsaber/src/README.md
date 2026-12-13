@@ -34,7 +34,10 @@ MangaReader branch's override is inert for these ids.
 Layout (split for the 900-line new-file gate; every `.rs` under it):
 
 - `lib.rs` — crate ABI: `mw_*` imports, bump arena, `mw_invoke` dispatch.
-- `json.rs` — JSON writer/reader + arena string lists (areascans verbatim).
+- `json.rs` — JSON writer/reader + arena string lists (areascans base;
+  `parse_string_array` allocates lists at exact element count — the
+  fixed 1,000-item header per select exhausts the arena under
+  fragment-heavy extraction).
 - `host.rs` — `mw_*` wrappers: mandatory `fetch_get*` trap typed, `try_*`
   probes degrade (areascans verbatim).
 - `ctx.rs` — ctx parsing (areascans base) + Phase 8 `config` object +
@@ -184,7 +187,8 @@ this slice):
 
 ## areascans-template reuse decisions
 
-Reused verbatim: `json.rs`, `host.rs` (mandatory-trap + try-probe
+Reused verbatim: `json.rs` (except the exact-count allocation above),
+`host.rs` (mandatory-trap + try-probe
 wrappers), `helpers.rs` (all generic Kotlin helper ports incl.
 `fix_cover`'s same-host http upgrade / foreign-http blank, which is the
 established Issue-4 cover disposition), `ctx.rs` numerics, `lib.rs`

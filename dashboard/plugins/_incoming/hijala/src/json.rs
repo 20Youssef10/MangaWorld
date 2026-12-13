@@ -428,8 +428,46 @@ pub(crate) fn skip_value(input: &[u8], pos: usize) -> usize {
 }
 
 /// Parses a host `mw_select_*` result: JSON array of strings, decoded.
+/// The result list is allocated at the exact element count (counting
+/// pre-pass over the valid host JSON) rather than the host's 1,000-item
+/// cap: fragment-scoped extraction runs ~15 selects per card fragment,
+/// and a fixed 1,000-item header (16 KiB) per select exhausts the 16 MiB
+/// bump arena on fragment-heavy pages (hijala home: ~79 fragments).
 pub(crate) fn parse_string_array(input: &'static [u8]) -> StrList {
-    let mut list = StrList::new(1000);
+    // Counting pre-pass (no allocation): mirror the decode loop's
+    // tokenisation so malformed input traps identically.
+    let count = {
+        let mut pos = skip_ws(input, 0);
+        if pos >= input.len() || input[pos] != b'[' {
+            trap();
+        }
+        pos += 1;
+        pos = skip_ws(input, pos);
+        let mut n = 0usize;
+        loop {
+            pos = skip_ws(input, pos);
+            if pos < input.len() && input[pos] == b']' {
+                break;
+            }
+            match scan_string_end(input, pos) {
+                Some(next) => {
+                    n += 1;
+                    pos = skip_ws(input, next);
+                }
+                None => trap(),
+            }
+            if pos < input.len() && input[pos] == b',' {
+                pos += 1;
+                continue;
+            }
+            if pos < input.len() && input[pos] == b']' {
+                break;
+            }
+            trap();
+        }
+        n
+    };
+    let mut list = StrList::new(count);
     let mut pos = skip_ws(input, 0);
     if pos >= input.len() || input[pos] != b'[' {
         trap();
