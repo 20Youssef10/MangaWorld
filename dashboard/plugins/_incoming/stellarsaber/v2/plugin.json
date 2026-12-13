@@ -11,7 +11,7 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "stellarsaber",
-  "issuedAt": "2026-12-13T12:32:23Z",
+  "issuedAt": "2026-12-13T13:09:50Z",
   "logo": "stellarsaber/v2/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -23,6 +23,6 @@
   "timeoutMs": 30000,
   "version": 2,
   "wasmApi": 1,
-  "wasmSha256": "bf117201ca2e123c741a8dae272c2982a914ef5e4acb07eb8b5ee37accbfc59b",
-  "signature": "ed25519:official-1:7wbhkqfE8Hj/W6peLDKEiGebYLIoi7vBZq6kRpKGMv9sqNzrOFjmRM2BfFBq9bbGOBLklXQwrY2/jZL/yKZJBA=="
+  "wasmSha256": "ab65dc0b4ab9e9f2967509c7de3305d3f6ca5bb6305b4d45dd177644f7a0dd90",
+  "signature": "ed25519:official-1:n6kUcToY1N1OPlBW7flLAxqdw01HdsV9/rDy+l3hV/zhGj+wFe5blJx0/71LZUFgHSIAneMIXvhZgBwriO90BA=="
 }

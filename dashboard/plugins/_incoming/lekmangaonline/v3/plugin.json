@@ -14,7 +14,7 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "lekmangaonline",
-  "issuedAt": "2026-12-13T12:32:23Z",
+  "issuedAt": "2026-12-13T13:09:50Z",
   "logo": "lekmangaonline/v3/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -26,6 +26,6 @@
   "timeoutMs": 30000,
   "version": 3,
   "wasmApi": 1,
-  "wasmSha256": "b754bc6199f0bc0d950496b81d9befeec2883fecca8b02987435d242c04a2202",
-  "signature": "ed25519:official-1:9EtbG1l30iATbhCT7Ut7QWLLtePWjsfSF02ZdOdcy9g1Rnd3CZGwoq6FCDdXd1I1GxRpCv5R5Cg5C6oDa4YlAA=="
+  "wasmSha256": "c72d5c7d64a600a3dcb30ff3e7d3dad285416567540011394c354c258ace9e98",
+  "signature": "ed25519:official-1:Iur/Q02FmBE7kuNyyUyrOxhMcESS7DJqY/KJ9kaO9xzsm33GAnWNwZpmwedDlb+8DBdfwKbAVEMhTBw/nQxaAA=="
 }
