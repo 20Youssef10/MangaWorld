@@ -1,0 +1,36 @@
+{
+  "allowedHosts": [
+    "mangaleknet.com",
+    "mangalek.mangaleknet.com",
+    "tempsolo.mangalik.net",
+    "manga-leko.site",
+    "moon.manga-leko.site",
+    "templuner.manga-leko.site"
+  ],
+  "baseUrl": "https://mangaleknet.com",
+  "config": {
+    "chapterAction": "manga_get_chapters",
+    "chapterListStrategy": "numericAction",
+    "imageRefererPolicy": "chapter",
+    "listPath": "/manga/",
+    "searchAction": "wp-manga-search-manga"
+  },
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "mangaleko",
+  "issuedAt": "2026-12-13T11:39:00Z",
+  "logo": "mangaleko/v4/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا ليكو",
+    "en": "MangaLeko"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 4,
+  "wasmApi": 1,
+  "wasmSha256": "ecb033c0d63843a233b970f946e9f6a59ae846079639f1e85e2664d5080a9c92",
+  "signature": "ed25519:official-1:1p+NspbYHUh4zEkflz2nwaO4JpTDwjeFM6+NdZCEL9rL4p722y8Sp03O5gXp2bAiJKZCBw7vQ03t+WqIMDBKCw=="
+}

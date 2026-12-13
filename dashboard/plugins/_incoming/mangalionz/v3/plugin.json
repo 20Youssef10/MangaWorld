@@ -7,10 +7,10 @@
   "baseUrl": "https://lionzmanga.com",
   "config": {},
   "enabledByDefault": true,
-  "engine": "madara",
+  "engine": "wasm",
   "engineApi": 1,
   "id": "mangalionz",
-  "issuedAt": "2026-12-12T15:24:25Z",
+  "issuedAt": "2026-12-13T11:39:00Z",
   "logo": "mangalionz/v3/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -21,5 +21,7 @@
   "requiresVerification": true,
   "timeoutMs": 30000,
   "version": 3,
-  "signature": "ed25519:official-1:Ud4B9HjlixYsnr3ceColCSwxtgrhhZurqJXA79WpRh5hCvppfzWknB/BuFZC8aVPrCZ35U31Yk0MA69mmC05Dg=="
+  "wasmApi": 1,
+  "wasmSha256": "ecb033c0d63843a233b970f946e9f6a59ae846079639f1e85e2664d5080a9c92",
+  "signature": "ed25519:official-1:K3vSl2aABI7OFvPU5goc5mMNMQAT3K5qjHGyvfZ1N18D74aEZ9nQUnTIAy0turLnoSzPuIEwUEFE19ZMzm7JAg=="
 }

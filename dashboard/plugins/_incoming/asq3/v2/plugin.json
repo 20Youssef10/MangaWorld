@@ -1,0 +1,29 @@
+{
+  "allowedHosts": [
+    "3asq.online"
+  ],
+  "baseUrl": "https://3asq.online",
+  "config": {
+    "chapterAjaxPath": "/ajax/chapters/",
+    "chapterListStrategy": "slugAjax",
+    "searchAction": "wp-manga-search-manga"
+  },
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "asq3",
+  "issuedAt": "2026-12-13T11:39:00Z",
+  "logo": "asq3/v2/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا العاشق",
+    "en": "Asq3"
+  },
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 2,
+  "wasmApi": 1,
+  "wasmSha256": "ecb033c0d63843a233b970f946e9f6a59ae846079639f1e85e2664d5080a9c92",
+  "signature": "ed25519:official-1:2duBzTcZvegTyRbXMpQtpYq1uvi2fDyekrsDGED3bKhnZ1aLFVuRn4YovJwBmvN2OxchRRtc9A3GyusX4vDWDw=="
+}
