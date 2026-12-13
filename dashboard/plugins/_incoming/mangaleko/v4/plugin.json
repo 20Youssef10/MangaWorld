@@ -19,7 +19,7 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "mangaleko",
-  "issuedAt": "2026-12-13T11:39:00Z",
+  "issuedAt": "2026-12-13T12:32:23Z",
   "logo": "mangaleko/v4/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -31,6 +31,6 @@
   "timeoutMs": 30000,
   "version": 4,
   "wasmApi": 1,
-  "wasmSha256": "ecb033c0d63843a233b970f946e9f6a59ae846079639f1e85e2664d5080a9c92",
-  "signature": "ed25519:official-1:1p+NspbYHUh4zEkflz2nwaO4JpTDwjeFM6+NdZCEL9rL4p722y8Sp03O5gXp2bAiJKZCBw7vQ03t+WqIMDBKCw=="
+  "wasmSha256": "b754bc6199f0bc0d950496b81d9befeec2883fecca8b02987435d242c04a2202",
+  "signature": "ed25519:official-1:kZGiAtPdGPN5KZ+l12IapIIxhWXKCs/6AzCWyw2RLaD+7N4VlaJlV151DJEQsUtqkuDW4mLFSDGO/gSaOnSdDQ=="
 }

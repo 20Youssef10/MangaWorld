@@ -12,7 +12,7 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "hijala",
-  "issuedAt": "2026-12-13T11:39:00Z",
+  "issuedAt": "2026-12-13T12:32:23Z",
   "logo": "hijala/v5/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
@@ -24,6 +24,6 @@
   "timeoutMs": 30000,
   "version": 5,
   "wasmApi": 1,
-  "wasmSha256": "317e0aaf6ddc536fb0f0c3a54baa216e8ea37ba47ab78e73469ca825bbf82cae",
-  "signature": "ed25519:official-1:c5CIq9LPyXa0PNmfI3GMNiBnabtwLKL3baLGri07EDd0Aszu2SZiwF0hKnfecBdBGlK3MpYs5oL1sWTdnxqUBA=="
+  "wasmSha256": "bf117201ca2e123c741a8dae272c2982a914ef5e4acb07eb8b5ee37accbfc59b",
+  "signature": "ed25519:official-1:sQI98KBg0xtC3UQGdejA5X4toPMbPQBF5uRt4kfBMCoVMtphoLHF/vUMloGFFu19jkUsX+4I3nE/tp74nY26BQ=="
 }
