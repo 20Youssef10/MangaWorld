@@ -370,6 +370,14 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         },
     );
     log_line("info", arena_concat(&["meta author=", author_name]));
+    log_line(
+        "info",
+        arena_concat(&["meta label0=", meta_labels.get_str(0)]),
+    );
+    log_line(
+        "info",
+        arena_concat(&["meta value0=", meta_values.get_str(0)]),
+    );
 
     // Rating: hijala `[itemprop=ratingValue]` content attr (fixture
     // goldens: content="9.9"), else its text; stellarsaber
