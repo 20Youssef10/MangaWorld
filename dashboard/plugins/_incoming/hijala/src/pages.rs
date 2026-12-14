@@ -172,6 +172,21 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
         return w.packed();
     }
 
+    // Coin-locked chapter (lavascans live 2026-12-14: 0 reader images and
+    // a `.lock-container` block — "This chapter is locked. Please purchase
+    // it to read… Buy now for 30 …coins"; the `.lava-unlock-modal` ships
+    // on free pages too, so it is NOT a signal). Emit the locked sentinel
+    // instead of empty pages: host mapping to ChapterLockedException is
+    // the documented follow-up (README.md §Locked chapters); until it
+    // lands ScriptResultMapping rejects the object shape as a typed
+    // failure, which is strictly better than a silently blank chapter.
+    let lock_boxes = select_html(doc, ".lock-container");
+    if !lock_boxes.is_empty() {
+        let mut w = Writer::new(64);
+        w.s("{\"locked\":true}");
+        return w.packed();
+    }
+
     // ts_reader.run() JSON fallback (base: sources[0].images).
     let htmls = select_html(doc, "html");
     let html: &'static str = if htmls.is_empty() {

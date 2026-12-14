@@ -40,7 +40,7 @@ pub(crate) const SIDEBAR_PARTS: &[&str] = &[
 ];
 pub(crate) const P3_PARTS: &[&str] = &[".listupd li", ".serieslist li"];
 
-const P1_TITLE_SEL: &str = ".tt, .bigor .tt, h3 a, .entry-title, .post-title a";
+const P1_TITLE_SEL: &str = ".tt, .bigor .tt, h3 a, .entry-title, .post-title a, .card__title";
 const LATEST_TITLE_SEL: &str = ".tt, .bigor .adds .epxs";
 const SIDEBAR_TITLE_SEL: &str = ".post-title a, .popular-title, h3 a, h2 a";
 const LEGEND_TITLE_SEL: &str = ".legend-info h3, .legend-title";
@@ -690,7 +690,7 @@ pub(crate) fn parse_manga_cards(
     // Pattern 3 — StellarSaber sidebar list items.
     let htmls3 = select_html(doc, union_sel(P3_PARTS));
     if !htmls3.is_empty() {
-        if budget.can(htmls3.len()) {
+        let cards3 = if budget.can(htmls3.len()) {
             let rows = extract_fragments(
                 &htmls3,
                 page_url,
@@ -698,9 +698,25 @@ pub(crate) fn parse_manga_cards(
                 "img.ts-post-image, img",
                 budget,
             );
-            return collect_cards(&rows, base, build_p3);
+            collect_cards(&rows, base, build_p3)
+        } else {
+            parse_p3_parallel(doc, base, htmls3.len())
+        };
+        if !cards3.slugs.is_empty() {
+            return cards3;
         }
-        return parse_p3_parallel(doc, base, htmls3.len());
+    }
+    // Pattern 4 — FlavoUr home/archive cards (`a.card`, live-verified
+    // 2026-12-14 on stellarsaber home: anchor cards in scroll rows with
+    // `.card__title` + CDN covers). Fragment-scoped extraction with the
+    // Pattern-1 builder chain (title now includes `.card__title`).
+    let htmls4 = select_html(doc, "a.card[href*='/manga/']");
+    if !htmls4.is_empty() {
+        if budget.can(htmls4.len()) {
+            let rows = extract_fragments(&htmls4, page_url, "a[href*='/manga/']", "img", budget);
+            return collect_cards(&rows, base, build_p1);
+        }
+        return crate::parallel::parse_p4_parallel(doc, base, htmls4.len());
     }
     Cards::new(0)
 }

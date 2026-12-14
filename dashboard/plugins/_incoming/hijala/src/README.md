@@ -219,6 +219,31 @@ the ctx (or `config`) host-side; a future id whose host label differs
 
 ## Divergences (guest vs DescriptorScraper/MangaReaderBaseScraper)
 
+Browse forms (2026-12-14 live audit): candidates are tried in order —
+listPath query form, listPath `page/<n>/` path form, root forms
+(`/`, `/page/<n>/`) — with duplicate-page detection (a page whose first
+card equals the family's page-1 first card means pagination is ignored
+live: lavascans `?page=2` renders page 1, so page > 1 returns empty
+instead of fabricating duplicates; hijala's listPath is a Discord
+redirector, so its browse serves from root `/page/<n>/`). Genres falls
+back from listPath to root similarly. FlavoUr (stellarsaber) surfaces
+use additive selectors absent on the other themes: `.detail-poster img`
+cover, `.detail-info__title`, `#detail-desc`, `.volume-group
+a.chapter-item` rows with `chapter-item__number/__title/__date` spans,
+`a.card` home/archive cards (Pattern 4), `.detail-genres a`.
+Locked chapters (lavascans coin rows `.ch-item.locked` +
+`data-coin="yes"`): detail emits `"isPaid":true` per locked chapter and
+pages emits a `{"locked":true}` sentinel when `.lock-container` is
+present with no reader images (the `.lava-unlock-modal` ships on free
+pages too and is never used as a signal). Host mapping follow-ups —
+`ScriptResultMapping.mapChapter` reading `isPaid`, and `mapPages`
+translating the sentinel to `ChapterLockedException` — are specified in
+the iteration report; until they land, locked pages fail typed instead
+of returning silent empty pages, and `isPaid` is ignored host-side.
+Metadata additions beyond the deleted base: author/artist (label rows,
+inner-text value), rating (`[itemprop=ratingValue]` / flavour score),
+alternative titles (`.alternative`, `.detail-info__alt-title`).
+
 Host absolutisation percent-encodes non-ASCII URL bytes
 (`URI.toASCIIString()`) where the base's Jsoup `abs:` keeps raw UTF-8
 (e.g. Korean/Arabic cover/page filenames): `fix_cover`/`fix_page_url`

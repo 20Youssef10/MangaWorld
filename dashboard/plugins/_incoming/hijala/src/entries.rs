@@ -119,6 +119,53 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
 
 // ─── Browse ──────────────────────────────────────────────────────────────────
 
+fn browse_family_url(
+    base: &str,
+    list_path: &str,
+    page: i64,
+    page_s: &str,
+    order: &str,
+    genre_q: &str,
+    family: u8,
+) -> &'static str {
+    match family {
+        // 0: listPath query form (descriptor-era shape).
+        0 => arena_concat(&[base, list_path, "?order=", order, "&page=", page_s, genre_q]),
+        // 1: listPath path pagination (`<listPath>page/<n>/`, WP archive
+        // canonical; stellarsaber live-verified).
+        1 => arena_concat(&[base, list_path, "page/", page_s, "/?order=", order, genre_q]),
+        // 2: root forms — hijala live pagination is WP root `/page/<n>/`
+        // (its manifest listPath /manga/ is a Discord redirector, not a
+        // listing: browser-analysis 2026-12-14).
+        _ => {
+            if page <= 1 {
+                arena_concat(&[base, "/?order=", order, genre_q])
+            } else {
+                arena_concat(&[base, "/page/", page_s, "/?order=", order, genre_q])
+            }
+        }
+    }
+}
+
+fn fetch_browse_cards(
+    url: &str,
+    base: &str,
+    budget: &mut Budget,
+    first: bool,
+) -> Option<crate::grid::Cards> {
+    let body = try_fetch_get_h(url, "{}")?;
+    if !first {
+        budget.spend(1);
+    }
+    let doc = parse_doc(body, Some(base));
+    let cards = parse_manga_cards(doc, base, base, budget);
+    if cards.len() > 0 {
+        Some(cards)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let prefix = ctx.source_prefix();
@@ -129,26 +176,71 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
         _ => "update",
     };
     let list_path = ctx.list_path();
-    let mut url = arena_concat(&[base, list_path, "?order=", order, "&page=", page_text(ctx)]);
-    if let Some(genre) = ctx.genre {
-        if !genre.is_empty() {
-            url = arena_concat(&[url, "&genre[]=", form_encode(genre)]);
-        }
-    }
-    let doc = match try_fetch_get_h(url, "{}") {
-        Some(body) => parse_doc(body, Some(base)),
-        None => {
-            let mut w = Writer::new(16);
-            w.s("[]");
-            return w.packed();
-        }
+    let page = ctx.page_i64();
+    let genre_q: &'static str = match ctx.genre {
+        Some(g) if !g.is_empty() => arena_concat(&["&genre[]=", form_encode(g)]),
+        _ => "",
     };
+    let families: &[u8] = if page <= 1 { &[0, 2] } else { &[0, 1, 2] };
     let mut budget = Budget { used: 1 };
-    let cards = parse_manga_cards(doc, base, base, &mut budget);
+    let mut first = true;
+    let mut seen_any_cards = false;
+    let mut result: Option<crate::grid::Cards> = None;
+    for &fam in families {
+        // Root fallback is only for listPath families that refuse/empty
+        // (hijala's Discord redirector). If a listPath family produced
+        // cards but its pagination is ignored (duplicate check below),
+        // the catalogue genuinely has no page 2 — do not fabricate one
+        // from the WP root index (lavascans live-verified 2026-12-14:
+        // /browse-manga/?page=2 renders page 1, /browse-manga/page/2/
+        // 301s to base).
+        if page > 1 && fam == 2 && seen_any_cards {
+            break;
+        }
+        let page_s = if fam == 0 {
+            page_text(ctx)
+        } else {
+            page_decimal(ctx)
+        };
+        let url = browse_family_url(base, list_path, page, page_s, order, genre_q, fam);
+        let cards = match fetch_browse_cards(url, base, &mut budget, first) {
+            Some(c) => c,
+            None => {
+                first = false;
+                continue;
+            }
+        };
+        first = false;
+        if page > 1 {
+            seen_any_cards = true;
+            // Duplicate detection: same first card as the family's own
+            // page 1 means the pagination param/form is ignored live.
+            let p1_s = if fam == 0 { "1" } else { "1" };
+            let p1_url = browse_family_url(base, list_path, 1, p1_s, order, genre_q, fam);
+            budget.spend(1);
+            let ignored = (|| -> Option<bool> {
+                let body = try_fetch_get_h(p1_url, "{}")?;
+                let doc = parse_doc(body, Some(base));
+                let cards1 = parse_manga_cards(doc, base, base, &mut budget);
+                if cards1.len() == 0 {
+                    return Some(false);
+                }
+                Some(cards.urls.get_str(0) == cards1.urls.get_str(0))
+            })()
+            .unwrap_or(false);
+            if ignored {
+                continue;
+            }
+        }
+        result = Some(cards);
+        break;
+    }
     log_line("info", "browse: cards parsed");
     let mut w = Writer::new(32 * 1024);
     w.push(b'[');
-    write_cards_range(&mut w, &cards, prefix, 0, cards.len());
+    if let Some(cards) = &result {
+        write_cards_range(&mut w, cards, prefix, 0, cards.len());
+    }
     w.push(b']');
     w.packed()
 }
@@ -222,28 +314,38 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
 
 pub(crate) fn entry_genres(ctx: &Ctx) -> i64 {
     let base = ctx.base();
-    let url = arena_concat(&[base, ctx.list_path()]);
-    let doc = match try_fetch_get_h(url, "{}") {
-        Some(body) => parse_doc(body, Some(base)),
-        None => {
-            let mut w = Writer::new(16);
-            w.s("[]");
-            return w.packed();
+    // listPath first; root fallback when the listPath listing does not
+    // serve (hijala's /manga/ is a Discord redirector — the genre filter
+    // labels live on the root home document).
+    let urls: [&'static str; 2] = [
+        arena_concat(&[base, ctx.list_path()]),
+        arena_concat(&[base, "/"]),
+    ];
+    let mut out = StrList::new(0);
+    for url in urls {
+        let body = match try_fetch_get_h(url, "{}") {
+            Some(b) => b,
+            None => continue,
+        };
+        let doc = parse_doc(body, Some(base));
+        let texts = select_text(
+            doc,
+            ".quickfilter .genrez label, .advanced-search .genres label, ul.genrez li label",
+        );
+        let mut seen = StrList::new(texts.len());
+        let mut found = StrList::new(texts.len());
+        for i in 0..texts.len() {
+            let t = clean_text(texts.get_str(i));
+            if t.is_empty() {
+                continue;
+            }
+            if seen_push(&mut seen, t) {
+                found.push(crate::arena_copy(t.as_bytes()));
+            }
         }
-    };
-    let texts = select_text(
-        doc,
-        ".quickfilter .genrez label, .advanced-search .genres label, ul.genrez li label",
-    );
-    let mut seen = StrList::new(texts.len());
-    let mut out = StrList::new(texts.len());
-    for i in 0..texts.len() {
-        let t = clean_text(texts.get_str(i));
-        if t.is_empty() {
-            continue;
-        }
-        if seen_push(&mut seen, t) {
-            out.push(crate::arena_copy(t.as_bytes()));
+        if found.len() > 0 {
+            out = found;
+            break;
         }
     }
     let mut w = Writer::new(8 * 1024);

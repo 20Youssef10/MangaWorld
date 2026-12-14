@@ -14,8 +14,8 @@
 use crate::ctx::Ctx;
 use crate::grid::{seen_push, suffixed, suffixed_union, union_sel};
 use crate::helpers::{
-    clean_text, contains_ci_ascii, first_num, fix_cover, float_id_str, parse_full_num, replace_all,
-    to_static,
+    clean_text, contains_ci_ascii, find_sub, first_num, fix_cover, float_id_str, parse_full_num,
+    replace_all, to_static,
 };
 use crate::host::{
     fetch_get, log_line, parse_doc, resolve_url, select_attr, select_html, select_text,
@@ -35,14 +35,41 @@ const CHAPTER_PARTS: &[&str] = &[
     ".chapters-list a.chapter-item",
 ];
 
+/// Stellarsaber (FlavoUr theme) chapter rows — live-verified 2026-12-14
+/// (`.volume-group a.chapter-item`, 36 rows; the `__items` variant is the
+/// 2026-09-24 audit shape, kept as a harmless superset alternative).
+/// Their number/title/date spans use `chapter-item__*` classes, read via
+/// separate cursor lists below (core chip/date unions stay on
+/// CHAPTER_PARTS so their selector lengths are unchanged).
+const FLAVOR_CHAPTER_PARTS: &[&str] = &[
+    ".volume-group a.chapter-item",
+    ".volume-group__items > a.chapter-item",
+    ".detail-content a.chapter-item",
+];
+
+const CHAPTER_PARTS_ALL: &[&str] = &[
+    "#chapterlist > ul > li",
+    ".eplister > ul > li",
+    ".bxcl ul li",
+    ".ch-list-grid .ch-item",
+    ".chapters-list a.chapter-item",
+    ".volume-group a.chapter-item",
+    ".volume-group__items > a.chapter-item",
+    ".detail-content a.chapter-item",
+];
+
 fn is_detail_shape(doc: i32) -> bool {
-    let titles = select_html(doc, "h1.entry-title, h1.manga-title-large, .lh-title, h1");
+    let titles = select_html(
+        doc,
+        "h1.entry-title, h1.manga-title-large, .lh-title, .detail-info__title, h1",
+    );
     if titles.is_empty() {
         return false;
     }
     let body = select_html(
         doc,
-        "#chapterlist, .eplister, .ch-list-grid, .chapters-list, .entry-content",
+        "#chapterlist, .eplister, .ch-list-grid, .chapters-list, .entry-content, \
+         .detail-content, .volume-group",
     );
     !body.is_empty()
 }
@@ -77,6 +104,7 @@ struct ChapterCols {
     date_texts: StrList,
     has_date_text: StrList,
     urls: StrList,
+    paid: StrList,
 }
 
 impl ChapterCols {
@@ -149,6 +177,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         ".thumb img",
         ".sorthumb img",
         ".lh-poster img",
+        ".detail-poster img",
         ".manga-poster img",
         "img.wp-post-image",
         ".bigcover img",
@@ -192,6 +221,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         ".bigcontent .infox h1",
         ".lh-title",
         ".manga-title",
+        ".detail-info__title",
         "h1",
     ] {
         let texts = select_text(doc, sel);
@@ -213,7 +243,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     let desc_texts = select_text(
         doc,
         ".entry-content, .seriestucont .seriestucontr .wd-full, div.description, \
-         .lh-story-content, .manga-synopsis, .manga-description",
+         .lh-story-content, .manga-synopsis, .manga-description, #detail-desc, .detail-desc",
     );
     let description: &'static str = if desc_texts.is_empty() {
         ""
@@ -242,18 +272,93 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
             break;
         }
     }
+    // Sibling/inner lists computed once and shared with author/artist
+    // extraction below (same uniform-list index assumption as status).
+    let sib_sel = suffixed_union(status_parts, &[" + *"]);
+    let sibs = select_text(doc, sib_sel);
+    let inner_sel = suffixed_union(status_parts, &[" i", " a"]);
+    let inners = select_text(doc, inner_sel);
     if let Some(m) = match_idx {
-        let sib_sel = suffixed_union(status_parts, &[" + *"]);
-        let sibs = select_text(doc, sib_sel);
         if m < sibs.len() {
             status_text = clean_text(sibs.get_str(m));
+        } else if m < inners.len() {
+            status_text = clean_text(inners.get_str(m));
         } else {
-            let inner_sel = suffixed_union(status_parts, &[" i", " a"]);
-            let inners = select_text(doc, inner_sel);
-            if m < inners.len() {
-                status_text = clean_text(inners.get_str(m));
-            } else {
-                status_text = clean_text(rows.get_str(m));
+            status_text = clean_text(rows.get_str(m));
+        }
+    }
+
+    // Author/artist (full-metadata pass, 2026-12-14 reports): first
+    // label-matched meta row; value = inner i/a text (tsinfo shape:
+    // "المؤلف <i>name</i>"), else row text with the label stripped.
+    // Unlike status, the sibling text is NOT used (it is the NEXT row).
+    let meta_value = |keys: &[&str]| -> &'static str {
+        for i in 0..rows.len() {
+            let r = rows.get_str(i);
+            let hit = keys
+                .iter()
+                .find(|k| r.contains(**k) || contains_ci_ascii(r, k));
+            if let Some(key) = hit {
+                if i < inners.len() {
+                    let v = clean_text(inners.get_str(i));
+                    if !v.is_empty() {
+                        return v;
+                    }
+                }
+                let cleaned = clean_text(r);
+                return match find_sub(cleaned, key) {
+                    Some(idx) => {
+                        let mut rest = &cleaned[idx + key.len()..];
+                        while let Some(stripped) =
+                            rest.strip_prefix(':').or_else(|| rest.strip_prefix(' '))
+                        {
+                            rest = stripped;
+                        }
+                        clean_text(rest)
+                    }
+                    None => cleaned,
+                };
+            }
+        }
+        ""
+    };
+    let author_name = meta_value(&["المؤلف", "author"]);
+    let artist_name = meta_value(&["الرسام", "artist"]);
+
+    // Rating: hijala `[itemprop=ratingValue]` content attr (fixture
+    // goldens: content="9.9"), else its text; stellarsaber
+    // `.detail-rating__score` text (2026-09-24 audit shape, absent on
+    // the 2026-12-14 live sample — emits only when present).
+    let mut rating: Option<(bool, &'static str, Option<&'static str>)> = None;
+    let rv = select_attr(doc, "[itemprop=\"ratingValue\"]", "content");
+    if !rv.get_str(0).is_empty() {
+        if let Some((neg, ip, fp, _)) = parse_full_num(rv.get_str(0)) {
+            rating = Some((neg, ip, fp));
+        }
+    }
+    if rating.is_none() {
+        let rt = select_text(doc, "[itemprop=\"ratingValue\"]");
+        if let Some((ip, fp, _)) = first_num(rt.get_str(0)) {
+            rating = Some((false, ip, fp));
+        }
+    }
+    if rating.is_none() {
+        let st = select_text(doc, ".detail-rating__score");
+        if let Some((ip, fp, _)) = first_num(st.get_str(0)) {
+            rating = Some((false, ip, fp));
+        }
+    }
+
+    // Alternative titles (hijala `span.alternative`; stellarsaber
+    // `.detail-info__alt-title`, live-verified 2026-12-14).
+    let mut alt_titles = StrList::new(4);
+    let mut seen_alt = StrList::new(4);
+    for sel in [".alternative", ".detail-info__alt-title"] {
+        let texts = select_text(doc, sel);
+        for i in 0..texts.len() {
+            let t = clean_text(texts.get_str(i));
+            if !t.is_empty() && seen_push(&mut seen_alt, t) {
+                alt_titles.push(arena_copy(t.as_bytes()));
             }
         }
     }
@@ -263,7 +368,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     let genre_texts = select_text(
         doc,
         ".seriestugenre a, .wd-full .mgen > a, .genre-info a, ul.genrez li label, \
-         .lh-meta-item a[href*='genre'], .manga-tags a",
+         .lh-meta-item a[href*='genre'], .manga-tags a, .lh-genres a, .detail-genres a",
     );
     let mut genres = StrList::new(genre_texts.len());
     let mut seen_genres = StrList::new(genre_texts.len());
@@ -293,10 +398,14 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
             ""
         };
 
-    // Chapters (parallel lists; see file header).
-    let chap_sel = union_sel(CHAPTER_PARTS);
+    // Chapters (parallel lists; see file header). Row/href/attr lists use
+    // the full part set (core + FlavoUr); chip/date subsequence lists stay
+    // on the core parts (selector-length budget), with FlavoUr
+    // number/title/date spans as separate cursor lists consumed only
+    // when the core chip/date is absent for the row.
+    let chap_sel = union_sel(CHAPTER_PARTS_ALL);
     let outer_hrefs = select_attr(doc, chap_sel, "href");
-    let inner_hrefs = select_attr(doc, suffixed(CHAPTER_PARTS, " a[href]"), "href");
+    let inner_hrefs = select_attr(doc, suffixed(CHAPTER_PARTS_ALL, " a[href]"), "href");
     let data_num = select_attr(doc, chap_sel, "data-num");
     let data_ch = select_attr(doc, chap_sel, "data-ch");
     let chap_elems = select_text(
@@ -307,6 +416,17 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         doc,
         suffixed_union(CHAPTER_PARTS, &[" .chapterdate", " .ch-date", " .dt a"]),
     );
+    let flavor_nums = select_text(
+        doc,
+        suffixed(FLAVOR_CHAPTER_PARTS, " .chapter-item__number"),
+    );
+    let flavor_titles = select_text(doc, suffixed(FLAVOR_CHAPTER_PARTS, " .chapter-item__title"));
+    let flavor_dates = select_text(doc, suffixed(FLAVOR_CHAPTER_PARTS, " .chapter-item__date"));
+    // Coin-locked rows (lavascans live 2026-12-14: `.ch-item.locked` +
+    // data-coin="yes"; free rows are `.ch-item.free` + data-coin="no").
+    // Both lists are index-aligned with outer_hrefs (same selector).
+    let data_coin = select_attr(doc, chap_sel, "data-coin");
+    let row_classes = select_attr(doc, chap_sel, "class");
 
     log_line("info", "detail: chapter lists done");
     let cap = outer_hrefs.len();
@@ -320,8 +440,10 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         date_texts: StrList::new(cap),
         has_date_text: StrList::new(cap),
         urls: StrList::new(cap),
+        paid: StrList::new(cap),
     };
     let (mut inner_cur, mut chap_cur, mut date_cur) = (0usize, 0usize, 0usize);
+    let (mut fnum_cur, mut ftitle_cur, mut fdate_cur) = (0usize, 0usize, 0usize);
     for i in 0..cap {
         // Consume this row's chip/date slots up-front (uniform assumption):
         // the base reads them per-row regardless of the number source.
@@ -335,6 +457,29 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         let (date_present, date_text_raw) = if date_cur < date_elems.len() {
             let t: &'static str = date_elems.get_str(date_cur);
             date_cur += 1;
+            (true, t)
+        } else {
+            (false, "")
+        };
+        // FlavoUr spans: consumed only when the core chip/date is absent
+        // for this row (theme pages are uniform; mixed pages approximate).
+        let (fnum_present, fnum_text) = if !chap_present && fnum_cur < flavor_nums.len() {
+            let t: &'static str = flavor_nums.get_str(fnum_cur);
+            fnum_cur += 1;
+            (true, t)
+        } else {
+            (false, "")
+        };
+        let (ftitle_present, ftitle_text) = if !chap_present && ftitle_cur < flavor_titles.len() {
+            let t: &'static str = flavor_titles.get_str(ftitle_cur);
+            ftitle_cur += 1;
+            (true, t)
+        } else {
+            (false, "")
+        };
+        let (fdate_present, fdate_text) = if !date_present && fdate_cur < flavor_dates.len() {
+            let t: &'static str = flavor_dates.get_str(fdate_cur);
+            fdate_cur += 1;
             (true, t)
         } else {
             (false, "")
@@ -356,6 +501,8 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
                 Some((neg, ip, fp, _)) => Some((neg, ip, fp)),
                 None => match if chap_present {
                     first_num(chap_text)
+                } else if fnum_present {
+                    first_num(fnum_text)
                 } else {
                     None
                 } {
@@ -376,17 +523,30 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
             let cleaned = clean_text(chap_text);
             let replaced = replace_all(cleaned, "الفصل", "");
             replaced.trim()
+        } else if ftitle_present {
+            clean_text(ftitle_text)
+        } else if fnum_present {
+            let cleaned = clean_text(fnum_text);
+            let replaced = replace_all(cleaned, "الفصل", "");
+            replaced.trim()
         } else {
             ""
         };
-        let show_title = chap_present && !title_val.is_empty();
+        let show_title = (chap_present || ftitle_present || fnum_present) && !title_val.is_empty();
 
         let (dt_present, dt_clean, epoch) = if date_present {
             let c = clean_text(date_text_raw);
             (true, c, parse_arabic_date(c))
+        } else if fdate_present {
+            // FlavoUr relative dates ("منذ 4 أيام"): preserved as dateText,
+            // epoch stays None (not the absolute shape parseArabicDate takes).
+            let c = clean_text(fdate_text);
+            (true, c, parse_arabic_date(c))
         } else {
             (false, "", None)
         };
+        let is_paid =
+            data_coin.get_str(i).trim() == "yes" || row_classes.get_str(i).contains("locked");
 
         cols.negs.push(arena_copy(if neg { b"1" } else { b"0" }));
         cols.ints.push(arena_copy(int_part.as_bytes()));
@@ -404,6 +564,8 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         cols.has_date_text
             .push(arena_copy(if dt_present { b"1" } else { b"0" }));
         cols.urls.push(arena_copy(href.as_bytes()));
+        cols.paid
+            .push(arena_copy(if is_paid { b"1" } else { b"0" }));
     }
 
     // Ownership gate (hijala only, config-present) with the base's
@@ -463,6 +625,16 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     w.quoted(cover);
     w.s(",\"description\":");
     w.quoted(description);
+    if !alt_titles.is_empty() {
+        w.s(",\"alternativeTitles\":[");
+        for i in 0..alt_titles.len() {
+            if i > 0 {
+                w.push(b',');
+            }
+            w.quoted(alt_titles.get_str(i));
+        }
+        w.push(b']');
+    }
     w.s(",\"genres\":[");
     for i in 0..genres.len() {
         if i > 0 {
@@ -485,6 +657,18 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     if !status_text.is_empty() {
         w.s(",\"status\":");
         w.quoted(status_text);
+    }
+    if !author_name.is_empty() {
+        w.s(",\"authorName\":");
+        w.quoted(author_name);
+    }
+    if !artist_name.is_empty() {
+        w.s(",\"artistName\":");
+        w.quoted(artist_name);
+    }
+    if let Some((neg, ip, fp)) = rating {
+        w.s(",\"rating\":");
+        w.number_parts(neg, ip, fp);
     }
     w.s(",\"totalChapters\":");
     w.num_u64(total as u64);
@@ -557,6 +741,9 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         }
         w.s(",\"url\":");
         w.quoted(cols.urls.get_str(idx));
+        if cols.paid.get_str(idx) == "1" {
+            w.s(",\"isPaid\":true");
+        }
         if cols.has_date_text.get_str(idx) == "1" {
             let epoch_s = cols.dates.get_str(idx);
             if !epoch_s.is_empty() {

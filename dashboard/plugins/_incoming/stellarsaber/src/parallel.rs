@@ -173,6 +173,50 @@ pub(crate) fn parse_p3_parallel(doc: i32, base: &str, count: usize) -> Cards {
     cards
 }
 
+/// FlavoUr `a.card` anchors: the card IS the anchor, so href/title/img
+/// lists are index-aligned by construction (one title + one img per
+/// card on the live home page); the Pattern-1 title chain applies.
+pub(crate) fn parse_p4_parallel(doc: i32, base: &str, count: usize) -> Cards {
+    let card_sel = "a.card[href*='/manga/']";
+    let links = select_attr(doc, card_sel, "href");
+    let link_titles = select_attr(doc, card_sel, "title");
+    let img_sel = "a.card[href*='/manga/'] img";
+    let img_ds = select_attr(doc, img_sel, "data-src");
+    let img_lz = select_attr(doc, img_sel, "data-lazy-src");
+    let img_srcs = select_attr(doc, img_sel, "src");
+    let img_alts = select_attr(doc, img_sel, "alt");
+    let titles = select_text(doc, "a.card[href*='/manga/'] .card__title");
+    let mut cards = Cards::new(count);
+    let mut seen = StrList::new(count);
+    for i in 0..links.len() {
+        let href = links.get_str(i);
+        let slug = crate::mr::slug_latest(href);
+        if slug.is_empty() || slug == "manga" {
+            continue;
+        }
+        let cover = fix_cover(base, preferred_at(i, (&img_ds, &img_lz, &img_srcs)));
+        let title: &'static str = if i < titles.len() {
+            clean_text(titles.get_str(i))
+        } else if i < img_alts.len() {
+            clean_text(img_alts.get_str(i))
+        } else {
+            let t = clean_text(link_titles.get_str(i));
+            if t.is_empty() {
+                slug
+            } else {
+                t
+            }
+        };
+        if title.is_empty() {
+            continue;
+        }
+        if seen_push(&mut seen, slug) {
+            cards.push(slug, title, cover, href);
+        }
+    }
+    cards
+}
+
 pub(crate) fn parse_latest_parallel(doc: i32, base: &str, count: usize) -> Latest {
     let link_sel = suffixed_union(LATEST_PARTS, &[" a[href]"]);
     let links = select_attr(doc, link_sel, "href");
@@ -343,6 +387,13 @@ pub(crate) fn pattern23_parallel(doc: i32, base: &str) -> Cards {
     let htmls3 = select_html(doc, union_sel(P3_PARTS));
     if !htmls3.is_empty() {
         let cards = parse_p3_parallel(doc, base, htmls3.len());
+        if !cards.slugs.is_empty() {
+            return crate::home::take_cards(&cards, 10);
+        }
+    }
+    let htmls4 = select_html(doc, "a.card[href*='/manga/']");
+    if !htmls4.is_empty() {
+        let cards = parse_p4_parallel(doc, base, htmls4.len());
         return crate::home::take_cards(&cards, 10);
     }
     Cards::new(0)

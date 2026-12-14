@@ -52,9 +52,26 @@ fn pattern23_cards(doc: i32, base: &str, page_url: &str, budget: &mut Budget) ->
                 budget,
             );
             let cards = collect_cards(&rows, base, build_p3);
+            if !cards.slugs.is_empty() {
+                return take_cards(&cards, 10);
+            }
+        } else {
+            let cards = parse_p3_parallel(doc, base, htmls3.len());
+            if !cards.slugs.is_empty() {
+                return take_cards(&cards, 10);
+            }
+        }
+    }
+    // Pattern 4 — FlavoUr `a.card` home cards (featured/trending source
+    // on stellarsaber live home; see grid.rs Pattern 4).
+    let htmls4 = select_html(doc, "a.card[href*='/manga/']");
+    if !htmls4.is_empty() {
+        if budget.can(htmls4.len()) {
+            let rows = extract_fragments(&htmls4, page_url, "a[href*='/manga/']", "img", budget);
+            let cards = collect_cards(&rows, base, build_p1);
             return take_cards(&cards, 10);
         }
-        let cards = parse_p3_parallel(doc, base, htmls3.len());
+        let cards = crate::parallel::parse_p4_parallel(doc, base, htmls4.len());
         return take_cards(&cards, 10);
     }
     Cards::new(0)

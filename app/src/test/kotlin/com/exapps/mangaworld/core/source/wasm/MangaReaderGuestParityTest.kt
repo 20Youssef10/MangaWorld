@@ -112,7 +112,12 @@ class MangaReaderGuestParityTest {
         val firstPageUrl: String,
         val searchFirstSlug: String?,
         val searchFirstTitle: String?,
-        val browseFirstSlug: String
+        val browseFirstSlug: String,
+        // Full-metadata pass (browser-analysis 2026-12-14): hijala tsinfo
+        // label rows + ratingValue from the captured detail fixture.
+        val detailAuthor: String? = null,
+        val detailArtist: String? = null,
+        val detailRating: Float? = null
     )
 
     private val goldens = mapOf(
@@ -130,7 +135,10 @@ class MangaReaderGuestParityTest {
             firstPageUrl = "https://hijala.com/wp-content/uploads/manga/e505683f/image_0.jpg",
             searchFirstSlug = null,
             searchFirstTitle = null,
-            browseFirstSlug = "lookism"
+            browseFirstSlug = "lookism",
+            detailAuthor = "تشوجونج 추공 (Chugong)",
+            detailArtist = "GEE So-Lyung, Redice Studio",
+            detailRating = 9.9f
         ),
         "lavascans" to Golden(
             homeFeaturedFirstSlug = "rise-of-the-god-slaying-master",
@@ -326,6 +334,15 @@ class MangaReaderGuestParityTest {
             assertEquals("${spec.id} detail chapter count", g.chapterCount, actual.chapters.size)
             assertEquals("${spec.id} detail first chapter number", g.firstChapterNumber, actual.chapters.first().number)
             assertEquals("${spec.id} detail first chapter url", g.firstChapterUrl, actual.chapters.first().url)
+            g.detailAuthor?.let {
+                assertEquals("${spec.id} detail author (tsinfo label row)", it, actual.authorName)
+            }
+            g.detailArtist?.let {
+                assertEquals("${spec.id} detail artist (tsinfo label row)", it, actual.artistName)
+            }
+            g.detailRating?.let {
+                assertEquals("${spec.id} detail rating (ratingValue)", it, actual.rating)
+            }
         }
     }
 
@@ -428,5 +445,77 @@ class MangaReaderGuestParityTest {
         val (wasm, _) = wasmScraper(hijala, bodies)
         val numbers = wasm.getMangaDetail("solo-leveling").getOrThrow().chapters.map { it.number }
         assertEquals("guest must filter the foreign row like hijalaOwnsChapter", listOf(2f), numbers)
+    }
+
+    /**
+     * Hijala browse pagination (browser-analysis hijala.md site map +
+     * 2026-12-14 closure): manifest listPath /manga/ is a Discord
+     * redirector, not a listing; real pagination is WP root /page/<n>/.
+     * List-family forms stay unmapped here (empty answers, as the bridge
+     * refusal of the redirect hop produces); page 2 must come from the
+     * root form with the page-2 fixture's own first card.
+     */
+    @Test
+    fun hijalaBrowseUsesRootPagination() = runBlocking {
+        val bodies = guestBodies(hijala)
+        bodies["https://hijala.com/page/2/?order=update"] =
+            fixtureBytes("hijala_page2_sample.html")
+        val (wasm, fetcher) = wasmScraper(hijala, bodies)
+        val actual = withGuestLogs(hijala) {
+            wasm.browseManga(
+                page = 2, genre = null, status = null, type = null, sortBy = SortBy.LATEST
+            ).getOrThrow()
+        }
+        assertTrue(
+            "guest must fetch the root /page/2/ form: ${fetcher.seen.map { it.url }}",
+            fetcher.seen.any { it.url == "https://hijala.com/page/2/?order=update" }
+        )
+        assertEquals("berserk", actual.first().slug)
+    }
+
+    /**
+     * Lavascans browse pagination is ignored live (browser-analysis
+     * lavascans.md closure 2026-12-14: ?page=2 renders page 1,
+     * /browse-manga/page/2/ 301s to base). The guest must return empty
+     * for page 2 instead of fabricating duplicate page-1 cards.
+     */
+    @Test
+    fun lavascansBrowsePage2IgnoredReturnsEmpty() = runBlocking {
+        val bodies = guestBodies(lavascans)
+        bodies["https://lavascans.com/browse-manga/?order=update&page=2"] =
+            fixtureBytes("lavascans_home.html")
+        val (wasm, _) = wasmScraper(lavascans, bodies)
+        val actual = withGuestLogs(lavascans) {
+            wasm.browseManga(
+                page = 2, genre = null, status = null, type = null, sortBy = SortBy.LATEST
+            ).getOrThrow()
+        }
+        assertTrue("lavascans page 2 must not fabricate page-1 duplicates", actual.isEmpty())
+    }
+
+    /**
+     * Coin-locked lavascans chapter (derived fixture, see
+     * lavascans_locked_sample.html provenance): the guest emits the
+     * {"locked":true} sentinel instead of empty pages. Until the host
+     * locked-mapping lands (orchestrator follow-up), ScriptResultMapping
+     * rejects the object shape, so the DTO result is a typed failure —
+     * asserted here as the interim contract (update to
+     * ChapterLockedException when the mapping lands).
+     */
+    @Test
+    fun lavascansLockedChapterSurfacesFailureNotEmptyPages() = runBlocking {
+        val lockedUrl = "https://lavascans.com/the-chosen-hunter-returns-to-the-top-chapter-20/"
+        val bodies = guestBodies(lavascans)
+        bodies[lockedUrl] = fixtureBytes("lavascans_locked_sample.html")
+        val (wasm, fetcher) = wasmScraper(lavascans, bodies)
+        val result = withGuestLogs(lavascans) { wasm.getChapterPages(lockedUrl) }
+        assertTrue(
+            "locked chapter must fetch its document: ${fetcher.seen.map { it.url }}",
+            fetcher.seen.any { it.url == lockedUrl }
+        )
+        assertTrue(
+            "locked chapter must fail typed, not return empty pages: $result",
+            result.isFailure
+        )
     }
 }
