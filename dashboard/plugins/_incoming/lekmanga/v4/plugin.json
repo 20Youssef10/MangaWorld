@@ -1,0 +1,35 @@
+{
+  "allowedHosts": [
+    "mangaleknet.com",
+    "mangalek.mangaleknet.com",
+    "tempsolo.mangalik.net",
+    "mangalik.net",
+    "io.mangalik.net"
+  ],
+  "baseUrl": "https://mangaleknet.com",
+  "config": {
+    "chapterAction": "manga_get_chapters",
+    "chapterListStrategy": "numericAction",
+    "imageRefererPolicy": "chapter",
+    "listPath": "/manga/",
+    "searchAction": "wp-manga-search-manga"
+  },
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "lekmanga",
+  "issuedAt": "2026-12-14T13:54:48Z",
+  "logo": "lekmanga/v4/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا ليك",
+    "en": "LekManga"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 4,
+  "wasmApi": 1,
+  "wasmSha256": "23fb57dc67b5c24fda9385336dff72f47d5e1de0f6c0dc25ecf0892471ed269f",
+  "signature": "ed25519:official-1:c6pWvNkXYtL5g5HQjH61AGmZxrQexJCL/Lw+kiNXFcv87aabAFhEvyqtteynKJPfOOVhwrFynhgw+//TZdBADA=="
+}
