@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 16,
-    "identityHash": "3f4b35153ac7650a4a7be60304c6bf5a",
+    "identityHash": "20ef67969019aadece1deee9ad368f3b",
     "entities": [
       {
         "tableName": "favorites",
@@ -864,7 +864,7 @@
       },
       {
         "tableName": "plugin_index",
-        "createSql": "CREATE TABLE IF NOT EXISTS `plugin_index` (`id` TEXT NOT NULL, `activeVersion` INTEGER, `previousVersion` INTEGER, `origin` TEXT NOT NULL, `status` TEXT NOT NULL, `manifestJson` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `activeVersion` INTEGER, `previousVersion` INTEGER, `origin` TEXT NOT NULL, `status` TEXT NOT NULL, `manifestJson` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -922,7 +922,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3f4b35153ac7650a4a7be60304c6bf5a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '20ef67969019aadece1deee9ad368f3b')"
     ]
   }
 }

@@ -68,18 +68,20 @@ jobs:
           # if any version is missing instead of discovering it on devices.
           #
           # Backfill provenance (H-5 correction, 2026-12-14): 8..13 and 15
-          # are hand-derived derivations reconstructed from the historical
+          # remain hand-derived derivations reconstructed from the historical
           # MIGRATION_8_9…_12_13 statements (NOT KSP-originals) — they exist so
-          # the 8→16 chain can execute at all. 16.json is likewise NOT a
-          # KSP-original: commit d345a2fd records it as "derived from
-          # 15.json + plugin_index, pending CI KSP regeneration", and that
-          # regeneration never landed (8,9,10,11,12,13,15,16 share one
-          # identityHash; 16.json's plugin_index block is the only literal
-          # table-name createSql among 78 entity blocks). Only 14.json
-          # carries a KSP-consistent fingerprint (unique identityHash;
-          # committed from the CI room-schemas artifact in 3af4be4b). The
-          # drift gate below was passing vacuously — see the Generate Room
-          # Schemas step. Never hand-edit identityHash or createSql in a
+          # the 8→16 chain can execute at all. 14.json is a genuine KSP export
+          # (unique identityHash; committed from the CI room-schemas artifact
+          # in 3af4be4b), and the committed 16.json is likewise the genuine
+          # CI-regenerated export from run 49389878135 (2026-12-14), installed
+          # verbatim after the Generate step below was fixed to delete +
+          # force-rerun — it replaced the hand-derived file from d345a2fd
+          # ("derived from 15.json + plugin_index, pending CI KSP
+          # regeneration"), whose copied 3f4b3515… identityHash and literal
+          # plugin_index table name were the fingerprints of that derivation
+          # (since 8,9,10,11,12,13,15 still share that placeholder hash).
+          # The drift gate below passed vacuously before that fix — see the
+          # Generate Room Schemas step. Never hand-edit identityHash or createSql in a
           # schema JSON: a fabricated hash is the defect, not the cure. The
           # executed behavioural proof is the on-device MigrationDeviceTest
           # (14→16, 15→16, guard) — not this presence check. See
@@ -326,10 +328,12 @@ jobs:
       # the historical tags). Force the processor with --rerun-tasks and
       # remove the committed current-version export first (the v14 export
       # in 3af4be4b was created when no 14.json existed). The drift step
-      # below then compares a real regeneration against the committed file;
-      # until the regenerated 16.json is committed from the artifact, this
-      # job is EXPECTED RED at the drift step, while the always() upload
-      # still publishes the KSP export for retrieval (Round 2).
+      # below then compares a real regeneration against the committed file.
+      # The committed 16.json is the CI-regenerated export from run
+      # 49389878135 (2026-12-14), and this delete + force-rerun now
+      # genuinely exercises the Room processor on every build; the
+      # always() upload still publishes the KSP export as the room-schemas
+      # artifact.
       - name: Generate Room Schemas
         run: |
           set -euo pipefail

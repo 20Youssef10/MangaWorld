@@ -126,8 +126,9 @@ class MigrationDeviceTest {
 
     @Test
     fun migration8to9_recreatesStaleColumnTablesAndPreservesRows() {
-        // F4 (H-5 triage): the committed 8.json carries neither stale column,
-        // so no MigrationTestHelper-created v8 database can enter the
+        // F4 (H-5 triage): the committed 8.json is idealised (hand-derived)
+        // and carries neither stale column, so no MigrationTestHelper-created
+        // v8 database can enter the
         // recreation branches of MIGRATION_8_9. Hand-build the stale-column
         // variant (same FrameworkSQLiteOpenHelperFactory pattern as the
         // guard test above), seed rows, run the migration directly, and
@@ -197,20 +198,24 @@ class MigrationDeviceTest {
      * `defaultValue` (Room-canonical catch — `@ColumnInfo(defaultValue=...)`
      * is absent codebase-wide).
      *
-     * Provenance correction (H-5, 2026-12-14): the committed 16.json is NOT
-     * a KSP-original — commit d345a2fd records it as derived from 15.json +
-     * plugin_index "pending CI KSP regeneration", and its fingerprints
-     * agree (identityHash shared with 8,9,10,11,12,13,15; plugin_index is
-     * the only literal-table-name createSql of 78 entity blocks). An earlier
-     * version of this KDoc claimed byte-identity with the CI KSP artifact as
-     * proof strict comparison was unnecessary; that claim is withdrawn — the
-     * artifact uploaded at HEAD was byte-identical to the committed files
+     * Provenance correction (H-5, 2026-12-14): 14.json is a genuine KSP
+     * export (commit 3af4be4b, from the CI room-schemas artifact) and the
+     * committed 16.json is likewise genuine KSP-generated — regenerated in
+     * CI run 49389878135 (2026-12-14) after the Generate step was fixed to
+     * delete + force-rerun, and installed verbatim. That replaced the
+     * hand-derived 16.json from d345a2fd (derived from 15.json +
+     * plugin_index "pending CI KSP regeneration"; copied 3f4b3515…
+     * identityHash, literal plugin_index table name). An earlier version of
+     * this KDoc claimed byte-identity with the CI KSP artifact as proof
+     * strict comparison was unnecessary; that claim was withdrawn — at HEAD
+     * the uploaded artifact was byte-identical to the committed files only
      * because the KSP step was UP-TO-DATE and never rewrote them (run
-     * 49334312372). Until the regenerated 16.json is committed from the
-     * forced-regeneration artifact, this test asserts *behaviour* (each
-     * migration applies without crash and seeded rows survive intact) and
-     * semantic shape, not KSP provenance. See
-     * tmp/review/fix-DB-schema-provenance-2026-12-14.md.
+     * 49334312372). 8..13 and 15 remain hand-derived (15's identityHash is
+     * the copied 3f4b3515… placeholder), so this test still asserts
+     * *behaviour* (each migration applies without crash and seeded rows
+     * survive intact) and semantic shape for the chain as a whole. See
+     * tmp/review/fix-DB-schema-provenance-2026-12-14.md (§1-3) and CI run
+     * 49389878135.
      */
     @Test
     fun migrate8to16_fullChainSurvivesSeedData() {
