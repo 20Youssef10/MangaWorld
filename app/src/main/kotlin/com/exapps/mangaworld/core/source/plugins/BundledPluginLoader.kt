@@ -280,8 +280,22 @@ class BundledPluginLoader @Inject constructor(
                     is SourceRegistry.RegisterOutcome.Refused -> {
                         // Consent-gated (requiresPermission) pilots must never auto-enable:
                         // keep the verified payload staged, keep serving the builtin.
-                        index.get(id)?.let { rec ->
-                            index.put(rec.copy(status = PluginStatus.DISABLED))
+                        // H-1 + Round-3 B-F2: locked flip on the freshest row,
+                        // guarded like markEnabled — a safety state
+                        // (QUARANTINED/REVOKED) landed by a concurrent sync/
+                        // kill lane between persist and this flip is never
+                        // overwritten with DISABLED (that would relabel a
+                        // revocation as an ordinary consent hold). Fresh
+                        // pointers are preserved by copy().
+                        store.mutateRecord(id) { current ->
+                            if (current == null || current.status in SAFETY_STATUSES) {
+                                null
+                            } else {
+                                current.copy(
+                                    status = PluginStatus.DISABLED,
+                                    updatedAt = System.currentTimeMillis()
+                                )
+                            }
                         }
                         Outcome.Skipped(id, reg.reason)
                     }
@@ -322,13 +336,16 @@ class BundledPluginLoader @Inject constructor(
     }
 
     private suspend fun markEnabled(id: String) {
-        index.get(id)?.let { rec ->
-            // v9.2.5 (audit B1): belt-and-braces. Even if a caller reaches here
-            // with stale intent, a safety state is never overwritten — losing
-            // QUARANTINED/REVOKED would re-admit a payload the app deliberately
-            // isolated.
-            if (rec.status in SAFETY_STATUSES) return@let
-            index.put(rec.copy(status = PluginStatus.ENABLED))
+        // v9.2.5 (audit B1): belt-and-braces. Even if a caller reaches here
+        // with stale intent, a safety state is never overwritten — losing
+        // QUARANTINED/REVOKED would re-admit a payload the app deliberately
+        // isolated. H-1: the safety check and the put are now ONE locked step
+        // (mutateRecord evaluates the transform on the freshest row under
+        // payloadLock), so a quarantine/revocation landing between a caller's
+        // read and this flip can no longer be clobbered.
+        store.mutateRecord(id) { current ->
+            if (current == null || current.status in SAFETY_STATUSES) null
+            else current.copy(status = PluginStatus.ENABLED)
         }
     }
 
@@ -356,9 +373,11 @@ class BundledPluginLoader @Inject constructor(
         val dir = File(
             PluginStorage.versionDir(File(context.filesDir, "plugins").path, id, version)
         )
-        val bytes = File(dir, "plugin.json").takeIf { it.isFile }
-            ?.let { runCatching { it.readBytes() }.getOrNull() }
-            ?: return DiskBuild.NoPayload
+        // D-10: bounded stored-file read (length pre-check + CappedBytes) —
+        // an oversize planted manifest is NoPayload, never buffered whole.
+        val bytes = readBoundedOrNull(
+            File(dir, "plugin.json"), ManifestParser.MAX_MANIFEST_BYTES.toLong()
+        ) ?: return DiskBuild.NoPayload
         val valid = when (
             val v = store.verify(
                 manifestBytes = bytes,
@@ -369,6 +388,11 @@ class BundledPluginLoader @Inject constructor(
         ) {
             is ManifestResult.Invalid -> return DiskBuild.Unverified("${v.reason}")
             is ManifestResult.Valid -> v
+        }
+        // D-6: the descriptor must name the record/directory it was read from;
+        // the registry keys by descriptor.id, so a mismatch is split-brain.
+        if (valid.manifest.id.value != id) {
+            return DiskBuild.Unverified("manifest id mismatch")
         }
         // Slice 4: no builtin branch — every engine (descriptor/script/wasm)
         // rebuilds its runner from the verified on-disk payload. Engine
@@ -513,9 +537,11 @@ class BundledPluginLoader @Inject constructor(
         // Train A slice 2: wasm resume mirrors the script branch over
         // `source.wasm` (hash re-verified against the manifest pin at load).
         SourceEngine.WASM -> {
-            val wasm = File(dir, "source.wasm").takeIf { it.isFile }
-                ?.let { runCatching { it.readBytes() }.getOrNull() }
-                ?: return RunnerBuild.Failed("source.wasm missing")
+            // D-10: bounded read at the wasm cap before the hash pin applies.
+            val wasm = readBoundedOrNull(
+                File(dir, "source.wasm"),
+                com.exapps.mangaworld.core.source.wasm.WasmContract.WASM_MAX_BYTES.toLong()
+            ) ?: return RunnerBuild.Failed("source.wasm missing")
             when (val built = runnerFactory.createWasm(manifest, wasm)) {
                 null -> RunnerBuild.Failed("wrong engine ${manifest.engine.serialName}")
                 else -> built.fold(
@@ -528,9 +554,25 @@ class BundledPluginLoader @Inject constructor(
     }
 
     private fun readAsset(path: String): ByteArray? = runCatching {
-        context.assets.open(path).use { it.readBytes() }
+        // D-10: APK assets are developer-trusted, but still stream through
+        // the bounded reader at the largest legitimate payload cap (script /
+        // wasm 512 KiB; manifests are far smaller) instead of buffering whole.
+        context.assets.open(path).use {
+            CappedBytes.read(
+                it,
+                com.exapps.mangaworld.core.source.wasm.WasmContract.WASM_MAX_BYTES.toLong()
+            )
+        }
     }.getOrNull().also {
         if (it == null) log("bundled asset missing: $path")
+    }
+
+    /** Length pre-check + streaming capped read; null on absent/oversize/error. */
+    private fun readBoundedOrNull(file: File, capBytes: Long): ByteArray? {
+        if (!file.isFile || file.length() > capBytes) return null
+        return runCatching {
+            file.inputStream().use { CappedBytes.read(it, capBytes) }
+        }.getOrNull()
     }
 
     companion object {

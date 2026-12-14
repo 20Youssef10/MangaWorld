@@ -297,7 +297,12 @@ class ChapterUpdateCheckerCore @Inject constructor(
     }
 
     companion object {
-        private const val NOTIFICATION_ID_NEW_CHAPTERS = 7000
+        // Outside the progress band [1001..10000]: 69999 sits in the free
+        // gap below per-manga [70000..89999]. The tagged notify made the
+        // old 7000 collision-free in practice; this keeps the lane
+        // invariant true by construction. This single constant feeds
+        // both the PendingIntent request code and the notify call.
+        private const val NOTIFICATION_ID_NEW_CHAPTERS = 69999
         private const val GROUP_KEY_CHAPTER_UPDATES = "chapter_updates"
     }
 }

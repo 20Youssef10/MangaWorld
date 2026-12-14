@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -89,8 +90,16 @@ class AppPreferences @Inject constructor(
         fun sourceNotificationKey(sourceId: String) = booleanPreferencesKey("notif_source_$sourceId")
     }
 
-    val appSettings: Flow<AppSettings> = dataStore.data
-        .catch { emit(emptyPreferences()) }
+    /**
+     * Uniform corruption policy (M-11): a corrupt/unreadable DataStore file
+     * degrades to empty preferences (and therefore to the documented
+     * defaults below) instead of throwing into every collector. Logged
+     * through the same `android.util.Log` sink this file already uses for
+     * corrupt tombstone blobs (see [decodeSyncTombstones]).
+     */
+    private val safeData: Flow<Preferences> = dataStore.data.catchCorruptionToEmpty("AppPreferences")
+
+    val appSettings: Flow<AppSettings> = safeData
         .map { prefs ->
             AppSettings(
                 theme = prefs[KEY_THEME]?.let { t -> AppTheme.entries.firstOrNull { it.name == t } }
@@ -138,8 +147,7 @@ class AppPreferences @Inject constructor(
             )
         }
 
-    val readerSettings: Flow<ReaderSettings> = dataStore.data
-        .catch { emit(emptyPreferences()) }
+    val readerSettings: Flow<ReaderSettings> = safeData
         .map { prefs ->
             ReaderSettings(
                 mode = prefs[KEY_READER_MODE]?.let { m -> ReaderMode.entries.firstOrNull { it.name == m } }
@@ -262,20 +270,20 @@ class AppPreferences @Inject constructor(
 
     /** U-10: local watermark of the newest cloud settings doc applied so far. */
     suspend fun getSettingsAppliedAt(): Long =
-        dataStore.data.first()[KEY_SETTINGS_APPLIED_AT] ?: 0L
+        safeData.first()[KEY_SETTINGS_APPLIED_AT] ?: 0L
 
     suspend fun setSettingsAppliedAt(timestampMs: Long) =
         dataStore.edit { it[KEY_SETTINGS_APPLIED_AT] = timestampMs }
 
     /** U-10 finish: reader-doc watermark (independent from the user-doc one). */
     suspend fun getSettingsReaderAppliedAt(): Long =
-        dataStore.data.first()[KEY_SETTINGS_READER_APPLIED_AT] ?: 0L
+        safeData.first()[KEY_SETTINGS_READER_APPLIED_AT] ?: 0L
 
     suspend fun setSettingsReaderAppliedAt(timestampMs: Long) =
         dataStore.edit { it[KEY_SETTINGS_READER_APPLIED_AT] = timestampMs }
 
     suspend fun getSyncTombstones(): List<SyncTombstone> =
-        decodeSyncTombstones(dataStore.data.first()[KEY_SYNC_TOMBSTONES])
+        decodeSyncTombstones(safeData.first()[KEY_SYNC_TOMBSTONES])
 
     suspend fun markSyncTombstone(collection: String, documentId: String, deletedAt: Long = System.currentTimeMillis()) {
         dataStore.edit { prefs ->
@@ -308,9 +316,54 @@ class AppPreferences @Inject constructor(
         dataStore.edit { prefs -> prefs.remove(KEY_SYNC_TOMBSTONES) }
     }
 
+    /**
+     * M-1 (account switch): reset every account-scoped setting this store
+     * carries, plus all sync watermarks, so the next account cannot inherit
+     * the previous account's settings or have its own cloud docs masked by
+     * the previous account's `updatedAt` watermarks (E-1).
+     *
+     * Removed keys are exactly the ones cloud sync writes/reads back
+     * (user doc + reader doc — see `FirebaseSyncManager` push/apply lists,
+     * read-only reference) minus the device-local keys preserved below, plus
+     * `KEY_SYNC_TOMBSTONES` / `KEY_LAST_POSITIONS_PUSH` and both
+     * `updatedAt` watermarks. Removing a key restores its documented flow
+     * default; the new account's cloud docs then apply on the next pull
+     * because both watermarks read back as 0. The pure key list lives in
+     * [removeAccountScopedSettings] (top-level, unit-testable) — keep the
+     * two in step.
+     *
+     * Deliberately preserved (device-local, never reset here):
+     * `KEY_BIOMETRIC_LOCK` and `KEY_SHOW_LIBRARY_PUBLIC`. Removing the
+     * biometric key would materialise its fail-open flow default (lock
+     * off) for the incoming account. `KEY_SECURE_READER` is NOT
+     * preserved (Round-3 C L-2): unlike biometric it is a synced
+     * user-doc field, and the reset runs before first merge, so the
+     * new account's doc restores it before any push. Also preserved
+     * by omission: onboarding, download/notification toggles sync never
+     * carries, tap actions, `reading_list_status`, `favorite_genres`,
+     * `last_source_id`, `cookie_*` session cookies and `notif_source_*`
+     * toggles (all device-local state, see the remove list).
+     *
+     * There is no stored fingerprint key to clear: the push fingerprint
+     * (`FirebaseSyncManager.lastLocalFingerprint`) is in-memory only and
+     * mixes in the uid, so a new account can never collide with the old
+     * account's fingerprint. Callers must invoke this inside the
+     * account-switch wipe, after the pre-wipe snapshot and before the
+     * first pull/push for the new uid.
+     */
+    suspend fun resetAccountScopedSettings() {
+        dataStore.edit { prefs -> prefs.removeAccountScopedSettings() }
+        // Keep the synchronous Coil mirror consistent with the reset
+        // canonical value (same choke point as setImageCacheLimitMb).
+        com.exapps.mangaworld.core.data.ImageCacheLimitStore.writeMb(
+            context,
+            com.exapps.mangaworld.core.data.ImageCacheLimitStore.DEFAULT_IMAGE_CACHE_MB
+        )
+    }
+
     /** FS-5: watermark so position pushes only upload rows changed since last push. */
     suspend fun getLastPositionsPush(): Long =
-        dataStore.data.first()[KEY_LAST_POSITIONS_PUSH] ?: 0L
+        safeData.first()[KEY_LAST_POSITIONS_PUSH] ?: 0L
 
     suspend fun setLastPositionsPush(timestampMs: Long) {
         dataStore.edit { prefs -> prefs[KEY_LAST_POSITIONS_PUSH] = timestampMs }
@@ -415,8 +468,7 @@ class AppPreferences @Inject constructor(
             }
         }.toString()
 
-    fun getCookies(domain: String): Flow<String?> = dataStore.data
-        .catch { emit(emptyPreferences()) }
+    fun getCookies(domain: String): Flow<String?> = safeData
         .map { it[cookieKey(domain)] }
 
     // Session bearer tokens stay in plaintext DataStore ONLY because allowBackup=false
@@ -429,10 +481,90 @@ class AppPreferences @Inject constructor(
         dataStore.edit { it.remove(cookieKey(domain)) }
 
     // Source-specific notification settings (default: enabled)
-    fun isSourceNotificationEnabled(sourceId: String): Flow<Boolean> = dataStore.data
-        .catch { emit(emptyPreferences()) }
+    fun isSourceNotificationEnabled(sourceId: String): Flow<Boolean> = safeData
         .map { prefs -> prefs[sourceNotificationKey(sourceId)] ?: true }
 
     suspend fun setSourceNotification(sourceId: String, enabled: Boolean) =
         dataStore.edit { it[sourceNotificationKey(sourceId)] = enabled }
+}
+
+// ─── M-11 uniform DataStore corruption policy ────────────────────────────────
+// Top-level (no store instance needed) so the policy is unit-testable without
+// a DataStore file: sister stores in core.data apply this exact operator.
+
+/**
+ * Emit [emptyPreferences] when the upstream DataStore read fails with an
+ * [IOException] — which includes DataStore's `CorruptionException` (it
+ * extends `IOException`) — and log the failure through `android.util.Log`,
+ * the sink this codebase already uses for corrupt preference blobs
+ * (`decodeSyncTombstones`). The log call is `runCatching`-guarded because
+ * `android.util.Log` is a throwing stub on plain JVM unit tests (the
+ * `ReadingStatsStore.parseMap` pattern). Non-IO failures (programming
+ * errors, cancellation) propagate instead of masquerading as empty settings.
+ */
+internal fun Flow<Preferences>.catchCorruptionToEmpty(tag: String): Flow<Preferences> =
+    catch { cause ->
+        if (cause is IOException) {
+            runCatching {
+                android.util.Log.w(tag, "DataStore read failed, emitting empty preferences: ${cause.message}")
+            }
+            emit(emptyPreferences())
+        } else {
+            throw cause
+        }
+    }
+
+// ─── M-1 account-switch reset key list ───────────────────────────────────────
+// Top-level on MutablePreferences so the exact removed/preserved key sets are
+// unit-testable on the JVM (the DataStore wrapper itself is not).
+
+/**
+ * Remove every account-scoped key (synced user/reader settings plus sync
+ * watermarks, tombstones and the positions-push watermark). See
+ * [AppPreferences.resetAccountScopedSettings] for the full contract and the
+ * device-local keys deliberately preserved by omission here.
+ */
+internal fun MutablePreferences.removeAccountScopedSettings() {
+    // Sync watermarks + per-account sync state.
+    remove(AppPreferences.KEY_SETTINGS_APPLIED_AT)
+    remove(AppPreferences.KEY_SETTINGS_READER_APPLIED_AT)
+    remove(AppPreferences.KEY_LAST_POSITIONS_PUSH)
+    remove(AppPreferences.KEY_SYNC_TOMBSTONES)
+    // User-doc settings carried by cloud sync. Round-3 C L-2:
+    // secureReaderEnabled IS a synced user-doc field (unlike the
+    // genuinely device-local biometric flag, which sync never carries),
+    // so it is removed here with the rest — the reset runs before the
+    // first merge, so the new account's own doc restores its value
+    // before anything pushes; preserving it would let the old account's
+    // value be first-pushed into the new account's doc.
+    remove(AppPreferences.KEY_SECURE_READER)
+    remove(AppPreferences.KEY_THEME)
+    remove(AppPreferences.KEY_ENABLED_SOURCES)
+    remove(AppPreferences.KEY_DYNAMIC_COLORS)
+    remove(AppPreferences.KEY_NOTIFICATION_MODE)
+    remove(AppPreferences.KEY_AUTO_CLEANUP)
+    remove(AppPreferences.KEY_CLEANUP_HOURS)
+    remove(AppPreferences.KEY_IMAGE_CACHE_LIMIT_MB)
+    remove(AppPreferences.KEY_CONTENT_BLACKLIST)
+    remove(AppPreferences.KEY_SPOILER_COLLAPSE_DEFAULT)
+    remove(AppPreferences.KEY_MUTED_USERS)
+    // Reader-doc settings carried by cloud sync. Tap actions are not in the
+    // reader doc the sync layer writes, so they stay device-local.
+    remove(AppPreferences.KEY_READER_MODE)
+    remove(AppPreferences.KEY_BRIGHTNESS)
+    remove(AppPreferences.KEY_PAGE_SPACING)
+    remove(AppPreferences.KEY_KEEP_SCREEN)
+    remove(AppPreferences.KEY_SHOW_PAGE_NUM)
+    remove(AppPreferences.KEY_AUTO_WEBTOON)
+    remove(AppPreferences.KEY_INCOGNITO)
+    remove(AppPreferences.KEY_SMART_PREFETCH)
+    remove(AppPreferences.KEY_HAPTICS)
+    remove(AppPreferences.KEY_IMAGE_FILTER)
+    remove(AppPreferences.KEY_AUTO_OPEN_NEXT)
+    remove(AppPreferences.KEY_SHOW_LIVE_READERS)
+    remove(AppPreferences.KEY_SHOW_REACTIONS)
+    remove(AppPreferences.KEY_DUAL_PAGE)
+    remove(AppPreferences.KEY_WEBTOON_STITCH)
+    remove(AppPreferences.KEY_VOLUME_BUTTON)
+    remove(AppPreferences.KEY_DOUBLE_TAP_ZOOM)
 }

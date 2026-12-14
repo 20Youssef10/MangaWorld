@@ -68,15 +68,25 @@ class NotificationActionReceiver : BroadcastReceiver() {
                             pendingResult.finish()
                             return@launch
                         }
-                        favoriteDao.insert(
-                            FavoriteEntity(
-                                mangaId = mangaId,
-                                sourceId = sourceId,
-                                title = title.ifBlank { mangaId },
-                                slug = slug.ifBlank { mangaId },
-                                coverUrl = coverUrl
+                        // C-F5: never REPLACE an existing library row
+                        // with notification defaults (that clobbered
+                        // progress counters + reading status). Existing
+                        // row (incl. soft-deleted): targeted re-favourite
+                        // only. Absent: insert-if-absent.
+                        val now = System.currentTimeMillis()
+                        if (favoriteDao.getById(mangaId) != null) {
+                            favoriteDao.setFavoriteIfExisting(mangaId, now)
+                        } else {
+                            favoriteDao.insertIfAbsent(
+                                FavoriteEntity(
+                                    mangaId = mangaId,
+                                    sourceId = sourceId,
+                                    title = title.ifBlank { mangaId },
+                                    slug = slug.ifBlank { mangaId },
+                                    coverUrl = coverUrl
+                                )
                             )
-                        )
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to add favourite: ${e.message}")
                     } finally {

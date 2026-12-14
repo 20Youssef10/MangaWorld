@@ -153,15 +153,160 @@ class ChapterDownloadEngineTest {
     @Test
     fun `a resumed chapter does not re-download what is already on disk`() = runBlocking {
         val pages = listOf("https://cdn.x.com/p1.jpg", "https://cdn.x.com/p2.jpg")
+        responses[pages[0]] = 200 to pageBytes
+        // First attempt: p2 dies — 1.jpg lands and the H-2 sidecar is written.
+        try {
+            engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
+            fail("first attempt must fail on the dead page")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download
+        }
+        requestedUrls.clear()
         responses[pages[1]] = 200 to pageBytes
-        File(targetDir, "1.jpg").writeBytes(pageBytes)
 
         val outcome = engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
 
         assertEquals(2, outcome.onDisk)
         assertTrue(outcome.markedComplete)
-        // Only the missing page was fetched.
+        // Only the missing page was fetched (sidecar matched → trusted resume).
         assertEquals(listOf(pages[1]), requestedUrls)
+    }
+
+    @Test
+    fun `a changed page list wipes stale pages and restarts clean`() = runBlocking {
+        val v2Bytes: ByteArray =
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + ByteArray(2048) { 0x22 }
+        val first = listOf("https://cdn.x.com/p1.jpg", "https://cdn.x.com/p2.jpg")
+        responses[first[0]] = 200 to pageBytes
+        // p2 dead on attempt 1: 1.jpg (old bytes) + sidecar[first] on disk.
+        try {
+            engine.downloadChapterPages(first, referer = "", targetDir = targetDir)
+            fail("first attempt must fail on the dead page")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download
+        }
+        requestedUrls.clear()
+
+        // Same first URL, rotated second URL: the list fingerprint differs,
+        // so even page 1 must be re-fetched rather than paired with new URLs.
+        val rotated = listOf(first[0], "https://cdn.x.com/p2-rotated.jpg")
+        responses[rotated[0]] = 200 to v2Bytes
+        responses[rotated[1]] = 200 to v2Bytes
+
+        val outcome = engine.downloadChapterPages(rotated, referer = "", targetDir = targetDir)
+
+        assertTrue(outcome.markedComplete)
+        assertEquals(rotated, requestedUrls)
+        assertEquals(v2Bytes.size.toLong(), File(targetDir, "1.jpg").length())
+        assertTrue(File(targetDir, "1.jpg").readBytes().contentEquals(v2Bytes))
+    }
+
+    @Test
+    fun `a shrunk page list completes without leftover tail pages counting`() = runBlocking {
+        val three = listOf(
+            "https://cdn.x.com/p1.jpg",
+            "https://cdn.x.com/p2.jpg",
+            "https://cdn.x.com/p3.jpg"
+        )
+        responses[three[0]] = 200 to pageBytes
+        responses[three[1]] = 200 to pageBytes
+        // p3 dead on attempt 1.
+        try {
+            engine.downloadChapterPages(three, referer = "", targetDir = targetDir)
+            fail("first attempt must fail on the dead page")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download
+        }
+        requestedUrls.clear()
+
+        val two = three.take(2)
+        val outcome = engine.downloadChapterPages(two, referer = "", targetDir = targetDir)
+
+        assertEquals(2, outcome.onDisk)
+        assertTrue(outcome.markedComplete)
+        // The changed list wiped the directory: both pages re-fetched, and
+        // no stale 3.jpg survives to be served as a phantom third page.
+        assertEquals(two, requestedUrls)
+        assertFalse(File(targetDir, "3.jpg").exists())
+    }
+
+    @Test
+    fun `foreign extra page files never count toward completion`() = runBlocking {
+        val pages = listOf("https://cdn.x.com/p1.jpg", "https://cdn.x.com/p2.jpg")
+        responses[pages[0]] = 200 to pageBytes
+        try {
+            engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
+            fail("first attempt must fail on the dead page")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download
+        }
+        // Foreign leftovers from some other chapter attempt.
+        File(targetDir, "99.jpg").writeBytes(pageBytes)
+        File(targetDir, "3.jpg").writeBytes(pageBytes)
+        requestedUrls.clear()
+        responses[pages[1]] = 200 to pageBytes
+
+        val outcome = engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
+
+        // Counted over expected indices 1..2 only.
+        assertEquals(2, outcome.onDisk)
+        assertEquals(listOf(pages[1]), requestedUrls)
+        // Round-3 F-H2-2: foreign numbered files outside 1..total are
+        // deleted by prepareChapterDirForPages on every branch — the
+        // reader serves every numbered image, so 99.jpg/3.jpg left on
+        // disk would become phantom tail pages.
+        assertFalse(File(targetDir, "99.jpg").exists())
+        assertFalse(File(targetDir, "3.jpg").exists())
+    }
+
+    @Test
+    fun `oversized sidecar is rejected as mismatch and refetches`() = runBlocking {
+        val pages = listOf("https://cdn.x.com/p1.jpg", "https://cdn.x.com/p2.jpg")
+        pages.forEach { responses[it] = 200 to pageBytes }
+        // F-L1: the sidecar is a 64-char hash. A >4 KiB sidecar (even one
+        // starting with the right hash) is treated as a mismatch without
+        // being read whole: pages are wiped and re-fetched.
+        File(targetDir, "1.jpg").writeBytes(pageBytes)
+        val hash = ChapterDownloadEngine.expectedPagesHash(pages)
+        File(targetDir, ChapterDownloadEngine.PAGES_SIDECAR)
+            .writeText(hash + "x".repeat(5000))
+
+        val outcome = engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
+
+        assertTrue(outcome.markedComplete)
+        assertEquals(pages, requestedUrls)
+    }
+
+    @Test
+    fun `legacy partial dir without sidecar is wiped fail-safe`() = runBlocking {
+        val pages = listOf("https://cdn.x.com/p1.jpg", "https://cdn.x.com/p2.jpg")
+        pages.forEach { responses[it] = 200 to pageBytes }
+        // Pre-H-2 partial: non-empty 1.jpg, no sidecar, no marker — the
+        // files were written against an unknown page list, so they are not
+        // trusted even though they look complete.
+        File(targetDir, "1.jpg").writeBytes(pageBytes)
+
+        val outcome = engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
+
+        assertTrue(outcome.markedComplete)
+        assertEquals(pages, requestedUrls)
+    }
+
+    @Test
+    fun `legacy completed dir without sidecar is adopted not wiped`() = runBlocking {
+        val pages = listOf("https://cdn.x.com/p1.jpg")
+        // Pre-H-2 completed chapter a user can already read offline: the
+        // engine must adopt (write sidecar, keep pages), never destroy it.
+        File(targetDir, "1.jpg").writeBytes(pageBytes)
+        File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).writeText("ok")
+        // No stub for p1: any fetch would 404 and fail the chapter.
+
+        val outcome = engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
+
+        assertTrue(outcome.markedComplete)
+        assertEquals(1, outcome.onDisk)
+        assertTrue(requestedUrls.isEmpty())
+        assertTrue(File(targetDir, "1.jpg").exists())
     }
 
     @Test

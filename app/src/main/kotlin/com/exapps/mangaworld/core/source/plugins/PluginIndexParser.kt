@@ -20,7 +20,11 @@ object PluginIndexParser {
     const val MAX_ENTRIES = 1000
     const val SCHEMA_VERSION = 1
 
+    // F-L3: mirror ManifestParser/PluginKillSwitch — duplicate keys are a
+    // parser-differential risk against the signer, so the whole document is
+    // rejected (readTree throws -> Invalid below), never last-wins.
     private val mapper = ObjectMapper()
+        .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
 
     private val ID_REGEX = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
     private val APP_VERSION_REGEX = Regex("^\\d+\\.\\d+\\.\\d+$")

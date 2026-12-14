@@ -174,11 +174,20 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
         }
         applicationScope.launch {
             appShortcutManager.refreshDynamicShortcuts()
-            firebaseStartupCoordinator.initialize()
+            // M-7 (B-M3/A): orphan recovery is pure local work (Room +
+            // WorkManager) — run it AHEAD of the network-bound Firebase
+            // startup so a stalled session/RC fetch cannot strand durable
+            // download rows for the whole session (same defect class as
+            // the v9.3.5 plugin bootstrap above). It stays sequential in
+            // this coroutine rather than racing in its own: the
+            // account-switch wipe now deletes download rows inside
+            // initialize(), and recovery's upserts could resurrect a
+            // wiped row if the two ran concurrently.
             // Re-enqueue durable download rows stranded by a crash between the Room write and
             // the WorkManager enqueue; without this they sit "pending" forever.
             suspendRunCatching { downloadQueueManager.recoverOrphanTasks() }
                 .onFailure { android.util.Log.w("MangaWorldApp", "Download recovery failed: ${it.message}") }
+            firebaseStartupCoordinator.initialize()
             // Bound daily reading-stat maps (no-op when nothing to prune).
             suspendRunCatching { readingStatsStore.pruneOldStats() }
             // The pilot bootstrap and the mapper snapshot moved to their own

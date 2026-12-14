@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.exapps.mangaworld.core.data.local.catchCorruptionToEmpty
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -96,7 +97,10 @@ class ReadingGoalsStore @Inject constructor(
     private val dataStore = context.readingGoalsDataStore
     private val goalsKey = stringPreferencesKey("reading_goals")
 
-    val goals: Flow<List<ReadingGoal>> = dataStore.data.map { prefs ->
+    // M-11: uniform corruption policy — same operator as AppPreferences.
+    private val safeData = dataStore.data.catchCorruptionToEmpty("ReadingGoalsStore")
+
+    val goals: Flow<List<ReadingGoal>> = safeData.map { prefs ->
         parseGoals(prefs[goalsKey] ?: "[]")
     }
 

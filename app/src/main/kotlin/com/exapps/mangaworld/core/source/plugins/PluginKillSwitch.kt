@@ -71,22 +71,62 @@ object PluginKillSwitch {
         return runCatching {
             val root = mapper.readTree(rcJson)
             if (!root.isObject) return ParseResult.Malformed("not an object")
-            val revoked = root.get("revoked")?.takeIf { it.isArray }
-                ?.takeIf { it.size() <= MAX_REVOCATIONS }
-                ?.mapNotNull { node ->
+            // M-3/D-4: structural errors fail CLOSED as Malformed, mirroring
+            // the byte-cap path. A present-but-oversized / wrong-typed /
+            // partially-invalid policy must never degrade into a Valid
+            // partial policy (zero revocations with engine kills still
+            // applying was the fail-open shape this replaces).
+            val revoked = mutableListOf<Revocation>()
+            val revokedNode = root.get("revoked")
+            if (revokedNode != null) {
+                if (!revokedNode.isArray) {
+                    return ParseResult.Malformed("revoked must be an array")
+                }
+                if (revokedNode.size() > MAX_REVOCATIONS) {
+                    return ParseResult.Malformed(
+                        "revoked exceeds $MAX_REVOCATIONS entries"
+                    )
+                }
+                for (node in revokedNode) {
+                    if (!node.isObject) {
+                        return ParseResult.Malformed("revoked entry must be an object")
+                    }
                     val id = node.get("id")?.takeIf { it.isTextual }?.asText()
-                        ?.takeIf { ID_REGEX.matches(it) } ?: return@mapNotNull null
-                    val version = node.get("version")?.takeIf { it.isInt }?.asInt()
-                        ?.takeIf { it >= 1 }
-                    Revocation(id, version)
-                }.orEmpty()
-            val engines = root.get("disabledEngines")?.takeIf { it.isArray }
-                ?.mapNotNull { node ->
-                    node.takeIf { it.isTextual }?.asText()
-                        ?.let { SourceEngine.fromSerialName(it.lowercase()) }
-                }?.toSet().orEmpty()
-            val customs = root.get("disableAllCustoms")?.takeIf { it.isBoolean }?.asBoolean()
-                ?: false
+                        ?.takeIf { ID_REGEX.matches(it) }
+                        ?: return ParseResult.Malformed("revoked entry has invalid id")
+                    val versionNode = node.get("version")
+                    val version = if (versionNode == null) {
+                        null
+                    } else if (versionNode.isInt && versionNode.asInt() >= 1) {
+                        versionNode.asInt()
+                    } else {
+                        return ParseResult.Malformed("revoked entry has invalid version")
+                    }
+                    revoked += Revocation(id, version)
+                }
+            }
+            val engines = mutableSetOf<SourceEngine>()
+            val enginesNode = root.get("disabledEngines")
+            if (enginesNode != null) {
+                if (!enginesNode.isArray) {
+                    return ParseResult.Malformed("disabledEngines must be an array")
+                }
+                for (node in enginesNode) {
+                    val name = node.takeIf { it.isTextual }?.asText()
+                        ?: return ParseResult.Malformed("disabledEngines entry must be text")
+                    val engine = SourceEngine.fromSerialName(name.lowercase())
+                        ?: return ParseResult.Malformed("unknown engine '$name'")
+                    engines += engine
+                }
+            }
+            val customsNode = root.get("disableAllCustoms")
+            val customs = if (customsNode == null) {
+                false
+            } else if (customsNode.isBoolean) {
+                customsNode.asBoolean()
+            } else {
+                return ParseResult.Malformed("disableAllCustoms must be a boolean")
+            }
             ParseResult.Valid(
                 Policy(revoked = revoked, disabledEngines = engines, disableAllCustoms = customs)
             )

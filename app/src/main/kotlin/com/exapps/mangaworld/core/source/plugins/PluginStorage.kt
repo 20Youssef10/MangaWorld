@@ -71,9 +71,10 @@ object PluginStorage {
     data class StoredVersion(
         val id: SourceId,
         val version: Int,
-        val bytes: Long,
-        /** True while this version backs an installed-but-disabled plugin, etc. Kept for policy. */
-        val inActiveUse: Boolean = false
+        val bytes: Long
+        // D-7: the former inActiveUse flag was dead policy — never set by the
+        // store and ignored by selectEvictable, which protects exactly the
+        // active/previous pointers. Removed so the accounting surface is honest.
     )
 
     data class EvictionPlan(val evict: List<StoredVersion>, val stillOverBudget: Boolean)

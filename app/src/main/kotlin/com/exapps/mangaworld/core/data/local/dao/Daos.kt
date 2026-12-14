@@ -24,6 +24,15 @@ interface FavoriteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(favorite: FavoriteEntity)
 
+    /**
+     * C-F5 seam: insert-only-if-absent (IGNORE). A notification-action writer
+     * that must not clobber an existing library entry (progress counters,
+     * reading status) uses this — or `setFavoriteIfExisting` when the row is
+     * already present — instead of the whole-entity REPLACE above.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(favorite: FavoriteEntity): Long
+
     // NOTE: no hard-delete here by design (#21) — removal is soft
     // (setFavorite(false)); a row delete would orphan reading progress.
     @Query("UPDATE favorites SET isFavorite = :isFav, addedAt = :updatedAt WHERE mangaId = :mangaId")
@@ -325,20 +334,96 @@ interface DownloadTaskDao {
     @Query("DELETE FROM download_tasks WHERE id = :id")
     suspend fun delete(id: String)
 
+    /**
+     * H-4: a terminal task is clearable once its batch summary can no longer
+     * be owed — the batch row is absent (GC'd by `deleteTerminalBefore`, or
+     * deleted with its manga) or present-and-notified. The previous
+     * `batchId IN (notified batches)` predicate stranded every batch task
+     * forever once the 7-day GC removed the parent row. `NOT EXISTS` an
+     * unnotified batch covers "notified" and "missing" in one clause.
+     * Single (non-batch) failed/cancelled rows still require their own
+     * failure notification, exactly as before.
+     */
     @Query("""
         DELETE FROM download_tasks
         WHERE (
             status = 'completed'
-            AND (batchId IS NULL OR batchId IN (SELECT id FROM download_batches WHERE completionNotified = 1))
+            AND (
+                batchId IS NULL
+                OR NOT EXISTS (
+                    SELECT 1 FROM download_batches
+                    WHERE download_batches.id = download_tasks.batchId
+                      AND download_batches.completionNotified = 0
+                )
+            )
         ) OR (
             status IN ('failed', 'cancelled')
             AND (
-                (batchId IS NOT NULL AND batchId IN (SELECT id FROM download_batches WHERE completionNotified = 1))
+                (
+                    batchId IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM download_batches
+                        WHERE download_batches.id = download_tasks.batchId
+                          AND download_batches.completionNotified = 0
+                    )
+                )
                 OR (batchId IS NULL AND failureNotified = 1)
             )
         )
     """)
     suspend fun clearCompleted()
+
+    /**
+     * H-4 GC companion: delete the terminal child tasks of the batches the
+     * GC is about to remove (same cutoff, same transaction — see
+     * `DownloadQueueManager.gcTerminalBatches`). Non-terminal children are
+     * never touched: a notified batch has none by construction, and if one
+     * somehow existed it keeps its row.
+     */
+    @Query("""
+        DELETE FROM download_tasks
+        WHERE status IN ('completed', 'failed', 'cancelled')
+          AND batchId IN (
+              SELECT id FROM download_batches
+              WHERE completionNotified = 1 AND updatedAt < :cutoffMs
+          )
+    """)
+    suspend fun deleteTerminalForGc(cutoffMs: Long): Int
+
+    /**
+     * Round-2 account-switch contract (DL fixer): every download row across
+     * the three download tables.
+     */
+    @Query("DELETE FROM download_tasks")
+    suspend fun deleteAllTasks(): Int
+
+    @Query("DELETE FROM download_batches")
+    suspend fun deleteAllBatches(): Int
+
+    @Query("DELETE FROM downloaded_manga")
+    suspend fun deleteAllDownloadedManga(): Int
+
+    /**
+     * Plain convenience helper — NOT transactional standalone (Round-3
+     * D-1/B-F1): the three deletes autocommit independently. Callers that
+     * need atomicity must wrap the three abstract deletes above in
+     * `database.withTransaction { … }` (the account-switch wipe does).
+     * No `@Transaction` annotation: nesting a generated transaction inside
+     * the coordinator's ambient transaction was unverified on Room 2.6.1.
+     */
+    suspend fun deleteAllDownloads() {
+        deleteAllTasks()
+        deleteAllBatches()
+        deleteAllDownloadedManga()
+    }
+
+    /** Round-2 account-switch contract (DL fixer): true iff any download table has a row. */
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM download_tasks)
+            OR EXISTS(SELECT 1 FROM download_batches)
+            OR EXISTS(SELECT 1 FROM downloaded_manga)
+    """)
+    suspend fun hasDownloadData(): Boolean
 
     @Query("DELETE FROM download_tasks WHERE id IN (:ids) AND status IN ('completed', 'failed', 'cancelled')")
     suspend fun deleteByIds(ids: List<String>)

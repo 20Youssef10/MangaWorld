@@ -7,6 +7,7 @@ import com.exapps.mangaworld.BuildConfig
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.data.CookieCache
 import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
+import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.ManifestPreview
@@ -54,6 +55,7 @@ class SourcesViewModel @Inject constructor(
     private val health: SourceHealthMonitor,
     private val reconciler: com.exapps.mangaworld.core.source.sync.PluginToggleReconciler,
     private val scheduler: com.exapps.mangaworld.core.source.sync.PluginSyncScheduler,
+    private val firebaseSyncManager: FirebaseSyncManager,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -150,6 +152,11 @@ class SourcesViewModel @Inject constructor(
             // registered behind it.
             if (!enabled) {
                 reconciler.setEnabled(sourceId, false)
+                // M-9: push so the toggle reaches the cloud doc — identical
+                // guard shape to SettingsViewModel.toggleSource (the push
+                // itself is named-account gated, debounced and
+                // fingerprint-skipped inside FirebaseSyncManager).
+                suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
                 _state.update {
                     it.copy(enabledSources = it.enabledSources + (sourceId to false))
                 }
@@ -166,6 +173,12 @@ class SourcesViewModel @Inject constructor(
                         SourceNotice(R.string.plugin_approve_failed_reason, outcome.reason)
                     )
                 else -> Unit
+            }
+            // M-9: SettingsViewModel.toggleSource parity — push after a
+            // successful toggle only. A failed approval changed nothing
+            // locally (the switch snaps back below), so it must not push.
+            if (outcome !is com.exapps.mangaworld.core.source.sync.PluginToggleReconciler.ToggleOutcome.ApprovalFailed) {
+                suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
             }
             _state.update {
                 it.copy(
@@ -220,6 +233,13 @@ class SourcesViewModel @Inject constructor(
                         SourceNotice(R.string.plugin_approve_failed_reason, "unknown source")
                 }
             )
+            // E handoff (M-9 parity): the direct approve path enables a
+            // source just like toggleSource does — push on success only
+            // (same suspendRunCatching shape; pushLocalSnapshot's own
+            // named-account/debounce/fingerprint guards still apply).
+            if (outcome is PluginSyncEngine.ApproveOutcome.Approved) {
+                suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
+            }
             refresh()
         }
     }

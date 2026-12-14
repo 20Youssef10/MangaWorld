@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.exapps.mangaworld.core.data.local.catchCorruptionToEmpty
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -23,8 +24,12 @@ class WidgetSnapshotStore @Inject constructor(
     private val snapshotKey = stringPreferencesKey("remote_widgets_snapshot")
     private val updatedAtKey = longPreferencesKey("remote_widgets_updated_at")
 
+    // M-11: uniform corruption policy — same operator as AppPreferences;
+    // a corrupt file reads as empty preferences (null snapshot / 0).
+    private val safeData = dataStore.data.catchCorruptionToEmpty("WidgetSnapshotStore")
+
     suspend fun readRemoteSnapshot(): RemoteWidgetsSnapshot? {
-        val prefs = dataStore.data.first()
+        val prefs = safeData.first()
         val json = prefs[snapshotKey] ?: return null
         return runCatching { json.toRemoteWidgetsSnapshot() }.getOrNull()
     }
@@ -36,7 +41,7 @@ class WidgetSnapshotStore @Inject constructor(
         }
     }
 
-    suspend fun lastUpdatedAt(): Long = dataStore.data.first()[updatedAtKey] ?: 0L
+    suspend fun lastUpdatedAt(): Long = safeData.first()[updatedAtKey] ?: 0L
 }
 
 private fun RemoteWidgetsSnapshot.toJson(): JSONObject = JSONObject().apply {

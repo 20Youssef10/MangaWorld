@@ -15,6 +15,7 @@ import com.exapps.mangaworld.core.data.local.dao.ReadingHistoryDao
 import com.exapps.mangaworld.core.data.local.dao.ReaderAnnotationDao
 import com.exapps.mangaworld.core.data.local.dao.ReadingProgressDao
 import com.exapps.mangaworld.core.firebase.FirebaseSyncMerge
+import com.exapps.mangaworld.core.source.plugins.CappedBytes
 import com.exapps.mangaworld.core.data.local.entity.FavoriteEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadChapterEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadingHistoryEntity
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,6 +40,19 @@ import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * Local backup export/import (schema v4).
+ *
+ * Downloads are intentionally excluded, by value and by reference
+ * (B-M5, chief-arbitrated product decision): neither download tasks,
+ * batches nor downloaded-manga rows/files are exported, and import never
+ * reads download sections — a backup cannot resurrect, delete or requeue
+ * download state. Downloaded pages are re-downloadable from their
+ * sources; only download-adjacent *settings* (wifi-only, auto-download,
+ * auto-cleanup) ride along. Plugin payloads keep the separate
+ * backup-by-reference rule (BK-4): `{id, version, origin}` refs only,
+ * never payload bytes, unchanged by the downloads exclusion.
+ */
 @Singleton
 class LocalBackupManager @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -53,6 +68,10 @@ class LocalBackupManager @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val pluginIndex: com.exapps.mangaworld.core.source.plugins.PluginIndexStore,
     private val pluginSyncScheduler: com.exapps.mangaworld.core.source.sync.PluginSyncScheduler,
+    // M-1 (Round-2): download-row presence for hasLocalLibraryData, and the
+    // locked PluginStore for restore-put (P handoff) — no direct index writes.
+    private val downloadTaskDao: com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao,
+    private val pluginStore: com.exapps.mangaworld.core.source.plugins.PluginStore,
     // U-11: current sync tombstones so a restore cannot resurrect deletions.
     // Nullable-defaulted to keep direct test construction (JVM) compiling.
     private val prefs: AppPreferences? = null
@@ -76,7 +95,7 @@ class LocalBackupManager @Inject constructor(
 
     /**
      * U-09: true when any local library data exists (favorites/reading list,
-     * history, read marks, progress, annotations, collections, bookmarks, or
+     * history, read marks, progress, annotations, download rows, collections, bookmarks, or
      * non-zero reading stats). Read failures conservatively return true so a
      * caller snapshots/confirms rather than wiping blind; cancellation still
      * propagates (the helper rethrows CancellationException).
@@ -88,6 +107,8 @@ class LocalBackupManager @Inject constructor(
             if (readChapterDao.getAll().isNotEmpty()) return@suspendRunCatching true
             if (progressDao.getAll().isNotEmpty()) return@suspendRunCatching true
             if (annotationDao.getAll().isNotEmpty()) return@suspendRunCatching true
+            // M-1b (B-M4): downloads-only data still snapshots/confirms.
+            if (downloadTaskDao.hasDownloadData()) return@suspendRunCatching true
             if (collectionManager.snapshot().isNotEmpty()) return@suspendRunCatching true
             if (bookmarkManager.snapshot().isNotEmpty()) return@suspendRunCatching true
             val stats = readingStatsStore.snapshot()
@@ -246,8 +267,10 @@ class LocalBackupManager @Inject constructor(
     }
 
     suspend fun importFrom(uri: Uri): ImportResult {
-        // Size gate before readText(): a user-picked multi-hundred-MB file must
-        // not OOM the process.
+        // Size gate before any read: a user-picked multi-hundred-MB file must
+        // not OOM the process. The provider-reported SIZE is only a fast
+        // path — cloud SAF providers commonly report no SIZE (-1/absent),
+        // which must not let an unbounded read through (M-2a/E-3).
         val size = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L } ?: -1L
@@ -256,8 +279,15 @@ class LocalBackupManager @Inject constructor(
             Log.w(TAG, "Backup too large ($size bytes) — aborting import")
             return ImportResult.TooLarge
         }
-        val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            ?: return ImportResult.Empty
+        // Streaming capped read (CappedBytes): throws the moment the bytes
+        // actually read pass MAX_BACKUP_BYTES, whatever SIZE claimed.
+        val input = context.contentResolver.openInputStream(uri) ?: return ImportResult.Empty
+        val json = try {
+            input.use { readCappedBackupText(it, MAX_BACKUP_BYTES) }
+        } catch (e: CappedBytes.TooLarge) {
+            Log.w(TAG, "Backup exceeds $MAX_BACKUP_BYTES bytes — aborting import")
+            return ImportResult.TooLarge
+        }
         if (json.isBlank()) return ImportResult.Empty
         val root = runCatching { JSONObject(json) }.getOrElse {
             Log.w(TAG, "Backup is not valid JSON — aborting import")
@@ -353,9 +383,17 @@ class LocalBackupManager @Inject constructor(
         root.optJSONObject("appSettings")?.let { obj ->
             val parsed = obj.toAppSettings()
             // BK-2: a backup without enabledSources must not disable everything.
-            val withSources = parsed.copy(
-                enabledSources = obj.effectiveEnabledSources(settingsRepository.getStoredEnabledSources())
-            )
+            // M-2b (Round-3 C L-1): the device-local security trio —
+            // biometric lock, secure reader, library public — is NEVER
+            // written by import at all (applyAppSettings holds no trio
+            // assignments), so a crafted backup cannot weaken this
+            // device, a concurrent toggle cannot be clobbered by a
+            // snapshot write-back, and an unreadable store cannot have
+            // its fail-open defaults cemented by the import.
+            val withSources = parsed
+                .copy(
+                    enabledSources = obj.effectiveEnabledSources(settingsRepository.getStoredEnabledSources())
+                )
             applyAppSettings(withSources)
         }
         root.optJSONObject("readerSettings")?.toReaderSettings()?.let { applyReaderSettings(it) }
@@ -373,8 +411,16 @@ class LocalBackupManager @Inject constructor(
             for (i in 0 until total) {
                 val ref = runCatching { arr.getJSONObject(i).toPluginRef() }.getOrNull() ?: continue
                 suspendRunCatching {
-                    if (pluginIndex.get(ref.id) == null) {
-                        pluginIndex.put(
+                    // P handoff (H-1): create-if-absent inside
+                    // PluginStore.mutateRecord's payloadLock, so the
+                    // check and the put are atomic against concurrent
+                    // sync writers — never a direct index put here.
+                    // Existing local records always win (semantics
+                    // unchanged).
+                    var created = false
+                    pluginStore.mutateRecord(ref.id) { current ->
+                        if (current == null) {
+                            created = true
                             com.exapps.mangaworld.core.source.plugins.PluginIndexRecord(
                                 id = ref.id,
                                 activeVersion = null,
@@ -383,9 +429,11 @@ class LocalBackupManager @Inject constructor(
                                 status = com.exapps.mangaworld.core.source.plugins.PluginStatus.AVAILABLE,
                                 manifestJson = null
                             )
-                        )
-                        pluginCount++
+                        } else {
+                            null
+                        }
                     }
+                    if (created) pluginCount++
                 }.onFailure { Log.w(TAG, "Plugin ref restore skipped: ${it.message}") }
             }
         }
@@ -465,8 +513,8 @@ class LocalBackupManager @Inject constructor(
         settingsRepository.setNotificationsEnabled(settings.enableNotifications)
         settingsRepository.setEnabledSources(settings.enabledSources)
         settingsRepository.setDynamicColors(settings.useDynamicColors)
-        settingsRepository.setBiometricLock(settings.biometricLockEnabled)
-        settingsRepository.setSecureReader(settings.secureReaderEnabled)
+        // C L-1: intentionally NO setBiometricLock / setSecureReader /
+        // setShowLibraryPublic here — import never writes the trio.
         settingsRepository.setNotificationDeliveryMode(settings.notificationDeliveryMode)
         settingsRepository.setAutoCleanupReadDownloads(settings.autoCleanupReadDownloads)
         settingsRepository.setCleanupAfterHours(settings.cleanupAfterHours)
@@ -477,7 +525,6 @@ class LocalBackupManager @Inject constructor(
         settingsRepository.setOnboardingCompleted(settings.onboardingCompleted)
         settingsRepository.setReadingListStatus(settings.readingListStatus)
         settingsRepository.setFavoriteGenres(settings.favoriteGenres)
-        settingsRepository.setShowLibraryPublic(settings.showLibraryPublic)
         settingsRepository.setNotifyCommentsEnabled(settings.notifyComments)
         settingsRepository.setNotifyLikesEnabled(settings.notifyLikes)
         settingsRepository.setNotifyFollowersEnabled(settings.notifyFollowers)
@@ -639,24 +686,31 @@ class LocalBackupManager @Inject constructor(
         secureReaderEnabled = optBoolean("secureReaderEnabled", false),
         notificationDeliveryMode = enumValue(optString("notificationDeliveryMode"), com.exapps.mangaworld.domain.model.NotificationDeliveryMode.INSTANT),
         autoCleanupReadDownloads = optBoolean("autoCleanupReadDownloads", false),
-        cleanupAfterHours = optInt("cleanupAfterHours", 24),
-        imageCacheLimitMb = optInt("imageCacheLimitMb", 250),
+        // M-2a/E-9: clamp numeric settings at parse (mirrors the documented
+        // bounds at their use sites) instead of persisting backup nonsense.
+        cleanupAfterHours = optInt("cleanupAfterHours", 24).coerceIn(1, MAX_CLEANUP_AFTER_HOURS),
+        imageCacheLimitMb = optInt("imageCacheLimitMb", 250)
+            .coerceIn(ImageCacheLimitStore.MIN_IMAGE_CACHE_MB, ImageCacheLimitStore.MAX_IMAGE_CACHE_MB),
         contentBlacklist = optJSONArray("contentBlacklist")?.toStringSet() ?: emptySet(),
         spoilerCollapseDefault = optBoolean("spoilerCollapseDefault", true),
         mutedUserIds = optJSONArray("mutedUserIds")?.toStringSet() ?: emptySet(),
-        readingListStatus = optString("readingListStatus").takeIf { it.isNotBlank() },
+        readingListStatus = optString("readingListStatus").take(MAX_TEXT_SHORT).takeIf { it.isNotBlank() },
         favoriteGenres = optJSONArray("favoriteGenres")?.toStringList() ?: emptyList(),
         showLibraryPublic = optBoolean("showLibraryPublic", true),
         notifyComments = optBoolean("notifyComments", true),
         notifyLikes = optBoolean("notifyLikes", true),
         notifyFollowers = optBoolean("notifyFollowers", true),
-        lastSourceId = optString("lastSourceId").takeIf { it.isNotBlank() } ?: "azora"
+        // Mirror AppPreferences.setLastSourceId's 64-char storage bound.
+        lastSourceId = optString("lastSourceId").take(64).takeIf { it.isNotBlank() } ?: "azora"
     )
 
     private fun JSONObject.toReaderSettings(): ReaderSettings = ReaderSettings(
         mode = enumValue(optString("mode"), ReaderMode.VERTICAL_SCROLL),
-        brightness = optDouble("brightness", 1.0).toFloat(),
-        pageSpacing = optInt("pageSpacing", 0),
+        // Clamp to the reader slider's range (ReaderScreen 0.05f..1f): an
+        // out-of-range or non-finite stored value must not reach the slider.
+        brightness = optDouble("brightness", 1.0)
+            .takeIf { it.isFinite() }?.toFloat()?.coerceIn(0.05f, 1f) ?: 1.0f,
+        pageSpacing = optInt("pageSpacing", 0).coerceIn(0, MAX_PAGE_SPACING_DP),
         keepScreenOn = optBoolean("keepScreenOn", true),
         showPageNumber = optBoolean("showPageNumber", true),
         autoWebtoonDetection = optBoolean("autoWebtoonDetection", true),
@@ -677,8 +731,18 @@ class LocalBackupManager @Inject constructor(
     )
 
     private inline fun <reified T : Enum<T>> enumValue(name: String, default: T): T = enumValues<T>().firstOrNull { it.name == name } ?: default
-    private fun JSONArray.toStringSet(): Set<String> = (0 until length()).mapNotNull { idx -> optString(idx).takeIf { it.isNotBlank() } }.toSet()
-    private fun JSONArray.toStringList(): List<String> = (0 until length()).mapNotNull { idx -> optString(idx).takeIf { it.isNotBlank() } }
+
+    // M-2a/E-9: settings arrays are capped in count and per-item length —
+    // a crafted backup must not plant a ~10^6-entry set in DataStore.
+    private fun JSONArray.toStringSet(): Set<String> =
+        (0 until minOf(length(), MAX_SETTINGS_ITEMS)).mapNotNull { idx ->
+            optString(idx).take(MAX_SETTINGS_STRING_LENGTH).takeIf { it.isNotBlank() }
+        }.toSet()
+
+    private fun JSONArray.toStringList(): List<String> =
+        (0 until minOf(length(), MAX_SETTINGS_ITEMS)).mapNotNull { idx ->
+            optString(idx).take(MAX_SETTINGS_STRING_LENGTH).takeIf { it.isNotBlank() }
+        }
     private inline fun JSONArray.forEachObjects(limit: Int = MAX_ROWS_PER_ARRAY, block: (JSONObject) -> Unit) {
         for (i in 0 until minOf(length(), limit)) optJSONObject(i)?.let(block)
     }
@@ -686,7 +750,7 @@ class LocalBackupManager @Inject constructor(
     private companion object {
         const val TAG = "LocalBackupManager"
 
-        /** Reject picked files larger than this before readText() (OOM guard). */
+        /** Reject picked files larger than this (provider SIZE fast path + streaming capped read). */
         const val MAX_BACKUP_BYTES = 32L * 1024L * 1024L
 
         /** Rows parsed per array per import (ANR/journal guard). */
@@ -704,6 +768,16 @@ class LocalBackupManager @Inject constructor(
 
         /** Plugin refs parsed per import (hundreds of sources fit; fail-closed cap). */
         const val MAX_PLUGIN_REFS = 500
+
+        /** Settings-set entries / per-item length parsed per import (E-9). */
+        const val MAX_SETTINGS_ITEMS = 1000
+        const val MAX_SETTINGS_STRING_LENGTH = 512
+
+        /** Reader slider bounds (ReaderScreen): page spacing 0..30dp. */
+        const val MAX_PAGE_SPACING_DP = 30
+
+        /** Cleanup-age bound for backup values (UI offers 24/48/72h). */
+        const val MAX_CLEANUP_AFTER_HOURS = 720
 
         /** v4: adds `pluginRefs` (references, never payloads); v1–v3 remain accepted. */
         const val SCHEMA_VERSION = 4
@@ -749,3 +823,18 @@ internal fun org.json.JSONObject.toPluginRef(): PluginRef {
     }.getOrElse { throw IllegalArgumentException("bad plugin ref origin") }
     return PluginRef(id, version, origin)
 }
+
+// ─── M-2 import hardening helpers ────────────────────────────────────────────
+// Top-level (no manager instance needed) so they are unit-testable without
+// Room/Context, mirroring the plugin-ref helpers above. CappedBytes is
+// reused (not replicated): it is pure-JVM (java.io only), lives in
+// core.source.plugins, and this file already depends on that package
+// (PluginIndexStore/PluginStatus) — no new layering smell.
+
+/** Read [input] fully as UTF-8, throwing [CappedBytes.TooLarge] past [maxBytes]. */
+internal fun readCappedBackupText(input: InputStream, maxBytes: Long): String =
+    CappedBytes.read(input, maxBytes).toString(Charsets.UTF_8)
+
+// M-2b (Round-3 C L-1): the former withStoredDeviceLocalSecurity
+// snapshot-and-reapply helper is deleted — applyAppSettings simply
+// never writes the trio, so no snapshot machinery is needed.

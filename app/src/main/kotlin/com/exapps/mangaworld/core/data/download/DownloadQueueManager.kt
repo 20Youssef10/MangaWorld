@@ -2,6 +2,7 @@ package com.exapps.mangaworld.core.data.download
 
 import android.app.Application
 import androidx.room.withTransaction
+import com.exapps.mangaworld.core.data.readCappedBackupText
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.core.data.local.MangaDatabase
@@ -146,6 +147,9 @@ class DownloadQueueManager @Inject constructor(
             ) return@withLock null
 
             DownloadStorage.migrateLegacyDirectoryIfNeeded(downloadsRoot, mangaId, mangaTitle)
+            // M-4: adopt a pre-hashing chapter dir before the worker targets
+            // the canonical name, so resume keeps the existing pages.
+            DownloadStorage.migrateLegacyChapterDirectoryIfNeeded(downloadsRoot, mangaId, chapterUrl, mangaTitle)
             val targetDir = DownloadStorage.canonicalChapterDir(downloadsRoot, mangaId, chapterUrl)
             DownloadTaskEntity(
                 id = taskId,
@@ -221,6 +225,16 @@ class DownloadQueueManager @Inject constructor(
             if (total == 0) return@withContext 0
 
             DownloadStorage.migrateLegacyDirectoryIfNeeded(downloadsRoot, mangaId, mangaTitle)
+            // M-4: adopt pre-hashing chapter dirs for every accepted chapter.
+            accepted.forEach { request ->
+                DownloadStorage.migrateLegacyChapterDirectoryIfNeeded(
+                    downloadsRoot, mangaId, request.chapterUrl, mangaTitle
+                )
+            }
+            // A-M3: stamp createdAt from one base time + request index so the
+            // deterministic `ORDER BY createdAt, id` requeue order is chapter
+            // order — never the random UUID tie-break on equal timestamps.
+            val batchBaseTime = System.currentTimeMillis()
             batchId = "batch_${UUID.randomUUID()}"
             val batch = DownloadBatchEntity(
             id = batchId,
@@ -229,7 +243,7 @@ class DownloadQueueManager @Inject constructor(
             totalChapters = total,
             failedChapters = failures.size
         )
-            val failedTasks = failures.map { failure ->
+            val failedTasks = failures.mapIndexed { index, failure ->
             val targetDir = DownloadStorage.canonicalChapterDir(downloadsRoot, mangaId, failure.chapterUrl)
             DownloadTaskEntity(
                 id = "dl_${UUID.randomUUID()}",
@@ -244,10 +258,11 @@ class DownloadQueueManager @Inject constructor(
                 targetDir = targetDir.absolutePath,
                 status = "failed",
                 failureNotified = true,
-                errorMessage = failure.errorMessage
+                errorMessage = failure.errorMessage,
+                createdAt = batchBaseTime + index
             )
         }
-            queued = accepted.map { request ->
+            queued = accepted.mapIndexed { index, request ->
             DownloadTaskEntity(
                 id = "dl_${UUID.randomUUID()}",
                 mangaId = mangaId,
@@ -261,7 +276,8 @@ class DownloadQueueManager @Inject constructor(
                 targetDir = DownloadStorage.canonicalChapterDir(downloadsRoot, mangaId, request.chapterUrl).absolutePath,
                 referer = request.referer,
                 pagesJson = JSONArray(request.pages.map { it.url }).toString(),
-                status = "queued"
+                status = "queued",
+                createdAt = batchBaseTime + index
             )
         }
             database.withTransaction {
@@ -344,30 +360,34 @@ class DownloadQueueManager @Inject constructor(
             val now = System.currentTimeMillis()
             val incomplete = downloadTaskDao.getIncompleteByMangaId(task.mangaId)
             val targetIsIncomplete = incomplete.any { it.id == taskId }
-            if (targetIsIncomplete) {
-                incomplete.forEach { queuedTask ->
-                    val updatedTask = when {
-                        queuedTask.id == taskId -> queuedTask.copy(
+            // M-8: the whole stage-1 transition set commits or none of it does
+            // (a crash mid-loop must not leave a torn cancelled/queued mix).
+            database.withTransaction {
+                if (targetIsIncomplete) {
+                    incomplete.forEach { queuedTask ->
+                        val updatedTask = when {
+                            queuedTask.id == taskId -> queuedTask.copy(
+                                status = "cancelled",
+                                updatedAt = now,
+                                errorMessage = ChapterDownloadWorker.ERROR_CANCELLED
+                            )
+                            queuedTask.status == "running" -> queuedTask.copy(
+                                status = "queued",
+                                updatedAt = now
+                            )
+                            else -> queuedTask
+                        }
+                        if (updatedTask != queuedTask) downloadTaskDao.upsert(updatedTask)
+                    }
+                } else {
+                    downloadTaskDao.upsert(
+                        task.copy(
                             status = "cancelled",
                             updatedAt = now,
                             errorMessage = ChapterDownloadWorker.ERROR_CANCELLED
                         )
-                        queuedTask.status == "running" -> queuedTask.copy(
-                            status = "queued",
-                            updatedAt = now
-                        )
-                        else -> queuedTask
-                    }
-                    if (updatedTask != queuedTask) downloadTaskDao.upsert(updatedTask)
-                }
-            } else {
-                downloadTaskDao.upsert(
-                    task.copy(
-                        status = "cancelled",
-                        updatedAt = now,
-                        errorMessage = ChapterDownloadWorker.ERROR_CANCELLED
                     )
-                )
+                }
             }
             CancelPlan(task, targetIsIncomplete)
         } ?: return
@@ -392,9 +412,13 @@ class DownloadQueueManager @Inject constructor(
         if (batchId != null) queueMutex.withLock { reconcileBatchCompletion(batchId) }
     }
 
-    suspend fun pauseTask(taskId: String) = queueMutex.withLock {
-        val task = downloadTaskDao.getById(taskId) ?: return@withLock
-        if (task.status !in setOf("running", "queued")) return@withLock
+    suspend fun pauseTask(taskId: String) {
+        // M-10: snapshot under the lock, WorkManager IPC outside it (mirrors
+        // the staged cancelTask) — pause must not freeze every other manga's
+        // queue operations behind binder round-trips.
+        val task = queueMutex.withLock {
+            downloadTaskDao.getById(taskId)?.takeIf { it.status in setOf("running", "queued") }
+        } ?: return
         pauseMangaTasks(task.mangaId, setOf(taskId))
     }
 
@@ -406,17 +430,21 @@ class DownloadQueueManager @Inject constructor(
         // not freeze every other queue operation holding the lock.
         val pages = resolvePagesForRetry(task)
         queueMutex.withLock {
-            resubmitTasks(listOf(task), preResolved = mapOf(task.id to pages), isManualSingleRetry = true)
+            resubmitTasks(listOf(task), preResolved = mapOf(task.id to pages), isManualSingleRetry = true, resumeOnly = true)
         }
     }
 
-    suspend fun pauseAll() = queueMutex.withLock {
-        downloadTaskDao.getAllIncomplete()
-            .filter { it.status == "queued" || it.status == "running" }
-            .groupBy(DownloadTaskEntity::mangaId)
-            .forEach { (mangaId, tasks) ->
-                pauseMangaTasks(mangaId, tasks.mapTo(mutableSetOf(), DownloadTaskEntity::id))
-            }
+    suspend fun pauseAll() {
+        // Snapshot under the lock; the per-manga pause (IPC included) runs
+        // unlocked below, one manga at a time.
+        val byManga = queueMutex.withLock {
+            downloadTaskDao.getAllIncomplete()
+                .filter { it.status == "queued" || it.status == "running" }
+                .groupBy(DownloadTaskEntity::mangaId)
+        }
+        byManga.forEach { (mangaId, tasks) ->
+            pauseMangaTasks(mangaId, tasks.mapTo(mutableSetOf(), DownloadTaskEntity::id))
+        }
     }
 
     suspend fun resumeAll() {
@@ -425,7 +453,7 @@ class DownloadQueueManager @Inject constructor(
         queueMutex.withLock {
             paused.groupBy(DownloadTaskEntity::mangaId)
                 .forEach { (_, tasks) ->
-                    resubmitTasks(tasks, preResolved = preResolved)
+                    resubmitTasks(tasks, preResolved = preResolved, resumeOnly = true)
                 }
         }
     }
@@ -448,6 +476,11 @@ class DownloadQueueManager @Inject constructor(
 
     suspend fun retryTask(taskId: String) {
         val task = queueMutex.withLock { downloadTaskDao.getById(taskId) } ?: return
+        // Snapshot-time guard (the re-read guard in resubmitTasks is the
+        // authoritative one): never spend a resolution on a task that is
+        // already in flight or finished — covers the double-tap case where
+        // the first retry has already re-queued the row.
+        if (task.status in setOf("queued", "running", "completed")) return
         // v8 (#10): a MANUAL retry must not keep re-downloading the same stale
         // cached page list — that is exactly the loop where failed chapters
         // failed forever. Force fresh resolution from the source (outside the
@@ -463,21 +496,31 @@ class DownloadQueueManager @Inject constructor(
         }
     }
 
+    /**
+     * M-10 staged pause (mirrors [cancelTask]): stage 1 transitions rows
+     * under the lock in one transaction, stage 2 performs the WorkManager
+     * IPC with no lock held, stage 3 re-enqueues the still-queued remainder
+     * under the lock.
+     */
     private suspend fun pauseMangaTasks(mangaId: String, pausedTaskIds: Set<String>) {
-        val now = System.currentTimeMillis()
-        downloadTaskDao.getIncompleteByMangaId(mangaId).forEach { task ->
-            val updatedTask = when {
-                task.id in pausedTaskIds -> task.copy(status = "paused", updatedAt = now)
-                task.status == "running" -> task.copy(status = "queued", updatedAt = now)
-                else -> task
+        queueMutex.withLock {
+            val now = System.currentTimeMillis()
+            database.withTransaction {
+                downloadTaskDao.getIncompleteByMangaId(mangaId).forEach { task ->
+                    val updatedTask = when {
+                        task.id in pausedTaskIds -> task.copy(status = "paused", updatedAt = now)
+                        task.status == "running" -> task.copy(status = "queued", updatedAt = now)
+                        else -> task
+                    }
+                    if (updatedTask != task) downloadTaskDao.upsert(updatedTask)
+                }
             }
-            if (updatedTask != task) downloadTaskDao.upsert(updatedTask)
         }
         cancelMangaQueue(mangaId)
         // A retry chain runs outside the batch queue — pause must stop it too,
         // otherwise the "paused" chapter keeps downloading in the background.
         pausedTaskIds.forEach { cancelRetryQueue(it) }
-        enqueueQueuedTasks(mangaId)
+        queueMutex.withLock { enqueueQueuedTasks(mangaId) }
     }
 
     private suspend fun cancelMangaDownloadsLocked(
@@ -488,14 +531,17 @@ class DownloadQueueManager @Inject constructor(
         // teardown never freezes the rest of the queue.
         queueMutex.withLock {
             val now = System.currentTimeMillis()
-            tasks.forEach { task ->
-                downloadTaskDao.upsert(
-                    task.copy(
-                        status = "cancelled",
-                        updatedAt = now,
-                        errorMessage = ChapterDownloadWorker.ERROR_CANCELLED
+            // M-8: one transaction for the whole cancel set.
+            database.withTransaction {
+                tasks.forEach { task ->
+                    downloadTaskDao.upsert(
+                        task.copy(
+                            status = "cancelled",
+                            updatedAt = now,
+                            errorMessage = ChapterDownloadWorker.ERROR_CANCELLED
+                        )
                     )
-                )
+                }
             }
         }
         cancelMangaQueue(mangaId)
@@ -512,15 +558,43 @@ class DownloadQueueManager @Inject constructor(
         }
     }
 
+    /**
+     * H-3: callers resolve pages OUTSIDE [queueMutex] (network), then call
+     * this under the lock with a snapshot that may be stale by minutes.
+     * Every row is therefore re-read here, inside the lock, before anything
+     * is wiped or written — a cancel-all / pause / delete that landed during
+     * resolution wins over the stale snapshot instead of being resurrected
+     * to `queued`. All copies below derive from the FRESH row.
+     *
+     * @param resumeOnly resume path: only a still-`paused` row may be
+     *   re-queued. Retry path: `failed`/`cancelled`/`paused` only — a row
+     *   another retry already queued (double-tap) is skipped, so a second
+     *   resubmit can never wipe a directory under the first retry's worker.
+     */
     private suspend fun resubmitTasks(
         tasks: List<DownloadTaskEntity>,
         forceFreshPages: Boolean = false,
         isManualSingleRetry: Boolean = false,
-        preResolved: Map<String, List<ChapterPage>> = emptyMap()
+        preResolved: Map<String, List<ChapterPage>> = emptyMap(),
+        resumeOnly: Boolean = false
     ) {
         val queuedTasks = mutableListOf<DownloadTaskEntity>()
         val failedBatchIds = mutableSetOf<String>()
-        tasks.forEach { task ->
+        tasks.forEach { snapshot ->
+            val task = downloadTaskDao.getById(snapshot.id) ?: return@forEach
+            val resubmittable = if (resumeOnly) {
+                task.status == "paused"
+            } else {
+                // F-H3-1: the fresh row must still carry the snapshot's
+                // status. A snapshot of `failed` whose row was cancelled
+                // during resolution (fresh `cancelled`) must not resurrect;
+                // a legitimate retry of a cancelled card snapshots
+                // `cancelled` and still passes. `failed -> queued` means
+                // another retry already won — skipping is correct.
+                task.status == snapshot.status &&
+                    task.status in setOf("failed", "cancelled", "paused")
+            }
+            if (!resubmittable) return@forEach
             val pages = preResolved[task.id] ?: resolvePagesForRetry(task, ignoreCache = forceFreshPages)
             if (pages.isEmpty()) {
                 downloadTaskDao.upsert(
@@ -535,6 +609,9 @@ class DownloadQueueManager @Inject constructor(
                 // Fresh resolution may return a different URL list than the files
                 // already on disk (index-named). Wipe the partial dir so page-level
                 // resume cannot pair new URLs with old images or overcount "done".
+                // H-3: the wipe is gated on the re-read above — the row is
+                // terminal/paused, never `running`, so no live worker can be
+                // writing into the directory being deleted.
                 if (forceFreshPages) {
                     withContext(Dispatchers.IO) { deleteChapterDirectory(task.mangaId, task.chapterUrl, task.mangaTitle) }
                 }
@@ -620,8 +697,17 @@ class DownloadQueueManager @Inject constructor(
      * for read-download cleanup — so no new worker/schedule is introduced.
      * Best-effort: callers must not fail the cleanup because GC failed.
      */
-    suspend fun gcTerminalBatches(retentionMs: Long = BATCH_GC_RETENTION_MS): Int =
-        downloadBatchDao.deleteTerminalBefore(System.currentTimeMillis() - retentionMs)
+    suspend fun gcTerminalBatches(retentionMs: Long = BATCH_GC_RETENTION_MS): Int {
+        val cutoffMs = System.currentTimeMillis() - retentionMs
+        // H-4: parent batch rows and their terminal child tasks move in ONE
+        // transaction — the GC can no longer strand tasks whose batchId
+        // points at a deleted row (and `clearCompleted` treats a missing
+        // batch as clearable for rows stranded by the pre-fix GC).
+        return database.withTransaction {
+            downloadTaskDao.deleteTerminalForGc(cutoffMs)
+            downloadBatchDao.deleteTerminalBefore(cutoffMs)
+        }
+    }
 
     /**
      * Re-enqueue durable task rows that were stranded `queued` by a crash between the Room
@@ -637,8 +723,11 @@ class DownloadQueueManager @Inject constructor(
             // A `running` row may belong to a worker killed with the process — reset it so the
             // fresh chain picks it up. If a worker was somehow still alive, APPEND_OR_REPLACE
             // supersedes its stale chain and page-level resume makes the redo cheap.
-            tasks.filter { it.status == "running" }.forEach { runningTask ->
-                downloadTaskDao.upsert(runningTask.copy(status = "queued", updatedAt = now))
+            // M-8: the running→queued resets for one manga commit together.
+            database.withTransaction {
+                tasks.filter { it.status == "running" }.forEach { runningTask ->
+                    downloadTaskDao.upsert(runningTask.copy(status = "queued", updatedAt = now))
+                }
             }
             enqueueBatchWorkers(downloadTaskDao.getQueuedByMangaId(mangaId))
         }
@@ -676,24 +765,47 @@ class DownloadQueueManager @Inject constructor(
                 DownloadStorage.legacyMangaDir(downloadsRoot, title)?.let(::deleteMangaDirectory)
             }
         }
-        // Remove DB records
+        // Remove DB records (M-8: the three deletes are one transaction —
+        // files are already gone, so the rows must never be left half-deleted
+        // pointing at a removed directory).
         queueMutex.withLock {
-            downloadTaskDao.deleteByMangaId(mangaId)
-            downloadBatchDao.deleteByMangaId(mangaId)
-            downloadedMangaDao.delete(mangaId)
+            database.withTransaction {
+                downloadTaskDao.deleteByMangaId(mangaId)
+                downloadBatchDao.deleteByMangaId(mangaId)
+                downloadedMangaDao.delete(mangaId)
+            }
         }
     }
 
     suspend fun deleteDownloadedChapterDir(mangaId: String, chapterUrl: String) {
-        deleteChapterDirectory(mangaId, chapterUrl)
+        // F-M4-1: title lookup (as getDownloadedChapterDir does) so the
+        // title-root legacy copy is enumerated and deleted too —
+        // otherwise dual-read resurrects the deleted chapter.
+        val title = downloadedMangaDao.get(mangaId)?.title
+        deleteChapterDirectory(mangaId, chapterUrl, title)
         refreshDownloadedCount(mangaId)
     }
 
     private fun deleteChapterDirectory(mangaId: String, chapterUrl: String, title: String? = null) {
-        val directory = chapterDir(mangaId, chapterUrl, title)
-        if (DownloadStorage.isChapterDirectory(downloadsRoot, mangaId, directory)) {
-            directory.deleteRecursively()
-        }
+        // F-M4-1: delete EVERY existing copy across all naming roots
+        // (canonical, plain-under-canonical, plain-under-legacy-plain,
+        // plain-under-title), not just the resolved one plus a
+        // same-parent sibling — a survivor under another root is
+        // resurrected by dual-read on the next read/count. Fail-safe
+        // per candidate, matching the existing best-effort deletion:
+        // one bad candidate never blocks the others. Candidates are
+        // constructed only under known manga roots by DownloadStorage,
+        // so no separate descent guard is needed here.
+        DownloadStorage.existingChapterDirectories(downloadsRoot, mangaId, chapterUrl, title)
+            .forEach { candidate ->
+                runCatching { candidate.deleteRecursively() }
+                    .onFailure {
+                        android.util.Log.w(
+                            "DownloadQueueManager",
+                            "Chapter directory delete failed (name hash ${candidate.name.hashCode()})"
+                        )
+                    }
+            }
     }
 
     private fun deleteMangaDirectory(directory: File) {
@@ -808,7 +920,15 @@ class DownloadQueueManager @Inject constructor(
             val metadataFile = File(dir, "metadata.json")
             if (!metadataFile.exists()) return@forEach
             try {
-                val json = org.json.JSONObject(metadataFile.readText())
+                // F-L1: metadata.json is local/imported content — bound
+                // the read (length pre-check + capped stream via the
+                // shared E helper readCappedBackupText) so a planted
+                // oversized file cannot OOM the scan; the catch below
+                // skips it as malformed.
+                if (metadataFile.length() > MAX_METADATA_BYTES) return@forEach
+                val json = org.json.JSONObject(
+                    metadataFile.inputStream().use { readCappedBackupText(it, MAX_METADATA_BYTES) }
+                )
                 // Support both imported format ("id") and downloaded format ("mangaId")
                 val mangaId = json.optString("mangaId", "")
                     .ifBlank { json.optString("id", dir.name) }
@@ -847,10 +967,10 @@ class DownloadQueueManager @Inject constructor(
         /** Terminal download_batches rows are kept 7 days for debugging, then GC'd. */
         const val BATCH_GC_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
 
-        /** Batch-summary notifications live above every per-task range (see ChapterDownloadWorker). */
-        const val NOTIF_ID_BATCH = 40000
-
         /** Covers are small — a larger body is a misbehaving endpoint, not art. */
         const val MAX_COVER_BYTES = 5L * 1024L * 1024L
+
+        /** metadata.json is a few KB in practice — 1 MiB is generous headroom. */
+        const val MAX_METADATA_BYTES = 1L * 1024L * 1024L
     }
 }

@@ -796,7 +796,11 @@ class ReaderViewModel @Inject constructor(
             st.chapterRanges.firstOrNull { page.index in it.startIndex until it.endIndexExclusive }?.chapterUrl == st.chapterUrl
         }.ifEmpty { st.pages }
         if (currentPages.isEmpty() || st.downloadInProgress) return
-        val taskId = "${st.mangaId}_${st.chapterUrl.hashCode()}"
+        // L6: UUID like every other download producer — a deterministic
+        // 32-bit hashCode id collides forever for a colliding chapter pair
+        // (REPLACE upsert would silently overwrite the other row). Dedup by
+        // (chapterUrl, mangaId) in enqueueAndRun still prevents duplicates.
+        val taskId = "dl_${java.util.UUID.randomUUID()}"
         viewModelScope.launch {
             val referer = st.pages.firstOrNull()?.headers?.get("Referer")
                 ?.takeIf { it.isNotBlank() }

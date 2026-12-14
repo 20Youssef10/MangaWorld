@@ -9,6 +9,7 @@ import com.exapps.mangaworld.core.source.plugins.PluginIndexRecord
 import com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 import com.exapps.mangaworld.core.source.plugins.PluginOrigin
 import com.exapps.mangaworld.core.source.plugins.PluginStatus
+import com.exapps.mangaworld.core.source.plugins.PluginStore
 import com.exapps.mangaworld.core.source.plugins.SourceHealthMonitor
 import com.exapps.mangaworld.core.source.plugins.SourceHealthPolicy
 import com.exapps.mangaworld.domain.model.HomeData
@@ -55,7 +56,7 @@ class SourceHealthTest {
         health: FakeHealth = FakeHealth(),
         index: FakeIndex = FakeIndex(),
         ids: Array<String> = arrayOf("hijala", "lavascans")
-    ) = SourceHealthMonitor(health, index, SourceUiTestFixtures.registry(*ids), RecordingPluginTelemetry(), mockk(relaxed = true), mockk(relaxed = true), io)
+    ) = SourceHealthMonitor(health, index, PluginStore(index, io), SourceUiTestFixtures.registry(*ids), RecordingPluginTelemetry(), mockk(relaxed = true), mockk(relaxed = true), io)
 
     private fun home(vararg titles: String) = Result.success(
         HomeData(
@@ -170,7 +171,7 @@ class SourceHealthTest {
         registry.registerVerified(override, PluginOrigin.OFFICIAL)
         assertTrue(registry.isOverridden("hijala"))
 
-        val m = SourceHealthMonitor(health, index, registry, RecordingPluginTelemetry(), mockk(relaxed = true), mockk(relaxed = true), io)
+        val m = SourceHealthMonitor(health, index, PluginStore(index, io), registry, RecordingPluginTelemetry(), mockk(relaxed = true), mockk(relaxed = true), io)
         repeat(4) { m.observeHome("hijala", failure()) }
         assertEquals(HealthState.OK, m.snapshot("hijala"))
         m.observeHome("hijala", failure())
@@ -231,7 +232,7 @@ class SourceHealthTest {
         val recording = RecordingPluginTelemetry()
         val index = FakeIndex()
         val m = SourceHealthMonitor(
-            health, index, SourceUiTestFixtures.registry("hijala", "lavascans"),
+            health, index, PluginStore(index, io), SourceUiTestFixtures.registry("hijala", "lavascans"),
             recording, mockk(relaxed = true), mockk(relaxed = true), io
         )
         // Steady OK traffic: no events at all.
@@ -299,7 +300,7 @@ class SourceHealthTest {
                     registry.pluginFor("hijala")!!, true
                 )
         }
-        val m = SourceHealthMonitor(health, index, registry, RecordingPluginTelemetry(), loader, mockk(relaxed = true), io)
+        val m = SourceHealthMonitor(health, index, PluginStore(index, io), registry, RecordingPluginTelemetry(), loader, mockk(relaxed = true), io)
         assertEquals(true, m.reverify("hijala"))
         assertEquals(HealthState.OK, m.snapshot("hijala"))
         assertEquals(PluginStatus.INSTALLED, index.get("hijala")!!.status)
@@ -333,7 +334,7 @@ class SourceHealthTest {
                 com.exapps.mangaworld.core.source.plugins.BundledPluginLoader.DiskBuild.Ready(storedPlugin, true)
         }
         val m = SourceHealthMonitor(
-            health, index, registry, RecordingPluginTelemetry(), loader, mockk(relaxed = true), io
+            health, index, PluginStore(index, io), registry, RecordingPluginTelemetry(), loader, mockk(relaxed = true), io
         )
         assertEquals(
             "a drifted payload must not be cleared by the healthy builtin",
@@ -362,7 +363,7 @@ class SourceHealthTest {
             com.exapps.mangaworld.core.source.plugins.BundledPluginLoader.DiskBuild.Ready(plugin, false)
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val m = SourceHealthMonitor(
-            health, index, registry, RecordingPluginTelemetry(),
+            health, index, PluginStore(index, io), registry, RecordingPluginTelemetry(),
             loader, mockk(relaxed = true), io
         )
         assertEquals(true, m.reverify("newbie"))
@@ -388,7 +389,7 @@ class SourceHealthTest {
             com.exapps.mangaworld.core.source.plugins.BundledPluginLoader.DiskBuild.Ready(plugin, false)
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val m = SourceHealthMonitor(
-            health, index, registry, RecordingPluginTelemetry(),
+            health, index, PluginStore(index, io), registry, RecordingPluginTelemetry(),
             loader, mockk(relaxed = true), io
         )
         assertEquals(false, m.reverify("newbie"))
@@ -408,7 +409,7 @@ class SourceHealthTest {
         val scraper: MangaScraper = mockk()
         coEvery { scraper.getHomeData() } returns emptyHome()
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans", scrapers = mapOf("hijala" to scraper))
-        val m = SourceHealthMonitor(health, index, registry, RecordingPluginTelemetry(), mockk(relaxed = true), mockk(relaxed = true), io)
+        val m = SourceHealthMonitor(health, index, PluginStore(index, io), registry, RecordingPluginTelemetry(), mockk(relaxed = true), mockk(relaxed = true), io)
         assertEquals(false, m.reverify("hijala"))
         assertEquals(HealthState.QUARANTINED, m.snapshot("hijala"))
         assertEquals(PluginStatus.QUARANTINED, index.get("hijala")!!.status)

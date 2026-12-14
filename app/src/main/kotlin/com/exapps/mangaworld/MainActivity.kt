@@ -41,6 +41,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
+import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
 import com.exapps.mangaworld.domain.model.AppTheme
 import com.exapps.mangaworld.domain.repository.SettingsRepository
@@ -65,6 +66,8 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var remoteConfigManager: FirebaseRemoteConfigManager
     // The update gate reports its decision to analytics (once per process).
     @Inject lateinit var analyticsManager: FirebaseAnalyticsManager
+    // E-5: account-switch confirmation gate host (see onCreate).
+    @Inject lateinit var startupCoordinator: FirebaseStartupCoordinator
     private val deepLinkIntents = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
 
     // Facebook login callback manager — set by the login composable
@@ -78,12 +81,24 @@ class MainActivity : FragmentActivity() {
 
         splash.setKeepOnScreenCondition { false }
 
+        // E-5: arm the account-switch confirmation gate synchronously,
+        // before setContent (and, in a cold start, before Firebase
+        // startup reaches the wipe): the callback publishes the pending
+        // request on the coordinator, and MangaApp below renders the
+        // dialog from that flow. A headless process start that never
+        // creates this Activity keeps the coordinator's documented
+        // null-fallback (snapshot + wipe without a prompt).
+        startupCoordinator.onAccountSwitchRequiresConfirmation = {
+            startupCoordinator.awaitAccountSwitchConfirmation()
+        }
+
         setContent {
             MangaApp(
                 sessionManager = sessionManager,
                 settingsRepo = settingsRepository,
                 remoteConfigManager = remoteConfigManager,
                 analyticsManager = analyticsManager,
+                startupCoordinator = startupCoordinator,
                 launchIntent = intent,
                 deepLinkIntents = deepLinkIntents.asSharedFlow(),
                 setFacebookCallbackManager = { facebookCallbackManager = it }
@@ -155,6 +170,7 @@ private fun MangaApp(
     settingsRepo: SettingsRepository,
     remoteConfigManager: FirebaseRemoteConfigManager,
     analyticsManager: FirebaseAnalyticsManager,
+    startupCoordinator: FirebaseStartupCoordinator,
     launchIntent: Intent?,
     deepLinkIntents: kotlinx.coroutines.flow.Flow<Intent>,
     setFacebookCallbackManager: (com.facebook.CallbackManager) -> Unit
@@ -376,6 +392,32 @@ private fun MangaApp(
                 config = updateGateConfig,
                 analytics = analyticsManager
             )
+
+            // E-5 account-switch confirmation: rendered only while the
+            // startup coordinator's wipe is suspended awaiting an answer.
+            // Confirm = wipe proceeds; cancel/dismiss = wipe aborted with
+            // identity flags unchanged (retried next launch). The pending
+            // request lives on the coordinator, so Activity recreation
+            // simply re-renders the same dialog.
+            val pendingSwitchConfirmation by startupCoordinator.pendingAccountSwitchConfirmation
+                .collectAsStateWithLifecycle()
+            if (pendingSwitchConfirmation != null) {
+                AlertDialog(
+                    onDismissRequest = { startupCoordinator.resolveAccountSwitchConfirmation(false) },
+                    title = { Text(stringResource(R.string.account_switch_confirm_title)) },
+                    text = { Text(stringResource(R.string.account_switch_confirm_message)) },
+                    confirmButton = {
+                        TextButton(onClick = { startupCoordinator.resolveAccountSwitchConfirmation(true) }) {
+                            Text(stringResource(R.string.confirm))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { startupCoordinator.resolveAccountSwitchConfirmation(false) }) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
+                )
+            }
         }
         } // CompositionLocalProvider
     }

@@ -30,7 +30,9 @@ class BackupMergeLogicTest {
         bookmarkManager = mockk(relaxed = true),
         settingsRepository = mockk(relaxed = true),
         pluginIndex = mockk(relaxed = true),
-        pluginSyncScheduler = mockk(relaxed = true)
+        pluginSyncScheduler = mockk(relaxed = true),
+        downloadTaskDao = mockk(relaxed = true),
+        pluginStore = mockk(relaxed = true)
     )
 
     // ─── BK-1 collections ─────────────────────────────────────────────────
@@ -107,6 +109,15 @@ class BackupMergeLogicTest {
         }
     }
 
+    @Test
+    fun effectiveEnabledSources_capsRunawayArrayAt1000() {
+        with(backup) {
+            val many = (0 until 1500).map { "source$it" }
+            val json = JSONObject().put("enabledSources", org.json.JSONArray(many))
+            assertEquals(1000, json.effectiveEnabledSources(emptySet()).size)
+        }
+    }
+
     // ─── BK-4 stats merge ─────────────────────────────────────────────────
 
     @Test
@@ -124,6 +135,18 @@ class BackupMergeLogicTest {
     fun mergeLongMapJson_takesPerDateMaxAndToleratesGarbage() {
         val merged = JSONObject(stats.mergeLongMapJson("not-json", """{"2026-09-11":9000}"""))
         assertEquals(9000L, merged.getLong("2026-09-11"))
+    }
+
+    @Test
+    fun mergeIntMapJson_dropsNonDateKeysAndNegativeValues() {
+        val merged = JSONObject(stats.mergeIntMapJson(
+            """{"2026-09-10":5,"not-a-date":99}""",
+            """{"2026-09-11":-3,"2026-09-12":2}"""
+        ))
+        assertEquals(5, merged.getInt("2026-09-10"))
+        assertEquals(0, merged.getInt("2026-09-11"))
+        assertEquals(2, merged.getInt("2026-09-12"))
+        assertTrue(!merged.has("not-a-date"))
     }
 
     @Test

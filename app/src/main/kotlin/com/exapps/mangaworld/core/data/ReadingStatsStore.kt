@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.exapps.mangaworld.core.data.local.catchCorruptionToEmpty
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -33,15 +34,24 @@ class ReadingStatsStore @Inject constructor(
     private val longestStreakKey = intPreferencesKey("longest_streak")
     private val totalMangaReadKey = intPreferencesKey("total_manga_read")
 
-    val totalReadingTimeMs: Flow<Long> = dataStore.data.map { it[totalReadingTimeKey] ?: 0L }
+    private companion object {
+        /** ~10 years of daily entries; boot pruning normally keeps 60 days. */
+        const val MAX_DAILY_STATS_ENTRIES = 3665
+        val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+    }
 
-    val currentStreak: Flow<Int> = dataStore.data.map { it[currentStreakKey] ?: 0 }
+    // M-11: uniform corruption policy — same operator as AppPreferences.
+    private val safeData = dataStore.data.catchCorruptionToEmpty("ReadingStatsStore")
 
-    val longestStreak: Flow<Int> = dataStore.data.map { it[longestStreakKey] ?: 0 }
+    val totalReadingTimeMs: Flow<Long> = safeData.map { it[totalReadingTimeKey] ?: 0L }
 
-    val totalMangaRead: Flow<Int> = dataStore.data.map { it[totalMangaReadKey] ?: 0 }
+    val currentStreak: Flow<Int> = safeData.map { it[currentStreakKey] ?: 0 }
 
-    val dailyStats: Flow<List<DailyStat>> = dataStore.data.map { prefs ->
+    val longestStreak: Flow<Int> = safeData.map { it[longestStreakKey] ?: 0 }
+
+    val totalMangaRead: Flow<Int> = safeData.map { it[totalMangaReadKey] ?: 0 }
+
+    val dailyStats: Flow<List<DailyStat>> = safeData.map { prefs ->
         val pagesJson = prefs[dailyPagesKey] ?: "[]"
         val timeJson = prefs[dailyTimeKey] ?: "[]"
         parseDailyStats(pagesJson, timeJson)
@@ -135,7 +145,7 @@ class ReadingStatsStore @Inject constructor(
 
     /** Full stats snapshot for local backup export. */
     suspend fun snapshot(): JSONObject {
-        val prefs = dataStore.data.first()
+        val prefs = safeData.first()
         return JSONObject().apply {
             put("totalReadingTimeMs", prefs[totalReadingTimeKey] ?: 0L)
             put("dailyPages", prefs[dailyPagesKey] ?: "{}")
@@ -206,18 +216,21 @@ class ReadingStatsStore @Inject constructor(
      * Internal for unit tests — DataStore itself is untestable on JVM.
      */
     internal fun mergeIntMapJson(localJson: String, incomingJson: String): String {
-        val local = parseMap(localJson)
-        val incoming = parseMap(incomingJson)
-        val merged = (local.keys + incoming.keys)
-            .associateWith { date -> maxOf(local[date] ?: 0, incoming[date] ?: 0) }
+        // M-3: only ISO-date keys survive a restore, newest entries win the
+        // cap — a crafted backup must not plant a million synthetic dates
+        // that every later stats read then re-parses.
+        val local = parseMap(localJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        val incoming = parseMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        val merged = (local.keys + incoming.keys).sorted().takeLast(MAX_DAILY_STATS_ENTRIES)
+            .associateWith { date -> maxOf(local[date] ?: 0, incoming[date] ?: 0).coerceAtLeast(0) }
         return mapToJson(merged)
     }
 
     internal fun mergeLongMapJson(localJson: String, incomingJson: String): String {
-        val local = parseLongMap(localJson)
-        val incoming = parseLongMap(incomingJson)
-        val merged = (local.keys + incoming.keys)
-            .associateWith { date -> maxOf(local[date] ?: 0L, incoming[date] ?: 0L) }
+        val local = parseLongMap(localJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        val incoming = parseLongMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        val merged = (local.keys + incoming.keys).sorted().takeLast(MAX_DAILY_STATS_ENTRIES)
+            .associateWith { date -> maxOf(local[date] ?: 0L, incoming[date] ?: 0L).coerceAtLeast(0L) }
         return longMapToJson(merged)
     }
 

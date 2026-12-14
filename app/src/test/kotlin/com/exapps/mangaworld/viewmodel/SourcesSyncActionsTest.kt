@@ -9,6 +9,7 @@ import com.exapps.mangaworld.core.source.sync.PluginSyncScheduler
 import com.exapps.mangaworld.core.source.sync.PluginSyncEngine
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.core.source.SourceUiTestFixtures
+import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.presentation.sources.SourcesViewModel
 import io.mockk.*
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +81,7 @@ class SourcesSyncActionsTest {
         trustKeys: com.exapps.mangaworld.core.source.plugins.PluginTrustKeys = mockk(relaxed = true),
         remoteConfig: com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager = mockk(relaxed = true),
         scheduler: PluginSyncScheduler = mockk(relaxed = true),
+        firebaseSyncManager: FirebaseSyncManager = mockk(relaxed = true),
         reconciler: com.exapps.mangaworld.core.source.sync.PluginToggleReconciler? = null
     ): SourcesViewModel {
         return SourcesViewModel(
@@ -94,7 +96,8 @@ class SourcesSyncActionsTest {
             reconciler = reconciler ?: com.exapps.mangaworld.core.source.sync.PluginToggleReconciler(
                 engine, settings, trustKeys, remoteConfig, index, appContext
             ),
-            scheduler = scheduler
+            scheduler = scheduler,
+            firebaseSyncManager = firebaseSyncManager
         ).also {
             // v9.1.8 lifecycle sink is raw android.util.Log (throws on JVM).
             it.log = {}
@@ -232,6 +235,94 @@ class SourcesSyncActionsTest {
         viewModel.toggleSource("gated", false)
         advanceUntilIdle()
         coVerify(exactly = 0) { index.put(any()) }
+    }
+
+    // ─── M-9: Sources toggle pushes to cloud (Settings parity) ─────────────
+
+    @Test
+    fun toggleOffPushesSnapshotToCloud() = runTest(dispatcher) {
+        val syncManager: FirebaseSyncManager = mockk(relaxed = true)
+        val viewModel = vm(firebaseSyncManager = syncManager)
+        advanceUntilIdle()
+        viewModel.toggleSource("gated", false)
+        advanceUntilIdle()
+        coVerify { syncManager.pushLocalSnapshot() }
+    }
+
+    @Test
+    fun toggleOnApprovedPushesSnapshotToCloud() = runTest(dispatcher) {
+        val engine: PluginSyncEngine = mockk()
+        coEvery {
+            engine.approveHeld(any(), any(), any(), any(), any(), any())
+        } returns PluginSyncEngine.ApproveOutcome.Approved
+        val syncManager: FirebaseSyncManager = mockk(relaxed = true)
+        val held = PluginIndexRecord(
+            id = "gated", activeVersion = 1, previousVersion = null,
+            origin = PluginOrigin.OFFICIAL, status = PluginStatus.DISABLED,
+            manifestJson = """{"id":"gated"}"""
+        )
+        val viewModel = vm(
+            engine = engine,
+            index = FakeIndexStore(mutableMapOf("gated" to held)),
+            firebaseSyncManager = syncManager
+        )
+        advanceUntilIdle()
+        viewModel.toggleSource("gated", true)
+        advanceUntilIdle()
+        coVerify { syncManager.pushLocalSnapshot() }
+    }
+
+    @Test
+    fun toggleOnApprovalFailureDoesNotPushSnapshot() = runTest(dispatcher) {
+        val engine: PluginSyncEngine = mockk()
+        coEvery {
+            engine.approveHeld(any(), any(), any(), any(), any(), any())
+        } returns PluginSyncEngine.ApproveOutcome.Failed("smoke failed")
+        val syncManager: FirebaseSyncManager = mockk(relaxed = true)
+        val held = PluginIndexRecord(
+            id = "gated", activeVersion = 1, previousVersion = null,
+            origin = PluginOrigin.OFFICIAL, status = PluginStatus.DISABLED,
+            manifestJson = """{"id":"gated"}"""
+        )
+        val viewModel = vm(
+            engine = engine,
+            index = FakeIndexStore(mutableMapOf("gated" to held)),
+            firebaseSyncManager = syncManager
+        )
+        advanceUntilIdle()
+        viewModel.toggleSource("gated", true)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { syncManager.pushLocalSnapshot() }
+    }
+
+    // ─── E handoff: direct approve() pushes on success only (M-9 parity) ──
+
+    @Test
+    fun approveSuccessPushesSnapshotToCloud() = runTest(dispatcher) {
+        val engine: PluginSyncEngine = mockk()
+        coEvery {
+            engine.approveHeld(any(), any(), any(), any(), any(), any())
+        } returns PluginSyncEngine.ApproveOutcome.Approved
+        val syncManager: FirebaseSyncManager = mockk(relaxed = true)
+        val viewModel = vm(engine = engine, firebaseSyncManager = syncManager)
+        advanceUntilIdle()
+        viewModel.approve("gated")
+        advanceUntilIdle()
+        coVerify { syncManager.pushLocalSnapshot() }
+    }
+
+    @Test
+    fun approveFailureDoesNotPushSnapshot() = runTest(dispatcher) {
+        val engine: PluginSyncEngine = mockk()
+        coEvery {
+            engine.approveHeld(any(), any(), any(), any(), any(), any())
+        } returns PluginSyncEngine.ApproveOutcome.Failed("smoke failed")
+        val syncManager: FirebaseSyncManager = mockk(relaxed = true)
+        val viewModel = vm(engine = engine, firebaseSyncManager = syncManager)
+        advanceUntilIdle()
+        viewModel.approve("gated")
+        advanceUntilIdle()
+        coVerify(exactly = 0) { syncManager.pushLocalSnapshot() }
     }
 
     @Test

@@ -138,6 +138,8 @@ class PluginStoreTest {
         )
         // Original bytes untouched.
         assertTrue(File(tmp.root, "starz/versions/4/plugin.json").readBytes().contentEquals(v1a))
+        // D-5: the immutability refusal must not leak the staging dir.
+        assertTrue(!File(tmp.root, "starz/.staging").exists())
     }
 
     @Test
@@ -209,6 +211,73 @@ class PluginStoreTest {
         assertTrue(File(tmp.root, "starz/versions/5/plugin.json").isFile)
         assertTrue(!File(tmp.root, "starz/versions/2/plugin.json").exists())
     }
+    @Test
+    fun rollbackRefusesSafetyState() = runTest {
+        // D-8: rollback must never relabel/resurrect QUARANTINED/REVOKED.
+        val index = FakeIndex()
+        val s = store(index)
+        s.install(tmp.root, manifestBytes(4), PluginOrigin.OFFICIAL, trust, host, enforceFreshness = false)
+        s.install(tmp.root, manifestBytes(5), PluginOrigin.OFFICIAL, trust, host, enforceFreshness = false)
+        val quarantined = index.get("starz")!!.copy(status = PluginStatus.QUARANTINED)
+        index.put(quarantined)
+        val rolled = s.rollback("starz")!!
+        assertEquals(5, rolled.activeVersion)
+        assertEquals(PluginStatus.QUARANTINED, rolled.status)
+        assertEquals(PluginStatus.QUARANTINED, index.get("starz")!!.status)
+    }
+
+    @Test
+    fun withStatusAndMutateRecordAreLockedFreshRowWrites() = runTest {
+        // H-1 seams: withStatus flips only an existing row (missing = no-op,
+        // never creates); mutateRecord evaluates its transform on the
+        // FRESHEST row and writes nothing when the transform declines.
+        val index = FakeIndex()
+        val s = store(index)
+        assertNull(s.withStatus("ghost", PluginStatus.ENABLED))
+        assertNull(index.get("ghost"))
+        s.install(tmp.root, manifestBytes(4), PluginOrigin.OFFICIAL, trust, host, enforceFreshness = false)
+        val flipped = s.withStatus("starz", PluginStatus.ENABLED)!!
+        assertEquals(PluginStatus.ENABLED, flipped.status)
+        // Declined transform: no write, current row returned unchanged.
+        val declined = s.mutateRecord("starz") { null }!!
+        assertEquals(PluginStatus.ENABLED, declined.status)
+        // Transform sees the freshest row, not the caller's snapshot: flip
+        // the stored row behind the caller's back, then mutate conditionally.
+        index.put(index.get("starz")!!.copy(status = PluginStatus.DISABLED))
+        val conditional = s.mutateRecord("starz") { current ->
+            if (current != null && current.status == PluginStatus.DISABLED) {
+                current.copy(status = PluginStatus.INSTALLED)
+            } else {
+                null
+            }
+        }!!
+        assertEquals(PluginStatus.INSTALLED, conditional.status)
+        assertEquals(4, conditional.activeVersion)
+    }
+
+    @Test
+    fun evictionToleratesMalformedVersionDirs() = runTest {
+        // D-7: a "-1" version dir used to reach versionDir's require() and
+        // abort the whole eviction. Malformed names are skipped; real
+        // evictable versions are still evicted and the report stays honest.
+        val index = FakeIndex()
+        val s = store(index)
+        s.install(tmp.root, manifestBytes(4), PluginOrigin.OFFICIAL, trust, host, enforceFreshness = false)
+        s.install(tmp.root, manifestBytes(5), PluginOrigin.OFFICIAL, trust, host, enforceFreshness = false)
+        File(tmp.root, "starz/versions/2").apply { mkdirs() }
+        File(tmp.root, "starz/versions/2/plugin.json").writeBytes(ByteArray(1024))
+        File(tmp.root, "starz/versions/-1").apply { mkdirs() }
+        File(tmp.root, "starz/versions/-1/plugin.json").writeBytes(ByteArray(1024))
+        File(tmp.root, "starz/versions/v9").apply { mkdirs() }
+        File(tmp.root, "starz/versions/v9/plugin.json").writeBytes(ByteArray(1024))
+        val plan = s.evictIfOverBudget(tmp.root, budgetBytes = 1L)
+        assertTrue(plan.evict.any { it.version == 2 })
+        assertTrue(plan.evict.none { it.version == 4 || it.version == 5 })
+        assertTrue(File(tmp.root, "starz/versions/4/plugin.json").isFile)
+        assertTrue(File(tmp.root, "starz/versions/5/plugin.json").isFile)
+        assertTrue(!File(tmp.root, "starz/versions/2/plugin.json").exists())
+    }
+
     @Test
     fun olderVersionNeverMovesPointerBackwards() = runTest {
         val index = FakeIndex()

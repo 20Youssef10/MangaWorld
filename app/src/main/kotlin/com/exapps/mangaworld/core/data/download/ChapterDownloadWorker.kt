@@ -11,9 +11,11 @@ import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import androidx.room.withTransaction
 import com.exapps.mangaworld.MangaWorldApp
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
+import com.exapps.mangaworld.core.data.local.MangaDatabase
 import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
 import com.exapps.mangaworld.core.data.local.dao.DownloadedMangaDao
 import com.exapps.mangaworld.core.integration.AppLaunchIntents
@@ -32,6 +34,10 @@ class ChapterDownloadWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val downloadTaskDao: DownloadTaskDao,
     private val downloadedMangaDao: DownloadedMangaDao,
+    // M-8: the completion tail (status flip + chapter recount) commits in
+    // one transaction, so a process death mid-tail cannot leave a completed
+    // marker beside a `running` row with a stale count.
+    private val database: MangaDatabase,
     private val downloadQueueManager: DownloadQueueManager,
     // U-33: the page loop lives in the engine so it is testable off-device.
     private val downloadEngine: ChapterDownloadEngine,
@@ -71,11 +77,18 @@ class ChapterDownloadWorker @AssistedInject constructor(
         }
 
         val downloadsRoot = File(appContext.getExternalFilesDir(null), "downloads")
+        // M-4: adopt pre-hashing manga/chapter dirs before targeting the
+        // canonical names, so resume finds the user's existing pages.
+        DownloadStorage.migrateLegacyChapterDirectoryIfNeeded(
+            downloadsRoot, mangaId, chapterUrl, task.mangaTitle
+        )
         val targetDir = DownloadStorage.canonicalChapterDir(downloadsRoot, mangaId, chapterUrl)
         val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot, mangaId)
         if (!targetDir.exists()) targetDir.mkdirs()
 
-        val chapterKey = DownloadStorage.chapterKey(chapterUrl)
+        // Display fallback only — the plain legacy key reads as a chapter
+        // number; the canonical hashed key is a filesystem detail.
+        val chapterKey = DownloadStorage.legacyChapterKey(chapterUrl)
         val displayTitle = chapterTitle ?: appContext.getString(R.string.fmt_059, chapterKey)
         // Single-owner claim: a duplicate worker for the same task (batch chain
         // racing a manual retry chain) must exit quietly instead of downloading
@@ -105,8 +118,11 @@ class ChapterDownloadWorker @AssistedInject constructor(
                 }
             )
             val completionMarker = File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER)
-            if (
-                downloadTaskDao.updateStateIfActive(
+            // Counted from disk BEFORE the transaction (no file IO inside
+            // it); the status flip and the recount then commit together.
+            val count = mangaDir.listFiles()?.count { it.isDirectory && File(it, ".completed").exists() } ?: 0
+            val completedNow = database.withTransaction {
+                val claimed = downloadTaskDao.updateStateIfActive(
                     taskId,
                     "completed",
                     1f,
@@ -114,8 +130,11 @@ class ChapterDownloadWorker @AssistedInject constructor(
                     pages.size,
                     System.currentTimeMillis(),
                     null
-                ) == 0
-            ) {
+                )
+                if (claimed > 0) downloadedMangaDao.updateChapterCount(mangaId, count)
+                claimed
+            }
+            if (completedNow == 0) {
                 // Never delete a winner's marker: if the task already reads
                 // `completed` (a concurrent worker won the race), the marker on
                 // disk belongs to that success. Only clean up when the task did
@@ -132,9 +151,6 @@ class ChapterDownloadWorker @AssistedInject constructor(
                 totalPages = pages.size,
                 retryCount = runAttemptCount
             )
-
-            val count = mangaDir.listFiles()?.count { it.isDirectory && File(it, ".completed").exists() } ?: 0
-            downloadedMangaDao.updateChapterCount(mangaId, count)
 
             if (batchId == null) {
                 showCompletionNotification(displayTitle, pages.size, mangaId, chapterUrl)

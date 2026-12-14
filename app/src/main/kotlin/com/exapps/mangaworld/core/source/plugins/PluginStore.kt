@@ -21,12 +21,14 @@ import javax.inject.Singleton
  *
  * No Android APIs (java.io only) — JVM-testable with a temp dir + fake index.
  */
-@Singleton
 /** Lowercase hex SHA-256 (local mirror; the deleted ScriptPluginLoader helper). */
 private fun sha256Hex(bytes: ByteArray): String =
     java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it) }
 
+// @Singleton belongs on the class (it previously annotated the helper above,
+// leaving PluginStore unscoped per injection site — one payloadLock per site).
+@Singleton
 class PluginStore @Inject constructor(
     private val index: PluginIndexStore,
     @com.exapps.mangaworld.core.di.IoDispatcher private val io: kotlinx.coroutines.CoroutineDispatcher
@@ -41,8 +43,19 @@ class PluginStore @Inject constructor(
      * directory that left a record claiming a payload that was not on disk.
      * Installs and evictions are rare and short; one mutex is the correct
      * trade-off (per-id keys would still race on the shared index rows).
+     *
+     * The lock lives in the companion (shared by every instance) so the
+     * serialisation holds even for manually constructed stores (tests wire
+     * loader/reconciler stores separately over one index); the @Singleton
+     * class annotation above makes the production graph share one instance
+     * as well. Never acquire it re-entrantly: no locked method calls another.
      */
-    private val payloadLock = kotlinx.coroutines.sync.Mutex()
+    private companion object {
+        val payloadLock = kotlinx.coroutines.sync.Mutex()
+
+        /** Statuses rollback must never relabel or resurrect (D-8). */
+        val SAFETY_STATUSES = setOf(PluginStatus.QUARANTINED, PluginStatus.REVOKED)
+    }
 
     /** Outcome of an install attempt. Fail-closed: any gate refuses the candidate. */
     sealed interface InstallResult {
@@ -104,6 +117,17 @@ class PluginStore @Inject constructor(
         // v9.3.0 (audit B3): serialize against quota eviction so a version dir
         // cannot be deleted between the immutability check and pointer activation.
         payloadLock.withLock {
+        var stagingForCleanup: File? = null
+        try {
+        // D-6: bind the path/index id to the verified manifest at the store
+        // boundary. Every production lane pre-binds upstream (authorizeInstall,
+        // install()-derived id), but a mislabeled asset or tampered filesDir
+        // must not split index row X from a serving registration under Y.
+        if (manifest.id.value != id) {
+            return@withLock InstallResult.Rejected(
+                ManifestInvalidReason.SCHEMA_VIOLATION, "manifest id mismatch"
+            )
+        }
         if (manifest.engine == SourceEngine.SCRIPT) {
             if (scriptBytes == null) {
                 return@withLock InstallResult.Rejected(
@@ -163,10 +187,12 @@ class PluginStore @Inject constructor(
         // branch below with nothing written and then got its pointer activated —
         // leaving a record that claims a version whose payload is not on disk,
         // which is exactly the UNRESOLVED source the user could not recover
-        // (audit B2/B3, and the enabler for B6's re-drive). v9.2.5: immutability
-        // is still absolute — differing bytes are refused — but an INCOMPLETE
-        // dir is repaired from the staged, hash-verified copy.
+        // (audit B2/B3, and the enabler for B6's re-drive). v9.2.5: missing
+        // bytes are repaired from the staged, hash-verified copy; D-2 extends
+        // repair to present-but-differing payload bytes ONLY when the on-disk
+        // manifest is byte-identical (or absent) — see the check below.
         val staging = File(PluginStorage.stagingDir(baseDir.path, id))
+        stagingForCleanup = staging
         staging.mkdirs()
         val staged = File(staging, "plugin.json")
         staged.writeBytes(manifestBytes)
@@ -178,29 +204,53 @@ class PluginStore @Inject constructor(
         }
         if (versionDir.isDirectory) {
             // Immutable versions: same bytes = idempotent, different bytes = refuse.
-            val existing = File(versionDir, "plugin.json").takeIf { it.isFile }?.readBytes()
-            if (existing != null && !existing.contentEquals(manifestBytes)) {
+            // D-10: comparisons are length-first + capped reads (sameBytesOnDisk),
+            // never an unbounded readBytes() over a planted on-disk file.
+            val existingManifest = File(versionDir, "plugin.json")
+            val manifestPresent = existingManifest.isFile
+            val manifestIdentical = manifestPresent && sameBytesOnDisk(
+                existingManifest, manifestBytes, ManifestParser.MAX_MANIFEST_BYTES.toLong()
+            )
+            if (manifestPresent && !manifestIdentical) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "version immutable: bytes differ"
                 )
             }
+            // D-2 torn-dir repair: a present-but-differing payload (truncated
+            // by a failed copyTo fallback or power loss) may be overwritten
+            // ONLY when nothing signed contradicts the candidate on disk —
+            // the existing manifest is byte-identical to the verified new
+            // manifest, or absent (torn away; nothing contradicts it). The
+            // candidate manifest is signature-verified and hash-pins the
+            // script/wasm bytes, so the overwrite cannot smuggle unpinned
+            // bytes. A present-and-differing manifest refused above.
+            val payloadRepairAllowed = !manifestPresent || manifestIdentical
             if (scriptBytes != null) {
-                val existingJs = File(versionDir, "source.js").takeIf { it.isFile }?.readBytes()
+                val existingJs = File(versionDir, "source.js")
                 // v9.2.5: a MISSING script is repairable (nothing contradicts
-                // it); only present-and-differing bytes are an immutability
-                // violation. Refusing the missing case made a re-drive unable to
-                // ever fix the payload it was called to fix.
-                if (existingJs != null && !existingJs.contentEquals(scriptBytes)) {
+                // it); D-2 extends that to present-but-differing bytes under
+                // the identical/absent-manifest condition above.
+                if (existingJs.isFile &&
+                    !sameBytesOnDisk(
+                        existingJs, scriptBytes,
+                        com.exapps.mangaworld.core.source.scriptshared.ScriptContract.SCRIPT_MAX_BYTES.toLong()
+                    ) &&
+                    !payloadRepairAllowed
+                ) {
                     return@withLock InstallResult.Rejected(
                         ManifestInvalidReason.SCHEMA_VIOLATION, "version immutable: script bytes differ"
                     )
                 }
             }
             if (wasmBytes != null) {
-                val existingWasm = File(versionDir, "source.wasm").takeIf { it.isFile }?.readBytes()
-                // Same repair rule as script (v9.2.5): missing is repairable,
-                // present-and-differing is an immutability violation.
-                if (existingWasm != null && !existingWasm.contentEquals(wasmBytes)) {
+                val existingWasm = File(versionDir, "source.wasm")
+                if (existingWasm.isFile &&
+                    !sameBytesOnDisk(
+                        existingWasm, wasmBytes,
+                        com.exapps.mangaworld.core.source.wasm.WasmContract.WASM_MAX_BYTES.toLong()
+                    ) &&
+                    !payloadRepairAllowed
+                ) {
                     return@withLock InstallResult.Rejected(
                         ManifestInvalidReason.SCHEMA_VIOLATION, "version immutable: wasm bytes differ"
                     )
@@ -229,27 +279,50 @@ class PluginStore @Inject constructor(
                 "payload write failed: ${written.exceptionOrNull()?.javaClass?.simpleName}"
             )
         }
+        // D-3 durability commit point: fsync the landed payload files (and
+        // the version directory, best-effort) BEFORE the index pointer moves,
+        // so a power loss cannot persist the Room pointer ahead of the bytes
+        // it names. Best-effort per file: a filesystem refusing sync must not
+        // wedge installs (the read-back post-condition below still applies).
+        syncLandedFiles(
+            versionDir,
+            listOfNotNull(
+                "plugin.json",
+                if (scriptBytes != null) "source.js" else null,
+                if (wasmBytes != null) "source.wasm" else null
+            )
+        )
         // v9.3.0 (audit B2, hard invariant): the pointer is moved ONLY after the
         // bytes it names are verifiably on disk. A record claiming an active
         // version with no payload is the unrecoverable UNRESOLVED state, so the
         // post-condition is checked here rather than trusted to the move.
-        val landed = File(versionDir, "plugin.json").takeIf { it.isFile }?.readBytes()
-        if (landed == null || !landed.contentEquals(manifestBytes)) {
+        // D-10: length-first + capped comparison, never unbounded readBytes().
+        if (!sameBytesOnDisk(
+                File(versionDir, "plugin.json"), manifestBytes,
+                ManifestParser.MAX_MANIFEST_BYTES.toLong()
+            )
+        ) {
             return@withLock InstallResult.Rejected(
                 ManifestInvalidReason.SCHEMA_VIOLATION, "payload did not land"
             )
         }
         if (manifest.engine == SourceEngine.SCRIPT) {
-            val landedJs = File(versionDir, "source.js").takeIf { it.isFile }?.readBytes()
-            if (scriptBytes == null || landedJs == null || !landedJs.contentEquals(scriptBytes)) {
+            if (scriptBytes == null || !sameBytesOnDisk(
+                    File(versionDir, "source.js"), scriptBytes,
+                    com.exapps.mangaworld.core.source.scriptshared.ScriptContract.SCRIPT_MAX_BYTES.toLong()
+                )
+            ) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "script payload did not land"
                 )
             }
         }
         if (manifest.engine == SourceEngine.WASM) {
-            val landedWasm = File(versionDir, "source.wasm").takeIf { it.isFile }?.readBytes()
-            if (wasmBytes == null || landedWasm == null || !landedWasm.contentEquals(wasmBytes)) {
+            if (wasmBytes == null || !sameBytesOnDisk(
+                    File(versionDir, "source.wasm"), wasmBytes,
+                    com.exapps.mangaworld.core.source.wasm.WasmContract.WASM_MAX_BYTES.toLong()
+                )
+            ) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "wasm payload did not land"
                 )
@@ -283,6 +356,22 @@ class PluginStore @Inject constructor(
             )
         )
         InstallResult.Installed(manifest, isUpdate = prev?.activeVersion != null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // D-5: the typed Rejected contract holds at this boundary — staged
+            // writes, existing-file reads and the landed read-back used to
+            // escape as raw IOExceptions (opaque caller failures). Every
+            // persistVerified caller already switches on Rejected.
+            InstallResult.Rejected(
+                ManifestInvalidReason.SCHEMA_VIOLATION,
+                "payload write failed: ${e.javaClass.simpleName}"
+            )
+        } finally {
+            // D-5: staging cleanup on EVERY path (incl. immutability refusals,
+            // which return before the move-path cleanup below could run).
+            stagingForCleanup?.let { runCatching { deleteRecursively(it) } }
+        }
         }
     }
 
@@ -312,10 +401,24 @@ class PluginStore @Inject constructor(
         }
     }
 
-    /** Pointer-only rollback to the previous verified version. No byte copying. */
+    /**
+     * Pointer-only rollback to the previous verified version. No byte copying.
+     *
+     * D-8 guard (latent-API hardening; no production caller): refuses — returns
+     * the current record unchanged — when there is no active/previous pointer
+     * to roll between, or when the record is in a safety state
+     * ([SAFETY_STATUSES]). The previous version's bytes are NOT re-verified
+     * here (this signature carries no baseDir — adding one would break the
+     * device-drill caller); callers must re-verify before serving.
+     */
     suspend fun rollback(id: String): PluginIndexRecord? = withContext(io) {
         payloadLock.withLock {
             val current = index.get(id) ?: return@withLock null
+            if (current.status in SAFETY_STATUSES ||
+                current.activeVersion == null || current.previousVersion == null
+            ) {
+                return@withLock current
+            }
             val next = PluginStorage.rollback(
                 PluginStorage.ActivationState(current.activeVersion, current.previousVersion)
             )
@@ -339,12 +442,55 @@ class PluginStore @Inject constructor(
      * can clobber a concurrent persistVerified pointer move. Route new
      * status flips here; null-safe (missing record is a no-op).
      */
-    suspend fun withStatus(id: String, status: PluginStatus): PluginIndexRecord? = withContext(io) {
+    suspend fun withStatus(id: String, status: PluginStatus): PluginIndexRecord? =
+        mutateRecord(id) { current ->
+            current?.copy(status = status, updatedAt = System.currentTimeMillis())
+        }
+
+    /**
+     * Locked read-modify-write for index rows (H-1): the ONLY sanctioned
+     * status/pointer mutation path outside [persistVerified]/[rollback].
+     *
+     * [transform] runs under [payloadLock] against the freshest row (null
+     * when absent — creation is the transform's explicit choice, e.g. the
+     * INCOMPATIBLE marker). Returning null means "leave the row untouched
+     * and write nothing" (guard refusals: safety states, version-scoped
+     * revocation checks, condition flips). A non-null result is written
+     * with its id forced to [id]. Returns the written row, or the current
+     * row when the transform declined, or null when absent and declined.
+     *
+     * The lock makes get->mutate->put atomic against persist/evict/other
+     * mutators, but it cannot make a caller-held snapshot fresh: conditional
+     * checks belong INSIDE the transform (on [current]), never on a row read
+     * before the call.
+     */
+    suspend fun mutateRecord(
+        id: String,
+        transform: (PluginIndexRecord?) -> PluginIndexRecord?
+    ): PluginIndexRecord? = withContext(io) {
         payloadLock.withLock {
-            val current = index.get(id) ?: return@withLock null
-            val updated = current.copy(status = status, updatedAt = System.currentTimeMillis())
-            index.put(updated)
-            updated
+            val current = index.get(id)
+            val updated = transform(current) ?: return@withLock current
+            val toPut = if (updated.id == id) updated else updated.copy(id = id)
+            index.put(toPut)
+            toPut
+        }
+    }
+
+    /**
+     * Locked wholesale restore of a caller-snapshotted row (smoke-failure
+     * undo in the sync/approve lanes). The snapshot is written exactly as
+     * given; callers must serialise against competing sync lanes (the
+     * PluginSyncEngine sync mutex) so the snapshot cannot be stale — the
+     * payload lock alone cannot promise that.
+     */
+    suspend fun restoreRecord(record: PluginIndexRecord): PluginIndexRecord? =
+        mutateRecord(record.id) { record }
+
+    /** Locked index-row removal (counterpart of [restoreRecord] undo paths). */
+    suspend fun removeRecord(id: String): Boolean = withContext(io) {
+        payloadLock.withLock {
+            index.remove(id)
         }
     }
 
@@ -368,15 +514,35 @@ class PluginStore @Inject constructor(
                 File(idDir, "versions").listFiles()?.filter { it.isDirectory }.orEmpty()
                     .mapNotNull { vDir ->
                         val version = vDir.name.toIntOrNull() ?: return@mapNotNull null
+                        // D-7: toIntOrNull accepts negatives; a "-1" dir used to
+                        // reach versionDir's require() and abort the whole
+                        // eviction. Malformed names are simply not counted.
+                        if (version < 1) return@mapNotNull null
                         val bytes = vDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
                         PluginStorage.StoredVersion(SourceId(idDir.name), version, bytes)
                     }
             }
+        // D-7: crash residue under <id>/.staging is never serving and, under
+        // this lock, never a live install — sweep it so leaked staging bytes
+        // cannot bypass quota accounting over versions/ forever.
+        baseDir.listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.forEach { runCatching { deleteRecursively(File(it, ".staging")) } }
         val plan = PluginStorage.selectEvictable(stored, active, previous, budgetBytes)
-        for (v in plan.evict) {
-            deleteRecursively(File(PluginStorage.versionDir(baseDir.path, v.id.value, v.version)))
+        // D-7: a malformed planted dir (unsafe id reaching versionDir) or a
+        // failed delete must neither abort the loop nor be reported evicted.
+        val deleted = plan.evict.filter { v ->
+            val dir = runCatching {
+                File(PluginStorage.versionDir(baseDir.path, v.id.value, v.version))
+            }.getOrNull() ?: return@filter false
+            runCatching { deleteRecursively(dir) }
+            !dir.exists()
         }
-        plan
+        if (deleted.size == plan.evict.size) {
+            plan
+        } else {
+            plan.copy(evict = deleted, stillOverBudget = true)
+        }
         }
     }
 
@@ -385,7 +551,50 @@ class PluginStore @Inject constructor(
         file.delete()
     }
 
-    /** Rename-if-possible, else copy + delete. Never leaves a partial target. */
+    /**
+     * Bounded on-disk comparison (D-10): length must match [expected] exactly
+     * before any read happens, and the read streams through [CappedBytes] at
+     * [capBytes] — a planted oversize file is refused without being buffered.
+     * False covers missing, unreadable, grown-mid-read and differing alike;
+     * every caller treats false as fail-closed (refuse / did-not-land).
+     */
+    private fun sameBytesOnDisk(file: File, expected: ByteArray, capBytes: Long): Boolean {
+        if (!file.isFile) return false
+        if (file.length() != expected.size.toLong()) return false
+        val actual = runCatching {
+            file.inputStream().use { CappedBytes.read(it, capBytes) }
+        }.getOrNull() ?: return false
+        return actual.contentEquals(expected)
+    }
+
+    /**
+     * Best-effort durability sync of just-landed files plus their directory
+     * (D-3 commit point, before the pointer moves). Per-file failures are
+     * swallowed: the landed read-back post-condition is the correctness gate,
+     * and a filesystem refusing sync (emulated/virtual storage) must not
+     * wedge installs. Directory sync via FileChannel is a no-op where the
+     * platform refuses to open directories.
+     */
+    private fun syncLandedFiles(dir: File, names: List<String>) {
+        for (name in names) {
+            val file = File(dir, name)
+            if (!file.isFile) continue
+            runCatching {
+                java.io.RandomAccessFile(file, "rw").use { it.fd.sync() }
+            }
+        }
+        runCatching {
+            java.nio.channels.FileChannel
+                .open(dir.toPath(), java.nio.file.StandardOpenOption.READ)
+                .use { it.force(true) }
+        }
+    }
+
+    /**
+     * Rename-if-possible, else streamed copy + delete. The copy fallback CAN
+     * leave a truncated target on disk-full/process death; the next install
+     * repairs it under the identical/absent-manifest rule (D-2).
+     */
     private fun moveInto(from: File, to: File) {
         if (!from.renameTo(to)) {
             from.copyTo(to, overwrite = true)

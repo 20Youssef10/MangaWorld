@@ -115,7 +115,8 @@ class BrowseSearchViewModelTest {
         health = io.mockk.mockk(relaxed = true),
         appContext = io.mockk.mockk(relaxed = true),
         reconciler = toggleReconciler,
-        scheduler = io.mockk.mockk(relaxed = true)
+        scheduler = io.mockk.mockk(relaxed = true),
+        firebaseSyncManager = io.mockk.mockk(relaxed = true)
     )
 
     private fun sourceBrowseVm(sourceId: String = "azora") = SourceBrowseViewModel(

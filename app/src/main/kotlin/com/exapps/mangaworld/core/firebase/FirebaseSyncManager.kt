@@ -73,6 +73,23 @@ class FirebaseSyncManager @Inject constructor(
     private var lastLocalFingerprint: Long? = null
 
     /**
+     * M-1 (account switch): drop the in-memory push watermarks tied to the
+     * previous uid — the 60 s debounce ([lastPushMs]) and the cached-diff
+     * fingerprint ([lastLocalFingerprint], uid-mixed in
+     * [computeLocalPushFingerprint] so it can never collide across
+     * accounts, but still the previous account's value). Neither is
+     * persisted, so there is no stored key to clear (E report §5);
+     * resetting here means the new account's first push is neither
+     * debounced against the old account's last push nor skipped against
+     * its fingerprint. Guarded by [syncMutex], the same lock that owns
+     * the fingerprint.
+     */
+    suspend fun resetAccountScopedState() = syncMutex.withLock {
+        lastPushMs = 0L
+        lastLocalFingerprint = null
+    }
+
+    /**
      * FS-13: anonymous sessions never touch cloud sync. The anon identity is
      * per-install, so its cloud tree is unreachable from anywhere else —
      * pushing it only burns quota and seeds cross-account contamination.

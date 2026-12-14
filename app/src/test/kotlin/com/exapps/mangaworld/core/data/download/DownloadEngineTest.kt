@@ -11,6 +11,8 @@ import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.repository.MangaRepository
+import io.mockk.clearMocks
+import io.mockk.coAnswers
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -185,18 +187,19 @@ class DownloadEngineTest {
         }
 
         /**
-         * Daos.kt clearCompleted(): finished rows only, and only once the
-         * user has seen the terminal state — batch completion notified, or
-         * single-task failure notified. Single-task `completed` rows have
-         * no flag and clear unconditionally.
+         * Daos.kt clearCompleted() (H-4): finished rows only, and only once
+         * no unnotified batch summary is owed — batch notified OR batch row
+         * missing (GC'd) both clear. Single-task `completed` rows have no
+         * flag and clear unconditionally; single failed/cancelled rows
+         * still require their own failure notification.
          */
         override suspend fun clearCompleted() {
             val idsToKeep = mutableSetOf<String>()
             for (t in snapshot()) {
                 val keep = when (t.status) {
-                    "completed" -> t.batchId != null && !batchNotified(t.batchId)
+                    "completed" -> t.batchId != null && batchPendingNotification(t.batchId)
                     "failed", "cancelled" ->
-                        if (t.batchId != null) !batchNotified(t.batchId) else !t.failureNotified
+                        if (t.batchId != null) batchPendingNotification(t.batchId) else !t.failureNotified
                     else -> true // non-terminal always kept
                 }
                 if (keep) idsToKeep += t.id
@@ -204,6 +207,36 @@ class DownloadEngineTest {
             synchronized(lock) { rows.entries.removeIf { it.key !in idsToKeep } }
             publish()
         }
+
+        /** Daos.kt deleteTerminalForGc(): terminal children of GC-eligible batches only. */
+        override suspend fun deleteTerminalForGc(cutoffMs: Long): Int {
+            val ids = snapshot()
+                .filter {
+                    it.status in TERMINAL && it.batchId != null &&
+                        batchGcEligible(it.batchId!!, cutoffMs)
+                }
+                .map { it.id }
+            synchronized(lock) { ids.forEach { rows.remove(it) } }
+            publish()
+            return ids.size
+        }
+
+        override suspend fun deleteAllTasks(): Int {
+            val removed = synchronized(lock) {
+                val size = rows.size
+                rows.clear()
+                size
+            }
+            publish()
+            return removed
+        }
+
+        override suspend fun deleteAllBatches(): Int = clearAllBatchesHook()
+
+        override suspend fun deleteAllDownloadedManga(): Int = clearAllDownloadedMangaHook()
+
+        override suspend fun hasDownloadData(): Boolean =
+            snapshot().isNotEmpty() || hasBatchesHook() || hasDownloadedMangaHook()
 
         // Daos.kt: DELETE ... WHERE id IN (:ids) AND status IN terminal.
         override suspend fun deleteByIds(ids: List<String>) {
@@ -221,8 +254,17 @@ class DownloadEngineTest {
             publish()
         }
 
-        /** Test-only hook: does the batch's terminal summary exist yet? */
-        var batchNotified: suspend (String) -> Boolean = { false }
+        /** Test-only hook: is an unnotified batch summary still owed for this batch? */
+        var batchPendingNotification: suspend (String) -> Boolean = { false }
+
+        /** Test-only hook: would the GC delete this batch at the cutoff? */
+        var batchGcEligible: suspend (String, Long) -> Boolean = { _, _ -> false }
+
+        /** Test-only hooks into the sibling fakes (deleteAllDownloads spans tables). */
+        var clearAllBatchesHook: suspend () -> Int = { 0 }
+        var clearAllDownloadedMangaHook: suspend () -> Int = { 0 }
+        var hasBatchesHook: suspend () -> Boolean = { false }
+        var hasDownloadedMangaHook: suspend () -> Boolean = { false }
 
         companion object {
             private val INCOMPLETE = setOf("queued", "running", "paused")
@@ -279,6 +321,15 @@ class DownloadEngineTest {
                 rows.entries.removeIf { it.value.completionNotified && it.value.updatedAt < cutoffMs }
                 before - rows.size
             }
+
+        /** Test-only helper for the sibling task fake's deleteAllBatches hook. */
+        fun clearAllForTest(): Int = synchronized(lock) {
+            val size = rows.size
+            rows.clear()
+            size
+        }
+
+        fun isEmptyForTest(): Boolean = synchronized(lock) { rows.isEmpty() }
     }
 
     /** Mirror of `DownloadedMangaDao` in Daos.kt. */
@@ -316,6 +367,13 @@ class DownloadEngineTest {
         override suspend fun delete(mangaId: String) {
             synchronized(lock) { rows.remove(mangaId) }
             publish()
+        }
+
+        /** Test-only helper for the sibling task fake's deleteAllDownloadedManga hook. */
+        fun clearAllForTest(): Int = synchronized(lock) {
+            val size = rows.size
+            rows.clear()
+            size
         }
     }
 
@@ -417,7 +475,18 @@ class DownloadEngineTest {
         notifier = RecordingDownloadNotifier()
         // Wire the two fakes to the same world (what SQL subselects would see).
         batchDao.allTasks = { taskDao.snapshot() }
-        taskDao.batchNotified = { batchId -> batchDao.getById(batchId)?.completionNotified == true }
+        // H-4 mirror: an unnotified batch row exists → summary still owed;
+        // notified OR missing (GC'd) → clearable.
+        taskDao.batchPendingNotification = { batchId ->
+            batchDao.getById(batchId)?.let { !it.completionNotified } ?: false
+        }
+        taskDao.batchGcEligible = { batchId, cutoff ->
+            batchDao.getById(batchId)?.let { it.completionNotified && it.updatedAt < cutoff } ?: false
+        }
+        taskDao.clearAllBatchesHook = { batchDao.clearAllForTest() }
+        taskDao.clearAllDownloadedMangaHook = { mangaDao.clearAllForTest() }
+        taskDao.hasBatchesHook = { !batchDao.isEmptyForTest() }
+        taskDao.hasDownloadedMangaHook = { mangaDao.getAll().isNotEmpty() }
 
         val app = mockk<Application>(relaxed = true)
         every { app.getExternalFilesDir(any()) } returns externalFiles
@@ -800,6 +869,35 @@ class DownloadEngineTest {
         assertEquals(1, manager.getLocalChapterPages("azora_solo", url13).size)
     }
 
+    // Round-3 F-M4-1: a chapter delete must remove legacy copies under
+    // the plain-mangaId root and the title root too — deleting only the
+    // canonical dir let dual-read resurrect the chapter on next read.
+    @Test
+    fun `delete chapter dir removes legacy plain and title root copies`() = runBlocking {
+        val url = "https://x.com/solo/12"
+        completedChapterDir("azora_solo", url, listOf("1.jpg"))
+        val plainCopy = File(downloadsRoot(), "azora_solo/12").apply {
+            mkdirs()
+            File(this, "1.jpg").writeBytes(jpegBytes)
+            File(this, ".completed").writeText("ok")
+        }
+        val titleCopy = File(downloadsRoot(), "Solo/12").apply {
+            mkdirs()
+            File(this, "1.jpg").writeBytes(jpegBytes)
+            File(this, ".completed").writeText("ok")
+        }
+        mangaDao.upsert(mangaRow(downloadedChapters = 2, title = "Solo"))
+        assertTrue(manager.getLocalChapterPages("azora_solo", url).isNotEmpty())
+
+        manager.deleteDownloadedChapterDir("azora_solo", url)
+
+        assertFalse(chapterDir("azora_solo", url).exists())
+        assertFalse(plainCopy.exists())
+        assertFalse(titleCopy.exists())
+        assertTrue(manager.getLocalChapterPages("azora_solo", url).isEmpty())
+        assertEquals(0, manager.countDownloadedChapters("azora_solo"))
+    }
+
     @Test
     fun `delete chapter dir for an absent chapter is a harmless no-op`() = runBlocking {
         manager.deleteDownloadedChapterDir("azora_solo", "https://x.com/solo/99")
@@ -810,7 +908,7 @@ class DownloadEngineTest {
 
     @Test
     fun `syncFileSystemWithDatabase restores rows for orphaned manga dirs`() = runBlocking {
-        val mangaDir = File(downloadsRoot(), "azora_solo")
+        val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         completedChapterDir("azora_solo", "https://x.com/solo/13", listOf("1.jpg", "2.jpg"))
         writeMetadata(mangaDir, "azora_solo")
@@ -827,7 +925,7 @@ class DownloadEngineTest {
 
     @Test
     fun `syncFileSystemWithDatabase is idempotent and skips malformed metadata`() = runBlocking {
-        val mangaDir = File(downloadsRoot(), "azora_solo")
+        val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         writeMetadata(mangaDir, "azora_solo")
 
@@ -847,8 +945,22 @@ class DownloadEngineTest {
     }
 
     @Test
+    fun `syncFileSystemWithDatabase rejects oversized metadata files`() = runBlocking {
+        // F-L1: a planted metadata.json past the 1 MiB cap is skipped
+        // (length pre-check / capped stream), never read whole.
+        val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
+        completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
+        mangaDir.mkdirs()
+        File(mangaDir, "metadata.json").writeBytes(ByteArray(1024 * 1024 + 1) { 0x78 })
+
+        manager.syncFileSystemWithDatabase()
+
+        assertEquals(0, mangaDao.getAll().size)
+    }
+
+    @Test
     fun `syncFileSystemWithDatabase never overwrites existing rows`() = runBlocking {
-        val mangaDir = File(downloadsRoot(), "azora_solo")
+        val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         writeMetadata(mangaDir, "azora_solo")
         mangaDao.upsert(mangaRow(downloadedChapters = 7, title = "Existing Title"))
@@ -870,7 +982,7 @@ class DownloadEngineTest {
         File(legacy, "1.jpg").writeBytes(jpegBytes)
         File(legacy, ".completed").writeText("ok")
         // A non-completed chapter dir must not be counted.
-        File(File(downloadsRoot(), "azora_solo"), "14").mkdirs()
+        File(DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo"), "14").mkdirs()
 
         assertEquals(2, manager.countDownloadedChapters("azora_solo", "Solo Leveling"))
         // Without the title, the legacy dir is invisible (same as prod).
@@ -899,7 +1011,7 @@ class DownloadEngineTest {
     @Test
     fun `saveCoverAndMetadata writes a real image cover and metadata`() = runBlocking {
         httpResponses[coverUrl] = 200 to jpegBytes
-        val dir = File(downloadsRoot(), "azora_solo")
+        val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         mangaDao.upsert(mangaRow(downloadedChapters = 7))
         val metadata = mangaRow(downloadedChapters = 0).copy(coverUrl = coverUrl)
@@ -922,13 +1034,17 @@ class DownloadEngineTest {
         assertEquals("azora_solo", json.getString("mangaId"))
         assertEquals("Solo", json.getString("title"))
         assertEquals(1, json.getJSONArray("downloadedChapters").length())
-        assertEquals("12", json.getJSONArray("downloadedChapters").getString(0))
+        // Chapter dir names are the M-4 injective keys now.
+        assertEquals(
+            DownloadStorage.chapterKey("https://x.com/solo/12"),
+            json.getJSONArray("downloadedChapters").getString(0)
+        )
     }
 
     @Test
     fun `poisoned cover self heals on the next save`() = runBlocking {
         httpResponses[coverUrl] = 200 to jpegBytes
-        val dir = File(downloadsRoot(), "azora_solo")
+        val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         dir.mkdirs()
         // Previous attempt saved an HTML block page as cover.jpg.
         File(dir, "cover.jpg").writeBytes(htmlBytes)
@@ -943,7 +1059,7 @@ class DownloadEngineTest {
     @Test
     fun `failed cover leaves no part file and still writes metadata`() = runBlocking {
         httpResponses[coverUrl] = 404 to htmlBytes
-        val dir = File(downloadsRoot(), "azora_solo")
+        val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         val metadata = mangaRow().copy(coverUrl = coverUrl, downloadedChapters = 0)
         mangaDao.upsert(metadata)
 
@@ -958,7 +1074,7 @@ class DownloadEngineTest {
 
     @Test
     fun `blank cover URL writes only metadata`() = runBlocking {
-        val dir = File(downloadsRoot(), "azora_solo")
+        val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         val metadata = mangaRow().copy(coverUrl = "", downloadedChapters = 0)
         mangaDao.upsert(metadata)
 
@@ -1093,7 +1209,7 @@ class DownloadEngineTest {
                 )
             ),
             failed = listOf(
-                FailedChapterDownload("https://x.com/solo/14", "Ch 14", "no pages")
+                FailedChapterDownload("https://x.com/solo/14", "Ch 14", ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED)
             ),
             wifiOnly = true
         )
@@ -1105,7 +1221,7 @@ class DownloadEngineTest {
         val failed = tasks.filter { it.status == "failed" }
         assertEquals(2, queued.size)
         assertEquals(1, failed.size)
-        assertEquals("no pages", failed.single().errorMessage)
+        assertEquals(ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED, failed.single().errorMessage)
 
         val batchId = queued.first().batchId!!
         val batch = batchDao.getById(batchId)
@@ -1197,7 +1313,7 @@ class DownloadEngineTest {
 
         manager.deleteDownloadedManga("azora_solo")
 
-        assertFalse(File(downloadsRoot(), "azora_solo").exists())
+        assertFalse(DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo").exists())
         assertNull(taskDao.getById("t1"))
         assertNull(batchDao.getById("b1"))
         assertNull(mangaDao.get("azora_solo"))
@@ -1246,5 +1362,176 @@ class DownloadEngineTest {
         manager.reconcileBatchCompletion(batchId)
 
         assertTrue(notifier.batches.isEmpty())
+    }
+
+    // ─── DL fix round: H-4 GC stranding, H-3 stale snapshots, M-5 token ────
+
+    @Test
+    fun `clearCompleted clears terminal tasks whose batch row was GC deleted`() = runBlocking {
+        // Rows stranded by the pre-fix GC: batch parent gone, children remain.
+        taskDao.upsert(task(id = "c1", chapterUrl = "https://x.com/a", status = "completed", batchId = "gc_gone"))
+        taskDao.upsert(task(id = "f1", chapterUrl = "https://x.com/b", status = "failed", batchId = "gc_gone_2"))
+        taskDao.upsert(task(id = "q1", chapterUrl = "https://x.com/c", status = "queued", batchId = "gc_gone_3"))
+
+        manager.clearCompleted()
+
+        assertNull(taskDao.getById("c1"))
+        assertNull(taskDao.getById("f1"))
+        assertNotNull(taskDao.getById("q1")) // non-terminal always kept
+    }
+
+    @Test
+    fun `batch GC removes terminal child tasks in the same transaction`() = runBlocking {
+        val now = System.currentTimeMillis()
+        val oldBatch = "gc_batch"
+        batchDao.upsert(
+            DownloadBatchEntity(
+                id = oldBatch, mangaId = "azora_solo", mangaTitle = "Solo",
+                totalChapters = 3, completedChapters = 1, failedChapters = 1,
+                completionNotified = true,
+                createdAt = now - 30L * 24 * 60 * 60 * 1000, updatedAt = now - 30L * 24 * 60 * 60 * 1000
+            )
+        )
+        batchDao.upsert(
+            DownloadBatchEntity(
+                id = "recent_batch", mangaId = "azora_solo", mangaTitle = "Solo",
+                totalChapters = 1, completedChapters = 1, completionNotified = true,
+                createdAt = now - 60_000L, updatedAt = now - 60_000L
+            )
+        )
+        taskDao.upsert(task(id = "c1", chapterUrl = "https://x.com/a", status = "completed", batchId = oldBatch))
+        taskDao.upsert(task(id = "f1", chapterUrl = "https://x.com/b", status = "failed", batchId = oldBatch))
+        taskDao.upsert(task(id = "q1", chapterUrl = "https://x.com/c", status = "queued", batchId = oldBatch))
+        taskDao.upsert(task(id = "c2", chapterUrl = "https://x.com/d", status = "completed", batchId = "recent_batch"))
+
+        assertEquals(1, manager.gcTerminalBatches())
+
+        assertNull(batchDao.getById(oldBatch))
+        assertNull(taskDao.getById("c1")) // terminal child GC'd with its batch
+        assertNull(taskDao.getById("f1"))
+        assertNotNull(taskDao.getById("q1")) // non-terminal children are never GC'd
+        assertNotNull(batchDao.getById("recent_batch"))
+        assertNotNull(taskDao.getById("c2"))
+    }
+
+    @Test
+    fun `retryTask honours a cancel that lands during page resolution`() = runBlocking {
+        val url = "https://x.com/solo/12"
+        taskDao.upsert(task(id = "t1", chapterUrl = url, status = "failed"))
+        // A partial file on disk must survive: the wipe is gated on the
+        // re-read confirming the row is still resubmittable.
+        val dir = chapterDir("azora_solo", url)
+        dir.mkdirs()
+        File(dir, "1.jpg").writeBytes(jpegBytes)
+
+        // Fresh resolution succeeds, but the user cancels (all) DURING it.
+        clearMocks(mangaRepository)
+        coEvery { mangaRepository.getChapterPages(any(), any(), any()) } coAnswers {
+            taskDao.upsert(task(id = "t1", chapterUrl = url, status = "cancelled"))
+            Result.success(listOf(ChapterPage(0, "https://cdn.x.com/fresh.jpg")))
+        }
+
+        manager.retryTask("t1")
+
+        // The stale snapshot must not resurrect the cancelled row, enqueue
+        // work, or wipe the directory.
+        assertEquals("cancelled", taskDao.getById("t1")?.status)
+        assertTrue(scheduler.retryEnqueues.isEmpty())
+        assertTrue(File(dir, "1.jpg").exists())
+    }
+
+    @Test
+    fun `a second retry after the first re-queued is a no-op`() = runBlocking {
+        taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "failed"))
+
+        manager.retryTask("t1")
+        assertEquals("queued", taskDao.getById("t1")?.status)
+        assertEquals(listOf("t1"), scheduler.retryEnqueues)
+
+        // Double-tap shape: by the second call the row is already queued, so
+        // no second wipe and no second REPLACE of the retry chain.
+        manager.retryTask("t1")
+
+        assertEquals("queued", taskDao.getById("t1")?.status)
+        assertEquals(listOf("t1"), scheduler.retryEnqueues)
+    }
+
+    @Test
+    fun `failed batch rows persist the stable token verbatim`() = runBlocking {
+        // M-5 producer-side regression: the value reaching the DAO must be
+        // the language-neutral token, never a localised string.
+        val n = manager.enqueueBatch(
+            mangaId = "azora_solo", mangaTitle = "Solo", mangaSlug = "solo",
+            sourceId = "azora",
+            ready = emptyList(),
+            failed = listOf(
+                FailedChapterDownload(
+                    "https://x.com/solo/14", "Ch 14",
+                    ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED
+                )
+            ),
+            wifiOnly = true
+        )
+
+        assertEquals(1, n)
+        val persisted = taskDao.snapshot().single().errorMessage
+        assertEquals(ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED, persisted)
+        assertEquals("download_error", persisted)
+    }
+
+    @Test
+    fun `enqueueBatch stamps createdAt in chapter order for deterministic requeue`() = runBlocking {
+        val urls = listOf("https://x.com/solo/12", "https://x.com/solo/13", "https://x.com/solo/14")
+        manager.enqueueBatch(
+            mangaId = "azora_solo", mangaTitle = "Solo", mangaSlug = "solo",
+            sourceId = "azora",
+            ready = urls.map { url ->
+                PreparedChapterDownload(
+                    chapterUrl = url, chapterTitle = url,
+                    pages = listOf(ChapterPage(0, "https://cdn.x.com/p.jpg")), referer = ""
+                )
+            },
+            failed = emptyList(), wifiOnly = true
+        )
+
+        val queued = taskDao.snapshot().sortedBy { it.createdAt }
+        assertEquals(urls, queued.map { it.chapterUrl })
+        assertTrue(queued[0].createdAt < queued[1].createdAt)
+        assertTrue(queued[1].createdAt < queued[2].createdAt)
+    }
+
+    @Test
+    fun `pauseTask can park a queued chapter`() = runBlocking {
+        taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "queued"))
+        taskDao.upsert(task(id = "t2", chapterUrl = "https://x.com/solo/13", status = "queued"))
+
+        manager.pauseTask("t1")
+
+        assertEquals("paused", taskDao.getById("t1")?.status)
+        assertEquals("queued", taskDao.getById("t2")?.status)
+        assertEquals(listOf("azora_solo"), scheduler.cancelledMangaQueues)
+        assertEquals(listOf(listOf("t2")), scheduler.batchEnqueues)
+    }
+
+    @Test
+    fun `deleteAllDownloads and hasDownloadData span all download tables`() = runBlocking {
+        assertFalse(taskDao.hasDownloadData())
+
+        batchDao.upsert(
+            DownloadBatchEntity(
+                id = "b1", mangaId = "azora_solo", mangaTitle = "Solo", totalChapters = 1
+            )
+        )
+        taskDao.upsert(task(id = "t1", status = "failed", batchId = "b1"))
+        mangaDao.upsert(mangaRow(downloadedChapters = 0))
+        assertTrue(taskDao.hasDownloadData())
+
+        // The plain (non-transactional) default helper on the DAO interface.
+        taskDao.deleteAllDownloads()
+
+        assertFalse(taskDao.hasDownloadData())
+        assertTrue(taskDao.snapshot().isEmpty())
+        assertNull(batchDao.getById("b1"))
+        assertNull(mangaDao.get("azora_solo"))
     }
 }

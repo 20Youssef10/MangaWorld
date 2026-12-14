@@ -7,6 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.CookieCache
+import com.exapps.mangaworld.core.data.download.ChapterDownloadWorker
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.download.FailedChapterDownload
 import com.exapps.mangaworld.core.data.download.PreparedChapterDownload
@@ -620,9 +621,24 @@ class MangaDetailViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                val pages = withContext(ioDispatcher) {
+                val result = withContext(ioDispatcher) {
                     mangaRepo.getChapterPages(currentSlug, chapter.url, currentSource)
-                        .getOrDefault(emptyList())
+                }
+                val pages = result.getOrNull().orEmpty()
+                if (pages.isEmpty()) {
+                    // A-M5: an empty/failed resolution (incl. a Cloudflare
+                    // interstitial) must surface, not silently dead-end the
+                    // tap. Reuse the existing error + solver state surface.
+                    val cf = result.exceptionOrNull() as? CloudflareChallengeException
+                    _state.update {
+                        it.copy(
+                            error = context.getString(R.string.download_error),
+                            // F-Detail: a non-Cloudflare failure must not
+                            // clear a solver URL an unrelated state is showing.
+                            cloudflareUrl = cf?.targetUrl ?: it.cloudflareUrl,
+                            cloudflareDomain = cf?.domain ?: it.cloudflareDomain
+                        )
+                    }
                 }
                 if (pages.isNotEmpty()) {
                     val wifiOnly = settingsRepo.getAppSettings().first().downloadOnWifiOnly
@@ -700,7 +716,9 @@ class MangaDetailViewModel @Inject constructor(
                         failed += FailedChapterDownload(
                             chapterUrl = chapter.url,
                             chapterTitle = chapterTitle,
-                            errorMessage = context.getString(R.string.download_error)
+                            // M-5: persisted error values are stable tokens,
+                            // never localised strings (translated at render).
+                            errorMessage = ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED
                         )
                     } else {
                         ready += PreparedChapterDownload(

@@ -34,6 +34,9 @@ import javax.inject.Singleton
 class SourceHealthMonitor @Inject constructor(
     private val store: HealthStore,
     private val index: PluginIndexStore,
+    // H-1: status flips route through PluginStore's payloadLock (the store
+    // is a @Singleton, so prod shares one lock with every other writer).
+    private val pluginStore: PluginStore,
     private val registry: SourceRegistry,
     private val telemetry: PluginTelemetry,
     private val loader: BundledPluginLoader,
@@ -112,9 +115,12 @@ class SourceHealthMonitor @Inject constructor(
                 lastQuarantinedAt = current.lastQuarantinedAt
             )
         )
-        index.get(id)?.let { rec ->
-            if (rec.status == PluginStatus.QUARANTINED) {
-                index.put(rec.copy(status = PluginStatus.INSTALLED))
+        // H-1: locked conditional flip on the freshest row.
+        pluginStore.mutateRecord(id) { current ->
+            if (current != null && current.status == PluginStatus.QUARANTINED) {
+                current.copy(status = PluginStatus.INSTALLED)
+            } else {
+                null
             }
         }
         // Gate 0: re-smoke outcomes are fleet-visible (who recovered, who did not).
@@ -171,13 +177,28 @@ class SourceHealthMonitor @Inject constructor(
         }
 
     private suspend fun applyQuarantine(id: String) {
-        val record = index.get(id)
-        if (record == null) {
+        if (index.get(id) == null) {
             // Pure builtin: no fallback exists — record only, keep serving.
             return
         }
         registry.removeAll(id)
-        index.put(record.copy(status = PluginStatus.QUARANTINED))
+        // H-1 + Round-3 B-F2: locked flip on the freshest row, guarded —
+        // a REVOKED row (kill-switch/engine-kill) is never relabelled
+        // QUARANTINED, because QUARANTINED is user-recoverable via
+        // reverify while REVOKED is not (downgrading the revocation
+        // would quietly re-admit a killed payload). QUARANTINED may
+        // replace INSTALLED/ENABLED/DISABLED (and itself, idempotently);
+        // fresh pointers on the row are preserved by copy().
+        pluginStore.mutateRecord(id) { current ->
+            if (current != null && current.status != PluginStatus.REVOKED) {
+                current.copy(
+                    status = PluginStatus.QUARANTINED,
+                    updatedAt = System.currentTimeMillis()
+                )
+            } else {
+                null
+            }
+        }
         // Q-3: an isolated source must not keep reading "enabled" in
         // settings while nothing is registered behind it.
         guarded("health quarantine $id", log) { settingsRepo.toggleSource(id, false) }

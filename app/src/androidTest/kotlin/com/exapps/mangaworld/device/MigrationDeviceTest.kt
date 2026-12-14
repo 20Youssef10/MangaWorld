@@ -124,16 +124,93 @@ class MigrationDeviceTest {
         helper8.close()
     }
 
+    @Test
+    fun migration8to9_recreatesStaleColumnTablesAndPreservesRows() {
+        // F4 (H-5 triage): the committed 8.json carries neither stale column,
+        // so no MigrationTestHelper-created v8 database can enter the
+        // recreation branches of MIGRATION_8_9. Hand-build the stale-column
+        // variant (same FrameworkSQLiteOpenHelperFactory pattern as the
+        // guard test above), seed rows, run the migration directly, and
+        // assert the recreated tables keep the rows under the new shape.
+        context.deleteDatabase("mig8stale")
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val cfg = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name("mig8stale").callback(
+                object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(8) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE reading_history (mangaId TEXT NOT NULL PRIMARY KEY, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, lastChapterId TEXT NOT NULL DEFAULT '', lastChapterNumber REAL NOT NULL, lastChapterUrl TEXT NOT NULL DEFAULT '', lastReadAt INTEGER NOT NULL, readChapters INTEGER NOT NULL DEFAULT 0, totalChapters INTEGER NOT NULL DEFAULT 0)")
+                        db.execSQL("CREATE TABLE read_chapters (mangaId TEXT NOT NULL, chapterId TEXT NOT NULL DEFAULT '', chapterNumber REAL NOT NULL, readAt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(mangaId, chapterNumber))")
+                        db.execSQL("CREATE TABLE download_tasks (mangaId TEXT NOT NULL, chapterUrl TEXT NOT NULL, status TEXT NOT NULL, updatedAt INTEGER NOT NULL DEFAULT 0)")
+                        db.execSQL("CREATE TABLE reading_progress (mangaId TEXT NOT NULL PRIMARY KEY, chapterNumber REAL NOT NULL DEFAULT 0, currentPage INTEGER NOT NULL DEFAULT 0, totalPages INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL DEFAULT 0)")
+                        db.execSQL("CREATE TABLE manga_cache (mangaId TEXT NOT NULL PRIMARY KEY, sourceId TEXT NOT NULL, chaptersJson TEXT NOT NULL DEFAULT '', cachedAt INTEGER NOT NULL DEFAULT 0)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, old: Int, new: Int) = Unit
+                }
+            ).build()
+        val helper8 = factory.create(cfg)
+        val db8 = helper8.writableDatabase
+        db8.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters) VALUES ('m8s','s8s','T8S','https://example.com/s.jpg','hijala','legacy-chapter-id',7.5,'https://example.com/ch7',100,3,12)")
+        db8.execSQL("INSERT INTO read_chapters (mangaId, chapterId, chapterNumber, readAt) VALUES ('m8s','legacy-7',7.5,99)")
+        MangaDatabase.MIGRATION_8_9.migrate(db8)
+        db8.query("PRAGMA table_info(reading_history)").use { cur ->
+            val cols = mutableListOf<String>()
+            while (cur.moveToNext()) cols.add(cur.getString(cur.getColumnIndexOrThrow("name")))
+            assertEquals(
+                listOf("mangaId", "slug", "title", "coverUrl", "sourceId", "lastChapterNumber", "lastChapterUrl", "lastReadAt", "readChapters", "totalChapters"),
+                cols
+            )
+        }
+        db8.query("SELECT lastChapterNumber, readChapters, totalChapters FROM reading_history WHERE mangaId = 'm8s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(7.5, cur.getDouble(0), 0.0)
+            assertEquals(3, cur.getInt(1))
+            assertEquals(12, cur.getInt(2))
+        }
+        db8.query("PRAGMA table_info(read_chapters)").use { cur ->
+            val cols = mutableListOf<String>()
+            while (cur.moveToNext()) cols.add(cur.getString(cur.getColumnIndexOrThrow("name")))
+            assertEquals(listOf("mangaId", "chapterNumber", "readAt"), cols)
+        }
+        db8.query("SELECT chapterNumber, readAt FROM read_chapters WHERE mangaId = 'm8s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(7.5, cur.getDouble(0), 0.0)
+            assertEquals(99, cur.getInt(1))
+        }
+        db8.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('reading_history_new','read_chapters_new')").use { cur ->
+            assertFalse("recreation scratch tables must not survive the migration", cur.moveToFirst())
+        }
+        db8.query("SELECT name FROM sqlite_master WHERE type='index' AND name='index_reading_history_lastReadAt'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+        }
+        db8.query("SELECT name FROM sqlite_master WHERE type='index' AND name='index_read_chapters_mangaId'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+        }
+        db8.close()
+        helper8.close()
+    }
+
     /**
      * U-08 completion: run the FULL 8→16 chain step-by-step. Room's
      * `runMigrationsAndValidate` compares the resulting schema against the
      * committed 16.json, but migrations 10_11→13_14 `ADD COLUMN ... DEFAULT`
      * which SQLite records as `dflt_value` while the Room export carries no
      * `defaultValue` (Room-canonical catch — `@ColumnInfo(defaultValue=...)`
-     * is absent codebase-wide). The byte-faithful comparison of the exported
-     * shape itself is already proven by the committed 16.json being identical
-     * to the CI KSP artifact; this test instead asserts the *behaviour*:
-     * each migration applies without crash and seeded rows survive intact.
+     * is absent codebase-wide).
+     *
+     * Provenance correction (H-5, 2026-12-14): the committed 16.json is NOT
+     * a KSP-original — commit d345a2fd records it as derived from 15.json +
+     * plugin_index "pending CI KSP regeneration", and its fingerprints
+     * agree (identityHash shared with 8,9,10,11,12,13,15; plugin_index is
+     * the only literal-table-name createSql of 78 entity blocks). An earlier
+     * version of this KDoc claimed byte-identity with the CI KSP artifact as
+     * proof strict comparison was unnecessary; that claim is withdrawn — the
+     * artifact uploaded at HEAD was byte-identical to the committed files
+     * because the KSP step was UP-TO-DATE and never rewrote them (run
+     * 49334312372). Until the regenerated 16.json is committed from the
+     * forced-regeneration artifact, this test asserts *behaviour* (each
+     * migration applies without crash and seeded rows survive intact) and
+     * semantic shape, not KSP provenance. See
+     * tmp/review/fix-DB-schema-provenance-2026-12-14.md.
      */
     @Test
     fun migrate8to16_fullChainSurvivesSeedData() {
@@ -144,6 +221,8 @@ class MigrationDeviceTest {
         // not on real drift — so behaviour (rows + tables) is asserted instead.
         helper.createDatabase("mig8", 8).apply {
             execSQL("INSERT INTO favorites (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters) VALUES ('m3','s3','T3','https://example.com/c.jpg','hijala',3,0,0)")
+            execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters) VALUES ('m3','s3','T3','https://example.com/c.jpg','hijala',2.5,'https://example.com/ch2',4,1,9)")
+            execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m3',2.5,5)")
             close()
         }
         val steps = listOf(
@@ -164,6 +243,14 @@ class MigrationDeviceTest {
         }
         val out = helper.runMigrationsAndValidate("mig8", 16, true, MangaDatabase.MIGRATION_15_16)
         out.query("SELECT COUNT(*) FROM favorites").use { cur ->
+            cur.moveToFirst()
+            assertEquals(1, cur.getInt(0))
+        }
+        out.query("SELECT COUNT(*) FROM reading_history").use { cur ->
+            cur.moveToFirst()
+            assertEquals(1, cur.getInt(0))
+        }
+        out.query("SELECT COUNT(*) FROM read_chapters").use { cur ->
             cur.moveToFirst()
             assertEquals(1, cur.getInt(0))
         }

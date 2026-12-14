@@ -84,6 +84,26 @@ class PluginIndexParserTest {
     }
 
     @Test
+    fun duplicateKeysRejectedWholeDocument() {
+        // F-L3: STRICT_DUPLICATE_DETECTION (mirrors ManifestParser) — a
+        // duplicated key anywhere rejects the whole document as Invalid,
+        // never last-wins. Covers top-level and per-entry objects.
+        val topLevelDup =
+            """{"schemaVersion":1,"updatedAt":"2026-09-24T00:00:00Z","entries":[],"entries":[]}"""
+        assertTrue(
+            PluginIndexParser.parse(topLevelDup.toByteArray(Charsets.UTF_8))
+                is PluginIndexParser.IndexResult.Invalid
+        )
+        val entryDup = index(
+            """{"id":"hijala","id":"hijala","version":2,"kind":"descriptor",""" +
+                """"minAppVersion":"8.9.0","manifestUrl":"https://cdn.example/p.json"}"""
+        )
+        assertTrue(
+            PluginIndexParser.parse(entryDup) is PluginIndexParser.IndexResult.Invalid
+        )
+    }
+
+    @Test
     fun duplicateIdsFirstWins() {
         val result = PluginIndexParser.parse(index(entry(version = 2), entry(version = 9)))
         assertTrue(result is PluginIndexParser.IndexResult.Valid)

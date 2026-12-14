@@ -48,11 +48,44 @@ class DownloadsViewModel @Inject constructor(
     val tasks = manager.observeTasks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * H-3 double-tap guard: task ids whose retry/resume page resolution is
+     * in flight. A second tap while resolving is ignored here AND the
+     * manager re-reads the row inside its lock before resubmitting, so a
+     * double-tap can never wipe a chapter directory under the first
+     * retry's worker. The set is also exposed so the retry button can be
+     * disabled while resolving.
+     */
+    private val _resolvingTaskIds = MutableStateFlow<Set<String>>(emptySet())
+    val resolvingTaskIds: StateFlow<Set<String>> = _resolvingTaskIds.asStateFlow()
+
     fun cancelTask(id: String) = viewModelScope.launch { manager.cancelTask(id) }
-    fun retryTask(id: String) = viewModelScope.launch { manager.retryTask(id) }
+
+    fun retryTask(id: String) = viewModelScope.launch {
+        if (id in _resolvingTaskIds.value) return@launch
+        _resolvingTaskIds.value = _resolvingTaskIds.value + id
+        try {
+            manager.retryTask(id)
+        } finally {
+            _resolvingTaskIds.value = _resolvingTaskIds.value - id
+        }
+    }
+
+    fun resumeTask(id: String) = viewModelScope.launch {
+        if (id in _resolvingTaskIds.value) return@launch
+        _resolvingTaskIds.value = _resolvingTaskIds.value + id
+        try {
+            manager.resumeTask(id)
+        } finally {
+            _resolvingTaskIds.value = _resolvingTaskIds.value - id
+        }
+    }
+
+    /** H-4 escape hatch: dismiss finished rows without touching files. */
+    fun dismissTasks(ids: List<String>) = viewModelScope.launch { manager.dismissTasks(ids) }
+
     fun clearCompleted() = viewModelScope.launch { manager.clearCompleted() }
     fun pauseTask(id: String) = viewModelScope.launch { manager.pauseTask(id) }
-    fun resumeTask(id: String) = viewModelScope.launch { manager.resumeTask(id) }
 
     fun pauseAll() = viewModelScope.launch { manager.pauseAll() }
     fun resumeAll() = viewModelScope.launch { manager.resumeAll() }
@@ -71,6 +104,7 @@ fun DownloadsScreen(
     viewModel: DownloadsViewModel = hiltViewModel()
 ) {
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val resolvingTaskIds by viewModel.resolvingTaskIds.collectAsStateWithLifecycle()
 
     var showMenu by remember { mutableStateOf(false) }
     var showCancelAllDialog by remember { mutableStateOf(false) }
@@ -194,7 +228,9 @@ fun DownloadsScreen(
                     item("task_${task.id}") {
                         ChapterDownloadCard(
                             task = task,
-                            onPause = if (task.status == "running") {
+                            // L7: queued chapters are pausable too (the manager
+                            // has always accepted queued|running).
+                            onPause = if (task.status == "running" || task.status == "queued") {
                                 { viewModel.pauseTask(task.id) }
                             } else {
                                 null
@@ -228,7 +264,11 @@ fun DownloadsScreen(
                             onPause = null,
                             onResume = null,
                             onCancel = null,
-                            onRetry = { viewModel.retryTask(task.id) }
+                            onRetry = { viewModel.retryTask(task.id) },
+                            retryEnabled = task.id !in resolvingTaskIds,
+                            // H-4 escape hatch: dismiss removes the finished
+                            // row only; downloaded files are untouched.
+                            onDismiss = { viewModel.dismissTasks(listOf(task.id)) }
                         )
                     }
                 }
@@ -372,7 +412,9 @@ private fun ChapterDownloadCard(
     onPause: (() -> Unit)?,
     onResume: (() -> Unit)?,
     onCancel: (() -> Unit)?,
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    retryEnabled: Boolean = true,
+    onDismiss: (() -> Unit)? = null
 ) {
     val progress by animateFloatAsState(targetValue = task.progress.coerceIn(0f, 1f), label = "p")
     val statusColor = when (task.status) {
@@ -446,8 +488,13 @@ private fun ChapterDownloadCard(
                 }
             }
             if (onRetry != null) {
-                IconButton(onClick = onRetry, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onRetry, enabled = retryEnabled, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Filled.Refresh, stringResource(R.string.retry_short), modifier = Modifier.size(16.dp), tint = MangaColors.Cyan)
+                }
+            }
+            if (onDismiss != null) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Filled.Close, stringResource(R.string.dismiss), modifier = Modifier.size(16.dp), tint = MangaColors.Muted)
                 }
             }
             if (onCancel != null) {

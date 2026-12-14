@@ -7,7 +7,10 @@ import com.exapps.mangaworld.core.data.BookmarkManager
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.LocalBackupManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
+import com.exapps.mangaworld.core.data.download.DownloadStorage
 import com.exapps.mangaworld.core.data.local.AppPreferences
+import com.exapps.mangaworld.core.data.local.MangaDatabase
+import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
 import com.exapps.mangaworld.core.data.local.dao.ReadChapterDao
 import com.exapps.mangaworld.core.data.local.dao.ReaderAnnotationDao
@@ -19,11 +22,18 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -49,7 +59,11 @@ class FirebaseStartupCoordinatorTest {
         val readingStatsStore: ReadingStatsStore,
         val collectionManager: CollectionManager,
         val bookmarkManager: BookmarkManager,
-        val goalsStore: ReadingGoalsStore
+        val goalsStore: ReadingGoalsStore,
+        val prefs: AppPreferences,
+        val downloadTaskDao: DownloadTaskDao,
+        val database: MangaDatabase,
+        val externalFilesDir: File
     )
 
     private fun newHarness(
@@ -64,6 +78,10 @@ class FirebaseStartupCoordinatorTest {
         val prefsStore = mockk<SharedPreferences>(relaxed = true)
         val editor = mockk<SharedPreferences.Editor>(relaxed = true)
         every { context.getSharedPreferences(any(), any()) } returns prefsStore
+        // M-1b: downloads root parent (real temp dir so capture/deletion
+        // run against the real filesystem); empty unless a test seeds it.
+        val externalParent = java.nio.file.Files.createTempDirectory("mw-coord-test").toFile()
+        every { context.getExternalFilesDir(any()) } returns externalParent
         every { prefsStore.edit() } returns editor
         every { prefsStore.getString(any(), any()) } returns lastUid
         // Only the account-identity flag reads lastNamed — merge/throttle keys
@@ -97,6 +115,14 @@ class FirebaseStartupCoordinatorTest {
         val bookmarkManager = mockk<BookmarkManager>(relaxed = true)
         every { bookmarkManager.snapshot() } returns emptyMap()
 
+        val prefs = mockk<AppPreferences>(relaxed = true)
+        val downloadTaskDao = mockk<DownloadTaskDao>(relaxed = true)
+        // M-1a: Room 2.6.1 withTransaction dispatches on transactionExecutor
+        // (LocalBackupManagerImportTest/DownloadEngineTest pattern) — a
+        // direct executor runs the wipe block inline.
+        val database = mockk<MangaDatabase>(relaxed = true)
+        every { database.transactionExecutor } returns java.util.concurrent.Executor { it.run() }
+
         val coordinator = FirebaseStartupCoordinator(
             context = context,
             remoteConfigManager = mockk(relaxed = true),
@@ -107,7 +133,9 @@ class FirebaseStartupCoordinatorTest {
             readerAnnotationDao = annotationDao,
             readChapterDao = readChapterDao,
             progressDao = progressDao,
-            prefs = mockk<AppPreferences>(relaxed = true),
+            database = database,
+            downloadTaskDao = downloadTaskDao,
+            prefs = prefs,
             topicManager = mockk(relaxed = true),
             messagingRegistrar = mockk(relaxed = true),
             userInsightsCoordinator = mockk(relaxed = true),
@@ -122,7 +150,8 @@ class FirebaseStartupCoordinatorTest {
         return Harness(
             coordinator, favoriteDao, historyDao, annotationDao,
             readChapterDao, progressDao, syncManager, sessionManager, editor, prefsStore,
-            backupManager, readingStatsStore, collectionManager, bookmarkManager, goalsStore
+            backupManager, readingStatsStore, collectionManager, bookmarkManager, goalsStore,
+            prefs, downloadTaskDao, database, externalParent
         )
     }
 
@@ -257,4 +286,103 @@ class FirebaseStartupCoordinatorTest {
         verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
         coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
     }
+
+    // ─── Round-2 M-1: downloads + settings reset + files ──────────────────
+
+    @Test
+    fun namedToNamedSwitch_wipesDownloadsResetsSettingsAndDeletesDownloadDirs() =
+        runTest(StandardTestDispatcher()) {
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB",
+                currentAnonymous = false, libraryHasData = true
+            )
+            // A previous-account manga dir under the downloads root.
+            val mangaDir = File(File(h.externalFilesDir, "downloads"), "manga_a")
+                .apply {
+                    mkdirs()
+                    File(this, "1.jpg").writeText("x")
+                }
+            assertTrue(mangaDir.exists())
+
+            h.coordinator.initialize()
+            advanceUntilIdle()
+
+            // Order contract (M-1): snapshot → Room wipe incl. downloads →
+            // settings reset → in-memory sync reset → only then merge.
+            // Round-3 D-1/B-F1: the coordinator calls the three abstract
+            // deletes directly inside withTransaction (never the plain,
+            // non-transactional deleteAllDownloads helper).
+            coVerifyOrder {
+                h.backupManager.exportAccountSwitchSnapshot(any())
+                h.downloadTaskDao.deleteAllTasks()
+                h.downloadTaskDao.deleteAllBatches()
+                h.downloadTaskDao.deleteAllDownloadedManga()
+                h.prefs.resetAccountScopedSettings()
+                h.syncManager.resetAccountScopedState()
+                h.syncManager.mergeRemoteSnapshot()
+            }
+            verify { h.editor.putString("last_sync_uid", "uB") }
+            // Files-on-disk: captured dirs deleted after the DB wipe.
+            assertFalse(mangaDir.exists())
+        }
+
+    // A failure inside the Room transaction aborts the rest of the wipe
+    // block (no later tables, no settings reset) and keeps flags — the
+    // JVM-visible half of the rollback contract; atomic rollback itself
+    // is Room's guarantee and is only provable on device (see report).
+    @Test
+    fun failedTransaction_abortsRemainingWipeAndKeepsFlags() = runTest(StandardTestDispatcher()) {
+        val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uB", currentAnonymous = false)
+        coEvery { h.favoriteDao.clearAll() } throws RuntimeException("simulated DAO failure")
+        h.coordinator.initialize()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { h.historyDao.clearAll() }
+        coVerify(exactly = 0) { h.downloadTaskDao.deleteAllTasks() }
+        coVerify(exactly = 0) { h.downloadTaskDao.deleteAllBatches() }
+        coVerify(exactly = 0) { h.downloadTaskDao.deleteAllDownloadedManga() }
+        coVerify(exactly = 0) { h.prefs.resetAccountScopedSettings() }
+        verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
+        coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
+    }
+
+    // E-5 bridge: the production gate publishes a pending request and
+    // suspends until the UI host resolves it.
+    @Test
+    fun accountSwitchConfirmationBridge_publishesAndResolves() = runTest(StandardTestDispatcher()) {
+        val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uB")
+        val answer = async { h.coordinator.awaitAccountSwitchConfirmation() }
+        advanceUntilIdle()
+        assertNotNull(h.coordinator.pendingAccountSwitchConfirmation.value)
+        h.coordinator.resolveAccountSwitchConfirmation(false)
+        advanceUntilIdle()
+        assertTrue(answer.isCompleted)
+        assertEquals(false, answer.await())
+    }
+
+    // Round-3 B-F3: an unreadable downloads root (mangaDirectories
+    // returns null) must abort the wipe BEFORE the DB transaction —
+    // no DAO clear, no settings reset, flags unchanged, no merge.
+    // Object-mocked because permission-based unreadability is
+    // environment-dependent (no-op for root users).
+    @Test
+    fun unreadableDownloadsRoot_abortsWipeBeforeTransaction() =
+        runTest(StandardTestDispatcher()) {
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB",
+                currentAnonymous = false, libraryHasData = false
+            )
+            mockkObject(DownloadStorage)
+            try {
+                every { DownloadStorage.mangaDirectories(any()) } returns null
+                h.coordinator.initialize()
+                advanceUntilIdle()
+            } finally {
+                unmockkObject(DownloadStorage)
+            }
+            coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+            coVerify(exactly = 0) { h.downloadTaskDao.deleteAllTasks() }
+            coVerify(exactly = 0) { h.prefs.resetAccountScopedSettings() }
+            verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
+            coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
+        }
 }

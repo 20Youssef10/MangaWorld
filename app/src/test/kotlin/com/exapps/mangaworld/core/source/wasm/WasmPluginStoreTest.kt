@@ -210,6 +210,80 @@ class WasmPluginStoreTest {
     }
 
     @Test
+    fun truncatedWasmRepairedWhenManifestIdentical() = runTest {
+        // D-2/M-6: a present-but-truncated source.wasm (disk-full mid-copy
+        // or power loss) is overwritten from the staged hash-verified copy
+        // when the on-disk manifest is byte-identical to the candidate —
+        // the signed manifest pins the wasm hash, so repair is safe.
+        val (store, index) = store()
+        val manifest = manifest(wasmSha256 = sha(wasmBytes))
+        val first = store.persistVerified(
+            tmp.root, "wasmpilot", manifest, manifestBytes, PluginOrigin.OFFICIAL,
+            wasmBytes = wasmBytes
+        )
+        assertTrue(first is PluginStore.InstallResult.Installed)
+        val wasmFile = File(tmp.root, "wasmpilot/versions/1/source.wasm")
+        wasmFile.writeBytes(byteArrayOf(0, 97)) // truncated tear
+        val repaired = store.persistVerified(
+            tmp.root, "wasmpilot", manifest, manifestBytes, PluginOrigin.OFFICIAL,
+            wasmBytes = wasmBytes
+        )
+        assertTrue("expected Installed, got $repaired", repaired is PluginStore.InstallResult.Installed)
+        assertTrue(wasmFile.readBytes().contentEquals(wasmBytes))
+        assertEquals(1, index.get("wasmpilot")?.activeVersion)
+        assertTrue(!File(tmp.root, "wasmpilot/.staging").exists())
+    }
+
+    @Test
+    fun truncatedWasmStillRefusedWhenManifestDiffers() = runTest {
+        // D-2/M-6 boundary: a differing on-disk manifest refuses the repair
+        // even though the wasm is torn — present-and-differing signed bytes
+        // are never overwritten.
+        val (store, _) = store()
+        val manifest = manifest(wasmSha256 = sha(wasmBytes))
+        assertTrue(
+            store.persistVerified(
+                tmp.root, "wasmpilot", manifest, manifestBytes, PluginOrigin.OFFICIAL,
+                wasmBytes = wasmBytes
+            ) is PluginStore.InstallResult.Installed
+        )
+        val wasmFile = File(tmp.root, "wasmpilot/versions/1/source.wasm")
+        wasmFile.writeBytes(byteArrayOf(0, 97))
+        val conflict = store.persistVerified(
+            tmp.root, "wasmpilot", manifest, "{\"other\":1}".toByteArray(Charsets.UTF_8),
+            PluginOrigin.OFFICIAL, wasmBytes = wasmBytes
+        )
+        assertTrue("expected Rejected, got $conflict", conflict is PluginStore.InstallResult.Rejected)
+        assertTrue(
+            (conflict as PluginStore.InstallResult.Rejected).message.contains("immutable")
+        )
+        // Torn bytes untouched, staging cleaned.
+        assertTrue(wasmFile.readBytes().contentEquals(byteArrayOf(0, 97)))
+        assertTrue(!File(tmp.root, "wasmpilot/.staging").exists())
+    }
+
+    @Test
+    fun manifestIdMismatchWithPathIdRefusedAtStoreBoundary() = runTest {
+        // D-6: persistVerified binds manifest.id to the id parameter; a
+        // mismatch refuses and leaves no directory, index row or staging.
+        val (store, index) = store()
+        val manifest = manifest(wasmSha256 = sha(wasmBytes))
+        val result = store.persistVerified(
+            tmp.root, "otherid", manifest, manifestBytes, PluginOrigin.OFFICIAL,
+            wasmBytes = wasmBytes
+        )
+        assertTrue("expected Rejected, got $result", result is PluginStore.InstallResult.Rejected)
+        assertEquals(
+            "manifest id mismatch",
+            (result as PluginStore.InstallResult.Rejected).message
+        )
+        assertEquals(null, index.get("otherid"))
+        assertEquals(null, index.get("wasmpilot"))
+        assertTrue(!File(tmp.root, "otherid").exists())
+        assertTrue(!File(tmp.root, "wasmpilot").exists())
+    }
+
+    @Test
     fun installAcceptsSignedWasmManifestThroughVerify() = runTest {
         // End-to-end store path: signed wasm manifest verifies (compat gate
         // speaks wasmApi 1) — install() itself carries no wasm bytes, so a

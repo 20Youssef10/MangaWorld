@@ -75,8 +75,23 @@ class PluginUpgradeReconciler @Inject constructor(
                 enforceFreshness = true
             )
             if (strict is ManifestResult.Valid) {
-                index.put(record.copy(status = PluginStatus.AVAILABLE))
-                revived++
+                // H-1: locked conditional flip — evaluated on the freshest
+                // row, so a record concurrently revoked/quarantined since
+                // the snapshot above is never relabelled AVAILABLE.
+                // Round-3 B-F5: count via the transform flag —
+                // mutateRecord returns the current row on decline, so a
+                // record concurrently revived to AVAILABLE would otherwise
+                // double-count against the parallel revive.
+                var revivedApplied = false
+                store.mutateRecord(record.id) { current ->
+                    if (current != null && current.status == PluginStatus.INCOMPATIBLE) {
+                        revivedApplied = true
+                        current.copy(status = PluginStatus.AVAILABLE)
+                    } else {
+                        null
+                    }
+                }
+                if (revivedApplied) revived++
                 continue
             }
             val timeless = store.verify(

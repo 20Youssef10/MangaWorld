@@ -37,9 +37,11 @@ import com.exapps.mangaworld.presentation.stats.ReadingStatsViewModel
 import io.mockk.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -298,6 +300,40 @@ class LibraryDownloadsViewModelTest {
         advanceUntilIdle()
         coVerify(exactly = 1) { downloadManager.cancelTask("t1") }
         coVerify(exactly = 1) { downloadManager.retryTask("t2") }
+        }
+    }
+
+    @Test
+    fun downloads_doubleTapRetryResolvesOnlyOnce() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val vm = DownloadsViewModel(downloadManager)
+        advanceUntilIdle()
+        // Resolution stays in flight (delayed): the second tap lands while
+        // the first is suspended, so the in-flight guard must admit exactly
+        // one manager call.
+        coEvery { downloadManager.retryTask(any()) } coAnswers { delay(1_000L) }
+        vm.retryTask("t2")
+        vm.retryTask("t2")
+        runCurrent()
+        assertEquals(setOf("t2"), vm.resolvingTaskIds.value)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { downloadManager.retryTask("t2") }
+        assertTrue(vm.resolvingTaskIds.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun downloads_dismissTasksForwardsToManager() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+        Dispatchers.setMain(dispatcher)
+        val vm = DownloadsViewModel(downloadManager)
+        advanceUntilIdle()
+        vm.dismissTasks(listOf("f1", "f2"))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { downloadManager.dismissTasks(listOf("f1", "f2")) }
         }
     }
 

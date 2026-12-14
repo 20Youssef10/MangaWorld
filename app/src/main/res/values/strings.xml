@@ -488,6 +488,8 @@
     <string name="general_status">الحالة العامة</string>
     <string name="account">الحساب</string>
     <string name="public_account">الحساب العام</string>
+    <string name="account_switch_confirm_title">تبديل الحساب</string>
+    <string name="account_switch_confirm_message">تم اكتشاف حساب مختلف. سيتم مسح المكتبة المحلية وتنزيلات الحساب السابق قبل المتابعة، وسيتم حفظ نسخة احتياطية مسبقة يمكن استعادتها. هل تريد المتابعة؟</string>
     <string name="str_151">الحساب، Google Sign-In، ونسخ المكتبة</string>
     <string name="privacy_security">الخصوصية والحماية</string>
     <string name="chat">الدردشة</string>

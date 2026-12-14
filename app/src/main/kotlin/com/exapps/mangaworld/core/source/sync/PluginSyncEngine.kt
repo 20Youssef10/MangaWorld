@@ -28,6 +28,7 @@ import com.exapps.mangaworld.core.util.guarded
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -155,6 +156,27 @@ class PluginSyncEngine @Inject constructor(
      */
     internal var log: (String) -> Unit = { android.util.Log.w(TAG, it) }
 
+    /**
+     * Serialises whole sweeps/approvals (H-1). Manual foreground refresh,
+     * the periodic + one-shot workers and consent approvals all enter
+     * through [sync]/[approveHeld]; without this they interleaved index,
+     * registry and settings mutations (a concurrent persist could resurrect
+     * a just-revoked payload as ENABLED). Semantics: QUEUE, never fail —
+     * a queued caller suspends until the running sweep finishes, then runs
+     * its own full sweep (usually an ETag 304). tryLock-and-drop was
+     * rejected: silently dropping a manual refresh loses user intent, and
+     * dropping a worker sweep could delay revocation application by a day.
+     *
+     * Boot bootstrap (BundledPluginLoader) is deliberately NOT under this
+     * mutex: bootstrap is local work that must never queue behind network
+     * sync (v9.3.5). Its persist/status writes are instead serialised at
+     * the store boundary by PluginStore.payloadLock — every writer now
+     * routes through it — and its registry resume keeps the pre/post
+     * posture re-reads. Private lanes ([syncInner]/[syncEntry]/
+     * [applyKillSwitch]) must never call the public entry points.
+     */
+    private val syncMutex = kotlinx.coroutines.sync.Mutex()
+
     sealed interface EntryOutcome {
         data object UpToDate : EntryOutcome
         data class Updated(val hostsExpanded: Boolean) : EntryOutcome
@@ -214,12 +236,12 @@ class PluginSyncEngine @Inject constructor(
         postSmoke: PostSmoke = PostSmoke.Network(),
         allowInsecure: Boolean = false,
         baseDir: File
-    ): SyncResult {
+    ): SyncResult = syncMutex.withLock {
         // Gate 0 fleet telemetry: every sweep emits one aggregate report —
         // including 304 short-circuits (heartbeat) and transport aborts —
         // so production behavior is observable, not logcat-only.
         val start = System.currentTimeMillis()
-        return try {
+        try {
             val result = syncInner(
                 trustedKeys = trustedKeys,
                 host = host,
@@ -510,19 +532,68 @@ class PluginSyncEngine @Inject constructor(
             if (rev.version != null && rev.version != active) continue
             // Remote/custom installs are removed from every serving map and
             // marked REVOKED; there is no per-source RC kill-switch to fall
-            // back on (removed in the 10.0.0 cutover).
+            // back on (removed in the 10.0.0 cutover). H-1: the version check
+            // is re-evaluated on the freshest row inside the payload lock, so
+            // a concurrent persist cannot be resurrected by this flip (or
+            // vice versa).
             registry.removeAll(rev.id)
-            indexStore.put(record.copy(status = PluginStatus.REVOKED))
-            applied += rev.id
-            log("kill-switch revoked ${rev.id} (was v$active)")
+            // Round-3 B-F5: count only a transform that actually applied —
+            // mutateRecord returns the current row on decline, so an
+            // already-REVOKED record must not recount as newly applied.
+            var revokedApplied = false
+            pluginStore.mutateRecord(rev.id) { current ->
+                val freshActive = current?.activeVersion
+                if (current != null && freshActive != null &&
+                    (rev.version == null || rev.version == freshActive)
+                ) {
+                    revokedApplied = current.status != PluginStatus.REVOKED
+                    current.copy(status = PluginStatus.REVOKED)
+                } else {
+                    null
+                }
+            }
+            if (revokedApplied) {
+                applied += rev.id
+                log("kill-switch revoked ${rev.id} (was v$active)")
+            }
         }
         if (policy.disableAllCustoms) {
             for (record in indexStore.getAll()) {
                 if (record.origin == PluginOrigin.OFFICIAL) continue
                 if (registry.unregisterRemote(record.id)) {
-                    indexStore.put(record.copy(status = PluginStatus.DISABLED))
-                    applied += "${record.id} (customs off)"
+                    // Round-3 B-F2/F5: guarded flip — never overwrite a
+                    // safety state (REVOKED/QUARANTINED) a concurrent lane
+                    // landed after the snapshot above — and count only
+                    // when the transform actually applied.
+                    if (flipStatusGuarded(record.id, PluginStatus.DISABLED)) {
+                        applied += "${record.id} (customs off)"
+                    }
                 }
+            }
+        }
+        return applied
+    }
+
+    /**
+     * Round-3 B-F2: guarded status flip for this engine's lanes.
+     * Declines on safety states (QUARANTINED/REVOKED) evaluated on the
+     * freshest row inside the payload lock — a disable/enable flip must
+     * never relabel a kill-switch revocation or a health quarantine
+     * landed after the caller's snapshot. Fresh pointers are preserved
+     * by copy(). Returns true only when the transform applied (B-F5:
+     * mutateRecord returns the current row on decline, so the return
+     * value alone cannot distinguish applied from declined).
+     * Health quarantine is the one exception with its own rule
+     * (decline REVOKED only) and lives in SourceHealthMonitor.
+     */
+    private suspend fun flipStatusGuarded(id: String, status: PluginStatus): Boolean {
+        var applied = false
+        pluginStore.mutateRecord(id) { current ->
+            if (current != null && current.status !in SAFETY_STATUSES) {
+                applied = true
+                current.copy(status = status, updatedAt = System.currentTimeMillis())
+            } else {
+                null
             }
         }
         return applied
@@ -545,9 +616,26 @@ class PluginSyncEngine @Inject constructor(
             val engine = record.manifestJson?.let(::parseManifestEngine) ?: continue
             if (engine !in policy.disabledEngines) continue
             registry.removeAll(record.id)
-            indexStore.put(record.copy(status = PluginStatus.REVOKED))
-            applied += "${record.id} (engine ${engine.serialName})"
-            log("kill-switch disabled engine ${engine.serialName}: revoked ${record.id} (was v${record.activeVersion})")
+            // H-1: status + engine re-validated on the freshest row, locked.
+            // B-F5: count via the transform flag, not the returned row.
+            var engineKillApplied = false
+            pluginStore.mutateRecord(record.id) { current ->
+                val freshEngine = current?.manifestJson?.let(::parseManifestEngine)
+                if (current != null &&
+                    (current.status == PluginStatus.ENABLED ||
+                        current.status == PluginStatus.INSTALLED) &&
+                    freshEngine != null && freshEngine in policy.disabledEngines
+                ) {
+                    engineKillApplied = true
+                    current.copy(status = PluginStatus.REVOKED)
+                } else {
+                    null
+                }
+            }
+            if (engineKillApplied) {
+                applied += "${record.id} (engine ${engine.serialName})"
+                log("kill-switch disabled engine ${engine.serialName}: revoked ${record.id} (was v${record.activeVersion})")
+            }
         }
         return applied
     }
@@ -735,19 +823,23 @@ class PluginSyncEngine @Inject constructor(
                 // small manifests, bounded by the parser cap). Only written when
                 // no record exists — a serving record is never touched by a
                 // declined candidate.
-                if (v.reason == ManifestInvalidReason.INCOMPATIBLE &&
-                    indexStore.get(entry.id)?.manifestJson == null
-                ) {
-                    indexStore.put(
-                        com.exapps.mangaworld.core.source.plugins.PluginIndexRecord(
-                            id = entry.id,
-                            activeVersion = null,
-                            previousVersion = null,
-                            origin = PluginOrigin.OFFICIAL,
-                            status = PluginStatus.INCOMPATIBLE,
-                            manifestJson = manifestBytes.toString(Charsets.UTF_8)
-                        )
-                    )
+                if (v.reason == ManifestInvalidReason.INCOMPATIBLE) {
+                    // H-1: create-if-no-manifest evaluated atomically on the
+                    // freshest row (a concurrent install's manifest wins).
+                    pluginStore.mutateRecord(entry.id) { current ->
+                        if (current?.manifestJson != null) {
+                            null
+                        } else {
+                            com.exapps.mangaworld.core.source.plugins.PluginIndexRecord(
+                                id = entry.id,
+                                activeVersion = null,
+                                previousVersion = null,
+                                origin = PluginOrigin.OFFICIAL,
+                                status = PluginStatus.INCOMPATIBLE,
+                                manifestJson = manifestBytes.toString(Charsets.UTF_8)
+                            )
+                        }
+                    }
                 }
                 return EntryOutcome.Rejected("${v.reason}: ${v.message.take(120)}")
             }
@@ -829,50 +921,48 @@ class PluginSyncEngine @Inject constructor(
             override val display = runnerFactory.remoteDisplay()
             override val scraper = runner
         }
-        val outcome = registry.registerVerified(plugin, PluginOrigin.OFFICIAL)
-        if (outcome is SourceRegistry.RegisterOutcome.Refused) {
-            return EntryOutcome.Rejected(outcome.reason)
-        }
-        val expanded = (outcome as? SourceRegistry.RegisterOutcome.Superseded)?.hostsExpanded == true
         // Fresh arrivals honor enabledByDefault exactly once (first install);
         // every later update retains the serving state — an explicit DISABLED
         // survives even a flag flip to true (F-review: the alternative silently
         // re-enables sources the user opted out of).
         val enable = record?.status == PluginStatus.ENABLED ||
             (record == null && manifest.enabledByDefault)
-        var toggled = false
-        if (enable && record?.status != PluginStatus.ENABLED) {
-            guarded("sync ${entry.id}: enable", log) { settingsRepo.toggleSource(entry.id, true) }
-            toggled = true
-        }
-        indexStore.get(entry.id)?.let { rec ->
-            indexStore.put(rec.copy(status = if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED))
-        }
+        // D-9: smoke BEFORE registration (mirrors the remote-update and
+        // approve lanes): the unregistered candidate was serving-visible
+        // between registerVerified and smoke completion on this lane, taking
+        // real traffic before proving it could run.
         if (!runPostSmoke(plugin, postSmoke)) {
             // New ids have no previous version to roll back TO (rollback() is a
             // no-op without one, which would wedge the record at INSTALLED and
             // read UpToDate forever). Slice 4 retention: keep the record as
             // DISABLED (persistQuietly pattern) so the row stays visible with
-            // its re-sync action instead of vanishing silently; registration
-            // is still cleared, so nothing serves traffic, and the next sweep
+            // its re-sync action instead of vanishing silently; nothing was
+            // registered, so nothing serves traffic, and the next sweep
             // re-drives the install (record claims a version, registry has no
             // plugin — the UNRESOLVED re-drive) and self-heals when fixed.
-            // Undo our own settings flip so a rolled-back id is not left
-            // phantom-enabled with nothing registered behind it. `enable`
-            // also covers the re-drive of a pre-existing ENABLED record
-            // (registry lost the plugin, index kept the posture): no flip
-            // happened this attempt, but enabledSources still carries the
-            // id, and a DISABLED unregistered record must not stay enabled.
-            if (toggled || enable) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
-            registry.clearOverride(entry.id)
+            // No settings flip happened this attempt (it now sits below), but
+            // `enable` also covers the re-drive of a pre-existing ENABLED
+            // record (registry lost the plugin, index kept the posture):
+            // enabledSources still carries the id, and a DISABLED
+            // unregistered record must not stay phantom-enabled behind it.
+            if (enable) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
             guarded("sync ${entry.id}: retain disabled record", log) {
-                indexStore.get(entry.id)?.let { rec ->
-                    indexStore.put(rec.copy(status = PluginStatus.DISABLED))
-                }
+                flipStatusGuarded(entry.id, PluginStatus.DISABLED)
             }
             log("sync ${entry.id}: post-activation smoke failed — rolled back (record retained DISABLED)")
             return EntryOutcome.RolledBack
         }
+        val outcome = registry.registerVerified(plugin, PluginOrigin.OFFICIAL)
+        if (outcome is SourceRegistry.RegisterOutcome.Refused) {
+            return EntryOutcome.Rejected(outcome.reason)
+        }
+        val expanded = (outcome as? SourceRegistry.RegisterOutcome.Superseded)?.hostsExpanded == true
+        if (enable && record?.status != PluginStatus.ENABLED) {
+            guarded("sync ${entry.id}: enable", log) { settingsRepo.toggleSource(entry.id, true) }
+        }
+        flipStatusGuarded(
+            entry.id, if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED
+        )
         return EntryOutcome.Updated(hostsExpanded = expanded)
     }
 
@@ -966,12 +1056,14 @@ class PluginSyncEngine @Inject constructor(
             if (prior != null) {
                 // Exact prior restore (pointer AND status) with candidate
                 // facts retained for sheet visibility (Issue 6 semantics
-                // ported from the deleted syncOverride lane).
-                indexStore.put(
+                // ported from the deleted syncOverride lane). H-1: locked
+                // wholesale restore (snapshot freshness is guaranteed by
+                // the sync mutex serialising this lane).
+                pluginStore.restoreRecord(
                     prior.copy(manifestJson = manifestBytes.toString(Charsets.UTF_8))
                 )
             } else {
-                guarded("sync ${entry.id}: remove record", log) { indexStore.remove(entry.id) }
+                guarded("sync ${entry.id}: remove record", log) { pluginStore.removeRecord(entry.id) }
             }
             log("sync ${entry.id}: post-activation smoke failed — rolled back")
             return EntryOutcome.RolledBack
@@ -980,11 +1072,11 @@ class PluginSyncEngine @Inject constructor(
         if (outcome is SourceRegistry.RegisterOutcome.Refused) {
             if (toggled) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
             if (prior != null) {
-                indexStore.put(
+                pluginStore.restoreRecord(
                     prior.copy(manifestJson = manifestBytes.toString(Charsets.UTF_8))
                 )
             } else {
-                guarded("sync ${entry.id}: remove record", log) { indexStore.remove(entry.id) }
+                guarded("sync ${entry.id}: remove record", log) { pluginStore.removeRecord(entry.id) }
             }
             return EntryOutcome.Rejected(outcome.reason)
         }
@@ -994,9 +1086,9 @@ class PluginSyncEngine @Inject constructor(
             // syncOverride lane, whose host-expansion log this preserves).
             log("sync ${entry.id}: official update expands host set — notice")
         }
-        indexStore.get(entry.id)?.let { rec ->
-            indexStore.put(rec.copy(status = if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED))
-        }
+        flipStatusGuarded(
+            entry.id, if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED
+        )
         return EntryOutcome.Updated(hostsExpanded = expanded)
     }
 
@@ -1070,13 +1162,10 @@ class PluginSyncEngine @Inject constructor(
         )
         when (persisted) {
             is PluginStore.InstallResult.Installed -> {
-                indexStore.get(entry.id)?.let { rec ->
-                    indexStore.put(
-                        rec.copy(
-                            status = if (enabled) PluginStatus.ENABLED else PluginStatus.DISABLED
-                        )
-                    )
-                }
+                flipStatusGuarded(
+                    entry.id,
+                    if (enabled) PluginStatus.ENABLED else PluginStatus.DISABLED
+                )
             }
             // v9.2.5 (audit B10): a swallowed rejection here means the payload
             // never landed while the row looks perfectly fine — the next boot
@@ -1182,6 +1271,21 @@ class PluginSyncEngine @Inject constructor(
         return result is SmokeResult.Passed
     }
 
+    /**
+     * Bounded stored-file read (D-10): length pre-check, then a streaming
+     * [com.exapps.mangaworld.core.source.plugins.CappedBytes] read. Null on
+     * absent/oversize/error — callers fail closed with their existing
+     * "payload missing" outcome instead of buffering a planted giant file.
+     */
+    private fun readStoredCapped(file: File, capBytes: Long): ByteArray? {
+        if (!file.isFile || file.length() > capBytes) return null
+        return runCatching {
+            file.inputStream().use {
+                com.exapps.mangaworld.core.source.plugins.CappedBytes.read(it, capBytes)
+            }
+        }.getOrNull()
+    }
+
     private fun hostOf(url: String): String? {
         val host = runCatching { java.net.URI(url.trim()).host }.getOrNull()
             ?.lowercase()?.trimEnd('.')
@@ -1219,7 +1323,7 @@ class PluginSyncEngine @Inject constructor(
         host: HostCapabilities,
         killSwitchJson: String? = null,
         postSmoke: PostSmoke = PostSmoke.Network()
-    ): ApproveOutcome = withContext(io) {
+    ): ApproveOutcome = syncMutex.withLock { withContext(io) {
         // v9.2.5 (audit B11): the policy is read FIRST, before any record or
         // payload inspection — an unreadable kill-switch must block approval
         // outright, not only when the rest of the state happens to line up.
@@ -1236,13 +1340,10 @@ class PluginSyncEngine @Inject constructor(
             com.exapps.mangaworld.core.source.plugins.PluginStorage.versionDir(baseDir.path, id, version),
             "plugin.json"
         )
-        val manifestBytes: ByteArray = (
-            if (manifestFile.isFile) {
-                runCatching { manifestFile.readBytes() }.getOrNull()
-            } else {
-                null
-            }
-            ) ?: return@withContext ApproveOutcome.Failed("payload missing")
+        // D-10: bounded stored-file read (length pre-check + CappedBytes).
+        val manifestBytes: ByteArray = readStoredCapped(
+            manifestFile, ManifestParserMaxBytes.toLong()
+        ) ?: return@withContext ApproveOutcome.Failed("payload missing")
         if (PluginKillSwitch.isRevoked(policy, id, version)) {
             applyKillSwitch(
                 PluginKillSwitch.Policy(
@@ -1270,14 +1371,21 @@ class PluginSyncEngine @Inject constructor(
             }
             is ManifestResult.Valid -> v.manifest
         }
+        // D-6: the stored manifest must name the record being approved.
+        if (manifest.id.value != id) {
+            return@withContext ApproveOutcome.Failed("manifest id mismatch")
+        }
         if (manifest.engine in policy.disabledEngines) {
             return@withContext ApproveOutcome.Held("engine ${manifest.engine.serialName} disabled")
         }
         val scriptBytes: ByteArray? = null
         var wasmBytes: ByteArray? = null
         if (manifest.engine == SourceEngine.WASM) {
-            val wasm = File(manifestFile.parent, "source.wasm").takeIf { it.isFile }
-                ?.let { runCatching { it.readBytes() }.getOrNull() }
+            // D-10: bounded read at the wasm cap BEFORE the hash pin check.
+            val wasm = readStoredCapped(
+                File(manifestFile.parent, "source.wasm"),
+                WasmContract.WASM_MAX_BYTES.toLong()
+            )
             if (wasm == null || wasm.isEmpty()) {
                 return@withContext ApproveOutcome.Failed("wasm payload missing — re-sync")
             }
@@ -1336,27 +1444,28 @@ class PluginSyncEngine @Inject constructor(
         // throughout, and the hold simply persists.
         if (!runPostSmoke(plugin, postSmoke)) {
             guarded("approve $id: disable", log) { settingsRepo.toggleSource(id, false) }
-            guarded("approve $id: restore record", log) { indexStore.put(record) }
+            guarded("approve $id: restore record", log) { pluginStore.restoreRecord(record) }
             log("approve $id: post-activation smoke failed — hold restored")
             return@withContext ApproveOutcome.Failed("post-activation smoke failed")
         }
         when (val outcome = registry.registerVerified(plugin, PluginOrigin.OFFICIAL)) {
             is SourceRegistry.RegisterOutcome.Refused -> {
                 guarded("approve $id: disable", log) { settingsRepo.toggleSource(id, false) }
-                guarded("approve $id: restore record", log) { indexStore.put(record) }
+                guarded("approve $id: restore record", log) { pluginStore.restoreRecord(record) }
                 return@withContext ApproveOutcome.Held(outcome.reason)
             }
             else -> Unit
         }
-        indexStore.get(id)?.let { rec ->
-            indexStore.put(rec.copy(status = PluginStatus.ENABLED))
-        }
+        flipStatusGuarded(id, PluginStatus.ENABLED)
         ApproveOutcome.Approved
-    }
+        } }
 
     companion object {
         private const val TAG = "PluginSync"
         const val ManifestParserMaxBytes: Int =
             com.exapps.mangaworld.core.source.plugins.ManifestParser.MAX_MANIFEST_BYTES
+
+        /** Round-3 B-F2: statuses flipStatusGuarded never overwrites. */
+        private val SAFETY_STATUSES = setOf(PluginStatus.QUARANTINED, PluginStatus.REVOKED)
     }
 }

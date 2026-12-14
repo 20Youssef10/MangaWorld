@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.exapps.mangaworld.core.data.local.catchCorruptionToEmpty
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -35,7 +36,10 @@ class CollectionManager @Inject constructor(
     private val collectionsKey = stringPreferencesKey("collections")
     private val nextIdKey = intPreferencesKey("next_collection_id")
 
-    val collections: Flow<List<MangaCollection>> = dataStore.data.map { prefs ->
+    // M-11: uniform corruption policy — same operator as AppPreferences.
+    private val safeData = dataStore.data.catchCorruptionToEmpty("CollectionManager")
+
+    val collections: Flow<List<MangaCollection>> = safeData.map { prefs ->
         val json = prefs[collectionsKey] ?: "[]"
         parseCollections(json)
     }
