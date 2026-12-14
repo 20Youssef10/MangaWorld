@@ -47,6 +47,7 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
     @Inject lateinit var stellarDecryptInterceptor: com.exapps.mangaworld.core.data.remote.scraper.StellarDecryptInterceptor
     @Inject lateinit var firebaseStartupCoordinator: FirebaseStartupCoordinator
     @Inject lateinit var downloadQueueManager: com.exapps.mangaworld.core.data.download.DownloadQueueManager
+    @Inject lateinit var downloadOrphanSweeper: com.exapps.mangaworld.core.data.download.DownloadOrphanSweeper
     @Inject lateinit var readingStatsStore: com.exapps.mangaworld.core.data.ReadingStatsStore
     @Inject lateinit var favoriteDigestScheduler: FavoriteDigestScheduler
     @Inject lateinit var pluginSyncScheduler: com.exapps.mangaworld.core.source.sync.PluginSyncScheduler
@@ -187,6 +188,19 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
             // the WorkManager enqueue; without this they sit "pending" forever.
             suspendRunCatching { downloadQueueManager.recoverOrphanTasks() }
                 .onFailure { android.util.Log.w("MangaWorldApp", "Download recovery failed: ${it.message}") }
+            // B-F3 boot orphan sweep (local only, fail-safe): delete download
+            // dirs whose metadata identifies a manga that no downloaded_manga
+            // row and no non-cancelled task references — leftovers of a
+            // failed account-switch file delete that LocalStorage's
+            // syncFileSystemWithDatabase() would otherwise resurrect under
+            // the new account. Sequential after recovery (its re-queued
+            // rows are exactly what the sweep's task-status snapshot must
+            // see) and ahead of the network-bound initialize(), so it can
+            // never queue behind a stalled Firebase session and always
+            // runs before any filesystem sync in this process.
+            suspendRunCatching {
+                downloadOrphanSweeper.sweep(getExternalFilesDir(null)?.let { File(it, "downloads") })
+            }.onFailure { android.util.Log.w("MangaWorldApp", "Download orphan sweep failed: ${it.message}") }
             firebaseStartupCoordinator.initialize()
             // Bound daily reading-stat maps (no-op when nothing to prune).
             suspendRunCatching { readingStatsStore.pruneOldStats() }

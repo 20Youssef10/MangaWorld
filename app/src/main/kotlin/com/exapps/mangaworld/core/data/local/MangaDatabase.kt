@@ -21,7 +21,7 @@ import com.exapps.mangaworld.core.data.local.entity.*
         HomeCacheEntity::class,
         PluginEntity::class,
     ],
-    version = 16,         // v16: plugin_index (Phase 2A local activation pointers)
+    version = 17,         // v17: favourites indices (F6) + dflt_value convergence (F8); v16: plugin_index (Phase 2A local activation pointers)
     exportSchema = true   // Schemas exported to app/schemas via KSP arg — enables MigrationTestHelper coverage
 )
 abstract class MangaDatabase : RoomDatabase() {
@@ -136,6 +136,43 @@ abstract class MangaDatabase : RoomDatabase() {
                         updatedAt INTEGER NOT NULL
                     )
                 """.trimIndent())
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // F6 + F8 (H-5 v17 plan, tmp/review/fix-DB-schema-provenance-2026-12-14.md
+                // Step A/B). F8 direction: declare-and-recreate — the entities now
+                // declare @ColumnInfo(defaultValue) for every column MIGRATION_10_11
+                // ..13_14 added WITH a SQL DEFAULT, and the three affected tables
+                // are recreated with those defaults so fresh-origin installs (Room
+                // created the v16 tables with no defaults) converge with
+                // migrated-origin installs (ALTER ... DEFAULT) on one shape.
+                // reading_history.lastChapterUrl/readChapters/totalChapters carry
+                // DEFAULTs only on devices that took the 8_9 recreation branch;
+                // they are deliberately NOT declared and converge to no-default
+                // here (plan: "include or explicitly drop them ... consistently"
+                // — dropped). No FKs exist on any of the three tables.
+                db.execSQL("CREATE TABLE IF NOT EXISTS favorites_new (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, addedAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, readingStatus TEXT DEFAULT NULL, isFavorite INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(mangaId))")
+                db.execSQL("INSERT INTO favorites_new (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters, readingStatus, isFavorite) SELECT mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters, readingStatus, isFavorite FROM favorites")
+                db.execSQL("DROP TABLE favorites")
+                db.execSQL("ALTER TABLE favorites_new RENAME TO favorites")
+                db.execSQL("CREATE TABLE IF NOT EXISTS reading_history_new (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, lastChapterNumber REAL NOT NULL, lastChapterUrl TEXT NOT NULL, lastReadAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, durationMs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(mangaId))")
+                db.execSQL("INSERT INTO reading_history_new (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) SELECT mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs FROM reading_history")
+                db.execSQL("DROP TABLE reading_history")
+                db.execSQL("ALTER TABLE reading_history_new RENAME TO reading_history")
+                db.execSQL("CREATE TABLE IF NOT EXISTS download_tasks_new (id TEXT NOT NULL, mangaId TEXT NOT NULL, mangaTitle TEXT, chapterUrl TEXT NOT NULL, chapterTitle TEXT, sourceId TEXT NOT NULL DEFAULT '', mangaSlug TEXT NOT NULL DEFAULT '', batchId TEXT DEFAULT NULL, wifiOnly INTEGER NOT NULL DEFAULT 1, targetDir TEXT NOT NULL, referer TEXT NOT NULL, pagesJson TEXT NOT NULL, status TEXT NOT NULL, progress REAL NOT NULL, totalPages INTEGER NOT NULL, downloadedPages INTEGER NOT NULL, retries INTEGER NOT NULL, failureNotified INTEGER NOT NULL DEFAULT 0, errorMessage TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("INSERT INTO download_tasks_new (id, mangaId, mangaTitle, chapterUrl, chapterTitle, sourceId, mangaSlug, batchId, wifiOnly, targetDir, referer, pagesJson, status, progress, totalPages, downloadedPages, retries, failureNotified, errorMessage, createdAt, updatedAt) SELECT id, mangaId, mangaTitle, chapterUrl, chapterTitle, sourceId, mangaSlug, batchId, wifiOnly, targetDir, referer, pagesJson, status, progress, totalPages, downloadedPages, retries, failureNotified, errorMessage, createdAt, updatedAt FROM download_tasks")
+                db.execSQL("DROP TABLE download_tasks")
+                db.execSQL("ALTER TABLE download_tasks_new RENAME TO download_tasks")
+                // F6 indices (entity-declared; Room creates them on fresh installs).
+                // Created here, not via addAllIndices: that helper is the pre-v14
+                // guard for MIGRATION_8_9/9_10 and must not create v17 indices at
+                // the v9 hop. Its remaining entries recreate the indices dropped
+                // with reading_history/download_tasks above.
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_favorites_isFavorite ON favorites(isFavorite)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_favorites_addedAt ON favorites(addedAt)")
+                addAllIndices(db)
             }
         }
 

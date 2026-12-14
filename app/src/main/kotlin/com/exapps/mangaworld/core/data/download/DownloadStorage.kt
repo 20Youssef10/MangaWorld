@@ -242,9 +242,17 @@ internal object DownloadStorage {
      * `DownloadQueueManager.syncFileSystemWithDatabase()` rebuilds
      * `downloaded_manga` rows from any orphan carrying `metadata.json`
      * when the user opens Local Storage, so a stranded previous-account
-     * directory can resurface under the new account until a future boot
-     * sweep deletes root children with no row. Capture-before (above)
-     * prevents the common unreadable-root case; this names the rest.
+     * directory can resurface under the new account. Capture-before
+     * (above) prevents the common unreadable-root case. The boot-time
+     * `DownloadOrphanSweeper` (`DownloadOrphanSweep.kt`) closes the
+     * failed-delete remainder on the NEXT process start: a directory
+     * whose metadata positively identifies a manga (mangaId + real
+     * sourceId) with no `downloaded_manga` row and no non-cancelled
+     * task is deleted there before any filesystem sync can run. It
+     * deliberately sweeps nothing while `downloaded_manga` is empty
+     * (an empty table cannot tell wipe leftovers from crash/import
+     * recovery dirs), so a same-session resurrection before the first
+     * post-switch boot can still occur.
      */
     fun deleteMangaDirectories(downloadsRoot: File, directories: List<File>) {
         val root = runCatching { downloadsRoot.canonicalFile }.getOrNull() ?: return

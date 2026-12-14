@@ -16,6 +16,19 @@ import com.fasterxml.jackson.databind.ObjectMapper
  * cutover and no RC per-source switch remains; a payload with no index
  * record can only be disabled by an app release.
  *
+ * Fail-closed top level (2026-12-15): the only recognised top-level keys are
+ * `revoked`, `disabledEngines` and `disableAllCustoms` — exactly the fields
+ * [Policy] consumes. Any other top-level key (including a typo such as
+ * `revokde`, which used to parse as a valid empty policy) is [ParseResult.Malformed]:
+ * the sweep aborts and approvals hold, the same handling as every other
+ * structural error. Coordination requirement: a new top-level key must NOT
+ * be published publisher-side until app support for it has shipped (and the
+ * fleet has adopted it). Publishing early is safe in the fail-closed
+ * direction — new builds abort sweeps rather than silently ignoring the key,
+ * old builds ignore it — but it buys no containment until the supporting
+ * build is the floor. Nested unknown fields are out of scope: this parser
+ * reads named fields only below the top level, as before.
+ *
  * Pure JVM-safe.
  */
 object PluginKillSwitch {
@@ -42,6 +55,13 @@ object PluginKillSwitch {
     const val MAX_KILLSWITCH_JSON_BYTES = 64 * 1024
     const val MAX_REVOCATIONS = 256
     private val ID_REGEX = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
+
+    /**
+     * The exact top-level keys this parser consumes (mirrors the [Policy]
+     * fields above). Anything else at the top level is Malformed — see the
+     * class KDoc for the publisher/app coordination requirement.
+     */
+    private val ALLOWED_TOP_LEVEL_KEYS = setOf("revoked", "disabledEngines", "disableAllCustoms")
 
     /**
      * Parse outcome, and the difference that matters (v9.2.5, audit B11).
@@ -71,6 +91,15 @@ object PluginKillSwitch {
         return runCatching {
             val root = mapper.readTree(rcJson)
             if (!root.isObject) return ParseResult.Malformed("not an object")
+            // Unknown top-level keys fail CLOSED (2026-12-15): a typo'd
+            // operator key must not parse as a valid (empty) policy while
+            // the intended revocation silently no-ops. The reason carries a
+            // bounded slice of the offending name only.
+            for (field in root.fieldNames()) {
+                if (field !in ALLOWED_TOP_LEVEL_KEYS) {
+                    return ParseResult.Malformed("unknown top-level key '${field.take(32)}'")
+                }
+            }
             // M-3/D-4: structural errors fail CLOSED as Malformed, mirroring
             // the byte-cap path. A present-but-oversized / wrong-typed /
             // partially-invalid policy must never degrade into a Valid

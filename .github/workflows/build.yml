@@ -60,17 +60,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Verify committed Room schemas 8..16
+      - name: Verify committed Room schemas
         run: |
           set -euo pipefail
           # U-08: the full migration chain test (MigrationDeviceTest, on
-          # device) now runs against committed 8..16 JSONs. Fail fast here
-          # if any version is missing instead of discovering it on devices.
+          # device) runs against committed Room schema JSONs. Fail fast here
+          # if any historical version is missing instead of discovering it
+          # on devices.
+          #
+          # Version-agnostic (v17 transition): the CURRENT @Database version
+          # is derived from MangaDatabase.kt below. Historical schemas
+          # (8..current-1) must be committed; the current-version file is
+          # satisfied by this run's Generate step when it is not yet committed
+          # (transition runs are red at the drift step by design and publish
+          # the export via the room-schemas artifact for verbatim commit).
+          # Once committed it is required like every historical file, so no
+          # further gate edit is needed at the next bump.
           #
           # Backfill provenance (H-5 correction, 2026-12-14): 8..13 and 15
           # remain hand-derived derivations reconstructed from the historical
           # MIGRATION_8_9…_12_13 statements (NOT KSP-originals) — they exist so
-          # the 8→16 chain can execute at all. 14.json is a genuine KSP export
+          # the 8→current chain can execute at all. 14.json is a genuine KSP export
           # (unique identityHash; committed from the CI room-schemas artifact
           # in 3af4be4b), and the committed 16.json is likewise the genuine
           # CI-regenerated export from run 49389878135 (2026-12-14), installed
@@ -84,17 +94,29 @@ jobs:
           # Generate Room Schemas step. Never hand-edit identityHash or createSql in a
           # schema JSON: a fabricated hash is the defect, not the cure. The
           # executed behavioural proof is the on-device MigrationDeviceTest
-          # (14→16, 15→16, guard) — not this presence check. See
+          # (14→16, 15→16, guard, hand-built 16→17) — not this presence
+          # check. See
           # tmp/plan/adversarial-fixes/p0-release-blockers.md (U-08) and
           # tmp/review/fix-DB-schema-provenance-2026-12-14.md (H-5).
+          DB_FILE="app/src/main/kotlin/com/exapps/mangaworld/core/data/local/MangaDatabase.kt"
+          CURRENT_VERSION=$(sed -n 's/^[[:space:]]*version = \([0-9][0-9]*\),.*/\1/p' "$DB_FILE" | head -n 1)
+          if [[ -z "$CURRENT_VERSION" ]]; then
+            echo "::error::Could not derive @Database version from $DB_FILE — presence gate cannot run version-agnostically."
+            exit 1
+          fi
           dir="app/schemas/com.exapps.mangaworld.core.data.local.MangaDatabase"
-          for v in 8 9 10 11 12 13 14 15 16; do
+          last_historical=$((CURRENT_VERSION - 1))
+          for v in $(seq 8 "$last_historical"); do
             if [[ ! -f "$dir/$v.json" ]]; then
               echo "::error::Missing Room schema $dir/$v.json — run :app:kspDebugKotlin and commit the export."
               exit 1
             fi
           done
-          echo "Room schemas 8..16 present."
+          if [[ -f "$dir/$CURRENT_VERSION.json" ]]; then
+            echo "Room schemas 8..$CURRENT_VERSION present (current version committed)."
+          else
+            echo "::notice::Room schemas 8..$last_historical present; current-version schema $CURRENT_VERSION.json not committed yet (transition run) — the Generate step below must produce it, and the drift step will fail until the room-schemas artifact is committed verbatim."
+          fi
 
       - name: Cancellation-safety gate (U-13)
         # The Stage-1/2 sweep converted every bare runCatching whose lambda
@@ -334,12 +356,26 @@ jobs:
       # genuinely exercises the Room processor on every build; the
       # always() upload still publishes the KSP export as the room-schemas
       # artifact.
+      # v17 transition: the current version is derived from the @Database
+      # annotation (below) instead of a hardcoded filename, so this step
+      # needs no edit at the next bump. In the transition run the derived
+      # file (17.json) does not exist in the checkout yet: rm -f is a no-op,
+      # KSP creates it, and the drift step fails red by design while the
+      # always() upload publishes it for verbatim commit.
       - name: Generate Room Schemas
         run: |
           set -euo pipefail
-          rm -f app/schemas/com.exapps.mangaworld.core.data.local.MangaDatabase/16.json
+          DB_FILE="app/src/main/kotlin/com/exapps/mangaworld/core/data/local/MangaDatabase.kt"
+          SCHEMA_VERSION=$(sed -n 's/^[[:space:]]*version = \([0-9][0-9]*\),.*/\1/p' "$DB_FILE" | head -n 1)
+          if [[ -z "$SCHEMA_VERSION" ]]; then
+            echo "::error::Could not derive @Database version from $DB_FILE — refusing to guess which schema file to regenerate."
+            exit 1
+          fi
+          SCHEMA_FILE="app/schemas/com.exapps.mangaworld.core.data.local.MangaDatabase/${SCHEMA_VERSION}.json"
+          echo "Regenerating current Room schema (v${SCHEMA_VERSION}): $SCHEMA_FILE"
+          rm -f "$SCHEMA_FILE"
           ./gradlew :app:kspDebugKotlin --stacktrace --rerun-tasks --no-build-cache
-          test -f app/schemas/com.exapps.mangaworld.core.data.local.MangaDatabase/16.json
+          test -f "$SCHEMA_FILE"
 
       - name: Room schema drift (current version)
         # The Room KSP export is written INTO the source tree by the build
@@ -350,12 +386,19 @@ jobs:
         # historical 8..13 files and 15.json remain hand-derived;
         # .github/workflows/schema-backfill.yml is still blocked per its
         # STATUS header and regenerates nothing.)
+        # The porcelain clause also fails on an untracked-new current-version
+        # schema (git diff ignores untracked files): in a transition run the
+        # regenerated current file has no committed counterpart yet, so this
+        # step is red by design while the always() upload below publishes the
+        # artifact. Once the file is committed verbatim, both clauses are
+        # clean and the step goes green with no further edit.
         run: |
           set -uo pipefail
-          if git diff --quiet -- app/schemas; then
+          if git diff --quiet -- app/schemas && [[ -z "$(git status --porcelain -- app/schemas)" ]]; then
             echo "Room schema export matches the committed files."
           else
-            echo "::error::Room schema drift — the build regenerated a different export. Commit the regenerated file(s):"
+            echo "::error::Room schema drift — the build regenerated a different export (or produced an untracked current-version schema). Commit the regenerated file(s) verbatim from the room-schemas artifact:"
+            git status --porcelain -- app/schemas
             git diff --stat -- app/schemas
             git diff -- app/schemas | head -40
             exit 1

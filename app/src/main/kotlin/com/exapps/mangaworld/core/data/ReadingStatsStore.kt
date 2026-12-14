@@ -37,6 +37,22 @@ class ReadingStatsStore @Inject constructor(
     private companion object {
         /** ~10 years of daily entries; boot pruning normally keeps 60 days. */
         const val MAX_DAILY_STATS_ENTRIES = 3665
+
+        /**
+         * Length pre-check for the merge helpers below, applied BEFORE any
+         * JSON parsing so a crafted/legacy blob cannot transiently
+         * materialise a huge map that is only filtered afterwards.
+         *
+         * Arithmetic: a legitimate entry is a quoted 10-char ISO key, a
+         * colon, value digits and a comma — `"2026-09-10":86400000,` is 22
+         * chars (the reading-time Long worst case at a full day per date);
+         * allowing ≤32 chars/entry for wider Int values and formatting
+         * slack, the 3665-entry ceiling needs ≈3665×32 ≈ 117k chars.
+         * 128 KiB (131072) is the round cap above that (≈35 chars/entry).
+         * App-written blobs are compact (see [mapToJson]) and boot pruning
+         * normally keeps ~60 days, so legitimate input sits far below it.
+         */
+        const val MAX_DAILY_STATS_JSON_CHARS = 128 * 1024
         val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
     }
 
@@ -216,19 +232,44 @@ class ReadingStatsStore @Inject constructor(
      * Internal for unit tests — DataStore itself is untestable on JVM.
      */
     internal fun mergeIntMapJson(localJson: String, incomingJson: String): String {
+        // Input length bound BEFORE parseMap materialises either map
+        // (2026-12-15, cap arithmetic at MAX_DAILY_STATS_JSON_CHARS):
+        // - over-cap LOCAL (stored) blob: keep it verbatim — the merge is a
+        //   no-op for this key. Over-cap is not malformed: it may be
+        //   legitimate data we refuse to materialise transiently, so wiping
+        //   it to an empty map (the short-garbage parseMap path) could
+        //   destroy real stats. The blob stays exactly as stored; incoming
+        //   entries are not merged in this restore.
+        // - over-cap INCOMING blob: it contributes nothing, exactly as a
+        //   malformed incoming string does today (parseMap -> empty map),
+        //   so the result is the filtered/capped local map.
+        if (localJson.length > MAX_DAILY_STATS_JSON_CHARS) return localJson
         // M-3: only ISO-date keys survive a restore, newest entries win the
         // cap — a crafted backup must not plant a million synthetic dates
         // that every later stats read then re-parses.
         val local = parseMap(localJson).filterKeys { ISO_DATE_REGEX.matches(it) }
-        val incoming = parseMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        val incoming = if (incomingJson.length > MAX_DAILY_STATS_JSON_CHARS) {
+            emptyMap()
+        } else {
+            parseMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        }
         val merged = (local.keys + incoming.keys).sorted().takeLast(MAX_DAILY_STATS_ENTRIES)
             .associateWith { date -> maxOf(local[date] ?: 0, incoming[date] ?: 0).coerceAtLeast(0) }
         return mapToJson(merged)
     }
 
     internal fun mergeLongMapJson(localJson: String, incomingJson: String): String {
+        // Same pre-parse length bound and failure semantics as
+        // mergeIntMapJson (see there): over-cap local is kept verbatim,
+        // over-cap incoming contributes nothing (the malformed-incoming
+        // behaviour), so neither side can wipe the other's legitimate stats.
+        if (localJson.length > MAX_DAILY_STATS_JSON_CHARS) return localJson
         val local = parseLongMap(localJson).filterKeys { ISO_DATE_REGEX.matches(it) }
-        val incoming = parseLongMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        val incoming = if (incomingJson.length > MAX_DAILY_STATS_JSON_CHARS) {
+            emptyMap()
+        } else {
+            parseLongMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
+        }
         val merged = (local.keys + incoming.keys).sorted().takeLast(MAX_DAILY_STATS_ENTRIES)
             .associateWith { date -> maxOf(local[date] ?: 0L, incoming[date] ?: 0L).coerceAtLeast(0L) }
         return longMapToJson(merged)

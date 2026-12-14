@@ -4,6 +4,12 @@ import androidx.room.*
 import com.exapps.mangaworld.core.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Boot orphan-sweep projection (B-F3): mangaId+status only, so the
+ * sweep never loads `pagesJson` payloads at boot.
+ */
+data class DownloadTaskStatusRow(val mangaId: String, val status: String)
+
 @Dao
 interface FavoriteDao {
     @Query("SELECT * FROM favorites WHERE isFavorite = 1 ORDER BY addedAt DESC")
@@ -253,6 +259,10 @@ interface DownloadTaskDao {
 
     @Query("SELECT * FROM download_tasks WHERE status IN ('queued', 'running', 'paused') ORDER BY createdAt ASC, id ASC")
     suspend fun getAllIncomplete(): List<DownloadTaskEntity>
+
+    /** B-F3 boot orphan sweep: every task's mangaId+status, nothing else. */
+    @Query("SELECT mangaId, status FROM download_tasks")
+    suspend fun getAllTaskStatuses(): List<DownloadTaskStatusRow>
 
     @Query("SELECT * FROM download_tasks WHERE status = 'paused' ORDER BY createdAt ASC, id ASC")
     suspend fun getAllPaused(): List<DownloadTaskEntity>

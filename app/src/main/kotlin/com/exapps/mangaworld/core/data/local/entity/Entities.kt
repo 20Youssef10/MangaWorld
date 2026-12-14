@@ -1,12 +1,14 @@
 package com.exapps.mangaworld.core.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.*
 
-@Entity(tableName = "favorites")
+@Entity(tableName = "favorites",
+    indices = [Index("isFavorite"), Index("addedAt")])
 data class FavoriteEntity(
     @PrimaryKey val mangaId: String,
     val slug: String,
@@ -16,8 +18,8 @@ data class FavoriteEntity(
     val addedAt: Long = System.currentTimeMillis(),
     val readChapters: Int = 0,
     val totalChapters: Int = 0,
-    val readingStatus: String? = null,
-    val isFavorite: Boolean = true
+    @ColumnInfo(defaultValue = "NULL") val readingStatus: String? = null,
+    @ColumnInfo(defaultValue = "1") val isFavorite: Boolean = true
 ) {
     fun toDomain() = FavoriteManga(
         mangaId = mangaId, slug = slug, title = title, coverUrl = coverUrl,
@@ -46,7 +48,7 @@ data class ReadingHistoryEntity(
     val lastReadAt: Long,
     val readChapters: Int = 0,
     val totalChapters: Int = 0,
-    val durationMs: Long = 0L
+    @ColumnInfo(defaultValue = "0") val durationMs: Long = 0L
 ) {
     fun toDomain() = ReadingHistoryItem(
         mangaId = mangaId, slug = slug, title = title, coverUrl = coverUrl,
@@ -134,10 +136,10 @@ data class DownloadTaskEntity(
     val mangaTitle: String? = null,
     val chapterUrl: String,
     val chapterTitle: String? = null,
-    val sourceId: String = "",
-    val mangaSlug: String = "",
-    val batchId: String? = null,
-    val wifiOnly: Boolean = true,
+    @ColumnInfo(defaultValue = "''") val sourceId: String = "",
+    @ColumnInfo(defaultValue = "''") val mangaSlug: String = "",
+    @ColumnInfo(defaultValue = "NULL") val batchId: String? = null,
+    @ColumnInfo(defaultValue = "1") val wifiOnly: Boolean = true,
     val targetDir: String,
     val referer: String = "",
     val pagesJson: String = "[]",
@@ -146,7 +148,7 @@ data class DownloadTaskEntity(
     val totalPages: Int = 0,
     val downloadedPages: Int = 0,
     val retries: Int = 0,
-    val failureNotified: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val failureNotified: Boolean = false,
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

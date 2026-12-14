@@ -149,6 +149,106 @@ class BackupMergeLogicTest {
         assertTrue(!merged.has("not-a-date"))
     }
 
+    // ─── 2026-12-15 stats input bound (parse-before-filter hardening) ─────
+    // Mirrors ReadingStatsStore.MAX_DAILY_STATS_JSON_CHARS (128 KiB): the
+    // constant is private to the store, so pin the value here — if the cap
+    // changes, this boundary test must change with it, loudly.
+
+    private val statsCapChars = 128 * 1024
+
+    /** A >cap JSON object string built programmatically (no giant literals). */
+    private fun overCapStatsJson(): String = buildString {
+        append("{")
+        repeat(20_000) { append("\"2026-09-10\":1,") }
+        append("\"2026-09-11\":2}")
+    }
+
+    @Test
+    fun mergeIntMapJson_overCapIncomingKeepsLocal() {
+        val overCap = overCapStatsJson()
+        assertTrue(overCap.length > statsCapChars)
+        // Over-cap incoming contributes nothing (the malformed-incoming
+        // behaviour): local entries survive, incoming key never appears.
+        val merged = JSONObject(stats.mergeIntMapJson(
+            """{"2026-09-10":5}""",
+            overCap
+        ))
+        assertEquals(5, merged.getInt("2026-09-10"))
+        assertTrue(!merged.has("2026-09-11"))
+        assertEquals(1, merged.length())
+    }
+
+    @Test
+    fun mergeLongMapJson_overCapIncomingKeepsLocal() {
+        val overCap = overCapStatsJson()
+        assertTrue(overCap.length > statsCapChars)
+        val merged = JSONObject(stats.mergeLongMapJson(
+            """{"2026-09-10":5000}""",
+            overCap
+        ))
+        assertEquals(5000L, merged.getLong("2026-09-10"))
+        assertTrue(!merged.has("2026-09-11"))
+        assertEquals(1, merged.length())
+    }
+
+    @Test
+    fun mergeIntMapJson_overCapLocalKeptVerbatim() {
+        val overCapLocal = overCapStatsJson()
+        assertTrue(overCapLocal.length > statsCapChars)
+        // Over-cap stored blob is kept exactly as stored: the merge is a
+        // no-op for this key rather than emptying legitimate stats (and
+        // the valid incoming entry is not merged in).
+        assertEquals(
+            overCapLocal,
+            stats.mergeIntMapJson(overCapLocal, """{"2026-09-12":3}""")
+        )
+        // Both sides over cap: still the stored blob, verbatim.
+        assertEquals(
+            overCapLocal,
+            stats.mergeIntMapJson(overCapLocal, overCapStatsJson())
+        )
+    }
+
+    @Test
+    fun mergeLongMapJson_overCapLocalKeptVerbatim() {
+        val overCapLocal = overCapStatsJson()
+        assertTrue(overCapLocal.length > statsCapChars)
+        assertEquals(
+            overCapLocal,
+            stats.mergeLongMapJson(overCapLocal, """{"2026-09-12":3000}""")
+        )
+    }
+
+    @Test
+    fun mergeIntMapJson_atCapValidIncomingPreserved() {
+        // Exactly at the cap (whitespace-padded to the boundary): parses
+        // normally and its entries merge in.
+        val base = """{"2026-09-11":7}"""
+        val atCap = base.dropLast(1) + " ".repeat(statsCapChars - base.length) + "}"
+        assertEquals(statsCapChars, atCap.length)
+        val merged = JSONObject(stats.mergeIntMapJson(
+            """{"2026-09-10":5}""",
+            atCap
+        ))
+        assertEquals(5, merged.getInt("2026-09-10"))
+        assertEquals(7, merged.getInt("2026-09-11"))
+    }
+
+    @Test
+    fun mergeIntMapJson_oneCharOverCapIncomingIgnored() {
+        // One char past the cap flips the incoming side to "contributes
+        // nothing" — the boundary is a hard pre-parse length check.
+        val base = """{"2026-09-11":7}"""
+        val overCap = base.dropLast(1) + " ".repeat(statsCapChars - base.length + 1) + "}"
+        assertEquals(statsCapChars + 1, overCap.length)
+        val merged = JSONObject(stats.mergeIntMapJson(
+            """{"2026-09-10":5}""",
+            overCap
+        ))
+        assertEquals(5, merged.getInt("2026-09-10"))
+        assertTrue(!merged.has("2026-09-11"))
+    }
+
     @Test
     fun mergeLastReadDate_picksLaterDate() {
         assertEquals("2026-09-12", stats.mergeLastReadDate("2026-09-10", "2026-09-12"))

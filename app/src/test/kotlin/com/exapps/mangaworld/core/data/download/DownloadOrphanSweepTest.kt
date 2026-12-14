@@ -1,0 +1,315 @@
+package com.exapps.mangaworld.core.data.download
+
+import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
+import com.exapps.mangaworld.core.data.local.dao.DownloadTaskStatusRow
+import com.exapps.mangaworld.core.data.local.dao.DownloadedMangaDao
+import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * B-F3 boot orphan sweep: the pure classifier table plus the sweeper's
+ * enumeration/metadata/recheck behaviour over the REAL temp filesystem
+ * (DownloadStorage + DownloadOrphanSweeper; only the DAOs are mocked —
+ * the fake-DAO suite remains DownloadEngineTest's).
+ */
+class DownloadOrphanSweepTest {
+
+    // ─── Pure classifier: delete only positive identification ────────────
+
+    private fun candidate(
+        directoryName: String = "azora_solo_hash",
+        mangaId: String? = "azora_solo",
+        sourceId: String? = "azora",
+        imported: Boolean = false
+    ) = OrphanSweepCandidate(directoryName, mangaId, sourceId, imported)
+
+    /** One unrelated live row, so the empty-table guard does not fire. */
+    private val otherRow = mapOf("olympus_other" to "olympus")
+
+    @Test
+    fun positiveOrphanWithNoReferencesIsDeleted() {
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(candidate()),
+            downloadedMangaIds = otherRow,
+            taskStatusesByMangaId = emptyMap()
+        )
+        assertEquals(listOf("azora_solo_hash"), result)
+    }
+
+    @Test
+    fun downloadedRowReferenceKeepsDir() {
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(candidate()),
+            downloadedMangaIds = mapOf("azora_solo" to "azora"),
+            taskStatusesByMangaId = emptyMap()
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun downloadedRowWithDifferentSourceStillKeepsDir() {
+        // MangaId is the downloaded_manga primary key; source drift in the
+        // sidecar copy must never delete a referenced directory.
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(candidate()),
+            downloadedMangaIds = mapOf("azora_solo" to "olympus_old"),
+            taskStatusesByMangaId = emptyMap()
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun activeAndFailedTasksKeepDir() {
+        for (status in listOf("queued", "running", "paused", "failed")) {
+            val result = DownloadOrphanClassifier.orphanDirectories(
+                candidates = listOf(candidate()),
+                downloadedMangaIds = otherRow,
+                taskStatusesByMangaId = mapOf("azora_solo" to listOf(status))
+            )
+            assertTrue("status $status must keep the dir", result.isEmpty())
+        }
+    }
+
+    @Test
+    fun completedTaskKeepsDir() {
+        // Deliberate narrowing: completed-without-row is a row-loss anomaly,
+        // never the account-wipe profile (which has no task rows at all).
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(candidate()),
+            downloadedMangaIds = otherRow,
+            taskStatusesByMangaId = mapOf("azora_solo" to listOf("completed"))
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun cancelledOnlyTasksDoNotKeepDir() {
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(candidate()),
+            downloadedMangaIds = otherRow,
+            taskStatusesByMangaId = mapOf("azora_solo" to listOf("cancelled", "cancelled"))
+        )
+        assertEquals(listOf("azora_solo_hash"), result)
+    }
+
+    @Test
+    fun missingOrBlankMetadataIdentityKeepsDir() {
+        for (weak in listOf(
+            candidate(mangaId = null),
+            candidate(mangaId = "  "),
+            candidate(sourceId = null),
+            candidate(sourceId = ""),
+            candidate(sourceId = "unknown")
+        )) {
+            val result = DownloadOrphanClassifier.orphanDirectories(
+                candidates = listOf(weak),
+                downloadedMangaIds = otherRow,
+                taskStatusesByMangaId = emptyMap()
+            )
+            assertTrue("weak candidate $weak must be kept", result.isEmpty())
+        }
+    }
+
+    @Test
+    fun importedCandidateIsKept() {
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(
+                candidate(
+                    directoryName = "imported_solo_42",
+                    mangaId = "imported_solo_42",
+                    sourceId = "imported",
+                    imported = true
+                )
+            ),
+            downloadedMangaIds = otherRow,
+            taskStatusesByMangaId = emptyMap()
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun emptyDownloadedTableDeletesNothing() {
+        // Empty-table guard: an empty downloaded_manga cannot distinguish
+        // wipe leftovers from crash/import recovery dirs.
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(candidate()),
+            downloadedMangaIds = emptyMap(),
+            taskStatusesByMangaId = emptyMap()
+        )
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun legacyTitleNamedOrphanDirIsClassifiedForDeletion() {
+        // Directory names are never parsed for identity — the sidecar
+        // mangaId decides, so a pre-hashing title-root dir sweeps too.
+        val result = DownloadOrphanClassifier.orphanDirectories(
+            candidates = listOf(candidate(directoryName = "Solo Leveling")),
+            downloadedMangaIds = otherRow,
+            taskStatusesByMangaId = emptyMap()
+        )
+        assertEquals(listOf("Solo Leveling"), result)
+    }
+
+    // ─── Sweeper over the real filesystem (mocked DAOs) ───────────────────
+
+    private fun downloadedRow(mangaId: String, sourceId: String = "azora") = DownloadedMangaEntity(
+        mangaId = mangaId,
+        slug = "solo",
+        title = "Solo",
+        coverUrl = "",
+        sourceId = sourceId
+    )
+
+    private fun writeMetadata(dir: File, mangaId: String, source: String) {
+        dir.mkdirs()
+        File(dir, "metadata.json").writeText(
+            JSONObject()
+                .put("mangaId", mangaId)
+                .put("slug", "solo")
+                .put("title", "Solo")
+                .put("source", source)
+                .toString(2)
+        )
+        File(dir, "1.jpg").writeText("x")
+    }
+
+    private fun taskDaoWith(statuses: List<DownloadTaskStatusRow>): DownloadTaskDao =
+        mockk<DownloadTaskDao>().also { dao ->
+            coEvery { dao.getAllTaskStatuses() } returns statuses
+        }
+
+    private fun sweeper(
+        downloadedRows: List<DownloadedMangaEntity>,
+        taskDao: DownloadTaskDao = taskDaoWith(emptyList())
+    ): DownloadOrphanSweeper {
+        val mangaDao = mockk<DownloadedMangaDao>()
+        coEvery { mangaDao.getAll() } returns downloadedRows
+        return DownloadOrphanSweeper(taskDao, mangaDao)
+    }
+
+    @Test
+    fun sweepDeletesPositiveOrphanKeepsReferencedUnknownOversizedAndImported() = runBlocking {
+        val root = temporaryDirectory()
+        try {
+            val orphan = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+            val kept = File(root, "azora_kept_hash").also { writeMetadata(it, "azora_kept", "azora") }
+            val unknown = File(root, "mystery").apply { mkdirs() }
+            val oversized = File(root, "big_hash").apply {
+                mkdirs()
+                File(this, "metadata.json").writeBytes(ByteArray(1024 * 1024 + 1) { 0x78 })
+            }
+            val imported = File(root, "imported_solo_7").apply {
+                mkdirs()
+                File(this, "metadata.json").writeText(
+                    JSONObject()
+                        .put("id", "imported_solo_7")
+                        .put("title", "Solo")
+                        .put("sourceId", "imported")
+                        .put("isImported", true)
+                        .toString()
+                )
+            }
+            File(root, "stray-file").writeText("x")
+
+            val result = sweeper(listOf(downloadedRow("azora_kept"))).sweep(root)
+
+            assertEquals(5, result.scanned)
+            assertEquals(1, result.deleted)
+            assertFalse(orphan.exists())
+            assertTrue(kept.exists())
+            assertTrue(unknown.exists())
+            assertTrue(oversized.exists())
+            assertTrue(imported.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sweepDeletesLegacyTitleRootOrphan() = runBlocking {
+        val root = temporaryDirectory()
+        try {
+            val legacy = File(root, "Solo Leveling").also { writeMetadata(it, "azora_old", "azora") }
+
+            val result = sweeper(listOf(downloadedRow("olympus_other", "olympus"))).sweep(root)
+
+            assertEquals(1, result.scanned)
+            assertEquals(1, result.deleted)
+            assertFalse(legacy.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sweepDeletesNothingWhenDownloadedTableEmpty() = runBlocking {
+        val root = temporaryDirectory()
+        try {
+            val orphan = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+
+            val result = sweeper(emptyList()).sweep(root)
+
+            assertEquals(1, result.scanned)
+            assertEquals(0, result.deleted)
+            assertTrue(orphan.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sweepRecheckKeepsDirWhenQueuedTaskLandsMidSweep() = runBlocking {
+        val root = temporaryDirectory()
+        try {
+            val orphan = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+            // First read (initial classification) sees no tasks; the recheck
+            // before the delete sees the freshly queued task and must keep.
+            val taskDao = mockk<DownloadTaskDao>()
+            var calls = 0
+            coEvery { taskDao.getAllTaskStatuses() } coAnswers {
+                calls++
+                if (calls == 1) {
+                    emptyList<DownloadTaskStatusRow>()
+                } else {
+                    listOf(DownloadTaskStatusRow("azora_old", "queued"))
+                }
+            }
+
+            val result = sweeper(
+                downloadedRows = listOf(downloadedRow("olympus_other", "olympus")),
+                taskDao = taskDao
+            ).sweep(root)
+
+            assertEquals(0, result.deleted)
+            assertTrue(orphan.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sweepWithNullOrMissingRootReturnsZero() = runBlocking {
+        val root = temporaryDirectory()
+        try {
+            val sweeper = sweeper(listOf(downloadedRow("azora_kept")))
+            assertEquals(OrphanSweepResult(0, 0), sweeper.sweep(null))
+            assertEquals(OrphanSweepResult(0, 0), sweeper.sweep(File(root, "missing")))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun temporaryDirectory(): File = File(
+        System.getProperty("java.io.tmpdir"),
+        "mangaworld-orphan-sweep-test-${System.nanoTime()}"
+    ).apply { mkdirs() }
+}

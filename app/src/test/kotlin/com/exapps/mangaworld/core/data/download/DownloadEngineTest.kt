@@ -4,6 +4,7 @@ import android.app.Application
 import com.exapps.mangaworld.core.data.local.MangaDatabase
 import com.exapps.mangaworld.core.data.local.dao.DownloadBatchDao
 import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
+import com.exapps.mangaworld.core.data.local.dao.DownloadTaskStatusRow
 import com.exapps.mangaworld.core.data.local.dao.DownloadedMangaDao
 import com.exapps.mangaworld.core.data.local.entity.DownloadBatchEntity
 import com.exapps.mangaworld.core.data.local.entity.DownloadTaskEntity
@@ -109,6 +110,10 @@ class DownloadEngineTest {
         override suspend fun getAllPaused(): List<DownloadTaskEntity> = synchronized(lock) {
             rows.values.filter { it.status == "paused" }.sortedWith(compareBy({ it.createdAt }, { it.id }))
         }
+
+        // Daos.kt: SELECT mangaId, status FROM download_tasks (B-F3 sweep projection).
+        override suspend fun getAllTaskStatuses(): List<DownloadTaskStatusRow> =
+            snapshot().map { DownloadTaskStatusRow(it.mangaId, it.status) }
 
         override suspend fun getPendingByChapter(chapterUrl: String, mangaId: String): DownloadTaskEntity? =
             synchronized(lock) {

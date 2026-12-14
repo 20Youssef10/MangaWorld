@@ -224,6 +224,12 @@ class MigrationDeviceTest {
         // DEFAULT clause (`dflt_value`) which Room's exported schema does not
         // carry (see KDoc): strict comparison would fail on the export format,
         // not on real drift — so behaviour (rows + tables) is asserted instead.
+        // Pinned at 16 by design (v17 transition): this test validates against
+        // committed JSON assets, and 17.json is not committed until the Chief
+        // installs the CI room-schemas artifact verbatim — extending the final
+        // hop to 17 here would fail on the missing asset in the transition
+        // run. The 16→17 hop is covered instead by the hand-built
+        // migration16to17_* test below, which needs no 17.json asset.
         helper.createDatabase("mig8", 8).apply {
             execSQL("INSERT INTO favorites (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters) VALUES ('m3','s3','T3','https://example.com/c.jpg','hijala',3,0,0)")
             execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters) VALUES ('m3','s3','T3','https://example.com/c.jpg','hijala',2.5,'https://example.com/ch2',4,1,9)")
@@ -265,6 +271,102 @@ class MigrationDeviceTest {
             assertEquals(listOf("download_batches", "home_cache", "plugin_index"), tables.sorted())
         }
         out.close()
+    }
+
+    @Test
+    fun migration16to17_recreatesTablesWithDefaultsAndFavouritesIndices() {
+        // F6 + F8 (H-5 v17 plan): hand-built, DB1 F4 pattern — MigrationTestHelper
+        // cannot validate to 17 in the transition run because the committed
+        // 17.json does not exist until the Chief installs the CI artifact
+        // verbatim. Hand-create the v16 favourites/reading_history/
+        // download_tasks tables exactly as committed 16.json's createSql does
+        // (no SQL defaults — the fresh-origin v16 shape), seed rows, run
+        // MIGRATION_16_17 directly, and assert: rows preserved, the declared
+        // defaults now present in dflt_value, F6 indices created, the indices
+        // dropped with the recreated tables rebuilt, no scratch tables left.
+        context.deleteDatabase("mig16to17")
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val cfg = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name("mig16to17").callback(
+                object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(16) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE favorites (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, addedAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, readingStatus TEXT, isFavorite INTEGER NOT NULL, PRIMARY KEY(mangaId))")
+                        db.execSQL("CREATE TABLE reading_history (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, lastChapterNumber REAL NOT NULL, lastChapterUrl TEXT NOT NULL, lastReadAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, durationMs INTEGER NOT NULL, PRIMARY KEY(mangaId))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_lastReadAt ON reading_history(lastReadAt)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_mangaId ON reading_history(mangaId)")
+                        db.execSQL("CREATE TABLE download_tasks (id TEXT NOT NULL, mangaId TEXT NOT NULL, mangaTitle TEXT, chapterUrl TEXT NOT NULL, chapterTitle TEXT, sourceId TEXT NOT NULL, mangaSlug TEXT NOT NULL, batchId TEXT, wifiOnly INTEGER NOT NULL, targetDir TEXT NOT NULL, referer TEXT NOT NULL, pagesJson TEXT NOT NULL, status TEXT NOT NULL, progress REAL NOT NULL, totalPages INTEGER NOT NULL, downloadedPages INTEGER NOT NULL, retries INTEGER NOT NULL, failureNotified INTEGER NOT NULL, errorMessage TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(id))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_download_tasks_mangaId ON download_tasks(mangaId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_download_tasks_chapterUrl ON download_tasks(chapterUrl)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_download_tasks_batchId ON download_tasks(batchId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_download_tasks_status ON download_tasks(status)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_download_tasks_updatedAt ON download_tasks(updatedAt)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, old: Int, new: Int) = Unit
+                }
+            ).build()
+        val helper16 = factory.create(cfg)
+        val db16 = helper16.writableDatabase
+        db16.execSQL("INSERT INTO favorites (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters, readingStatus, isFavorite) VALUES ('m17a','s17a','T17A','https://example.com/a.jpg','hijala',10,2,9,'reading',1)")
+        db16.execSQL("INSERT INTO favorites (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters, readingStatus, isFavorite) VALUES ('m17b','s17b','T17B','https://example.com/b.jpg','hijala',9,0,0,NULL,0)")
+        db16.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('m17a','s17a','T17A','https://example.com/a.jpg','hijala',2.5,'https://example.com/ch2',11,2,9,42)")
+        db16.execSQL("INSERT INTO download_tasks (id, mangaId, mangaTitle, chapterUrl, chapterTitle, sourceId, mangaSlug, batchId, wifiOnly, targetDir, referer, pagesJson, status, progress, totalPages, downloadedPages, retries, failureNotified, errorMessage, createdAt, updatedAt) VALUES ('t17','m17a','T17A','https://example.com/ch1','Ch 1','hijala','s17a',NULL,1,'/tmp/t17','', '[]','queued',0.0,12,3,0,0,NULL,10,11)")
+        MangaDatabase.MIGRATION_16_17.migrate(db16)
+        // Rows preserved across all three recreations.
+        db16.query("SELECT COUNT(*) FROM favorites").use { cur ->
+            cur.moveToFirst()
+            assertEquals(2, cur.getInt(0))
+        }
+        db16.query("SELECT readingStatus, isFavorite FROM favorites WHERE mangaId = 'm17a'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals("reading", cur.getString(0))
+            assertEquals(1, cur.getInt(1))
+        }
+        db16.query("SELECT batchId, wifiOnly FROM download_tasks WHERE id = 't17'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(true, cur.isNull(0))
+            assertEquals(1, cur.getInt(1))
+        }
+        db16.query("SELECT durationMs FROM reading_history WHERE mangaId = 'm17a'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(42, cur.getInt(0))
+        }
+        // F6 indices present; indices dropped with recreated tables rebuilt.
+        for (index in listOf(
+            "index_favorites_isFavorite", "index_favorites_addedAt",
+            "index_reading_history_lastReadAt", "index_download_tasks_batchId"
+        )) {
+            db16.query("SELECT name FROM sqlite_master WHERE type='index' AND name='$index'").use { cur ->
+                assertEquals(true, cur.moveToFirst())
+            }
+        }
+        db16.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('favorites_new','reading_history_new','download_tasks_new')").use { cur ->
+            assertFalse("recreation scratch tables must not survive the migration", cur.moveToFirst())
+        }
+        // F8: declared defaults are the physical defaults after recreation.
+        fun defaultsOf(table: String): Map<String, String?> {
+            val defaults = mutableMapOf<String, String?>()
+            db16.query("PRAGMA table_info($table)").use { cur ->
+                while (cur.moveToNext()) {
+                    defaults[cur.getString(cur.getColumnIndexOrThrow("name"))] =
+                        cur.getString(cur.getColumnIndexOrThrow("dflt_value"))
+                }
+            }
+            return defaults
+        }
+        val favDefaults = defaultsOf("favorites")
+        assertEquals("NULL", favDefaults["readingStatus"])
+        assertEquals("1", favDefaults["isFavorite"])
+        val historyDefaults = defaultsOf("reading_history")
+        assertEquals("0", historyDefaults["durationMs"])
+        assertEquals(null, historyDefaults["lastChapterUrl"])
+        val taskDefaults = defaultsOf("download_tasks")
+        assertEquals("''", taskDefaults["sourceId"])
+        assertEquals("''", taskDefaults["mangaSlug"])
+        assertEquals("NULL", taskDefaults["batchId"])
+        assertEquals("1", taskDefaults["wifiOnly"])
+        assertEquals("0", taskDefaults["failureNotified"])
+        db16.close()
+        helper16.close()
     }
 
     private fun dbPath(name: String): String =
