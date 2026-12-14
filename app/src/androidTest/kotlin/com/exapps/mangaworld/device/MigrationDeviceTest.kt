@@ -224,11 +224,11 @@ class MigrationDeviceTest {
         // DEFAULT clause (`dflt_value`) which Room's exported schema does not
         // carry (see KDoc): strict comparison would fail on the export format,
         // not on real drift — so behaviour (rows + tables) is asserted instead.
-        // Pinned at 16 by design (v17 transition): this test validates against
-        // committed JSON assets, and 17.json is not committed until the Chief
-        // installs the CI room-schemas artifact verbatim — extending the final
-        // hop to 17 here would fail on the missing asset in the transition
-        // run. The 16→17 hop is covered instead by the hand-built
+        // Pinned at 16 by design: this test validates against committed
+        // JSON assets. 17.json has since been committed verbatim from CI
+        // transition run 49412124002's room-schemas artifact, so extending
+        // the final hop to 17 here is now possible (optional follow-up);
+        // the 16→17 hop remains covered instead by the hand-built
         // migration16to17_* test below, which needs no 17.json asset.
         helper.createDatabase("mig8", 8).apply {
             execSQL("INSERT INTO favorites (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters) VALUES ('m3','s3','T3','https://example.com/c.jpg','hijala',3,0,0)")
@@ -275,10 +275,12 @@ class MigrationDeviceTest {
 
     @Test
     fun migration16to17_recreatesTablesWithDefaultsAndFavouritesIndices() {
-        // F6 + F8 (H-5 v17 plan): hand-built, DB1 F4 pattern — MigrationTestHelper
-        // cannot validate to 17 in the transition run because the committed
-        // 17.json does not exist until the Chief installs the CI artifact
-        // verbatim. Hand-create the v16 favourites/reading_history/
+        // F6 + F8 (H-5 v17 plan): hand-built, DB1 F4 pattern — it drives
+        // MIGRATION_16_17 directly and asserts rows, the declared defaults
+        // in dflt_value, and the F6 indices, rather than relying on
+        // MigrationTestHelper strict validation against 17.json (committed
+        // verbatim from CI transition run 49412124002's room-schemas
+        // artifact). Hand-create the v16 favourites/reading_history/
         // download_tasks tables exactly as committed 16.json's createSql does
         // (no SQL defaults — the fresh-origin v16 shape), seed rows, run
         // MIGRATION_16_17 directly, and assert: rows preserved, the declared

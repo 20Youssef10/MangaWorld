@@ -337,8 +337,11 @@ class FirebaseStartupCoordinator @Inject constructor(
         // a leftover dir is NOT unreachable — syncFileSystemWithDatabase
         // rebuilds rows from any orphan carrying metadata.json when the
         // user opens Local Storage, so a stranded previous-account dir
-        // can resurface under the new account until a future boot sweep
-        // deletes root children with no row.
+        // can resurface under the new account until the
+        // DownloadOrphanSweeper boot sweep deletes it on a later
+        // process start (the sweep runs in MangaWorldApp after
+        // recoverOrphanTasks() and ahead of initialize()); a
+        // same-session resurrection before that boot remains possible.
         // Privacy: without this the next account downloading the same
         // manga would rediscover the previous account's pages via
         // DownloadStorage dual-read resolution.

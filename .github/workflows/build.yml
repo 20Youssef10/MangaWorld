@@ -358,10 +358,12 @@ jobs:
       # artifact.
       # v17 transition: the current version is derived from the @Database
       # annotation (below) instead of a hardcoded filename, so this step
-      # needs no edit at the next bump. In the transition run the derived
-      # file (17.json) does not exist in the checkout yet: rm -f is a no-op,
-      # KSP creates it, and the drift step fails red by design while the
-      # always() upload publishes it for verbatim commit.
+      # needs no edit at the next bump. In the v17 transition run
+      # (49412124002) the derived file (17.json) did not exist in the
+      # checkout yet: rm -f was a no-op, KSP created it, and the drift
+      # step failed red by design while the always() upload published it
+      # for verbatim commit. 17.json has since been committed verbatim
+      # from that run's room-schemas artifact.
       - name: Generate Room Schemas
         run: |
           set -euo pipefail
