@@ -163,9 +163,12 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
             return cards_json(&cards);
         }
     }
-    // listPath fallback shape (on throw OR empty primary).
+    // listPath fallback shape (on throw OR empty primary). `post_type`
+    // is preserved in BOTH shapes: live-proven on asq3 (2026-12-14) that
+    // root archive pagination without it 404s (`/page/2/?s=` → 404,
+    // with `post_type=wp-manga` → 200, identical ordering to `paged=`).
     let url2: &'static str = if page <= 1 {
-        arena_concat(&[root, cfg.list_path, "?s=", encoded])
+        arena_concat(&[root, cfg.list_path, "?s=", encoded, "&post_type=wp-manga"])
     } else {
         arena_concat(&[
             root,
@@ -174,6 +177,7 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
             page_u64_text(page),
             "/?s=",
             encoded,
+            "&post_type=wp-manga",
         ])
     };
     if let Some(body) = try_fetch_get_h(url2, "{}") {
@@ -212,23 +216,104 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
         _ => "latest",
     };
     let page = ctx.page_i64();
+    // Genre browse takes the live archive shape (see entry_browse_genre);
+    // the descriptor-era `?genre=` query is ignored by every fork
+    // probed live (2026-12-14 addenda) and would silently unfilter.
+    if let Some(genre) = ctx.genre {
+        if !genre.trim().is_empty() {
+            return entry_browse_genre(ctx, genre, order, page);
+        }
+    }
     let page_part: &'static str = if page <= 1 {
         arena_concat(&[root, cfg.list_path])
     } else {
         arena_concat(&[root, cfg.list_path, "page/", page_u64_text(page), "/"])
     };
-    let mut url = arena_concat(&[page_part, "?m_orderby=", order]);
-    if let Some(genre) = ctx.genre {
-        if !genre.is_empty() {
-            url = arena_concat(&[url, "&genre=", form_encode(genre)]);
-        }
-    }
+    let url = arena_concat(&[page_part, "?m_orderby=", order]);
     // Mandatory fetch in the base (throws) → trap on refusal. Browse is
     // not a CF-surface entry host-side, so a CF 403 here fails as the
     // recorded HTTP error rather than the typed challenge (README).
     let doc = parse_doc(fetch_get_h(url, "{}"), Some(url));
     let cards = parse_manga_grid(doc, url, base);
     cards_json(&cards)
+}
+
+/// Genre-archive browse (live shapes, browser-analysis addenda
+/// 2026-12-14): forks serve archives at `/manga-genre/<slug>/` —
+/// verified on mangaleknet (lekmanga+mangaleo), lekmangaonline,
+/// likemanga, linkmanga (200, cards, final URL unchanged) and asq3
+/// (stock Madara: canonical `…/manga-genre/action/`, 21 cards).
+///
+/// Mangalionz (leo theme) has NO working archive shape: detail emits
+/// no genre anchors and `/manga-genre/…` redirects home. The bridge
+/// fetch returns only the final body, so redirect-to-home is detected
+/// by archive signature absence: a real archive's canonical or og:url
+/// path contains `manga-genre`, or its `<title>` carries the genre
+/// display name (`حياة مدرسية مانجا - …`, `أكشن Archives - …`). When
+/// none match, the body is the (redirected) home page — return empty
+/// success rather than unfiltered browse cards. No sourceId is used:
+/// the signature, not the id, decides.
+fn entry_browse_genre(ctx: &Ctx, genre: &str, order: &str, page: i64) -> i64 {
+    let base = ctx.base();
+    let root = base.trim_end_matches('/');
+    // Archive slug = display name with spaces hyphenated, then
+    // percent-encoded (live anchors: `/manga-genre/%d8%ad%d9%8a…/`).
+    let slug_disp = space_to_hyphen(genre.trim());
+    let slug = form_encode(slug_disp);
+    let url: &'static str = if page <= 1 {
+        arena_concat(&[root, "/manga-genre/", slug, "/?m_orderby=", order])
+    } else {
+        arena_concat(&[
+            root,
+            "/manga-genre/",
+            slug,
+            "/page/",
+            page_u64_text(page),
+            "/?m_orderby=",
+            order,
+        ])
+    };
+    let doc = parse_doc(fetch_get_h(url, "{}"), Some(url));
+    if !is_genre_archive(doc, genre.trim()) {
+        let mut w = Writer::new(16);
+        w.s("[]");
+        return w.packed();
+    }
+    let cards = parse_manga_grid(doc, url, base);
+    cards_json(&cards)
+}
+
+fn space_to_hyphen(s: &str) -> &'static str {
+    let bytes = s.as_bytes();
+    let out = crate::arena_alloc(bytes.len() + 1);
+    let mut w = 0usize;
+    for &b in bytes {
+        unsafe {
+            *out.add(w) = if b == b' ' { b'-' } else { b };
+        }
+        w += 1;
+    }
+    crate::str_of(unsafe { core::slice::from_raw_parts(out, w) })
+}
+
+fn is_genre_archive(doc: i32, genre_name: &str) -> bool {
+    // Canonical / og:url path carries the archive taxonomy segment.
+    let canon = select_attr(doc, "link[rel=canonical]", "href");
+    if !canon.is_empty() && canon.get_str(0).contains("manga-genre") {
+        return true;
+    }
+    let og = select_attr(doc, "meta[property=og:url]", "content");
+    if !og.is_empty() && og.get_str(0).contains("manga-genre") {
+        return true;
+    }
+    // Archive titles embed the genre display name on every probed fork.
+    if !genre_name.is_empty() {
+        let titles = select_text(doc, "title");
+        if !titles.is_empty() && titles.get_str(0).contains(genre_name) {
+            return true;
+        }
+    }
+    false
 }
 
 // ─── Pages ───────────────────────────────────────────────────────────────────

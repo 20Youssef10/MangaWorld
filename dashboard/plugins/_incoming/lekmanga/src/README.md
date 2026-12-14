@@ -95,7 +95,14 @@ port (source-only wave) — CI is the compiler.
   vs fallback error precedence).
 - **browse (4)** — `browseManga` shape: `{listPath}` +
   (`page/<n>/` path when page > 1) + `?m_orderby=views|rating|alphabet|
-  latest`, `&genre=` when set; status/type params unused (base parity).
+  latest`; status/type params unused (base parity). With a genre set,
+  the live archive shape supersedes the descriptor-era `&genre=`
+  (ignored by every fork probed 2026-12-14): `GET
+  /manga-genre/<slug>/` (+ `page/<n>/`, `?m_orderby=`) where slug =
+  display name space-hyphenated and percent-encoded. Mangalionz has
+  no working archive (all shapes redirect home): when neither the
+  canonical/og path nor the title carries the archive signature, the
+  guest returns empty rather than unfiltered home cards.
   Mandatory fetch (traps on refusal). `getMangaByGenre` and
   `getPopularManga` reach this guest through the WasmScraper adapter's
   structural mapping (browse-with-LATEST / home-featured) — see
@@ -229,6 +236,17 @@ Final list: distinct by URL (first wins), stable descending by number.
     them as-is (functionally equivalent — encoded URLs load). The
     parity test percent-decodes guest URL fields back for comparison
     (non-ASCII sequences only; ASCII escapes such as `%20` untouched).
+13. **Genre archives (live-shape correction, 2026-12-14 addenda).**
+    Forks serve `/manga-genre/<arabic-slug>/` archives (verified on
+    mangaleknet ×2 ids, lekmangaonline, likemanga, linkmanga; asq3
+    stock-Madara archive verified same-day: canonical
+    `…/manga-genre/action/`, title `أكشن Archives - …`).
+    Mangalionz probed no working shape (redirects home / `?genre=`
+    ignored) — signature detection (canonical or og:url path contains
+    `manga-genre`, or title carries the genre name) distinguishes a
+    real archive from the redirect-home body; absent signature →
+    empty success. A fork whose archive lacked both canonical and
+    title markers would false-negative to empty (documented residual).
 11. **Adapter-structural entries.** `WasmScraper.getPopularManga`
     reuses home `featured` (base fetches `?m_orderby=views`);
     `getMangaByGenre` reuses browse shape (base `?genre=&page=`).

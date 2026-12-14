@@ -349,8 +349,49 @@ class MadaraGuestParityTest {
             )
 
     /** Exact-URL fixture map for the guest fetcher (guest URL shapes). */
+    /**
+     * Synthetic genre-archive HTML derived from the 2026-12-14 addenda's
+     * DOM descriptions (mangaleko/lekmangaonline/likemanga/linkmanga:
+     * canonical `/manga-genre/<arabic-slug>/`, title `<genre> مانجا - …`,
+     * page-item-detail cards; asq3 live-verified the same shape with
+     * title `أكشن Archives - …`). Mangalionz is served its HOME fixture
+     * at the archive URL instead — the post-redirect body the live
+     * leo theme returns — so the guest's archive-signature detection
+     * must yield empty, never the unfiltered home cards.
+     */
+    private fun genreArchiveHtml(c: Case, genreName: String): ByteArray {
+        if (c.id == "mangalionz") return fixtureBytes("mangalionz_home.html")
+        val slugEnc = java.net.URLEncoder.encode(genreName.replace(" ", "-"), "UTF-8")
+        val baseHost = java.net.URI(c.baseUrl).host
+        val coverHost = c.hosts.firstOrNull { it != baseHost } ?: baseHost
+        fun card(slug: String, title: String): String =
+            """
+            <div class="page-item-detail manga">
+              <div class="item-thumb">
+                <a href="${c.baseUrl}/manga/$slug/"><img class="img-responsive" src="https://$coverHost/wp-content/uploads/$slug-193x278.jpg"></a>
+              </div>
+              <div class="item-summary">
+                <div class="post-title"><h3><a href="${c.baseUrl}/manga/$slug/">$title</a></h3></div>
+              </div>
+            </div>
+            """.trimIndent()
+        val html = """
+            <html><head>
+            <title>$genreName مانجا - ${c.id}</title>
+            <link rel="canonical" href="${c.baseUrl}/manga-genre/$slugEnc/">
+            </head><body>
+            ${card("genre-first-series", "Genre First Series")}
+            ${card("genre-second-series", "Genre Second Series")}
+            </body></html>
+        """.trimIndent()
+        return html.toByteArray(Charsets.UTF_8)
+    }
+
     private fun guestBodies(c: Case): MutableMap<String, ByteArray> {
-        val genre = java.net.URLEncoder.encode("Action", "UTF-8")
+        fun genreUrl(genreName: String): String {
+            val slugEnc = java.net.URLEncoder.encode(genreName.replace(" ", "-"), "UTF-8")
+            return "${c.baseUrl}/manga-genre/$slugEnc/?m_orderby=latest"
+        }
         return mutableMapOf(
             "${c.baseUrl}/" to fixtureBytes("${c.id}_home.html"),
             "${c.baseUrl}${c.detailPath}" to fixtureBytes("${c.id}_detail.html"),
@@ -360,11 +401,15 @@ class MadaraGuestParityTest {
             // Primary search shape (base): /?s=...&post_type=wp-manga&paged=1.
             "${c.baseUrl}/?s=Naruto&post_type=wp-manga&paged=1" to
                 fixtureBytes("${c.id}_search.html"),
-            // listPath fallback shape + browse + genres all serve home-shaped HTML.
-            "${c.baseUrl}${c.listPath}?s=Naruto" to fixtureBytes("${c.id}_search.html"),
+            // listPath fallback shape (post_type preserved — asq3
+            // addendum: without it the archive pagination 404s).
+            "${c.baseUrl}${c.listPath}?s=Naruto&post_type=wp-manga" to
+                fixtureBytes("${c.id}_search.html"),
             "${c.baseUrl}${c.listPath}?m_orderby=latest" to fixtureBytes("${c.id}_home.html"),
-            "${c.baseUrl}${c.listPath}?m_orderby=latest&genre=$genre" to
-                fixtureBytes("${c.id}_home.html"),
+            // Genre archives (live shape /manga-genre/<slug>/, addenda
+            // 2026-12-14; mangalionz serves its home body — redirect-home).
+            genreUrl("Action") to genreArchiveHtml(c, "Action"),
+            genreUrl("حياة مدرسية") to genreArchiveHtml(c, "حياة مدرسية"),
             "${c.baseUrl}${c.listPath}" to fixtureBytes("${c.id}_home.html")
         )
     }
@@ -552,7 +597,14 @@ class MadaraGuestParityTest {
         val browseGenre = decodeGuestList(
             wasm.browseManga(page = 1, genre = "Action", status = null, type = null, sortBy = SortBy.LATEST).getOrThrow()
         )
-        assertTrue("${c.id} genre browse must be non-empty", byGenre.isNotEmpty())
+        // Genre browse: forks serve real /manga-genre/ archives
+        // (addenda 2026-12-14); mangalionz has NO working archive shape
+        // (leo theme redirects home) — empty, never unfiltered cards.
+        if (c.id == "mangalionz") {
+            assertTrue("${c.id} genre browse must be empty (no archive shape)", byGenre.isEmpty())
+        } else {
+            assertTrue("${c.id} genre browse must be non-empty", byGenre.isNotEmpty())
+        }
         assertEquals("${c.id} getMangaByGenre == browse(LATEST, genre)", browseGenre, byGenre)
 
         // Genres: the home/list fixtures carry no genre-scroll markup
@@ -581,4 +633,39 @@ class MadaraGuestParityTest {
 
     @Test
     fun mangalionzGolden() = assertGoldens(cases.first { it.id == "mangalionz" })
+
+    /**
+     * Genre-archive shape (addenda 2026-12-14): forks serve
+     * `/manga-genre/<arabic-slug>/` archives (200, cards, title carries
+     * the genre name); mangalionz redirects home in every probed shape
+     * and the guest must return empty rather than unfiltered cards.
+     * Archive bodies are synthetic-from-report templates (see
+     * [genreArchiveHtml]); mangalionz is served its home fixture at the
+     * archive URL (post-redirect body simulation).
+     */
+    @Test
+    fun genreBrowseArchiveShapePerId() = runBlocking {
+        for (c in cases) {
+            val (wasm, _) = wasmScraper(c)
+            val res = decodeGuestList(
+                wasm.browseManga(
+                    page = 1, genre = "حياة مدرسية", status = null, type = null,
+                    sortBy = SortBy.LATEST
+                ).getOrThrow()
+            )
+            if (c.id == "mangalionz") {
+                assertTrue(
+                    "mangalionz genre browse must be empty (redirect-home detected)",
+                    res.isEmpty()
+                )
+            } else {
+                assertEquals("${c.id} genre archive card count", 2, res.size)
+                assertEquals(
+                    "${c.id} genre archive first slug",
+                    "genre-first-series", res.first().slug
+                )
+            }
+        }
+        Unit
+    }
 }
