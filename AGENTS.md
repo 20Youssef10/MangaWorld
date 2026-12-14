@@ -60,6 +60,7 @@ All Kotlin source is under `app/src/main/kotlin/com/exapps/mangaworld/`:
 Dashboard: `dashboard/src/` (Next.js App Router) with `dashboard/vercel.json`, `dashboard/.env.example`
 
 `tmp/analysis/` — point-in-time, Chromium/DevTools-verified source reviews. Treat HTTP/WAF behavior and API details as dated evidence; every report must distinguish live-browser evidence from historical or extension-derived claims.
+`tmp/browser-analysis/` — 2026-12-13 Browse-MCP live re-audit of all 18 published ids (per-source site maps, API endpoints, DOM/selectors, hosts vs manifest; `README.md` index + verdict table). Supersedes the pre-10.0.0 audit's manifest-fix list in `tmp/review/live-source-audit-pre-10.0.0.md` — all four blocking items verified fixed in the live manifests (lekmanga repoint, mangaleko `listPath`, procomic `.im` hosts, manonga `onma.top` dropped). All eight 2026-12-13 gaps and all residuals closed 2026-12-14 (live probes + guest-code-pinned exhaustive selectors/APIs per file; numeric Madara actions proven dead family-wide, hijala `/manga` is a Discord 302).
 
 ## Key Architecture Facts
 
