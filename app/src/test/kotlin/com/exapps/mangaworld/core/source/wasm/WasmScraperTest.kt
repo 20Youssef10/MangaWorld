@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.source.wasm
 
+import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
 import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
@@ -153,6 +154,61 @@ class WasmScraperTest {
         val pages = scraper(invoker).getChapterPages("https://wasm.example/ch/1").getOrThrow()
         assertEquals(1, pages.size)
         assertEquals(mapOf("Referer" to "https://wasm.example/"), pages[0].headers)
+    }
+
+    // ─── locked-chapter mapping (isPaid + pages sentinel) ────────────────────
+
+    @Test
+    fun detailChapterIsPaidTrueFalseAbsent() = runBlocking {
+        fun detailWith(chapterJson: String): String =
+            """{"id":"a","slug":"a","title":"Alpha","chapters":[$chapterJson]}"""
+        val base = """"number":1,"url":"https://wasm.example/manga/a/1""""
+
+        val paid = scraper(FakeInvoker { _, _ -> detailWith("{$base,\"isPaid\":true}") })
+            .getMangaDetail("a").getOrThrow()
+        assertTrue("isPaid=true must map to Chapter.isPaid", paid.chapters[0].isPaid)
+
+        val free = scraper(FakeInvoker { _, _ -> detailWith("{$base,\"isPaid\":false}") })
+            .getMangaDetail("a").getOrThrow()
+        assertTrue("isPaid=false stays free", !free.chapters[0].isPaid)
+
+        val absent = scraper(FakeInvoker { _, _ -> detailWith("{$base}") })
+            .getMangaDetail("a").getOrThrow()
+        assertTrue("absent isPaid defaults free (legacy guests)", !absent.chapters[0].isPaid)
+    }
+
+    @Test
+    fun pagesLockedSentinelMapsToChapterLockedException() = runBlocking {
+        val result = scraper(FakeInvoker { _, _ -> """{"locked":true}""" })
+            .getChapterPages("https://wasm.example/ch/1")
+        assertTrue(result.isFailure)
+        assertTrue(
+            "sentinel must surface typed ChapterLockedException, got ${result.exceptionOrNull()}",
+            result.exceptionOrNull() is ChapterLockedException
+        )
+    }
+
+    @Test
+    fun pagesMalformedSentinelVariantsKeepStrictValidation() = runBlocking {
+        // locked:false / locked as string / unrelated object: NOT the
+        // sentinel — strict pages validation still fails the result.
+        for (json in listOf("""{"locked":false}""", """{"locked":"true"}""", """{"other":1}""")) {
+            val result = scraper(FakeInvoker { _, _ -> json })
+                .getChapterPages("https://wasm.example/ch/1")
+            assertTrue("variant $json must fail", result.isFailure)
+            assertTrue(
+                "variant $json must be ScriptResultException, got ${result.exceptionOrNull()}",
+                result.exceptionOrNull() is ScriptResultException
+            )
+        }
+        // Extra keys beside locked:true still translate (forward-compat).
+        val extra = scraper(FakeInvoker { _, _ -> """{"locked":true,"reason":"coin"}""" })
+            .getChapterPages("https://wasm.example/ch/1")
+        assertTrue(extra.exceptionOrNull() is ChapterLockedException)
+        // Empty array remains a valid empty success (unchanged).
+        val empty = scraper(FakeInvoker { _, _ -> "[]" })
+            .getChapterPages("https://wasm.example/ch/1").getOrThrow()
+        assertEquals(0, empty.size)
     }
 
     @Test

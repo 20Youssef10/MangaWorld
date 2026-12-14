@@ -19,6 +19,7 @@ pub(crate) struct Chapters {
     pub(crate) covers: StrList,
     pub(crate) dates_tok: StrList,
     pub(crate) date_texts: StrList,
+    pub(crate) paids: StrList,
 }
 
 impl Chapters {
@@ -32,6 +33,7 @@ impl Chapters {
             covers: StrList::new(cap),
             dates_tok: StrList::new(cap),
             date_texts: StrList::new(cap),
+            paids: StrList::new(cap),
         }
     }
     pub(crate) fn len(&self) -> usize {
@@ -48,6 +50,8 @@ impl Chapters {
         self.covers.push(arena_copy(c.cover.as_bytes()));
         self.dates_tok.push(arena_copy(c.date_tok.as_bytes()));
         self.date_texts.push(arena_copy(c.date_text.as_bytes()));
+        self.paids
+            .push(arena_copy(if c.paid { b"1" } else { b"0" }));
     }
     pub(crate) fn sort_desc(&mut self) {
         let n = self.len();
@@ -75,6 +79,7 @@ impl Chapters {
         self.covers = reorder(&self.covers);
         self.dates_tok = reorder(&self.dates_tok);
         self.date_texts = reorder(&self.date_texts);
+        self.paids = reorder(&self.paids);
     }
 }
 
@@ -86,6 +91,9 @@ pub(crate) struct ChapterRow<'a> {
     pub(crate) cover: &'a str,
     pub(crate) date_tok: &'a str,
     pub(crate) date_text: &'a str,
+    /// Server-gated (coin-locked) chapter — island `isLocked` evidence only;
+    /// DOM/RSC paths carry no evidenced per-row lock field and stay false.
+    pub(crate) paid: bool,
 }
 
 /// Kotlin "${slug}_$num" (Float.toString) for ordinary chapter numbers.

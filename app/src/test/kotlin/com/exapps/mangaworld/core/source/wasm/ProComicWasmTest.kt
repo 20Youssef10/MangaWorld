@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.source.wasm
 
+import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
@@ -349,9 +350,11 @@ class ProComicWasmTest {
     @Test
     fun pagesPremiumWallFailsTypedInsteadOfEmptyList() = runBlocking {
         // Live novel/premium shape (audit §11/§21): login-wall text, no
-        // page imgs. Must fail typed rather than return an empty page
-        // list. Guest-only pin (builtin parity path is dead on the
-        // cutover train). REQUIRES rebuilt guest (procomic v5).
+        // page imgs. The guest emits the {"locked":true} sentinel; the
+        // host mapping translates it to the typed
+        // ChapterLockedException — never an empty page list. Guest-only
+        // pin (builtin parity path is dead on the cutover train).
+        // REQUIRES rebuilt guest (procomic lock-sentinel build).
         val premiumBodies = bodies().apply {
             this[chapterUrl] = (
                 "<html><head><title>Chapter</title></head><body>" +
@@ -362,7 +365,11 @@ class ProComicWasmTest {
 
         val result = wasm.getChapterPages(chapterUrl)
 
-        assertTrue("premium chapter must fail typed, got $result", result.isFailure)
+        assertTrue("premium chapter must fail, got $result", result.isFailure)
+        assertTrue(
+            "premium sentinel must surface typed ChapterLockedException, got ${result.exceptionOrNull()}",
+            result.exceptionOrNull() is ChapterLockedException
+        )
     }
 
     @Test

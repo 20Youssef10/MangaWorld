@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.source.scriptshared
 
+import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.domain.model.Chapter
@@ -238,11 +239,26 @@ internal object ScriptResultMapping {
             coverUrl = httpsOrBlank(m.optString("coverUrl"), "coverUrl", manifest),
             date = m.optFinite("date")?.toLong(),
             dateText = m.optString("dateText", 64),
-            views = m.optFinite("views")?.toInt()
+            views = m.optFinite("views")?.toInt(),
+            // Server-gated (coin/premium) chapter flag from guests that
+            // evidence it in their payloads (azora island `isLocked`,
+            // lavascans lock rows); absent/false = free.
+            isPaid = m.optBool("isPaid")
         )
     }
 
     internal fun mapPages(raw: Any?, manifest: PluginManifest): List<ChapterPage> {
+        // Locked-chapter sentinel: guests that evidence a server-gated
+        // chapter (coin lock / premium wall, no page images) return
+        // `{"locked":true}` instead of trapping. Translate to the typed
+        // ChapterLockedException the reader/download paths already map
+        // to the locked UI / stable terminal token. Any other object
+        // shape keeps the strict pages-must-be-an-array failure below.
+        @Suppress("UNCHECKED_CAST")
+        val asObject = raw as? Map<String, Any?>
+        if (asObject != null && asObject["locked"] == true) {
+            throw ChapterLockedException()
+        }
         val list = (raw as? List<Any?>) ?: throw ScriptResultException("pages must be an array")
         return list.take(MAX_ITEMS).mapIndexed { index, item ->
             val m = asMap(item, "page")

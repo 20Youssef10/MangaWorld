@@ -321,10 +321,14 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
     if imgs.is_empty() && (html.contains("محتوى مميز") || html.contains("يجب تسجيل الدخول"))
     {
         // Premium-gated chapter (live: login-wall text, no page imgs —
-        // novel/premium shape, audit §11): fail typed instead of an
-        // empty page list. Locked surfacing proper (ChapterLockedException
-        // / isPaid) needs host mapping — no guest-crossable signal today.
-        trap();
+        // novel/premium shape, audit §11): emit the locked sentinel
+        // instead of trapping or returning an empty page list. The
+        // host mapping translates `{"locked":true}` to the typed
+        // ChapterLockedException. (The partially written `[` in `w`
+        // above is discarded with this fresh writer.)
+        let mut lw = Writer::new(32);
+        lw.s("{\"locked\":true}");
+        return lw.packed();
     }
     write_pages_from_list(&mut w, &imgs, chapter_url);
     w.push(b']');

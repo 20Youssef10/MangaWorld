@@ -14,8 +14,8 @@ use crate::host::{fetch_get_headers, parse_doc, select_attr, select_html, select
 use crate::items::f64_token;
 use crate::json::{StrList, Writer};
 use crate::wire::{
-    dec_f64, dec_field, dec_list_elem, dec_list_len, dec_str, decode, extract_island_props,
-    range_of, Dec,
+    dec_bool, dec_f64, dec_field, dec_list_elem, dec_list_len, dec_str, decode,
+    extract_island_props, range_of, Dec,
 };
 use crate::{arena_alloc, arena_concat, arena_copy, str_of, trap};
 
@@ -174,6 +174,9 @@ fn write_detail(
             w.s(",\"dateText\":");
             w.quoted(dt);
         }
+        if chapters.paids.get_str(i) == "1" {
+            w.s(",\"isPaid\":true");
+        }
         w.push(b'}');
     }
     w.s("],\"relatedManga\":");
@@ -290,6 +293,11 @@ fn detail_from_island(
             None => "",
         };
         let title_c = clean_text(dec_str(props, &dec_field(props, &obj, "title")));
+        // Island chapter objects carry the backend lock flag verbatim
+        // (`isLocked:!1` free rows across the captured fixture; the
+        // api/query payload exposes the same per-chapter fields —
+        // browser-analysis azora.md). Only this evidenced field maps.
+        let paid = dec_bool(&dec_field(props, &obj, "isLocked"));
         chapters.push(ChapterRow {
             num_tok: num_token_of(props, &num_dec, num),
             id: float_id(slug, num, ""),
@@ -298,6 +306,7 @@ fn detail_from_island(
             cover: chapter_cover,
             date_tok,
             date_text: take_chars(cdate, 10),
+            paid,
         });
     }
     chapters.sort_desc();
@@ -629,6 +638,7 @@ fn detail_from_static(doc: i32, raw: &'static [u8], slug: &str, url: &str, base:
             cover: "",
             date_tok: "",
             date_text: "",
+            paid: false,
         });
     }
     dom.sort_desc();
@@ -727,6 +737,7 @@ fn rsc_chapters(html: &str, slug: &str, base: &str) -> Chapters {
             cover: "",
             date_tok: "",
             date_text: "",
+            paid: false,
         });
     }
     out.sort_desc();

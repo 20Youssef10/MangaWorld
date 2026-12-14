@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.source.wasm
 
+import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
@@ -203,6 +204,14 @@ class AzoraWasmTest {
             actual.chapters.size >= 100
         )
         assertEquals(102f, actual.chapters.first().number)
+        // Island rows carry isLocked:!1 (free) throughout this fixture —
+        // no chapter may surface as paid (true-path is pinned at the
+        // mapping seam in WasmScraperTest; the guest emits isPaid only
+        // from the evidenced island field).
+        assertTrue(
+            "fixture chapters are all free (isLocked:!1)",
+            actual.chapters.none { it.isPaid }
+        )
     }
 
     // ─── pages ──────────────────────────────────────────────────────────────
@@ -225,9 +234,11 @@ class AzoraWasmTest {
     fun lockedChapterFailsTypedInsteadOfSellingCoverAsPage() = runBlocking {
         // Live locked shape (browser-analysis azora): lock text
         // ("فصل مقفل … تكلفة الفتح") + cover/placeholder imgs only, no
-        // WP-manga page imgs. The guest must fail typed rather than let
-        // the storage fallback sell the cover as a one-page chapter.
-        // REQUIRES rebuilt guest (azora v3): stale bytes return pages.
+        // WP-manga page imgs. The guest emits the {"locked":true}
+        // sentinel; the host mapping translates it to the typed
+        // ChapterLockedException (reader locked UI) — never the storage
+        // fallback selling the cover as a one-page chapter.
+        // REQUIRES rebuilt guest (azora lock-sentinel build).
         val lockedUrl = "$base/series/$liveSlug/chapter-76"
         val html = """
             <html><head><title>Azora Chapter 76</title></head><body>
@@ -241,7 +252,11 @@ class AzoraWasmTest {
 
         val result = wasm.getChapterPages(lockedUrl)
 
-        assertTrue("locked chapter must fail typed, got $result", result.isFailure)
+        assertTrue("locked chapter must fail, got $result", result.isFailure)
+        assertTrue(
+            "locked sentinel must surface typed ChapterLockedException, got ${result.exceptionOrNull()}",
+            result.exceptionOrNull() is ChapterLockedException
+        )
     }
 
     // ─── search ─────────────────────────────────────────────────────────────
