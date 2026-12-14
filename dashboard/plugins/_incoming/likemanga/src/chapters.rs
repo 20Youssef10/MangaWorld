@@ -47,6 +47,8 @@ pub(crate) struct ChapterLists {
     pub(crate) has_date: StrList,
     pub(crate) date_texts: StrList,
     pub(crate) has_date_text: StrList,
+    pub(crate) views: StrList,
+    pub(crate) has_views: StrList,
 }
 
 impl ChapterLists {
@@ -62,6 +64,8 @@ impl ChapterLists {
             has_date: StrList::new(cap),
             date_texts: StrList::new(cap),
             has_date_text: StrList::new(cap),
+            views: StrList::new(cap),
+            has_views: StrList::new(cap),
         }
     }
     pub(crate) fn len(&self) -> usize {
@@ -102,6 +106,7 @@ fn append_chapter(
     href_raw: &str,
     text_raw: &str,
     date_text: Option<&str>,
+    views_text: Option<&str>,
 ) -> bool {
     let href = href_raw.trim();
     if href.is_empty() {
@@ -168,6 +173,26 @@ fn append_chapter(
     lists
         .has_date_text
         .push(arena_copy(if has_dt { b"1" } else { b"0" }));
+    // Chapter views (asq3 slugAjax payloads carry `<span class="views">`
+    // counts; the descriptor-era base never emitted them — the DTO and
+    // the shared validator both carry `views`, and unrated/absent rows
+    // stay absent rather than 0). Digits-only parse of the element text.
+    let views_val: Option<i64> = views_text.and_then(|t| {
+        let mut acc: Option<i64> = None;
+        for b in t.bytes() {
+            if b.is_ascii_digit() {
+                let d = (b - b'0') as i64;
+                acc = Some(acc.unwrap_or(0).checked_mul(10)?.checked_add(d)?);
+            }
+        }
+        acc
+    });
+    lists
+        .views
+        .push(arena_copy(i64_to_string(views_val.unwrap_or(0)).as_bytes()));
+    lists
+        .has_views
+        .push(arena_copy(if views_val.is_some() { b"1" } else { b"0" }));
     true
 }
 
@@ -428,10 +453,16 @@ fn extract_inner_text(html: &'static str, from: usize, tag: &str) -> &'static st
 }
 
 /// Scoped row extraction: (raw href, anchor text, date text if a DATE_SEL
-/// element exists). First anchor / first date candidate in document order.
+/// element exists, views text if a `.views` element exists). First anchor /
+/// first date / first views candidate in document order.
 fn parse_tail_row(
     html: &'static str,
-) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+) -> Option<(
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    Option<&'static str>,
+)> {
     let bytes = html.as_bytes();
     // Ancestor stack (tag, class) — chapter rows nest shallowly.
     let mut stack: [(&str, &str); 48] = [("", ""); 48];
@@ -439,6 +470,7 @@ fn parse_tail_row(
     let mut anchor: Option<(&'static str, usize)> = None; // (raw href, content_from)
     let mut anchor_tag: &'static str = "";
     let mut date_cand: Option<(&'static str, usize)> = None;
+    let mut views_cand: Option<(&'static str, usize)> = None;
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] != b'<' {
@@ -493,7 +525,10 @@ fn parse_tail_row(
                 date_cand = Some((name, end));
             }
         }
-        if anchor.is_some() && date_cand.is_some() {
+        if views_cand.is_none() && class_has(cls, "views") {
+            views_cand = Some((name, end));
+        }
+        if anchor.is_some() && date_cand.is_some() && views_cand.is_some() {
             break;
         }
         if !is_void_tag(name) && !self_closing && depth < 48 {
@@ -505,7 +540,8 @@ fn parse_tail_row(
     let (raw_href, content_from) = anchor?;
     let anchor_text = extract_inner_text(html, content_from, anchor_tag);
     let date_text = date_cand.map(|(tag, from)| extract_inner_text(html, from, tag));
-    Some((raw_href, anchor_text, date_text))
+    let views_text = views_cand.map(|(tag, from)| extract_inner_text(html, from, tag));
+    Some((raw_href, anchor_text, date_text, views_text))
 }
 
 fn parse_chapter_rows_tail(
@@ -518,11 +554,11 @@ fn parse_chapter_rows_tail(
 ) {
     for i in start..row_htmls.len() {
         let html = row_htmls.get_str(i);
-        let Some((raw_href, text, date_text)) = parse_tail_row(html) else {
+        let Some((raw_href, text, date_text, views_text)) = parse_tail_row(html) else {
             continue;
         };
         let href = resolve_url(doc, raw_href);
-        append_chapter(lists, seen, base, href, text, date_text);
+        append_chapter(lists, seen, base, href, text, date_text, views_text);
     }
 }
 
@@ -563,6 +599,12 @@ pub(crate) fn parse_chapter_rows(
         } else {
             Some(dates.get_str(0))
         };
+        let views_texts = select_text(frag, ".views");
+        let views_text: Option<&'static str> = if views_texts.is_empty() {
+            None
+        } else {
+            Some(views_texts.get_str(0))
+        };
         append_chapter(
             &mut lists,
             &mut seen,
@@ -570,6 +612,7 @@ pub(crate) fn parse_chapter_rows(
             hrefs.get_str(0),
             text,
             date_text,
+            views_text,
         );
     }
     if frag_rows < cap {
@@ -790,6 +833,10 @@ pub(crate) fn write_chapters(w: &mut Writer, lists: &ChapterLists, slug: &str) {
         if lists.has_date_text.get_str(idx) == "1" {
             w.s(",\"dateText\":");
             w.quoted(lists.date_texts.get_str(idx));
+        }
+        if lists.has_views.get_str(idx) == "1" {
+            w.s(",\"views\":");
+            w.s(lists.views.get_str(idx));
         }
         w.push(b'}');
     }

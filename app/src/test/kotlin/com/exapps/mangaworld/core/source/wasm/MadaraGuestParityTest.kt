@@ -178,6 +178,15 @@ class MadaraGuestParityTest {
     private data class Golden(
         val detailTitle: String,
         val detailCover: String,
+        // `.post-total-rating .score` average when positive (live-verified
+        // on asq3 2026-12-14: score 4.5 live / 4.7 fixture); unrated
+        // widgets (score 0: lekmanga/lekmangaonline/likemanga fixtures)
+        // stay null — never a false 0.0. The deleted descriptor oracle
+        // emitted no rating; goldens carry the fixture truth.
+        val detailRating: Float?,
+        // First chapter's `<span class="views">` count where the source
+        // carries one (asq3 slugAjax payload rows only; null elsewhere).
+        val firstChapterViews: Int?,
         val chapterCount: Int,
         val firstChapterNumber: Float,
         val firstChapterUrl: String,
@@ -199,6 +208,8 @@ class MadaraGuestParityTest {
         "asq3" to Golden(
             detailTitle = "One Piece",
             detailCover = "https://3asq.online/wp-content/uploads/2019/04/v1-1.jpg",
+            detailRating = 4.7f,
+            firstChapterViews = 142557,
             chapterCount = 50,
             firstChapterNumber = 1201.1f,
             firstChapterUrl = "https://3asq.online/manga/one-piece/1201-1/",
@@ -213,6 +224,8 @@ class MadaraGuestParityTest {
         "lekmanga" to Golden(
             detailTitle = "Wanna Go Grocery Shopping Together",
             detailCover = "https://io.mangalik.net/wp-content/uploads/2026/09/images-9-193x278.jpg",
+            detailRating = null,
+            firstChapterViews = null,
             chapterCount = 59,
             firstChapterNumber = 59f,
             firstChapterUrl = "https://mangalik.net/manga/wanna-go-grocery-shopping-together/59/",
@@ -227,6 +240,8 @@ class MadaraGuestParityTest {
         "lekmangaonline" to Golden(
             detailTitle = "Wanna Go Grocery Shopping Together",
             detailCover = "https://sky.lekmanga.online/wp-content/uploads/2026/09/images-9-193x278.jpg",
+            detailRating = null,
+            firstChapterViews = null,
             chapterCount = 59,
             firstChapterNumber = 59f,
             firstChapterUrl = "https://lekmanga.online/comics/wanna-go-grocery-shopping-together/59/",
@@ -241,6 +256,8 @@ class MadaraGuestParityTest {
         "likemanga" to Golden(
             detailTitle = "Wanna Go Grocery Shopping Together",
             detailCover = "https://likehua.like-manga.net/wp-content/uploads/2026/09/images-9-193x278.jpg",
+            detailRating = null,
+            firstChapterViews = null,
             chapterCount = 59,
             firstChapterNumber = 59f,
             firstChapterUrl = "https://like-manga.net/manga/wanna-go-grocery-shopping-together/59/",
@@ -255,6 +272,8 @@ class MadaraGuestParityTest {
         "linkmanga" to Golden(
             detailTitle = "The Cruelty Of Salvation",
             detailCover = "https://link.link-manga.net/wp-content/uploads/2025/08/IMG_9582-193x278.jpg",
+            detailRating = 4.8f,
+            firstChapterViews = null,
             chapterCount = 33,
             firstChapterNumber = 33f,
             firstChapterUrl = "https://link-manga.net/manga/the-cruelty-of-salvation/33/",
@@ -269,6 +288,8 @@ class MadaraGuestParityTest {
         "mangaleko" to Golden(
             detailTitle = "Ceres, the Time Healer",
             detailCover = "https://mangalek.mangaleknet.com/wp-content/uploads/2026/08/images-3.jpg",
+            detailRating = 4f,
+            firstChapterViews = null,
             chapterCount = 40,
             firstChapterNumber = 40f,
             firstChapterUrl = "https://mangaleknet.com/manga/ceres-the-time-healer/40/",
@@ -283,6 +304,8 @@ class MadaraGuestParityTest {
         "mangalionz" to Golden(
             detailTitle = "Ceres, the Time Healer",
             detailCover = "https://lionz.lionzmanga.com/wp-content/uploads/2026/08/images-3.jpg",
+            detailRating = 4f,
+            firstChapterViews = null,
             chapterCount = 40,
             firstChapterNumber = 40f,
             firstChapterUrl = "https://lionzmanga.com/manga/ceres-the-time-healer/40/",
@@ -499,6 +522,8 @@ class MadaraGuestParityTest {
         val detail = decodeGuestDetail(wasm.getMangaDetail(c.slug).getOrThrow())
         assertEquals("${c.id} detail title", g.detailTitle, detail.title)
         assertEquals("${c.id} detail cover", g.detailCover, detail.coverUrl)
+        assertEquals("${c.id} detail rating", g.detailRating, detail.rating)
+        assertEquals("${c.id} first chapter views", g.firstChapterViews, detail.chapters.first().views)
         assertEquals("${c.id} detail chapter count", g.chapterCount, detail.chapters.size)
         assertEquals("${c.id} detail first chapter number", g.firstChapterNumber, detail.chapters.first().number)
         assertEquals("${c.id} detail first chapter url", g.firstChapterUrl, detail.chapters.first().url)

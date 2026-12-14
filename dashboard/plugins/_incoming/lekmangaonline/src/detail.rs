@@ -8,7 +8,9 @@ use crate::cfg::Cfg;
 use crate::chapters::{collect_chapters, write_chapters};
 use crate::ctx::Ctx;
 use crate::grid::seen_push;
-use crate::helpers::{absolute_url_base, clean_text, contains_ci_ascii, preferred_at, to_static};
+use crate::helpers::{
+    absolute_url_base, clean_text, contains_ci_ascii, parse_full_num, preferred_at, to_static,
+};
 use crate::host::{parse_doc, select_attr, select_html, select_text, try_fetch_get_h};
 use crate::json::{StrList, Writer};
 use crate::text::{extract_views, i64_to_string, split_alt_titles, upgrade_confined};
@@ -426,6 +428,24 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
 
     let chapters = collect_chapters(&cfg, doc, url, base, used_docs);
     let views = extract_views(body_text);
+    // Series rating: the `.post-total-rating .score` average, emitted only
+    // when positive — an unrated widget (score 0, no votes) stays absent
+    // (null), never a false 0.0. The descriptor-era base emitted no
+    // rating at all; live detail pages for asq3/linkmanga/mangaleko/
+    // mangalionz carry real scores (browser-analysis reports).
+    let rating: Option<(bool, &'static str, Option<&'static str>)> = {
+        let texts = select_text(doc, ".post-total-rating .score");
+        let mut found = None;
+        if !texts.is_empty() {
+            if let Some((neg, int_part, frac_part, value)) = parse_full_num(texts.get_str(0).trim())
+            {
+                if value > 0.0 {
+                    found = Some((neg, int_part, frac_part));
+                }
+            }
+        }
+        found
+    };
 
     // ── JSON (validator-owned: source/tags defaulting stays host-side;
     // id is the bare slug — ctx carries no sourceId, README divergence) ──
@@ -484,6 +504,10 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     if let Some(v) = views {
         w.s(",\"views\":");
         w.quoted(i64_to_string(v as i64));
+    }
+    if let Some((neg, int_part, frac_part)) = rating {
+        w.s(",\"rating\":");
+        w.number_parts(neg, int_part, frac_part);
     }
     w.s(",\"totalChapters\":");
     w.num_u64(chapters.len() as u64);
