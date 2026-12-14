@@ -60,7 +60,7 @@ class OlympusWasmTest {
             "$base/series/$detailSlug?page=2" to fixtureBytes("olympus_detail_p2_live.html"),
             chapterUrl to fixtureBytes("olympus_chapter_live.html"),
             "$base/series/martial-peak/3862" to fixtureBytes("olympus_chapter_live.html"),
-            "$base/?search=martial&page=1" to fixtureBytes("olympus_search_live.html"),
+            "$base/search?keyword=martial&page=1" to fixtureBytes("olympus_search_live.html"),
             "$base/series?page=1" to fixtureBytes("olympus_series_live.html"),
             "$base/series?genre=%D8%A3%D9%83%D8%B4%D9%86&page=1" to
                 fixtureBytes("olympus_genre_live.html"),

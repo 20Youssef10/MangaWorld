@@ -226,6 +226,35 @@ class MeshmangaWasmTest {
     }
 
     @Test
+    fun pagesImagesSortedByOrderBlankAndMissingOrderHandled() = runBlocking {
+        // Chapter-body contract (browser-analysis meshmanga, live-pinned
+        // 2026-12-14): images:[{image,order}] — sort by order ascending,
+        // blank-image rows dropped, missing order sorts last. Output
+        // index rule (order-1, else array position) preserves that order.
+        val body = """
+            {"id":1769668,"images":[
+              {"image":"https://appswat.com/v2/media/series/x/chapters/0169/0003.webp","order":3},
+              {"image":"","order":1},
+              {"image":"https://appswat.com/v2/media/series/x/chapters/0169/0001.webp","order":1},
+              {"image":"https://appswat.com/v2/media/series/x/chapters/0169/0002.webp"}
+            ]}
+        """.trimIndent()
+        val (wasm, _) = wasmScraper(bodies().apply {
+            this[pagesUrl] = body.toByteArray(Charsets.UTF_8)
+        })
+        val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
+
+        assertEquals(
+            listOf(
+                "https://appswat.com/v2/media/series/x/chapters/0169/0001.webp",
+                "https://appswat.com/v2/media/series/x/chapters/0169/0003.webp",
+                "https://appswat.com/v2/media/series/x/chapters/0169/0002.webp"
+            ),
+            actual.map { it.url }
+        )
+    }
+
+    @Test
     fun searchParity() = runBlocking {
         val (wasm, _) = wasmScraper()
         val actual = wasm.searchManga("Player", 1).getOrThrow()

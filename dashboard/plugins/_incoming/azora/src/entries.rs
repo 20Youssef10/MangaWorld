@@ -311,6 +311,15 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
     }
 
     if urls.len() == 0 {
+        // Coin-locked chapter (live: "فصل مقفل … تكلفة الفتح" lock text +
+        // cover/placeholder imgs only, no WP-manga page imgs): fail typed
+        // instead of letting the storage fallback below sell the cover
+        // as a one-page chapter (no stale/false data). Paid surfacing
+        // proper needs host DTO mapping (isPaid) — see README.
+        let body_texts = select_text(doc, "body");
+        if !body_texts.is_empty() && body_texts.get_str(0).contains("فصل مقفل") {
+            trap();
+        }
         // Fallback: any img with storage.azorafly.com, minus logo/avatar.
         let sel2 = "img[src*='storage.azorafly.com']";
         let srcs2 = select_attr(doc, sel2, "src");

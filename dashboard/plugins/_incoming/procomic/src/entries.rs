@@ -318,6 +318,14 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
             imgs.push(arena_copy(s.as_bytes()));
         }
     }
+    if imgs.is_empty() && (html.contains("محتوى مميز") || html.contains("يجب تسجيل الدخول"))
+    {
+        // Premium-gated chapter (live: login-wall text, no page imgs —
+        // novel/premium shape, audit §11): fail typed instead of an
+        // empty page list. Locked surfacing proper (ChapterLockedException
+        // / isPaid) needs host mapping — no guest-crossable signal today.
+        trap();
+    }
     write_pages_from_list(&mut w, &imgs, chapter_url);
     w.push(b']');
     w.packed()

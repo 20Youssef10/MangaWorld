@@ -4,8 +4,9 @@
 use crate::ctx::Ctx;
 use crate::grid::{parse_grid, seen_push, write_item, BOX_SEL};
 use crate::helpers::{
-    clean_text, encode_for_url, encode_header_url, first_num, fix_cover, form_encode, parse_full_num,
-    parse_i64_full, preferred_at, slug_after_series, slug_from_href, to_static, type_from,
+    clean_text, encode_for_url, encode_header_url, first_num, fix_cover, form_encode,
+    parse_full_num, parse_i64_full, preferred_at, slug_after_series, slug_from_href, to_static,
+    type_from,
 };
 use crate::host::{fetch_get, fetch_get_h, parse_doc, select_attr, select_text, try_fetch_get_h};
 use crate::json::{StrList, Writer};
@@ -299,9 +300,12 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
 pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let query = ctx.query.unwrap_or("").trim();
+    // Site form contract (live-verified 2026-12-13): forms GET /search
+    // with input name=keyword. The previous /?search= shape hit the
+    // home-page widget search instead of the results page.
     let url = arena_concat(&[
         base,
-        "/?search=",
+        "/search?keyword=",
         form_encode(query),
         "&page=",
         page_text(ctx),

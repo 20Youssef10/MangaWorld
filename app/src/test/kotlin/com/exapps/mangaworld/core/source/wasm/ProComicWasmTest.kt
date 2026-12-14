@@ -347,6 +347,25 @@ class ProComicWasmTest {
     }
 
     @Test
+    fun pagesPremiumWallFailsTypedInsteadOfEmptyList() = runBlocking {
+        // Live novel/premium shape (audit §11/§21): login-wall text, no
+        // page imgs. Must fail typed rather than return an empty page
+        // list. Guest-only pin (builtin parity path is dead on the
+        // cutover train). REQUIRES rebuilt guest (procomic v5).
+        val premiumBodies = bodies().apply {
+            this[chapterUrl] = (
+                "<html><head><title>Chapter</title></head><body>" +
+                    "<p>محتوى مميز — يجب تسجيل الدخول أولاً</p></body></html>"
+                ).toByteArray(Charsets.UTF_8)
+        }
+        val (wasm, _) = wasmScraper(premiumBodies)
+
+        val result = wasm.getChapterPages(chapterUrl)
+
+        assertTrue("premium chapter must fail typed, got $result", result.isFailure)
+    }
+
+    @Test
     fun homeNonHttpsCoverThumbnailsUpgradedToHttps() = runBlocking {
         // Fleet 9.9.2 device smoke: "coverUrl must be https" killed the
         // whole home at the shared validator. Serving-family covers

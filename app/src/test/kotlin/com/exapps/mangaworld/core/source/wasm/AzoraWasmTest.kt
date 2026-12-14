@@ -221,6 +221,29 @@ class AzoraWasmTest {
         assertEquals(chapterUrl, actual.first().headers["Referer"])
     }
 
+    @Test
+    fun lockedChapterFailsTypedInsteadOfSellingCoverAsPage() = runBlocking {
+        // Live locked shape (browser-analysis azora): lock text
+        // ("فصل مقفل … تكلفة الفتح") + cover/placeholder imgs only, no
+        // WP-manga page imgs. The guest must fail typed rather than let
+        // the storage fallback sell the cover as a one-page chapter.
+        // REQUIRES rebuilt guest (azora v3): stale bytes return pages.
+        val lockedUrl = "$base/series/$liveSlug/chapter-76"
+        val html = """
+            <html><head><title>Azora Chapter 76</title></head><body>
+            <div>فصل مقفل — تكلفة الفتح: 50 عملات — سجل الدخول لفتح هذا الفصل</div>
+            <img src="https://storage.azorafly.com/upload/series/featured/cover.jpg">
+            </body></html>
+        """.trimIndent()
+        val (wasm, _) = wasmScraper(
+            mapOf<String, ByteArray>(lockedUrl to html.toByteArray(Charsets.UTF_8))
+        )
+
+        val result = wasm.getChapterPages(lockedUrl)
+
+        assertTrue("locked chapter must fail typed, got $result", result.isFailure)
+    }
+
     // ─── search ─────────────────────────────────────────────────────────────
 
     @Test
