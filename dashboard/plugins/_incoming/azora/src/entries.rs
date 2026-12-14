@@ -318,7 +318,7 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
         // stale/false data). The host mapping translates
         // `{"locked":true}` to the typed ChapterLockedException.
         let body_texts = select_text(doc, "body");
-        if !body_texts.is_empty() && body_texts.get_str(0).contains("فصل مقفل") {
+        if body_texts.len() > 0 && body_texts.get_str(0).contains("فصل مقفل") {
             let mut lw = Writer::new(32);
             lw.s("{\"locked\":true}");
             return lw.packed();

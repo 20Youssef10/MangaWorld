@@ -348,7 +348,7 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
             imgs.push(arena_copy(s.as_bytes()));
         }
     }
-    if imgs.is_empty() && (html.contains("محتوى مميز") || html.contains("يجب تسجيل الدخول"))
+    if imgs.len() == 0 && (html.contains("محتوى مميز") || html.contains("يجب تسجيل الدخول"))
     {
         // Premium-gated chapter (live: login-wall text, no page imgs —
         // novel/premium shape, audit §11): emit the locked sentinel
