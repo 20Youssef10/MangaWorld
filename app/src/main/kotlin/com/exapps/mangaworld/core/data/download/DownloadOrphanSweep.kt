@@ -109,7 +109,7 @@ internal object DownloadOrphanClassifier {
 }
 
 /** Count-only outcome of one boot sweep (no paths or names — C L-4). */
-internal data class OrphanSweepResult(val scanned: Int, val deleted: Int)
+data class OrphanSweepResult(val scanned: Int, val deleted: Int)
 
 /**
  * B-F3 boot orphan sweep: delete download directories that nothing in
