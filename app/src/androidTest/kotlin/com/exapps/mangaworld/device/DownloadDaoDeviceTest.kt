@@ -154,7 +154,7 @@ class DownloadDaoDeviceTest {
         db.downloadBatchDao().upsert(batch("b1", notified = false, updatedAt = 1_000L))
         tasks.upsert(task("t1", "failed", batchId = "b1"))
         db.downloadedMangaDao().upsert(
-            DownloadedMangaEntity(mangaId = "azora_solo", slug = "solo", title = "Solo", sourceId = "azora")
+            DownloadedMangaEntity(mangaId = "azora_solo", slug = "solo", title = "Solo", coverUrl = "https://cdn.x.com/cover.jpg", sourceId = "azora")
         )
         assertTrue(tasks.hasDownloadData())
 
