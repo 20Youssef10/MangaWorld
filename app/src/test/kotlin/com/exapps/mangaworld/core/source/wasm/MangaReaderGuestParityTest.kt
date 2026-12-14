@@ -557,19 +557,30 @@ class MangaReaderGuestParityTest {
     @Test
     fun stellarsaberPopulatedMetaExtraction() = runBlocking {
         val bodies = guestBodies(stellarsaber)
-        bodies[stellarsaber.base + stellarsaber.detailPath] =
+        // NOTE: key must be the probe URL for the slug actually called
+        // below (/manga/mahoutsukai-no-yoru/), NOT spec.detailPath
+        // (/manga/kengan-ashura/) — an unmapped probe answers an empty
+        // 200, the guest parses the substituted empty document, and
+        // every field falls back (author null). Harness bug, fixed here.
+        bodies["https://stellarsaber.pro/manga/mahoutsukai-no-yoru/"] =
             fixtureBytes("stellarsaber_meta_sample.html")
         val (wasm, _) = wasmScraper(stellarsaber, bodies)
         val actual = withGuestLogs(stellarsaber) {
             wasm.getMangaDetail("mahoutsukai-no-yoru").getOrThrow()
         }
-        assertEquals("detail author (detail-meta pair)", "Koyama Hirokazu", actual.authorName)
-        assertEquals("detail artist (detail-meta pair)", "Maki Keigo", actual.artistName)
-        assertEquals("detail status (الحالة pair)", MangaStatus.ONGOING, actual.status)
-        assertTrue("genres from /genre/ anchors: ${actual.genres}", actual.genres.contains("أكشن"))
-        assertEquals(2, actual.chapters.size)
-        assertEquals(2f, actual.chapters.first().number)
-        assertEquals("الفصل 2: بداية", actual.chapters.first().title)
-        assertEquals("منذ يومين", actual.chapters.first().dateText)
+        try {
+            assertEquals("detail author (detail-meta pair)", "Koyama Hirokazu", actual.authorName)
+            assertEquals("detail artist (detail-meta pair)", "Maki Keigo", actual.artistName)
+            assertEquals("detail status (الحالة pair)", MangaStatus.ONGOING, actual.status)
+            assertTrue("genres from /genre/ anchors: ${actual.genres}", actual.genres.contains("أكشن"))
+            assertEquals(2, actual.chapters.size)
+            assertEquals(2f, actual.chapters.first().number)
+            assertEquals("الفصل 2: بداية", actual.chapters.first().title)
+            assertEquals("منذ يومين", actual.chapters.first().dateText)
+        } catch (e: AssertionError) {
+            // Attach guest checkpoints even when the call itself succeeded
+            // (withGuestLogs only wraps exceptions from the call).
+            throw AssertionError("${e.message} [guest logs=${WasmTestSupport.logs.takeLast(30)}]", e)
+        }
     }
 }
