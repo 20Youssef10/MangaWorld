@@ -276,7 +276,7 @@ class LocalBackupManager @Inject constructor(
                 ?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L } ?: -1L
         }.getOrDefault(-1L)
         if (size > MAX_BACKUP_BYTES) {
-            Log.w(TAG, "Backup too large ($size bytes) — aborting import")
+            runCatching { Log.w(TAG, "Backup too large ($size bytes) — aborting import") }
             return ImportResult.TooLarge
         }
         // Streaming capped read (CappedBytes): throws the moment the bytes
@@ -285,17 +285,17 @@ class LocalBackupManager @Inject constructor(
         val json = try {
             input.use { readCappedBackupText(it, MAX_BACKUP_BYTES) }
         } catch (e: CappedBytes.TooLarge) {
-            Log.w(TAG, "Backup exceeds $MAX_BACKUP_BYTES bytes — aborting import")
+            runCatching { Log.w(TAG, "Backup exceeds $MAX_BACKUP_BYTES bytes — aborting import") }
             return ImportResult.TooLarge
         }
         if (json.isBlank()) return ImportResult.Empty
         val root = runCatching { JSONObject(json) }.getOrElse {
-            Log.w(TAG, "Backup is not valid JSON — aborting import")
+            runCatching { Log.w(TAG, "Backup is not valid JSON — aborting import") }
             return ImportResult.Corrupt
         }
         val backupVersion = root.optInt("schemaVersion", 1)
         if (backupVersion > SCHEMA_VERSION) {
-            Log.w(TAG, "Backup schema v$backupVersion is newer than supported v$SCHEMA_VERSION — aborting import")
+            runCatching { Log.w(TAG, "Backup schema v$backupVersion is newer than supported v$SCHEMA_VERSION — aborting import") }
             return ImportResult.NewerSchema
         }
 
@@ -358,7 +358,7 @@ class LocalBackupManager @Inject constructor(
             if (parsed.isNotEmpty()) {
                 suspendRunCatching { collectionManager.restoreCollections(parsed) }
                     .onSuccess { collectionCount = parsed.size }
-                    .onFailure { Log.w(TAG, "Collections restore skipped: ${it.message}") }
+                    .onFailure { runCatching { Log.w(TAG, "Collections restore skipped: ${it.message}") } }
             }
         }
         var bookmarkCount = 0
@@ -376,7 +376,7 @@ class LocalBackupManager @Inject constructor(
             if (parsed.isNotEmpty()) {
                 runCatching { bookmarkManager.restoreBookmarks(parsed) }
                     .onSuccess { bookmarkCount = parsed.values.sumOf { it.size } }
-                    .onFailure { Log.w(TAG, "Bookmarks restore skipped: ${it.message}") }
+                    .onFailure { runCatching { Log.w(TAG, "Bookmarks restore skipped: ${it.message}") } }
             }
         }
 
@@ -399,7 +399,7 @@ class LocalBackupManager @Inject constructor(
         root.optJSONObject("readerSettings")?.toReaderSettings()?.let { applyReaderSettings(it) }
         root.optJSONObject("readingStats")?.let { stats ->
             suspendRunCatching { readingStatsStore.restore(stats) }
-                .onFailure { Log.w(TAG, "Stats restore skipped: ${it.message}") }
+                .onFailure { runCatching { Log.w(TAG, "Stats restore skipped: ${it.message}") } }
         }
         // BK-4: plugin refs restore as AVAILABLE records with no bytes — the sync
         // engine reconciles them (downloads verified payloads) instead of the
@@ -434,7 +434,7 @@ class LocalBackupManager @Inject constructor(
                         }
                     }
                     if (created) pluginCount++
-                }.onFailure { Log.w(TAG, "Plugin ref restore skipped: ${it.message}") }
+                }.onFailure { runCatching { Log.w(TAG, "Plugin ref restore skipped: ${it.message}") } }
             }
         }
         // D12: restored refs are payload-less AVAILABLE markers — nudge the
