@@ -337,7 +337,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     let meta_values = select_text(doc, ".detail-meta__value");
     let flavor_pair = |keys: &[&str]| -> &'static str {
         for i in 0..meta_labels.len() {
-            let lab = meta_labels.get_str(i);
+            let lab = clean_text(meta_labels.get_str(i));
             if keys
                 .iter()
                 .any(|k| lab.contains(*k) || contains_ci_ascii(lab, k))
@@ -360,6 +360,24 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         status_text = flavor_pair(&["الحالة", "status"]);
     }
     let flavor_type = flavor_pair(&["النوع", "type"]);
+    // Diagnostic checkpoints (meta-extraction parity debugging).
+    log_line(
+        "info",
+        if meta_labels.is_empty() {
+            "meta: labels EMPTY"
+        } else {
+            "meta: labels ok"
+        },
+    );
+    log_line("info", arena_concat(&["meta author=", author_name]));
+    log_line(
+        "info",
+        arena_concat(&["meta label0=", meta_labels.get_str(0)]),
+    );
+    log_line(
+        "info",
+        arena_concat(&["meta value0=", meta_values.get_str(0)]),
+    );
 
     // Rating: hijala `[itemprop=ratingValue]` content attr (fixture
     // goldens: content="9.9"), else its text; stellarsaber
