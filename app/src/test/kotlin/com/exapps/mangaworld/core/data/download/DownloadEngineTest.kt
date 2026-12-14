@@ -12,7 +12,6 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.repository.MangaRepository
 import io.mockk.clearMocks
-import io.mockk.coAnswers
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
