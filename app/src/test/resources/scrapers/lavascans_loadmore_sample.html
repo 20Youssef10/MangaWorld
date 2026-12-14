@@ -1,0 +1,28 @@
+<!-- DERIVED fixture (2026-12-14, labelled): lavascans load-more AJAX
+     response batch, modelled on the live `article.legend-card` markup
+     in lavascans_home.html. Contract: tmp/browser-analysis/lavascans.md
+     addendum — POST /wp-admin/admin-ajax.php action=ts_homepage_load_more
+     (form keys action,page,genre,orderby) → 200 text/html card batch
+     appended per click (live batch ~109 KB; this is a minimal 2-card
+     derivation). Slugs deliberately differ from the home fixture's
+     first cards so page-2 tests can distinguish batch from page 1. -->
+<article class="legend-card">
+  <div class="legend-inner">
+    <a href="https://lavascans.com/manga/load-more-alpha/" class="legend-poster">
+      <img src="https://lavascans.com/wp-content/uploads/2026/01/load-more-alpha-600x800.webp" alt="Load More Alpha" loading="lazy" class="legend-img">
+    </a>
+    <div class="legend-content">
+      <h3 class="legend-title">Load More Alpha</h3>
+    </div>
+  </div>
+</article>
+<article class="legend-card">
+  <div class="legend-inner">
+    <a href="https://lavascans.com/manga/load-more-beta/" class="legend-poster">
+      <img src="https://lavascans.com/wp-content/uploads/2026/01/load-more-beta-600x800.webp" alt="Load More Beta" loading="lazy" class="legend-img">
+    </a>
+    <div class="legend-content">
+      <h3 class="legend-title">Load More Beta</h3>
+    </div>
+  </div>
+</article>

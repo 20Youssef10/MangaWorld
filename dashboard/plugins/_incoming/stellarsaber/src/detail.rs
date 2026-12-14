@@ -322,8 +322,44 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         }
         ""
     };
-    let author_name = meta_value(&["المؤلف", "author"]);
-    let artist_name = meta_value(&["الرسام", "artist"]);
+    let mut author_name = meta_value(&["المؤلف", "المؤلّف", "author"]);
+    let mut artist_name = meta_value(&["الرسام", "الرسّام", "artist"]);
+
+    // FlavoUr meta pairs (stellarsaber live-verified 2026-12-14):
+    // `.detail-meta` holds classless structure as label/value span pairs
+    // (`<span class="detail-meta__label">المؤلف</span>
+    //  <span class="detail-meta__value">Koyama Hirokazu</span>` …;
+    // الرسّام carries a shadda in the live markup). Index-aligned lists;
+    // used only where the tsinfo extraction above yielded nothing, and
+    // for status/type when those are still empty. Year (سنة الإصدار) has
+    // no DTO field and is not emitted; rating is absent live (unchanged).
+    let meta_labels = select_text(doc, ".detail-meta__label");
+    let meta_values = select_text(doc, ".detail-meta__value");
+    let flavor_pair = |keys: &[&str]| -> &'static str {
+        for i in 0..meta_labels.len() {
+            let lab = meta_labels.get_str(i);
+            if keys
+                .iter()
+                .any(|k| lab.contains(*k) || contains_ci_ascii(lab, k))
+            {
+                if i < meta_values.len() {
+                    return clean_text(meta_values.get_str(i));
+                }
+                return "";
+            }
+        }
+        ""
+    };
+    if author_name.is_empty() {
+        author_name = flavor_pair(&["المؤلف", "المؤلّف", "author"]);
+    }
+    if artist_name.is_empty() {
+        artist_name = flavor_pair(&["الرسام", "الرسّام", "artist"]);
+    }
+    if status_text.is_empty() {
+        status_text = flavor_pair(&["الحالة", "status"]);
+    }
+    let flavor_type = flavor_pair(&["النوع", "type"]);
 
     // Rating: hijala `[itemprop=ratingValue]` content attr (fixture
     // goldens: content="9.9"), else its text; stellarsaber
@@ -386,7 +422,7 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
     } else {
         body_texts.get_str(0)
     };
-    let type_: &'static str =
+    let mut type_: &'static str =
         if body_text.contains("مانهوا كورية") || contains_ci_ascii(body_text, "manhwa") {
             "manhwa"
         } else if body_text.contains("مانهوا صينية") || contains_ci_ascii(body_text, "manhua")
@@ -397,6 +433,9 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
         } else {
             ""
         };
+    if type_.is_empty() {
+        type_ = flavor_type;
+    }
 
     // Chapters (parallel lists; see file header). Row/href/attr lists use
     // the full part set (core + FlavoUr); chip/date subsequence lists stay

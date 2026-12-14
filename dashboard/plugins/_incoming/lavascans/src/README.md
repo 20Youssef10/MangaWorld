@@ -219,7 +219,16 @@ the ctx (or `config`) host-side; a future id whose host label differs
 
 ## Divergences (guest vs DescriptorScraper/MangaReaderBaseScraper)
 
-Browse forms (2026-12-14 live audit): candidates are tried in order —
+Hijala upstream (2026-12-14): the whole hijala.com domain now 302s to a
+Discord invite from independent egresses (nothing to scrape; guest
+probing fetches follow the redirect, the host gate refuses the Discord
+hop, and every entry degrades empty/traps typed exactly as a dead
+listing would — no guest change applies until the site returns).
+Browse forms (2026-12-14 live audit): page ≥ 2 first tries the
+lavascans load-more AJAX (`POST /wp-admin/admin-ajax.php`,
+`action=ts_homepage_load_more` with page/genre/orderby form keys — the
+only live lavascans pagination; a successful batch needs no duplicate
+check), then URL candidates are tried in order —
 listPath query form, listPath `page/<n>/` path form, root forms
 (`/`, `/page/<n>/`) — with duplicate-page detection (a page whose first
 card equals the family's page-1 first card means pagination is ignored

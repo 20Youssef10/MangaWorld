@@ -10,7 +10,7 @@ use crate::ctx::Ctx;
 use crate::grid::{parse_manga_cards, seen_push, write_cards_range, Budget};
 use crate::helpers::{clean_text, form_encode};
 use crate::home::parse_home;
-use crate::host::{log_line, parse_doc, select_text, try_fetch_get_h};
+use crate::host::{log_line, parse_doc, select_text, try_fetch_get_h, try_fetch_post};
 use crate::json::{StrList, Writer};
 use crate::{arena_concat, str_of, trap};
 
@@ -166,6 +166,51 @@ fn fetch_browse_cards(
     }
 }
 
+/// Lavascans "load more works" AJAX batch (live-verified 2026-12-14,
+/// browser-analysis lavascans.md addendum): POST admin-ajax
+/// `action=ts_homepage_load_more` with form keys action/page/genre/
+/// orderby returns the next HTML card batch (page = batch number;
+/// page 2 is the first load-more click). Probing: refused/empty → None,
+/// caller falls through to the URL families. orderby values: the live
+/// default is "new" (LATEST); POPULARITY/RATING/OLDEST keep the browse
+/// order vocabulary (server may ignore unknown values → default batch,
+/// still the correct page-N cards).
+fn load_more_cards(
+    base: &str,
+    list_path: &str,
+    page_s: &str,
+    orderby: &str,
+    genre_raw: &str,
+    budget: &mut Budget,
+    first: bool,
+) -> Option<crate::grid::Cards> {
+    let form = arena_concat(&[
+        "action=ts_homepage_load_more&page=",
+        page_s,
+        "&genre=",
+        form_encode(genre_raw),
+        "&orderby=",
+        orderby,
+    ]);
+    let referer = arena_concat(&[base, list_path]);
+    let headers = headers_json(&[
+        ("Content-Type", "application/x-www-form-urlencoded"),
+        ("Referer", referer),
+    ]);
+    let url = arena_concat(&[base, "/wp-admin/admin-ajax.php"]);
+    let body = try_fetch_post(url, form, headers)?;
+    if !first {
+        budget.spend(1);
+    }
+    let doc = parse_doc(body, Some(base));
+    let cards = parse_manga_cards(doc, base, base, budget);
+    if cards.len() > 0 {
+        Some(cards)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
     let base = ctx.base();
     let prefix = ctx.source_prefix();
@@ -186,7 +231,34 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
     let mut first = true;
     let mut seen_any_cards = false;
     let mut result: Option<crate::grid::Cards> = None;
+    if page > 1 {
+        // Load-more AJAX first (lavascans live contract): a successful
+        // batch is page-N by construction and needs no duplicate check.
+        // Refused/empty (non-lavascans themes, network) falls through to
+        // the URL families below, duplicate detection retained there.
+        let orderby: &'static str = match ctx.sort.unwrap_or("LATEST") {
+            "POPULARITY" => "popular",
+            "RATING" => "rating",
+            "OLDEST" => "title",
+            _ => "new",
+        };
+        if let Some(cards) = load_more_cards(
+            base,
+            list_path,
+            page_decimal(ctx),
+            orderby,
+            ctx.genre.unwrap_or(""),
+            &mut budget,
+            true,
+        ) {
+            result = Some(cards);
+        }
+        first = false;
+    }
     for &fam in families {
+        if result.is_some() {
+            break;
+        }
         // Root fallback is only for listPath families that refuse/empty
         // (hijala's Discord redirector). If a listPath family produced
         // cards but its pagination is ignored (duplicate check below),

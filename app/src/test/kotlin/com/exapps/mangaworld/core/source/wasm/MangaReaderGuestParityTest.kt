@@ -5,6 +5,7 @@ import com.exapps.mangaworld.core.source.plugins.PluginConfigKeys
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
+import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.SortBy
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -517,5 +518,58 @@ class MangaReaderGuestParityTest {
             "locked chapter must fail typed, not return empty pages: $result",
             result.isFailure
         )
+    }
+
+    /**
+     * Lavascans page ≥2 via the live load-more AJAX contract
+     * (browser-analysis lavascans.md addendum 2026-12-14): POST
+     * admin-ajax action=ts_homepage_load_more with page/genre/orderby
+     * form keys returns the next HTML card batch. The guest must POST
+     * page=2 and emit only that batch (descriptor-era page-n contract).
+     */
+    @Test
+    fun lavascansBrowsePage2UsesLoadMorePost() = runBlocking {
+        val bodies = guestBodies(lavascans)
+        bodies["https://lavascans.com/wp-admin/admin-ajax.php"] =
+            fixtureBytes("lavascans_loadmore_sample.html")
+        val (wasm, fetcher) = wasmScraper(lavascans, bodies)
+        val actual = withGuestLogs(lavascans) {
+            wasm.browseManga(
+                page = 2, genre = null, status = null, type = null, sortBy = SortBy.LATEST
+            ).getOrThrow()
+        }
+        val post = fetcher.seen.singleOrNull { it.method == "POST" }
+        assertTrue("guest must POST the load-more action: ${fetcher.seen.map { it.method + " " + it.url }}", post != null)
+        val form = post!!.body!!.decodeToString()
+        assertTrue("load-more form carries the action: $form", form.contains("action=ts_homepage_load_more"))
+        assertTrue("load-more form carries page=2: $form", form.contains("page=2"))
+        assertEquals("load-more-alpha", actual.first().slug)
+    }
+
+    /**
+     * Stellarsaber populated-meta extraction (derived fixture, see
+     * stellarsaber_meta_sample.html provenance): `.detail-meta`
+     * label/value span pairs (المؤلف/الرسّام with shadda/الحالة) and
+     * `.detail-genres` anchors surface as author/artist/status/genres;
+     * FlavoUr chapter rows parse number/title/date from the
+     * chapter-item__* spans.
+     */
+    @Test
+    fun stellarsaberPopulatedMetaExtraction() = runBlocking {
+        val bodies = guestBodies(stellarsaber)
+        bodies[stellarsaber.base + stellarsaber.detailPath] =
+            fixtureBytes("stellarsaber_meta_sample.html")
+        val (wasm, _) = wasmScraper(stellarsaber, bodies)
+        val actual = withGuestLogs(stellarsaber) {
+            wasm.getMangaDetail("mahoutsukai-no-yoru").getOrThrow()
+        }
+        assertEquals("detail author (detail-meta pair)", "Koyama Hirokazu", actual.authorName)
+        assertEquals("detail artist (detail-meta pair)", "Maki Keigo", actual.artistName)
+        assertEquals("detail status (الحالة pair)", MangaStatus.ONGOING, actual.status)
+        assertTrue("genres from /genre/ anchors: ${actual.genres}", actual.genres.contains("أكشن"))
+        assertEquals(2, actual.chapters.size)
+        assertEquals(2f, actual.chapters.first().number)
+        assertEquals("الفصل 2: بداية", actual.chapters.first().title)
+        assertEquals("منذ يومين", actual.chapters.first().dateText)
     }
 }
