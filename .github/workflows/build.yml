@@ -145,7 +145,11 @@ jobs:
         # under app/src/androidTest/assets/ and app/src/test/resources/;
         # binary payloads (*.wasm compiled guests, *.png logos) — binary
         # formats have no line discipline, and their text sources and
-        # provenance remain gated.
+        # provenance remain gated; generated Room schema exports under
+        # app/schemas/ — KSP-generated, committed verbatim from the CI
+        # artifact, whose line count is a function of entity count and
+        # cannot be split without breaking the Room export (every
+        # version bump adds one such file).
         env:
           BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -183,10 +187,15 @@ jobs:
             #   115,798B guest at "1420 lines"). Their sources/provenance
             #   stay gated: guest Rust under _incoming/<id>/src/ is
             #   authored code and remains fully checked below.
+            # - app/schemas/**: generated Room schema exports —
+            #   KSP-generated, committed verbatim from the CI artifact;
+            #   line count is a function of entity count and cannot be
+            #   split without breaking the Room export. Every version
+            #   bump adds one such file (e.g. 17.json, 954 lines).
             # Everything else stays gated — including our own native code
             # (app/src/main/cpp/wasm_jni.cpp, CMakeLists.txt) and all
             # Kotlin/dashboard production files.
-            case "$f" in *Test.kt|*test.ts|*.wasm|*.png|app/src/main/cpp/wamr/*|app/src/androidTest/assets/*|app/src/test/resources/*) continue;; esac
+            case "$f" in *Test.kt|*test.ts|*.wasm|*.png|app/src/main/cpp/wamr/*|app/src/androidTest/assets/*|app/src/test/resources/*|app/schemas/**) continue;; esac
             lines=$(wc -l < "$f" | tr -d ' ')
             if [[ "$lines" -gt 900 ]]; then
               echo "::error::U-35: new file $f has $lines lines (>900). Split it into smaller classes/files."
