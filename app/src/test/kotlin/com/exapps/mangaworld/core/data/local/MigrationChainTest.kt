@@ -28,7 +28,8 @@ class MigrationChainTest {
         MangaDatabase.MIGRATION_13_14,
         MangaDatabase.MIGRATION_14_15,
         MangaDatabase.MIGRATION_15_16,
-        MangaDatabase.MIGRATION_16_17
+        MangaDatabase.MIGRATION_16_17,
+        MangaDatabase.MIGRATION_17_18
     )
 
     private val dbVersion: Int = CURRENT_VERSION
@@ -42,7 +43,7 @@ class MigrationChainTest {
          * alongside `@Database version` AND add the matching Migration above;
          * the tests below fail loudly if the three drift apart.
          */
-        const val CURRENT_VERSION = 17
+        const val CURRENT_VERSION = 18
     }
 
     @Test

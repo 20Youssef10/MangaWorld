@@ -105,7 +105,7 @@ class FirebaseSyncMergeTest {
         title = title,
         coverUrl = "",
         sourceId = "source",
-        lastChapterNumber = 1f,
+        lastChapterNumberMilli = 1000L,
         lastChapterUrl = "chapter",
         lastReadAt = lastReadAt,
         readChapters = 1,
@@ -148,7 +148,7 @@ class FirebaseSyncMergeTest {
         val entity = FirebaseSyncMerge.history(historyDoc())!!
         org.junit.Assert.assertEquals("azora_x", entity.mangaId)
         org.junit.Assert.assertEquals("imported", entity.sourceId)
-        org.junit.Assert.assertEquals(2f, entity.lastChapterNumber)
+        org.junit.Assert.assertEquals(2000L, entity.lastChapterNumberMilli)
         org.junit.Assert.assertEquals(9_000L, entity.lastReadAt)
         org.junit.Assert.assertEquals("file:///c.jpg", entity.coverUrl)
     }
@@ -196,6 +196,36 @@ class FirebaseSyncMergeTest {
         val parsed = FirebaseSyncMerge.parseReadMarkDocId(id)!!
         org.junit.Assert.assertEquals("lekmanga_solo", parsed.first)
         org.junit.Assert.assertEquals(12.5f, parsed.second)
+    }
+
+    // F7 (Room v18): the milli-keyed doc id must render byte-identically to
+    // the frozen Float rendering for realistic chapters, or existing cloud
+    // docs and tombstones would orphan on upgrade.
+    @org.junit.Test
+    fun readMarkDocIdMilli_matchesFrozenFloatRendering() {
+        val cases = listOf(
+            0L to 0f,
+            500L to 0.5f,
+            10000L to 10f,
+            10100L to 10.1f,
+            10125L to 10.125f,
+            1234500L to 1234.5f
+        )
+        cases.forEach { (milli, chapter) ->
+            org.junit.Assert.assertEquals(
+                FirebaseSyncMerge.readMarkDocId("m", chapter),
+                FirebaseSyncMerge.readMarkDocIdMilli("m", milli)
+            )
+        }
+    }
+
+    @org.junit.Test
+    fun parseReadMarkDocId_legacyWidenedStringConvergesToMilli() {
+        val parsed = FirebaseSyncMerge.parseReadMarkDocId("m|10.100000381469727")!!
+        org.junit.Assert.assertEquals(
+            10100L,
+            com.exapps.mangaworld.domain.model.ChapterNumberMilli.fromFloat(parsed.second)
+        )
     }
 
     @org.junit.Test
@@ -270,14 +300,14 @@ class FirebaseSyncMergeTest {
             title = "T",
             coverUrl = "",
             sourceId = "azora",
-            lastChapterNumber = 12.5f,
+            lastChapterNumberMilli = 12500L,
             lastChapterUrl = "ch",
             lastReadAt = 9_000L,
             readChapters = 12,
             totalChapters = 20
         )
         val parsed = FirebaseSyncMerge.history(mapDoc("azora_h", FirebaseSyncMerge.historyToMap(entity)))!!
-        org.junit.Assert.assertEquals(12.5f, parsed.lastChapterNumber)
+        org.junit.Assert.assertEquals(12500L, parsed.lastChapterNumberMilli)
         org.junit.Assert.assertEquals(9_000L, parsed.lastReadAt)
     }
 

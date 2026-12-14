@@ -515,12 +515,17 @@ class LibraryRepositoryImpl @Inject constructor(
         mangaId: String, slug: String, title: String, coverUrl: String,
         sourceId: String, chapterNumber: Float, chapterUrl: String, totalChapters: Int
     ) {
+        val lastChapterMilli = ChapterNumberMilli.fromFloat(chapterNumber)
+        if (lastChapterMilli == null) {
+            android.util.Log.w("LibraryRepo", "updateReadingHistory skipped for non-finite chapter number")
+            return
+        }
         val existing = historyDao.getByMangaId(mangaId)
         val readCount = readChapterDao.getReadChapters(mangaId).first().size
         historyDao.insertOrUpdate(
             ReadingHistoryEntity(
                 mangaId = mangaId, slug = slug, title = title, coverUrl = coverUrl,
-                sourceId = sourceId, lastChapterNumber = chapterNumber,
+                sourceId = sourceId, lastChapterNumberMilli = lastChapterMilli,
                 lastChapterUrl = chapterUrl,
                 lastReadAt = System.currentTimeMillis(),
                 readChapters = readCount,
@@ -560,30 +565,44 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun markChapterRead(mangaId: String, chapterNumber: Float) {
-        readChapterDao.markRead(ReadChapterEntity(mangaId, chapterNumber))
+        val milli = ChapterNumberMilli.fromFloat(chapterNumber)
+        if (milli == null) {
+            android.util.Log.w("LibraryRepo", "markChapterRead skipped for non-finite chapter number")
+            return
+        }
+        readChapterDao.markRead(ReadChapterEntity(mangaId, milli))
         // FS-7: a re-read clears any earlier unmark tombstone for this chapter.
-        prefs.clearSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocId(mangaId, chapterNumber))
+        prefs.clearSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocIdMilli(mangaId, milli))
         syncFavoriteProgress(mangaId)
     }
 
     override suspend fun markChapterUnread(mangaId: String, chapterNumber: Float) {
-        readChapterDao.markUnread(mangaId, chapterNumber)
+        val milli = ChapterNumberMilli.fromFloat(chapterNumber)
+        if (milli == null) {
+            android.util.Log.w("LibraryRepo", "markChapterUnread skipped for non-finite chapter number")
+            return
+        }
+        readChapterDao.markUnread(mangaId, milli)
         // FS-7: unmarks propagate as tombstones or the next pull resurrects them.
-        prefs.markSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocId(mangaId, chapterNumber))
+        prefs.markSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocIdMilli(mangaId, milli))
         syncFavoriteProgress(mangaId)
     }
 
     override suspend fun markAllChaptersRead(mangaId: String, chapterNumbers: Collection<Float>) {
         val now = System.currentTimeMillis()
-        readChapterDao.markAllRead(chapterNumbers.map { ReadChapterEntity(mangaId, it, now) })
-        chapterNumbers.forEach { prefs.clearSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocId(mangaId, it)) }
+        val millis = chapterNumbers.mapNotNull { ChapterNumberMilli.fromFloat(it) }.distinct()
+        if (millis.isNotEmpty()) {
+            readChapterDao.markAllRead(millis.map { ReadChapterEntity(mangaId, it, now) })
+        }
+        millis.forEach { prefs.clearSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocIdMilli(mangaId, it)) }
         syncFavoriteProgress(mangaId)
     }
 
     override suspend fun markAllChaptersUnread(mangaId: String, chapterNumbers: Collection<Float>) {
+        val millis = chapterNumbers.mapNotNull { ChapterNumberMilli.fromFloat(it) }.distinct()
         // Room IN () on an empty list is a runtime crash — guard first.
-        if (chapterNumbers.isNotEmpty()) readChapterDao.markUnreadAll(mangaId, chapterNumbers.toList())
-        chapterNumbers.forEach { prefs.markSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocId(mangaId, it)) }
+        if (millis.isNotEmpty()) readChapterDao.markUnreadAll(mangaId, millis)
+        millis.forEach { prefs.markSyncTombstone("readMarks", FirebaseSyncMerge.readMarkDocIdMilli(mangaId, it)) }
         syncFavoriteProgress(mangaId)
     }
 
@@ -633,22 +652,31 @@ class LibraryRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun isChapterRead(mangaId: String, chapterNumber: Float): Boolean =
-        readChapterDao.isRead(mangaId, chapterNumber)
+    override suspend fun isChapterRead(mangaId: String, chapterNumber: Float): Boolean {
+        val milli = ChapterNumberMilli.fromFloat(chapterNumber) ?: return false
+        return readChapterDao.isRead(mangaId, milli)
+    }
 
-    override fun getReadChapters(mangaId: String): Flow<Set<Float>> =
+    override fun getReadChapters(mangaId: String): Flow<Set<Long>> =
         readChapterDao.getReadChapters(mangaId).map { it.toSet() }
 
-    override suspend fun saveReadingProgress(mangaId: String, chapterNumber: Float, page: Int, totalPages: Int) =
-        progressDao.save(ReadingProgressEntity(mangaId, chapterNumber, page, totalPages))
+    override suspend fun saveReadingProgress(mangaId: String, chapterNumber: Float, page: Int, totalPages: Int) {
+        val milli = ChapterNumberMilli.fromFloat(chapterNumber)
+        if (milli == null) {
+            android.util.Log.w("LibraryRepo", "saveReadingProgress skipped for non-finite chapter number")
+            return
+        }
+        progressDao.save(ReadingProgressEntity(mangaId, milli, page, totalPages))
+    }
 
     override suspend fun getReadingProgress(mangaId: String, chapterNumber: Float): Pair<Int, Int> {
-        val p = progressDao.get(mangaId, chapterNumber)
+        val milli = ChapterNumberMilli.fromFloat(chapterNumber) ?: return Pair(0, 0)
+        val p = progressDao.get(mangaId, milli)
         return Pair(p?.currentPage ?: 0, p?.totalPages ?: 0)
     }
 
-    override suspend fun getReadingProgressMap(mangaId: String): Map<Float, Pair<Int, Int>> =
-        progressDao.getAllForManga(mangaId).associate { it.chapterNumber to Pair(it.currentPage, it.totalPages) }
+    override suspend fun getReadingProgressMap(mangaId: String): Map<Long, Pair<Int, Int>> =
+        progressDao.getAllForManga(mangaId).associate { it.chapterNumberMilli to Pair(it.currentPage, it.totalPages) }
 
     override fun observeReaderAnnotations(mangaId: String, chapterUrl: String): Flow<List<ReaderPageAnnotation>> =
         readerAnnotationDao.observeChapterAnnotations(mangaId, chapterUrl)

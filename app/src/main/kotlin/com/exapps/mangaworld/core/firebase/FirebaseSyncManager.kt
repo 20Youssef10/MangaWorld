@@ -17,6 +17,7 @@ import com.exapps.mangaworld.core.data.local.entity.ReadChapterEntity
 import com.exapps.mangaworld.core.data.local.entity.ReaderAnnotationEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadingHistoryEntity
 import com.exapps.mangaworld.domain.model.AppTheme
+import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.ReaderSettings
 import com.exapps.mangaworld.domain.model.CloudRestorePreview
@@ -242,11 +243,11 @@ class FirebaseSyncManager @Inject constructor(
                 }
             }
             readMarks.forEach { mark ->
-                val key = FirebaseSyncMerge.readMarkDocId(mark.mangaId, mark.chapterNumber)
+                val key = FirebaseSyncMerge.readMarkDocIdMilli(mark.mangaId, mark.chapterNumberMilli)
                 if (shouldPushLocal(mark.readAt, remoteMarkTs[key])) {
                     writes += userRef.collection("readMarks").document(key) to mapOf(
                         "mangaId" to mark.mangaId,
-                        "chapterNumber" to mark.chapterNumber.toDouble(),
+                        "chapterNumber" to ChapterNumberMilli.toDouble(mark.chapterNumberMilli),
                         "readAt" to mark.readAt
                     )
                 }
@@ -426,7 +427,7 @@ class FirebaseSyncManager @Inject constructor(
             val localHistIds = historyDao.getAll().map { it.mangaId }.toSet()
             val localAnnoIds = readerAnnotationDao.getAll().map { annotationDocId(it) }.toSet()
             val localMarkIds = readChapterDao.getAll()
-                .map { FirebaseSyncMerge.readMarkDocId(it.mangaId, it.chapterNumber) }.toSet()
+                .map { FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli) }.toSet()
 
             val staleCloud = mutableListOf<Pair<String, String>>()
             suspend fun sweep(collection: String, localIds: Set<String>) {
@@ -510,13 +511,13 @@ class FirebaseSyncManager @Inject constructor(
                     suspendRunCatching { prefs.markSyncTombstone("readerAnnotations", annotationDocId(it), now) }
                 }
             readChapterDao.getAll()
-                .filterNot { FirebaseSyncMerge.readMarkDocId(it.mangaId, it.chapterNumber) in remoteMarkIds }
+                .filterNot { FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli) in remoteMarkIds }
                 .forEach {
-                    readChapterDao.markUnread(it.mangaId, it.chapterNumber)
+                    readChapterDao.markUnread(it.mangaId, it.chapterNumberMilli)
                     suspendRunCatching {
                         prefs.markSyncTombstone(
                             "readMarks",
-                            FirebaseSyncMerge.readMarkDocId(it.mangaId, it.chapterNumber),
+                            FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli),
                             now
                         )
                     }
@@ -557,7 +558,7 @@ class FirebaseSyncManager @Inject constructor(
             // FS-7: union read marks (read is monotonic; unmarks arrive as
             // tombstones and are filtered here).
             val localMarkIds = readChapterDao.getAll()
-                .associate { FirebaseSyncMerge.readMarkDocId(it.mangaId, it.chapterNumber) to it.readAt }
+                .associate { FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli) to it.readAt }
             val mergedReadMarks = remoteReadMarks
                 .filterNot { (id, _, readAt) -> isTombstoned("readMarks", id, readAt, tombstones) }
             // U-11: single transaction (reads above feed the computation; the
@@ -698,11 +699,12 @@ class FirebaseSyncManager @Inject constructor(
     /** Tolerantly parse a readMarks doc: (docId, entity, readAt) or null. */
     private fun parseReadMark(doc: DocumentSnapshot): Triple<String, ReadChapterEntity, Long>? = runCatching {
         val mangaId = doc.getString("mangaId")?.takeIf { it.isNotBlank() } ?: return null
-        val chapter = doc.getDouble("chapterNumber")?.toFloat() ?: return null
+        val rawChapter = doc.getDouble("chapterNumber") ?: return null
+        val chapterMilli = ChapterNumberMilli.fromDouble(rawChapter) ?: return null
         val readAt = doc.getLong("readAt") ?: 0L
         Triple(
-            FirebaseSyncMerge.readMarkDocId(mangaId, chapter),
-            ReadChapterEntity(mangaId, chapter, readAt),
+            FirebaseSyncMerge.readMarkDocIdMilli(mangaId, chapterMilli),
+            ReadChapterEntity(mangaId, chapterMilli, readAt),
             readAt
         )
     }.getOrNull()
@@ -806,10 +808,11 @@ class FirebaseSyncManager @Inject constructor(
                 "readMarks" -> {
                     val (mangaId, chapter) = FirebaseSyncMerge.parseReadMarkDocId(tombstone.documentId)
                         ?: return@forEach
+                    val milli = ChapterNumberMilli.fromFloat(chapter) ?: return@forEach
                     val marks = readChapterDao.getAll()
                     marks.find {
-                        it.mangaId == mangaId && it.chapterNumber == chapter && it.readAt <= tombstone.deletedAt
-                    }?.let { readChapterDao.markUnread(mangaId, chapter) }
+                        it.mangaId == mangaId && it.chapterNumberMilli == milli && it.readAt <= tombstone.deletedAt
+                    }?.let { readChapterDao.markUnread(mangaId, milli) }
                 }
             }
         }
@@ -899,7 +902,7 @@ internal fun computeLocalPushFingerprint(
     }
     history.size.mix()
     history.sortedBy { it.mangaId }.forEach {
-        it.mangaId.mix(); it.lastReadAt.mix(); it.lastChapterNumber.mix()
+        it.mangaId.mix(); it.lastReadAt.mix(); it.lastChapterNumberMilli.mix()
         it.readChapters.mix(); it.totalChapters.mix(); it.durationMs.mix()
     }
     annotations.size.mix()
@@ -909,8 +912,8 @@ internal fun computeLocalPushFingerprint(
     }
     readMarks.size.mix()
     readMarks.sortedWith(
-        compareBy<ReadChapterEntity>({ it.mangaId }, { it.chapterNumber })
-    ).forEach { it.mangaId.mix(); it.chapterNumber.mix(); it.readAt.mix() }
+        compareBy<ReadChapterEntity>({ it.mangaId }, { it.chapterNumberMilli })
+    ).forEach { it.mangaId.mix(); it.chapterNumberMilli.mix(); it.readAt.mix() }
     tombstones.size.mix()
     tombstones.sortedBy { it.collection + "|" + it.documentId }.forEach {
         it.collection.mix(); it.documentId.mix(); it.deletedAt.mix()

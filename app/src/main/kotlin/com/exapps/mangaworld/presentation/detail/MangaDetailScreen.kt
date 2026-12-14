@@ -281,7 +281,7 @@ private fun DetailContent(
     manga: MangaDetail,
     isFavorite: Boolean,
     readingStatus: String?,
-    readChapters: Set<Float>,
+    readChapters: Set<Long>,
     chaptersReversed: Boolean,
     sortedChapters: List<Chapter>,
     filteredChapters: List<Chapter>,
@@ -647,7 +647,7 @@ private fun DetailContent(
         items(filteredChapters, key = { "${manga.source.value}_${it.url.ifBlank { it.id }}_${it.number}" }) { chapter ->
             ChapterItem(
                 chapter = chapter,
-                isRead = readChapters.contains(chapter.number),
+                isRead = ChapterNumberMilli.fromFloat(chapter.number)?.let { readChapters.contains(it) } == true,
                 isDownloading = downloadingChapters.contains(chapter.number),
                 onClick = { onChapterClick(chapter) },
                 onLongClick = { onToggleChapterRead(chapter) },

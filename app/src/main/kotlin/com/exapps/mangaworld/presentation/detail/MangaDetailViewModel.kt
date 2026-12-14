@@ -43,9 +43,9 @@ data class DetailUiState(
     val showSourceComparison: Boolean = false,
     val isFavorite: Boolean = false,
     val readingStatus: String? = null,
-    val readChapters: Set<Float> = emptySet(),
+    val readChapters: Set<Long> = emptySet(),
     val downloadedChapters: Set<String> = emptySet(),
-    val readingProgress: Map<Float, Pair<Int, Int>> = emptyMap(),
+    val readingProgress: Map<Long, Pair<Int, Int>> = emptyMap(),
     val chaptersReversed: Boolean = true,
     val error: String? = null,
     val downloadingChapters: Set<Float> = emptySet(),
@@ -583,9 +583,10 @@ class MangaDetailViewModel @Inject constructor(
         else manga.chapters.sortedBy { it.number }
 
         return sorted.map { ch ->
-            val (savedPage, savedTotal) = state.readingProgress[ch.number] ?: Pair(0, 0)
+            val milli = ChapterNumberMilli.fromFloat(ch.number)
+            val (savedPage, savedTotal) = milli?.let { state.readingProgress[it] } ?: Pair(0, 0)
             ch.copy(
-                isRead = state.readChapters.contains(ch.number),
+                isRead = milli != null && state.readChapters.contains(milli),
                 readPage = savedPage,
                 totalPages = savedTotal,
                 isDownloaded = state.downloadedChapters.contains(ch.url)
@@ -802,7 +803,9 @@ class MangaDetailViewModel @Inject constructor(
         val mangaId = currentMangaId
         viewModelScope.launch {
             libraryRepo.markChapterRead(mangaId, chapter.number)
-            _state.update { it.copy(readChapters = it.readChapters + chapter.number) }
+            ChapterNumberMilli.fromFloat(chapter.number)?.let { milli ->
+                _state.update { it.copy(readChapters = it.readChapters + milli) }
+            }
         }
     }
 
@@ -810,7 +813,9 @@ class MangaDetailViewModel @Inject constructor(
         val mangaId = currentMangaId
         viewModelScope.launch {
             libraryRepo.markChapterUnread(mangaId, chapter.number)
-            _state.update { it.copy(readChapters = it.readChapters - chapter.number) }
+            ChapterNumberMilli.fromFloat(chapter.number)?.let { milli ->
+                _state.update { it.copy(readChapters = it.readChapters - milli) }
+            }
         }
     }
 
@@ -820,7 +825,11 @@ class MangaDetailViewModel @Inject constructor(
         viewModelScope.launch {
             // One batched insert instead of N sequential DAO round-trips.
             libraryRepo.markAllChaptersRead(mangaId, chapters.map { it.number })
-            _state.update { it.copy(readChapters = chapters.map { ch -> ch.number }.toSet()) }
+            _state.update {
+                it.copy(
+                    readChapters = chapters.mapNotNull { ch -> ChapterNumberMilli.fromFloat(ch.number) }.toSet()
+                )
+            }
         }
     }
 
@@ -834,7 +843,7 @@ class MangaDetailViewModel @Inject constructor(
     }
 
     fun toggleChapterReadStatus(chapter: Chapter) {
-        if (_state.value.readChapters.contains(chapter.number)) {
+        if (ChapterNumberMilli.fromFloat(chapter.number)?.let { _state.value.readChapters.contains(it) } == true) {
             markChapterAsUnread(chapter)
         } else {
             markChapterAsRead(chapter)

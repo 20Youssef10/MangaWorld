@@ -10,6 +10,7 @@ import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.data.local.dao.ReadChapterDao
 import com.exapps.mangaworld.core.data.local.dao.ReadingHistoryDao
 import com.exapps.mangaworld.domain.model.Chapter
+import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.domain.model.HomeData
 import com.exapps.mangaworld.domain.model.LatestChapterItem
 import com.exapps.mangaworld.R
@@ -221,7 +222,7 @@ class WidgetDataRepository @Inject constructor(
             slug = slug,
             title = title,
             coverUrl = coverUrl,
-            chapterLabel = "الفصل ${formatChapterNumber(lastChapterNumber)}",
+            chapterLabel = "الفصل ${formatChapterNumber(ChapterNumberMilli.toFloat(lastChapterNumberMilli))}",
             chapterUrl = chapterUrl,
             progressPercent = progressPercent
         )
@@ -234,7 +235,7 @@ class WidgetDataRepository @Inject constructor(
         val detail = cacheDao.get(item.mangaId)?.toDetail(source)
             ?: mangaRepository.getMangaDetail(item.slug, source).getOrNull()
         return detail?.chapters
-            ?.minByOrNull { kotlin.math.abs(it.number - item.lastChapterNumber) }
+            ?.minByOrNull { kotlin.math.abs(it.number - ChapterNumberMilli.toFloat(item.lastChapterNumberMilli)) }
     }
 
     private fun computeReadingStreak(days: List<LocalDate>): Int {

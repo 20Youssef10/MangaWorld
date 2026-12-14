@@ -4,6 +4,7 @@ import android.util.Log
 import com.exapps.mangaworld.core.data.local.AppPreferences
 import com.exapps.mangaworld.core.data.local.dao.ReadingProgressDao
 import com.exapps.mangaworld.core.data.local.entity.ReadingProgressEntity
+import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.google.firebase.firestore.FieldPath
@@ -54,7 +55,7 @@ class ReadingPositionSyncManager @Inject constructor(
 
         // Stable chunk layout (sorted): chunk indexes must not shift between
         // pushes or stale-chunk cleanup deletes live data.
-        val sorted = localProgress.sortedWith(compareBy({ it.mangaId }, { it.chapterNumber }))
+        val sorted = localProgress.sortedWith(compareBy({ it.mangaId }, { it.chapterNumberMilli }))
         val chunksWritten = (sorted.size + CHUNK_SIZE - 1) / CHUNK_SIZE
         sorted.chunked(CHUNK_SIZE).forEachIndexed { chunkIndex, chunk ->
             // U-12 push guard (mirror of the pull guard): read the remote
@@ -67,14 +68,14 @@ class ReadingPositionSyncManager @Inject constructor(
                 (value as? Map<String, Any>)?.get("updatedAt") as? Number
             } ?: emptyMap()
             val newer = chunk.filter { progress ->
-                val key = "${progress.mangaId}_${progress.chapterNumber}"
+                val key = "${progress.mangaId}_${ChapterNumberMilli.toFloat(progress.chapterNumberMilli)}"
                 shouldPushPosition(progress.updatedAt, remoteTs[key]?.toLong())
             }
             if (newer.isEmpty()) return@forEachIndexed
             val positionsMap = newer.associate { progress ->
-                "${progress.mangaId}_${progress.chapterNumber}" to mapOf(
+                "${progress.mangaId}_${ChapterNumberMilli.toFloat(progress.chapterNumberMilli)}" to mapOf(
                     "mangaId" to progress.mangaId,
-                    "chapterNumber" to progress.chapterNumber,
+                    "chapterNumber" to ChapterNumberMilli.toFloat(progress.chapterNumberMilli),
                     "currentPage" to progress.currentPage,
                     "totalPages" to progress.totalPages,
                     "updatedAt" to progress.updatedAt
@@ -129,18 +130,19 @@ class ReadingPositionSyncManager @Inject constructor(
                     @Suppress("UNCHECKED_CAST")
                     val positionMap = value as? Map<String, Any> ?: continue
                     val mangaId = positionMap["mangaId"] as? String ?: continue
-                    val chapterNumber = (positionMap["chapterNumber"] as? Number)?.toFloat() ?: continue
+                    val chapterNumberMilli = (positionMap["chapterNumber"] as? Number)?.toFloat()
+                        ?.let { ChapterNumberMilli.fromFloat(it) } ?: continue
                     val currentPage = (positionMap["currentPage"] as? Number)?.toInt() ?: continue
                     val totalPages = (positionMap["totalPages"] as? Number)?.toInt() ?: continue
                     val updatedAt = (positionMap["updatedAt"] as? Number)?.toLong() ?: continue
 
                     // Only update if remote is newer (ties keep local).
-                    val localProgress = progressDao.get(mangaId, chapterNumber)
+                    val localProgress = progressDao.get(mangaId, chapterNumberMilli)
                     if (localProgress == null || updatedAt > localProgress.updatedAt) {
                         progressDao.save(
                             ReadingProgressEntity(
                                 mangaId = mangaId,
-                                chapterNumber = chapterNumber,
+                                chapterNumberMilli = chapterNumberMilli,
                                 currentPage = currentPage,
                                 totalPages = totalPages,
                                 updatedAt = updatedAt

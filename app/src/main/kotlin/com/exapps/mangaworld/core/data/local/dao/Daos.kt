@@ -122,8 +122,8 @@ interface ReadingHistoryDao {
 
 @Dao
 interface ReadChapterDao {
-    @Query("SELECT chapterNumber FROM read_chapters WHERE mangaId = :mangaId")
-    fun getReadChapters(mangaId: String): Flow<List<Float>>
+    @Query("SELECT chapterNumberMilli FROM read_chapters WHERE mangaId = :mangaId")
+    fun getReadChapters(mangaId: String): Flow<List<Long>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun markRead(entity: ReadChapterEntity)
@@ -132,19 +132,19 @@ interface ReadChapterDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun markAllRead(entities: List<ReadChapterEntity>)
 
-    @Query("DELETE FROM read_chapters WHERE mangaId = :mangaId AND chapterNumber = :chapterNumber")
-    suspend fun markUnread(mangaId: String, chapterNumber: Float)
+    @Query("DELETE FROM read_chapters WHERE mangaId = :mangaId AND chapterNumberMilli = :chapterNumberMilli")
+    suspend fun markUnread(mangaId: String, chapterNumberMilli: Long)
 
     /** Atomic bulk counterpart — a 1000-chapter mark-all must not half-apply on crash. */
-    @Query("DELETE FROM read_chapters WHERE mangaId = :mangaId AND chapterNumber IN (:chapterNumbers)")
-    suspend fun markUnreadAll(mangaId: String, chapterNumbers: List<Float>)
+    @Query("DELETE FROM read_chapters WHERE mangaId = :mangaId AND chapterNumberMilli IN (:chapterNumbersMilli)")
+    suspend fun markUnreadAll(mangaId: String, chapterNumbersMilli: List<Long>)
 
     /** Full-table wipe for account-switch isolation (FS-3) and cloud restore. */
     @Query("DELETE FROM read_chapters")
     suspend fun clearAll()
 
-    @Query("SELECT EXISTS(SELECT 1 FROM read_chapters WHERE mangaId = :mangaId AND chapterNumber = :chapterNumber)")
-    suspend fun isRead(mangaId: String, chapterNumber: Float): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM read_chapters WHERE mangaId = :mangaId AND chapterNumberMilli = :chapterNumberMilli)")
+    suspend fun isRead(mangaId: String, chapterNumberMilli: Long): Boolean
 
     @Query("SELECT COUNT(*) FROM read_chapters")
     suspend fun getTotalReadCount(): Int
@@ -161,8 +161,8 @@ interface ReadingProgressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(progress: ReadingProgressEntity)
 
-    @Query("SELECT * FROM reading_progress WHERE mangaId = :mangaId AND chapterNumber = :chapter")
-    suspend fun get(mangaId: String, chapter: Float): ReadingProgressEntity?
+    @Query("SELECT * FROM reading_progress WHERE mangaId = :mangaId AND chapterNumberMilli = :chapterNumberMilli")
+    suspend fun get(mangaId: String, chapterNumberMilli: Long): ReadingProgressEntity?
 
     @Query("SELECT * FROM reading_progress WHERE mangaId = :mangaId")
     suspend fun getAllForManga(mangaId: String): List<ReadingProgressEntity>

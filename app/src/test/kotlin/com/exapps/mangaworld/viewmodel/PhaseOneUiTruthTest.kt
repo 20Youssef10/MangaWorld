@@ -32,7 +32,7 @@ class PhaseOneUiTruthTest {
             title = "Imported Manga",
             coverUrl = "file:///cover.jpg",
             sourceId = "imported",
-            lastChapterNumber = 2f,
+            lastChapterNumberMilli = 2000L,
             lastReadAt = 1_000L
         )
         assertEquals("imported", entity.sourceId)

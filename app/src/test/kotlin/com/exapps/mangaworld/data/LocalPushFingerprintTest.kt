@@ -27,7 +27,7 @@ class LocalPushFingerprintTest {
             FavoriteEntity(mangaId = "m1", slug = "s1", title = "t", coverUrl = "", sourceId = "azora", addedAt = 100L),
         ),
         history: List<ReadingHistoryEntity> = listOf(
-            ReadingHistoryEntity(mangaId = "m1", slug = "s1", title = "t", coverUrl = "", sourceId = "azora", lastChapterNumber = 3f, lastReadAt = 200L),
+            ReadingHistoryEntity(mangaId = "m1", slug = "s1", title = "t", coverUrl = "", sourceId = "azora", lastChapterNumberMilli = 3000L, lastReadAt = 200L),
         ),
         annotations: List<ReaderAnnotationEntity> = emptyList(),
         readMarks: List<ReadChapterEntity> = emptyList(),

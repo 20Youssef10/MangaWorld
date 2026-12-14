@@ -4,6 +4,7 @@ import com.exapps.mangaworld.core.data.local.SyncTombstone
 import com.exapps.mangaworld.core.data.local.entity.FavoriteEntity
 import com.exapps.mangaworld.core.data.local.entity.ReaderAnnotationEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadingHistoryEntity
+import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.google.firebase.firestore.DocumentSnapshot
 
 internal object FirebaseSyncMerge {
@@ -58,6 +59,16 @@ internal object FirebaseSyncMerge {
      */
     fun readMarkDocId(mangaId: String, chapterNumber: Float): String =
         "$mangaId|$chapterNumber"
+
+    /**
+     * Milli-keyed twin of [readMarkDocId]. The rendering is deliberately the
+     * Float rendering of the milli value, so for every realistic chapter
+     * (<= 3 decimal places) the doc id is byte-identical to the id the
+     * pre-v18 code built from the parsed Float — existing cloud docs and
+     * tombstones keep matching with no cloud migration.
+     */
+    fun readMarkDocIdMilli(mangaId: String, chapterNumberMilli: Long): String =
+        readMarkDocId(mangaId, ChapterNumberMilli.toFloat(chapterNumberMilli))
 
     // ─── Settings-staleness guard (U-10) ─────────────────────────────────
     //
@@ -138,13 +149,19 @@ internal object FirebaseSyncMerge {
         if (isObfuscatedDoc(doc, HISTORY_SYNC_KEYS)) return null
         val mangaId = doc.getString("mangaId")?.takeIf { it.isNotBlank() } ?: doc.id
         if (mangaId.isBlank()) return null
+        // F7: storage is milli now. A missing field keeps the legacy
+        // tolerant default (0); a present-but-unconvertible value drops
+        // the doc (codec hardening, same contract as the other pulls).
+        val rawLastChapter = doc.getDouble("lastChapterNumber")
+        val lastChapterMilli = if (rawLastChapter == null) 0L
+            else ChapterNumberMilli.fromDouble(rawLastChapter) ?: return null
         ReadingHistoryEntity(
             mangaId = mangaId,
             slug = doc.getString("slug").orEmpty(),
             title = doc.getString("title").orEmpty(),
             coverUrl = doc.getString("coverUrl").orEmpty(),
             sourceId = doc.getString("sourceId").orEmpty(),
-            lastChapterNumber = doc.getDouble("lastChapterNumber")?.toFloat() ?: 0f,
+            lastChapterNumberMilli = lastChapterMilli,
             lastChapterUrl = doc.getString("lastChapterUrl").orEmpty(),
             lastReadAt = doc.getLong("lastReadAt") ?: 0L,
             readChapters = doc.getLong("readChapters")?.toInt() ?: 0,
@@ -220,7 +237,7 @@ internal object FirebaseSyncMerge {
         "title" to entity.title,
         "coverUrl" to entity.coverUrl,
         "sourceId" to entity.sourceId,
-        "lastChapterNumber" to entity.lastChapterNumber.toDouble(),
+        "lastChapterNumber" to ChapterNumberMilli.toDouble(entity.lastChapterNumberMilli),
         "lastChapterUrl" to entity.lastChapterUrl,
         "lastReadAt" to entity.lastReadAt,
         "readChapters" to entity.readChapters,

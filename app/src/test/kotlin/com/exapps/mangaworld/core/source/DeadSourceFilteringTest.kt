@@ -29,7 +29,7 @@ class DeadSourceFilteringTest {
 
     private fun history(id: String, sourceId: String) = ReadingHistoryEntity(
         mangaId = id, slug = "s", title = "T-$id", coverUrl = "",
-        sourceId = sourceId, lastChapterNumber = 1f, lastReadAt = 1L
+        sourceId = sourceId, lastChapterNumberMilli = 1000L, lastReadAt = 1L
     )
 
     private fun repoWith(

@@ -371,6 +371,132 @@ class MigrationDeviceTest {
         helper16.close()
     }
 
+    @Test
+    fun migration17to18_convertsFloatPkToMilliAndCollapsesDuplicates() {
+        // F7 (Room v18): hand-built, DB1 F4/16-to-17 pattern — drives
+        // MIGRATION_17_18 directly and asserts converted milli values, the
+        // newest-wins duplicate collapse, the reading_history conversion,
+        // and PK/index presence, rather than relying on MigrationTestHelper
+        // strict validation against 18.json (pending at the transition
+        // commit; it arrives verbatim from the CI room-schemas artifact).
+        // Hand-create the v17 tables exactly as committed 17.json's createSql
+        // does (chapterNumber REAL / lastChapterNumber REAL), seed rows,
+        // run MIGRATION_17_18 directly, and assert.
+        //
+        // The collapse pairs use binary64 literals differing below milli
+        // precision: SQLite REAL is binary64, so hand-seeding can express
+        // neighbours Room could never write from a Float; the GROUP BY must
+        // still collapse them onto one milli row, newest timestamp wins.
+        context.deleteDatabase("mig17to18")
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val cfg = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name("mig17to18").callback(
+                object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(17) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE read_chapters (mangaId TEXT NOT NULL, chapterNumber REAL NOT NULL, readAt INTEGER NOT NULL, PRIMARY KEY(mangaId, chapterNumber))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_read_chapters_mangaId ON read_chapters(mangaId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_read_chapters_readAt ON read_chapters(readAt)")
+                        db.execSQL("CREATE TABLE reading_progress (mangaId TEXT NOT NULL, chapterNumber REAL NOT NULL, currentPage INTEGER NOT NULL, totalPages INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(mangaId, chapterNumber))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_progress_mangaId ON reading_progress(mangaId)")
+                        db.execSQL("CREATE TABLE reading_history (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, lastChapterNumber REAL NOT NULL, lastChapterUrl TEXT NOT NULL, lastReadAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, durationMs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(mangaId))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_lastReadAt ON reading_history(lastReadAt)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_mangaId ON reading_history(mangaId)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, old: Int, new: Int) = Unit
+                }
+            ).build()
+        val helper17 = factory.create(cfg)
+        val db17 = helper17.writableDatabase
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', 0.0, 10)")
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', 0.5, 11)")
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', 10.1, 12)")
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', 10.5, 100)")
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', 10.500000953674316, 200)")
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', -1.5, 13)")
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', 20240101.0, 14)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 10.5, 3, 20, 100)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 10.500000953674316, 9, 20, 200)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 2.5, 1, 9, 5)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 7.5, 1, 9, 50)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 7.500000953674316, 2, 9, 50)")
+        db17.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('m','s','T','https://example.com/a.jpg','hijala',2.5,'https://example.com/ch2',11,2,9,42)")
+        db17.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('m2','s2','T2','https://example.com/b.jpg','hijala',10.100000381469727,'https://example.com/ch10',12,3,9,7)")
+        MangaDatabase.MIGRATION_17_18.migrate(db17)
+
+        // Converted milli values; the 10.5 collapse pair keeps MAX(readAt).
+        db17.query("SELECT chapterNumberMilli, readAt FROM read_chapters WHERE mangaId = 'm' ORDER BY chapterNumberMilli").use { cur ->
+            val rows = mutableListOf<Pair<Long, Long>>()
+            while (cur.moveToNext()) rows.add(cur.getLong(0) to cur.getLong(1))
+            assertEquals(
+                listOf(0L to 10L, 500L to 11L, 10100L to 12L, 10500L to 200L, -1500L to 13L, 20240101000L to 14L)
+                    .sortedBy { it.first },
+                rows.sortedBy { it.first }
+            )
+            assertEquals(6, rows.size)
+        }
+        // Progress collapse keeps the MAX(updatedAt) row's page; the equal-
+        // timestamp tie pair collapses to exactly one row (page unspecified).
+        db17.query("SELECT currentPage, totalPages, updatedAt FROM reading_progress WHERE mangaId = 'm' AND chapterNumberMilli = 10500").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(9, cur.getInt(0))
+            assertEquals(20, cur.getInt(1))
+            assertEquals(200L, cur.getLong(2))
+            assertEquals(false, cur.moveToNext())
+        }
+        db17.query("SELECT COUNT(*) FROM reading_progress WHERE mangaId = 'm' AND chapterNumberMilli = 7500").use { cur ->
+            cur.moveToFirst()
+            assertEquals(1, cur.getInt(0))
+        }
+        db17.query("SELECT currentPage FROM reading_progress WHERE mangaId = 'm' AND chapterNumberMilli = 2500").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+        }
+        // History conversion (chief decision 7): REAL -> Long milli, other
+        // columns preserved.
+        db17.query("SELECT lastChapterNumberMilli, lastChapterUrl, durationMs FROM reading_history WHERE mangaId = 'm'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(2500L, cur.getLong(0))
+            assertEquals("https://example.com/ch2", cur.getString(1))
+            assertEquals(42L, cur.getLong(2))
+        }
+        db17.query("SELECT lastChapterNumberMilli FROM reading_history WHERE mangaId = 'm2'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(10100L, cur.getLong(0))
+        }
+        // Exact v18 column lists.
+        fun columnsOf(table: String): List<String> {
+            val cols = mutableListOf<String>()
+            db17.query("PRAGMA table_info($table)").use { cur ->
+                while (cur.moveToNext()) cols.add(cur.getString(cur.getColumnIndexOrThrow("name")))
+            }
+            return cols
+        }
+        assertEquals(listOf("mangaId", "chapterNumberMilli", "readAt"), columnsOf("read_chapters"))
+        assertEquals(
+            listOf("mangaId", "chapterNumberMilli", "currentPage", "totalPages", "updatedAt"),
+            columnsOf("reading_progress")
+        )
+        assertEquals(
+            listOf("mangaId", "slug", "title", "coverUrl", "sourceId", "lastChapterNumberMilli", "lastChapterUrl", "lastReadAt", "readChapters", "totalChapters", "durationMs"),
+            columnsOf("reading_history")
+        )
+        // Indices recreated; no scratch tables left.
+        for (index in listOf(
+            "index_read_chapters_mangaId", "index_read_chapters_readAt",
+            "index_reading_progress_mangaId",
+            "index_reading_history_lastReadAt", "index_reading_history_mangaId"
+        )) {
+            db17.query("SELECT name FROM sqlite_master WHERE type='index' AND name='$index'").use { cur ->
+                assertEquals(true, cur.moveToFirst())
+            }
+        }
+        db17.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('read_chapters_new','reading_progress_new','reading_history_new')").use { cur ->
+            assertFalse("recreation scratch tables must not survive the migration", cur.moveToFirst())
+        }
+        db17.close()
+        helper17.close()
+    }
+
     private fun dbPath(name: String): String =
         context.getDatabasePath(name).absolutePath
 

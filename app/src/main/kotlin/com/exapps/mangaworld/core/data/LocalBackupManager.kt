@@ -22,6 +22,7 @@ import com.exapps.mangaworld.core.data.local.entity.ReadingHistoryEntity
 import com.exapps.mangaworld.core.data.local.entity.ReaderAnnotationEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadingProgressEntity
 import com.exapps.mangaworld.domain.model.AppSettings
+import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
 import com.exapps.mangaworld.domain.model.ReaderMode
 import com.exapps.mangaworld.domain.model.ReaderSettings
@@ -328,7 +329,7 @@ class LocalBackupManager @Inject constructor(
             // markRead uses OnConflictStrategy.IGNORE — a natural union of read chapters.
             root.optJSONArray("readChapters")?.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
                 runCatching { row.toReadChapterEntity() }.getOrNull()?.let { entity ->
-                    val docId = FirebaseSyncMerge.readMarkDocId(entity.mangaId, entity.chapterNumber)
+                    val docId = FirebaseSyncMerge.readMarkDocIdMilli(entity.mangaId, entity.chapterNumberMilli)
                     if (!isTombstoned("readMarks", docId, entity.readAt, restoreTombstones)) {
                         readChapterDao.markRead(entity); readCount++
                     }
@@ -456,7 +457,7 @@ class LocalBackupManager @Inject constructor(
     }
 
     private suspend fun mergeProgress(backup: ReadingProgressEntity) {
-        val existing = progressDao.get(backup.mangaId, backup.chapterNumber)
+        val existing = progressDao.get(backup.mangaId, backup.chapterNumberMilli)
         if (existing == null || backup.updatedAt >= existing.updatedAt) progressDao.save(backup)
     }
 
@@ -498,9 +499,10 @@ class LocalBackupManager @Inject constructor(
                 "readMarks" -> {
                     val (mangaId, chapter) = FirebaseSyncMerge.parseReadMarkDocId(tombstone.documentId)
                         ?: return@forEach
+                    val milli = ChapterNumberMilli.fromFloat(chapter) ?: return@forEach
                     readChapterDao.getAll().find {
-                        it.mangaId == mangaId && it.chapterNumber == chapter && it.readAt <= tombstone.deletedAt
-                    }?.let { readChapterDao.markUnread(mangaId, chapter) }
+                        it.mangaId == mangaId && it.chapterNumberMilli == milli && it.readAt <= tombstone.deletedAt
+                    }?.let { readChapterDao.markUnread(mangaId, milli) }
                 }
             }
         }
@@ -561,20 +563,23 @@ class LocalBackupManager @Inject constructor(
         put("sourceId", sourceId); put("addedAt", addedAt); put("readChapters", readChapters); put("totalChapters", totalChapters)
         put("readingStatus", readingStatus); put("isFavorite", isFavorite)
     }
-    private fun ReadingHistoryEntity.toJson() = JSONObject().apply {
+    // Internal (not private) so the JVM backup tests can pin the exact wire
+    // fields — same pattern as effectiveEnabledSources below.
+    internal fun ReadingHistoryEntity.toJson() = JSONObject().apply {
         put("mangaId", mangaId); put("slug", slug); put("title", title); put("coverUrl", coverUrl)
-        put("sourceId", sourceId); put("lastChapterNumber", lastChapterNumber.toDouble()); put("lastChapterUrl", lastChapterUrl)
+        put("sourceId", sourceId); put("lastChapterNumber", ChapterNumberMilli.toDouble(lastChapterNumberMilli)); put("lastChapterNumberMilli", lastChapterNumberMilli); put("lastChapterUrl", lastChapterUrl)
         put("lastReadAt", lastReadAt); put("readChapters", readChapters); put("totalChapters", totalChapters)
         put("durationMs", durationMs)
     }
-    private fun ReadChapterEntity.toJson() = JSONObject().apply { put("mangaId", mangaId); put("chapterNumber", chapterNumber.toDouble()); put("readAt", readAt) }
-    private fun ReadingProgressEntity.toJson() = JSONObject().apply { put("mangaId", mangaId); put("chapterNumber", chapterNumber.toDouble()); put("currentPage", currentPage); put("totalPages", totalPages); put("updatedAt", updatedAt) }
+    internal fun ReadChapterEntity.toJson() = JSONObject().apply { put("mangaId", mangaId); put("chapterNumber", ChapterNumberMilli.toDouble(chapterNumberMilli)); put("chapterNumberMilli", chapterNumberMilli); put("readAt", readAt) }
+    internal fun ReadingProgressEntity.toJson() = JSONObject().apply { put("mangaId", mangaId); put("chapterNumber", ChapterNumberMilli.toDouble(chapterNumberMilli)); put("chapterNumberMilli", chapterNumberMilli); put("currentPage", currentPage); put("totalPages", totalPages); put("updatedAt", updatedAt) }
     private fun ReaderAnnotationEntity.toJson() = JSONObject().apply { put("mangaId", mangaId); put("chapterUrl", chapterUrl); put("pageIndex", pageIndex); put("note", note); put("isBookmarked", isBookmarked); put("updatedAt", updatedAt) }
 
     // Import bounds: crafted backups must not bloat Room rows or smuggle
-    // NaN/Infinity into REAL PK columns (NaN != NaN breaks upsert matching
-    // and accumulates ghost rows). Violations throw -> per-row runCatching
-    // drops the row instead of the import.
+    // NaN/Infinity/out-of-range chapter values into the milli PK columns
+    // (NaN != NaN breaks upsert matching and accumulates ghost rows).
+    // Violations throw -> per-row runCatching drops the row instead of
+    // the import.
     private fun JSONObject.reqId(key: String): String =
         getString(key).take(MAX_ID_LENGTH).also { require(it.isNotBlank()) { "blank $key" } }
 
@@ -584,6 +589,24 @@ class LocalBackupManager @Inject constructor(
         val d = getDouble(key)
         require(d.isFinite()) { "non-finite $key" }
         return d.toFloat()
+    }
+
+    /**
+     * F7 backup precedence: an additive milli field wins when present
+     * (range-checked against the codec bound); otherwise the legacy numeric
+     * field is converted through the codec. Any violation throws, which the
+     * per-row runCatching at the import sites turns into a dropped row —
+     * the same contract finiteChapter had. Internal for unit tests.
+     */
+    internal fun JSONObject.milliChapter(numberKey: String, milliKey: String): Long {
+        if (has(milliKey) && !isNull(milliKey)) {
+            val milli = getLong(milliKey)
+            require(milli in -MAX_CHAPTER_MILLI..MAX_CHAPTER_MILLI) { "chapter milli out of range" }
+            return milli
+        }
+        val chapter = finiteChapter(numberKey)
+        return ChapterNumberMilli.fromFloat(chapter)
+            ?: throw IllegalArgumentException("chapter out of range")
     }
 
     private fun JSONObject.toFavoriteEntity() = FavoriteEntity(
@@ -598,9 +621,9 @@ class LocalBackupManager @Inject constructor(
         readingStatus = optString("readingStatus").take(MAX_TEXT_SHORT).takeIf { it.isNotBlank() },
         isFavorite = optBoolean("isFavorite", true)
     )
-    private fun JSONObject.toHistoryEntity() = ReadingHistoryEntity(reqId("mangaId"), capped("slug", MAX_TEXT_SHORT), capped("title", MAX_TEXT_TITLE), capped("coverUrl", MAX_URL_LENGTH), capped("sourceId", MAX_TEXT_SHORT), finiteChapter("lastChapterNumber"), capped("lastChapterUrl", MAX_URL_LENGTH), getLong("lastReadAt"), optInt("readChapters"), optInt("totalChapters"), optLong("durationMs"))
-    private fun JSONObject.toReadChapterEntity() = ReadChapterEntity(reqId("mangaId"), finiteChapter("chapterNumber"), getLong("readAt"))
-    private fun JSONObject.toProgressEntity() = ReadingProgressEntity(reqId("mangaId"), finiteChapter("chapterNumber"), optInt("currentPage"), optInt("totalPages"), getLong("updatedAt"))
+    internal fun JSONObject.toHistoryEntity() = ReadingHistoryEntity(reqId("mangaId"), capped("slug", MAX_TEXT_SHORT), capped("title", MAX_TEXT_TITLE), capped("coverUrl", MAX_URL_LENGTH), capped("sourceId", MAX_TEXT_SHORT), milliChapter("lastChapterNumber", "lastChapterNumberMilli"), capped("lastChapterUrl", MAX_URL_LENGTH), getLong("lastReadAt"), optInt("readChapters"), optInt("totalChapters"), optLong("durationMs"))
+    internal fun JSONObject.toReadChapterEntity() = ReadChapterEntity(reqId("mangaId"), milliChapter("chapterNumber", "chapterNumberMilli"), getLong("readAt"))
+    internal fun JSONObject.toProgressEntity() = ReadingProgressEntity(reqId("mangaId"), milliChapter("chapterNumber", "chapterNumberMilli"), optInt("currentPage"), optInt("totalPages"), getLong("updatedAt"))
     private fun JSONObject.toAnnotationEntity() = ReaderAnnotationEntity(reqId("mangaId"), capped("chapterUrl", MAX_URL_LENGTH), getInt("pageIndex"), capped("note", MAX_NOTE_LENGTH), optBoolean("isBookmarked"), getLong("updatedAt"))
 
     /**
@@ -779,8 +802,16 @@ class LocalBackupManager @Inject constructor(
         /** Cleanup-age bound for backup values (UI offers 24/48/72h). */
         const val MAX_CLEANUP_AFTER_HOURS = 720
 
-        /** v4: adds `pluginRefs` (references, never payloads); v1–v3 remain accepted. */
+        /**
+         * v4: adds `pluginRefs` (references, never payloads); v1–v3 remain
+         * accepted. F7 (Room v18) stays v4: chapter rows carry both the
+         * legacy numeric field and an additive milli field, so pre-v18
+         * readers keep working and this build prefers milli on import.
+         */
         const val SCHEMA_VERSION = 4
+
+        /** Codec bound in milli: |chapter| <= 9e12 (ChapterNumberMilli.MAX_ABS_CHAPTER x 1000). */
+        const val MAX_CHAPTER_MILLI = 9_000_000_000_000_000L
 
         /** U-09: pre-wipe snapshot dir + retention (7 days, capped count). */
         const val SNAPSHOT_DIR_NAME = "account_switch_snapshots"

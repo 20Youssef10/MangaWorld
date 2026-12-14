@@ -43,7 +43,7 @@ data class ReadingHistoryEntity(
     val title: String,
     val coverUrl: String,
     val sourceId: String,
-    val lastChapterNumber: Float,
+    val lastChapterNumberMilli: Long,
     val lastChapterUrl: String = "",
     val lastReadAt: Long,
     val readChapters: Int = 0,
@@ -53,27 +53,27 @@ data class ReadingHistoryEntity(
     fun toDomain() = ReadingHistoryItem(
         mangaId = mangaId, slug = slug, title = title, coverUrl = coverUrl,
         source = SourceId(sourceId), sourceId = sourceId,
-        lastChapterNumber = lastChapterNumber,
+        lastChapterNumber = ChapterNumberMilli.toFloat(lastChapterNumberMilli),
         lastChapterUrl = lastChapterUrl,
         lastReadAt = lastReadAt, readChapters = readChapters, totalChapters = totalChapters
     )
 }
 
 @Entity(tableName = "read_chapters",
-    primaryKeys = ["mangaId", "chapterNumber"],
+    primaryKeys = ["mangaId", "chapterNumberMilli"],
     indices = [Index("mangaId"), Index("readAt")])
 data class ReadChapterEntity(
     val mangaId: String,
-    val chapterNumber: Float,
+    val chapterNumberMilli: Long,
     val readAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "reading_progress",
-    primaryKeys = ["mangaId", "chapterNumber"],
+    primaryKeys = ["mangaId", "chapterNumberMilli"],
     indices = [Index("mangaId")])
 data class ReadingProgressEntity(
     val mangaId: String,
-    val chapterNumber: Float,
+    val chapterNumberMilli: Long,
     val currentPage: Int,
     val totalPages: Int,
     val updatedAt: Long = System.currentTimeMillis()

@@ -7,6 +7,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.*
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
 import com.exapps.mangaworld.core.data.local.dao.ReadChapterDao
+import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.domain.repository.MangaRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import dagger.assisted.Assisted
@@ -51,11 +52,14 @@ class AutoDownloadWorker @AssistedInject constructor(
                 // Sort chapters by number descending, find the highest read chapter
                 val sortedChapters = detail.chapters.sortedByDescending { it.number }
                 val lastReadChapterNumber = sortedChapters
-                    .firstOrNull { it.number in readChapters }?.number ?: 0f
+                    .firstOrNull { ChapterNumberMilli.fromFloat(it.number)?.let { milli -> milli in readChapters } == true }?.number ?: 0f
 
                 // Get next 3 unread chapters AFTER the last read one
                 val unreadChapters = sortedChapters
-                    .filter { it.number > lastReadChapterNumber && it.number !in readChapters }
+                    .filter {
+                        it.number > lastReadChapterNumber &&
+                            ChapterNumberMilli.fromFloat(it.number)?.let { milli -> milli in readChapters } != true
+                    }
                     .sortedBy { it.number }
                     .take(3)
 

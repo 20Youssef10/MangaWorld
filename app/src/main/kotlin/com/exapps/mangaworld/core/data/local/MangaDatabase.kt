@@ -21,7 +21,7 @@ import com.exapps.mangaworld.core.data.local.entity.*
         HomeCacheEntity::class,
         PluginEntity::class,
     ],
-    version = 17,         // v17: favourites indices (F6) + dflt_value convergence (F8); v16: plugin_index (Phase 2A local activation pointers)
+    version = 18,         // v18: F7 chapter keys as Long milli (read_chapters/reading_progress PKs, reading_history.lastChapterNumberMilli); v17: favourites indices (F6) + dflt_value convergence (F8); v16: plugin_index (Phase 2A local activation pointers)
     exportSchema = true   // Schemas exported to app/schemas via KSP arg — enables MigrationTestHelper coverage
 )
 abstract class MangaDatabase : RoomDatabase() {
@@ -173,6 +173,45 @@ abstract class MangaDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_favorites_isFavorite ON favorites(isFavorite)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_favorites_addedAt ON favorites(addedAt)")
                 addAllIndices(db)
+            }
+        }
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // F7: read_chapters / reading_progress recreated with chapterNumberMilli
+                // (INTEGER) replacing chapterNumber (REAL) in the composite PK, and
+                // reading_history.lastChapterNumber (REAL) recreated as
+                // lastChapterNumberMilli (INTEGER). Conversion
+                // CAST(ROUND(x*1000) AS INTEGER) mirrors ChapterNumberMilli.fromDouble
+                // on every Room-written value (ties are unreachable from binary32-sourced
+                // rows — design section 2). Near-duplicate REALs differing below milli
+                // precision collapse via GROUP BY: read_chapters keeps MAX(readAt);
+                // reading_progress keeps the row with MAX(updatedAt) (SQLite bare-column
+                // rule: with exactly one MAX aggregate, bare columns come from the
+                // attaining row). Rows beyond +/-9e12 (incl. +/-Infinity) are dropped by
+                // the ABS guard — misparse artefacts, not chapters; the same guard is
+                // applied to reading_history in this train. Neither PK table nor
+                // reading_history has FKs in any schema version, so DROP is safe; Room
+                // runs this in a transaction.
+                db.execSQL("CREATE TABLE IF NOT EXISTS read_chapters_new (mangaId TEXT NOT NULL, chapterNumberMilli INTEGER NOT NULL, readAt INTEGER NOT NULL, PRIMARY KEY(mangaId, chapterNumberMilli))")
+                db.execSQL("INSERT INTO read_chapters_new (mangaId, chapterNumberMilli, readAt) SELECT mangaId, CAST(ROUND(chapterNumber*1000) AS INTEGER), MAX(readAt) FROM read_chapters WHERE ABS(chapterNumber) <= 9000000000000.0 GROUP BY mangaId, CAST(ROUND(chapterNumber*1000) AS INTEGER)")
+                db.execSQL("DROP TABLE read_chapters")
+                db.execSQL("ALTER TABLE read_chapters_new RENAME TO read_chapters")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_read_chapters_mangaId ON read_chapters(mangaId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_read_chapters_readAt ON read_chapters(readAt)")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS reading_progress_new (mangaId TEXT NOT NULL, chapterNumberMilli INTEGER NOT NULL, currentPage INTEGER NOT NULL, totalPages INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(mangaId, chapterNumberMilli))")
+                db.execSQL("INSERT INTO reading_progress_new (mangaId, chapterNumberMilli, currentPage, totalPages, updatedAt) SELECT mangaId, CAST(ROUND(chapterNumber*1000) AS INTEGER), currentPage, totalPages, MAX(updatedAt) FROM reading_progress WHERE ABS(chapterNumber) <= 9000000000000.0 GROUP BY mangaId, CAST(ROUND(chapterNumber*1000) AS INTEGER)")
+                db.execSQL("DROP TABLE reading_progress")
+                db.execSQL("ALTER TABLE reading_progress_new RENAME TO reading_progress")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_progress_mangaId ON reading_progress(mangaId)")
+
+                db.execSQL("CREATE TABLE IF NOT EXISTS reading_history_new (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, lastChapterNumberMilli INTEGER NOT NULL, lastChapterUrl TEXT NOT NULL, lastReadAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, durationMs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(mangaId))")
+                db.execSQL("INSERT INTO reading_history_new (mangaId, slug, title, coverUrl, sourceId, lastChapterNumberMilli, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) SELECT mangaId, slug, title, coverUrl, sourceId, CAST(ROUND(lastChapterNumber*1000) AS INTEGER), lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs FROM reading_history WHERE ABS(lastChapterNumber) <= 9000000000000.0")
+                db.execSQL("DROP TABLE reading_history")
+                db.execSQL("ALTER TABLE reading_history_new RENAME TO reading_history")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_lastReadAt ON reading_history(lastReadAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_mangaId ON reading_history(mangaId)")
             }
         }
 

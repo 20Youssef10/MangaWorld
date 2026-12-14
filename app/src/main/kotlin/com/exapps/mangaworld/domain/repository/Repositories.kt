@@ -61,10 +61,10 @@ interface LibraryRepository {
     suspend fun markAllChaptersRead(mangaId: String, chapterNumbers: Collection<Float>)
     suspend fun markAllChaptersUnread(mangaId: String, chapterNumbers: Collection<Float>)
     suspend fun isChapterRead(mangaId: String, chapterNumber: Float): Boolean
-    fun getReadChapters(mangaId: String): Flow<Set<Float>>
+    fun getReadChapters(mangaId: String): Flow<Set<Long>>
     suspend fun saveReadingProgress(mangaId: String, chapterNumber: Float, page: Int, totalPages: Int)
     suspend fun getReadingProgress(mangaId: String, chapterNumber: Float): Pair<Int, Int>
-    suspend fun getReadingProgressMap(mangaId: String): Map<Float, Pair<Int, Int>>
+    suspend fun getReadingProgressMap(mangaId: String): Map<Long, Pair<Int, Int>>
     fun observeReaderAnnotations(mangaId: String, chapterUrl: String): Flow<List<ReaderPageAnnotation>>
     suspend fun togglePageBookmark(mangaId: String, chapterUrl: String, pageIndex: Int)
     suspend fun savePageNote(mangaId: String, chapterUrl: String, pageIndex: Int, note: String)
