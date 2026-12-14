@@ -111,11 +111,14 @@ class ProComicWasmTest {
         // host serves covers+reader and cdn4 serves covers — the shared
         // validator confines page/cover URLs to this set, so the .im
         // scan fixture needs them declared here exactly as in the
-        // signed live manifest.
+        // signed live manifest. img1/img3/img4 added for the proposed
+        // v6 set (continuation slice hosts, addendum 2026-12-14 — the
+        // signing wave lands them in the real manifest with the guest).
         allowedHosts = setOf(
             "procomic.pro", "app.procomic.pro", "app.prochan.net",
             "app.procomic.net", "cdn2.procomic.pro",
-            "app.procomic.im", "cdn4.procomic.pro", "img2.procomic.im"
+            "app.procomic.im", "cdn4.procomic.pro", "img2.procomic.im",
+            "img1.procomic.im", "img3.procomic.im", "img4.procomic.im"
         ),
         timeoutMs = 30_000,
         maxResponseMb = 10,
@@ -345,6 +348,76 @@ class ProComicWasmTest {
             "https://app.procomic.im/chapters/898/255703/p1/abc123-desktop.avif",
             actual[0].url
         )
+    }
+
+    // ─── Lazy continuation (addendum 2026-12-14) ────────────────────────────
+    // SSR chunk = 3 pages + deferredMedia{token,splitIndex,networkProbe};
+    // continuation GET /chapter-deferred-media/{cid}?token&np&split with
+    // np = networkProbe.probe tail. REQUIRES rebuilt guest (procomic v6).
+
+    private val continuationUrl =
+        "$base/chapter-deferred-media/265858?token=tok123&np=npval456&split=3"
+
+    private val continuationSuccessBody = """
+        {"success":true,"data":{"chapterId":255703,"images":[
+          "https://img1.procomic.im/i/sliceA",
+          "https://img3.procomic.im/i/sliceB",
+          {"url":"https://img4.procomic.im/i/sliceC"},
+          {"src":"https://img2.procomic.im/i/sliceD"}
+        ],"maps":[],"pieceRenderMode":"img","pass":"x","readerNetwork":{},"source":"x","splitIndex":3}}
+    """.trimIndent()
+
+    @Test
+    fun continuationSuccessMergesSliceImagesInOrder() = runBlocking {
+        val contBodies = bodies().apply {
+            this[chapterUrl] = resourceBytes("procomic-chapter-continuation.html")
+            this[continuationUrl] = continuationSuccessBody.toByteArray(Charsets.UTF_8)
+        }
+        val (wasm, _) = wasmScraper(contBodies)
+        val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
+
+        assertEquals(
+            listOf(
+                "https://app.procomic.im/chapters/898/255703/p1/abc123-desktop.avif",
+                "https://app.procomic.im/chapters/898/255703/p2/def456-desktop.avif",
+                "https://app.procomic.im/chapters/898/255703/p3/ghi789-desktop.avif",
+                "https://img1.procomic.im/i/sliceA",
+                "https://img3.procomic.im/i/sliceB",
+                "https://img4.procomic.im/i/sliceC",
+                "https://img2.procomic.im/i/sliceD"
+            ),
+            actual.map { it.url }
+        )
+    }
+
+    @Test
+    fun continuation403KeepsSsrChunk() = runBlocking {
+        // Observed failure mode: intermittent 403 {error, turnstileMode}.
+        // Fail-soft: SSR chunk stands, entry must NOT trap.
+        val contBodies = bodies().apply {
+            this[chapterUrl] = resourceBytes("procomic-chapter-continuation.html")
+        }
+        val (wasm, _) = wasmScraper(contBodies, failUrls = setOf(continuationUrl))
+        val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
+
+        assertEquals(3, actual.size)
+        assertEquals(
+            "https://app.procomic.im/chapters/898/255703/p1/abc123-desktop.avif",
+            actual[0].url
+        )
+    }
+
+    @Test
+    fun continuationErrorBodyKeepsSsrChunk() = runBlocking {
+        val contBodies = bodies().apply {
+            this[chapterUrl] = resourceBytes("procomic-chapter-continuation.html")
+            this[continuationUrl] =
+                """{"error":"blocked","turnstileMode":"managed"}""".toByteArray(Charsets.UTF_8)
+        }
+        val (wasm, _) = wasmScraper(contBodies)
+        val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
+
+        assertEquals(3, actual.size)
     }
 
     @Test

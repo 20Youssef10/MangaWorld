@@ -15,8 +15,9 @@
 // and routes by-genre through browse (documented in README.md).
 
 use crate::api::{
-    api_get, api_item_count, collect_grid, fetch_html_doc, html_headers, scan_avif_urls,
-    write_api_results, write_grid_items, ApiOut,
+    api_get, api_item_count, collect_grid, continuation_needed, deferred_params,
+    fetch_continuation_images, fetch_html_doc, html_headers, scan_avif_urls, write_api_results,
+    write_grid_items, ApiOut,
 };
 use crate::ctx::Ctx;
 use crate::helpers::{
@@ -296,8 +297,37 @@ pub(crate) fn entry_pages(ctx: &Ctx) -> i64 {
         None => trap(),
     };
     let html = unescape_entities(str_of(body));
-    let urls = scan_avif_urls(html);
+    let mut urls = scan_avif_urls(html);
     if urls.len() > 0 {
+        // Lazy continuation (addendum 2026-12-14): long chapters SSR
+        // only the first chunk (publicImageCount=3 + deferredMedia
+        // params); fetch the signed remainder and append its slice
+        // images in returned order. FAIL-SOFT by contract: any
+        // continuation refusal (403 Turnstile gate included) keeps the
+        // SSR chunk exactly as-is — never traps the entry. Slice pieces
+        // are flat-appended (the DTO list is flat image URLs; the
+        // canvas/maps watermark layer is not expressible and unneeded
+        // for image loading).
+        if continuation_needed(html) {
+            if let Some((token, np, split)) = deferred_params(html) {
+                let cont_cid: Option<&'static str> = ar_route
+                    .and_then(|route| route.rsplit('-').next())
+                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                    .or_else(|| {
+                        p_chapter.filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                    });
+                if let Some(cid) = cont_cid {
+                    let extra =
+                        fetch_continuation_images(base, cid, token, np, split, effective_url);
+                    for i in 0..extra.len() {
+                        let u = extra.get_str(i);
+                        if find_index_str(&urls, u).is_none() {
+                            urls.push(crate::arena_copy(u.as_bytes()));
+                        }
+                    }
+                }
+            }
+        }
         write_pages_from_list(&mut w, &urls, chapter_url);
         w.push(b']');
         return w.packed();

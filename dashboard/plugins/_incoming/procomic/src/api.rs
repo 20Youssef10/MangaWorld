@@ -6,7 +6,8 @@
 // with the builtin's Turnstile-interstitial detection.
 
 use crate::helpers::{
-    clean_text, encode_for_url, find_index_str, is_interstitial_html, message_is_turnstile,
+    clean_text, encode_for_url, find_index_str, form_encode, is_interstitial_html,
+    message_is_turnstile,
 };
 use crate::host::{fetch_opt_h, json_headers, parse_doc, select_attr, select_text};
 use crate::json::{StrList, Writer};
@@ -412,6 +413,163 @@ fn appify_chapters_url(url: &'static str) -> &'static str {
         }
     }
     url
+}
+
+// ─── Lazy continuation (deferred media) ──────────────────────────────────────
+//
+// Live contract (browser-analysis procomic.md addendum 2026-12-14,
+// wire-verified): long chapters SSR only the first chunk (publicImageCount
+// = 3) plus a `protectionV2`/`deferredMedia` block; scrolling fires
+//   GET /chapter-deferred-media/{chapterId}?token=…&np=…&split=…
+//   Accept: application/json
+// Param sourcing (pinned live 2026-12-14 by direct probe): all three run
+// from the SSR payload's `deferredMedia` object — token = its `token`
+// (signed JWT, never hardcoded), split = its `splitIndex`, np = the last
+// path segment of `networkProbe.probe` (the only candidate that returned
+// 200; chapterId/timing-tail/omitted all drew the 403 turnstile shape).
+// Success body: `data = body.data ?? body`, `data.images` = slice URLs
+// (img1–img4.procomic.im/i/…), `data.maps`/`pass`/`readerNetwork` are the
+// canvas-watermark layer (not flat-list content). Observed failure mode:
+// 403 `{error, turnstileMode}` (intermittent Turnstile gate). Continuation
+// NEVER traps the entry: any refusal/malformed/error body fails soft to
+// the SSR chunk exactly as before this feature.
+
+/// Reads a JSON string value after `needle` (first `"`…`"` span, escape-aware
+/// enough for the token/URL alphabets in the deferred block).
+fn json_string_after(haystack: &str, needle: &str) -> Option<&'static str> {
+    let start = haystack.find(needle)? + needle.len();
+    let rest = &haystack[start..];
+    let end = rest.find('"')?;
+    if end == 0 {
+        return None;
+    }
+    // SAFETY of 'static: html is an arena string (scan pattern).
+    let s: &'static str = unsafe { core::mem::transmute::<&str, &'static str>(&rest[..end]) };
+    Some(s)
+}
+
+fn json_u64_after(haystack: &str, needle: &str) -> Option<&'static str> {
+    let start = haystack.find(needle)? + needle.len();
+    let rest = haystack[start..].trim_start();
+    let bytes = rest.as_bytes();
+    let mut n = 0usize;
+    while n < bytes.len() && bytes[n].is_ascii_digit() {
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    // SAFETY of 'static: html is an arena string (scan pattern).
+    let s: &'static str = unsafe { core::mem::transmute::<&str, &'static str>(&rest[..n]) };
+    Some(s)
+}
+
+/// (token, np, split) from the SSR payload's `deferredMedia` object, or
+/// None when the block/params are absent (short chapters, older payloads).
+pub(crate) fn deferred_params(html: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let start = html.find("deferredMedia")?;
+    let seg = &html[start..];
+    let token = json_string_after(seg, "\"token\":\"")?;
+    let split = json_u64_after(seg, "\"splitIndex\":")?;
+    let probe = json_string_after(seg, "\"probe\":\"")?;
+    let np = probe.rsplit('/').next()?;
+    if token.is_empty() || np.is_empty() {
+        return None;
+    }
+    Some((token, np, split))
+}
+
+/// Continuation is needed when the SSR chunk is partial: the sentinel
+/// text is client-injected (absent in raw SSR), so detection keys on
+/// `protectionV2.publicImageCount == 3` in the payload, with the sentinel
+/// string as a belt-and-braces alternative when present.
+pub(crate) fn continuation_needed(html: &str) -> bool {
+    if html.contains("سيتم تحميل بقية الصفحات") {
+        return true;
+    }
+    match json_u64_after(html, "\"publicImageCount\":") {
+        Some(n) => n == "3",
+        None => false,
+    }
+}
+
+/// One continuation GET → slice image URLs in returned order. FAIL-SOFT:
+/// every refusal (403 Turnstile gate, transport, malformed body, error
+/// shape `body.error ?? body.data.error`) yields an empty list so the
+/// caller keeps the SSR chunk. Entry shapes handled defensively per the
+/// addendum's client-parser description: strings, or `{url}`/`{src}`
+/// objects. URLs pass the same https fix_cover pipeline as covers
+/// (img1–img4 slice hosts are manifest-declared from the next version —
+/// the signing wave must land the host addition with this guest).
+pub(crate) fn fetch_continuation_images(
+    base: &str,
+    chapter_id: &str,
+    token: &str,
+    np: &str,
+    split: &str,
+    referer: &str,
+) -> StrList {
+    let mut out = StrList::new(1024);
+    let url = arena_concat(&[
+        base,
+        "/chapter-deferred-media/",
+        chapter_id,
+        "?token=",
+        form_encode(token),
+        "&np=",
+        form_encode(np),
+        "&split=",
+        form_encode(split),
+    ]);
+    let headers = json_headers(&[("Accept", "application/json"), ("Referer", referer)]);
+    let body = match fetch_opt_h(&url, headers) {
+        Some(b) => b,
+        None => return out,
+    };
+    if first_non_ws(body) != b'{' {
+        return out;
+    }
+    if obj_get(body, 0, "error").kind != Kind::Missing {
+        return out;
+    }
+    let data = obj_get(body, 0, "data");
+    let root = if data.kind == Kind::Obj {
+        if obj_get(body, data.start, "error").kind != Kind::Missing {
+            return out;
+        }
+        data.start
+    } else {
+        0
+    };
+    let images = obj_get(body, root, "images");
+    if images.kind != Kind::Arr {
+        return out;
+    }
+    let n = arr_len(body, images.start);
+    for i in 0..n {
+        let el = arr_elem(body, images.start, i);
+        let raw: &'static str = if el.kind == Kind::Str {
+            val_str(body, el)
+        } else if el.kind == Kind::Obj {
+            let u = obj_str(body, el.start, "url");
+            if u.trim().is_empty() {
+                obj_str(body, el.start, "src")
+            } else {
+                u
+            }
+        } else {
+            continue;
+        };
+        let t = raw.trim();
+        if t.is_empty() || t.starts_with("data:") {
+            continue;
+        }
+        let fixed = appify_chapters_url(crate::helpers::fix_cover(base, encode_for_url(t)));
+        if !fixed.is_empty() {
+            out.push(arena_copy(fixed.as_bytes()));
+        }
+    }
+    out
 }
 
 pub(crate) fn scan_avif_urls(html: &str) -> StrList {
