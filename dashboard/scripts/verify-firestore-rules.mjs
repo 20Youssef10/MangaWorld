@@ -12,7 +12,7 @@
  * Exits non-zero on the first failed assertion (CI gate).
  */
 import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";import { readFileSync } from "node:fs";
-import { doc, setDoc, getDoc, deleteDoc, collection, query, where, orderBy, limit, getDocs, writeBatch, FieldPath } from "firebase/firestore";
+import { doc, setDoc, getDoc, deleteDoc, collection, query, where, orderBy, limit, getDocs, writeBatch, documentId } from "firebase/firestore";
 
 const PROJECT_ID = process.env.FIRESTORE_EMULATOR_PROJECT_ID ?? "mangaworld-live-260519";
 const STATUSES = ["reading", "completed", "plan_to_read", "on_hold", "dropped"];
@@ -212,7 +212,7 @@ async function main() {
     check("owner readMark get succeeds", true);
     const markList = await assertSucceeds(getDocs(query(
       collection(doc(ownerDb, "users", "owner-uid"), "readMarks"),
-      orderBy(FieldPath.documentId()), limit(1000)
+      orderBy(documentId()), limit(1000)
     )));
     check("owner readMark list succeeds (fetchAllCollection shape)", markList.docs.length === 1);
     const markBatch = writeBatch(ownerDb);
@@ -236,7 +236,7 @@ async function main() {
     check("other user's readMark write is denied", true);
     await assertFails(getDocs(query(
       collection(doc(visitorDb, "users", "owner-uid"), "readMarks"),
-      orderBy(FieldPath.documentId()), limit(1000)
+      orderBy(documentId()), limit(1000)
     )));
     check("other user's readMark list is denied", true);
 

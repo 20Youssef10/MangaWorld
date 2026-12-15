@@ -264,7 +264,7 @@ internal object DownloadStorage {
             if (!isDescendant(root, target)) return@forEach
             val deleted = runCatching { target.deleteRecursively() }.getOrDefault(false)
             if (!deleted && target.exists()) {
-                android.util.Log.w("DownloadStorage", "Account-switch directory delete failed (name hash ${target.name.hashCode()})")
+                runCatching { android.util.Log.w("DownloadStorage", "Account-switch directory delete failed (name hash ${target.name.hashCode()})") }
             }
         }
     }
