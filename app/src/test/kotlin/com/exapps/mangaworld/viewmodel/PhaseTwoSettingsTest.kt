@@ -18,7 +18,9 @@ import com.exapps.mangaworld.domain.repository.SecurityRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.presentation.profile.DeleteReauthMethod
 import com.exapps.mangaworld.presentation.profile.ProfileSettingsViewModel
+import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.AuthResult
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseUser
@@ -34,6 +36,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -302,6 +305,13 @@ class PhaseTwoSettingsTest {
     // ─── Wave-2B deletion: re-auth -> server purge -> local wipe ────────
 
     private fun stubDeleteUser(reauthOk: Boolean, serverCode: Int): FirebaseUser {
+        // EmailAuthProvider.getCredential builds a credential holding an
+        // android.net.Uri — the stub android.jar throws on Uri.parse in JVM
+        // tests, which would fail re-auth before the mock is even reached
+        // (and made the reauth-failure test pass vacuously). Stub the factory.
+        mockkObject(EmailAuthProvider)
+        every { EmailAuthProvider.getCredential(any(), any()) } returns
+            mockk<AuthCredential>(relaxed = true)
         val user = mockk<FirebaseUser>(relaxed = true)
         every { auth.currentUser } returns user
         every { user.uid } returns "u1"

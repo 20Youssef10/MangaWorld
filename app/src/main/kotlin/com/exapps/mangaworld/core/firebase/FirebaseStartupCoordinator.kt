@@ -438,7 +438,13 @@ class FirebaseStartupCoordinator @Inject constructor(
             val passed = gateMutex.withLock {
                 val ok = handleAccountSwitch(uid)
                 if (ok) {
-                    _pendingGateUid.value = null
+                    // Only a NAMED arrival passes/clears the gate. A guest
+                    // arrival parks pendingGateUid on the retained named uid
+                    // (handleAccountSwitch) — clearing it here would silently
+                    // unfreeze the previous library for the next arrival.
+                    val namedArrival =
+                        sessionManager.currentUser()?.takeIf { !it.isAnonymous }?.uid == uid
+                    if (namedArrival) _pendingGateUid.value = null
                     gatedUid = uid
                     mergeAndPushForUid(uid)
                 }
