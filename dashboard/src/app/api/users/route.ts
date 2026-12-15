@@ -333,7 +333,7 @@ export async function DELETE(request: NextRequest) {
       ) {
         return NextResponse.json({ error: "طلب مرفوض" }, { status: 403 });
       }
-      const rl = await consumeRateLimit(`account-delete:${user.uid}`, 5, 60 * 1000);
+      const rl = await consumeRateLimit("account-delete", user.uid, 5, 60 * 1000);
       if (!rl.allowed) {
         return NextResponse.json({ error: "تم إرسال عدد كبير من المحاولات. حاول مرة أخرى لاحقاً." }, { status: 429 });
       }

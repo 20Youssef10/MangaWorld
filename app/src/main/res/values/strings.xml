@@ -970,12 +970,12 @@
     <string name="cloud_sync_restore_truncated_refused">This restore is unavailable because the cloud preview is incomplete. Merge remains available.</string>
     <string name="cloud_sync_restore_confirm_title">Confirm restore</string>
     <string name="cloud_sync_restore_strategy_label">Strategy: %s</string>
-    <string name="cloud_sync_restore_counts_annotations">Annotations: %s local / %s cloud</string>
-    <string name="cloud_sync_restore_counts_read_marks">Read marks: %s local / %s cloud</string>
+    <string name="cloud_sync_restore_counts_annotations">Annotations: %1$s local / %2$s cloud</string>
+    <string name="cloud_sync_restore_counts_read_marks">Read marks: %1$s local / %2$s cloud</string>
     <string name="cloud_sync_restore_confirm_overwrite">Items that exist only on this device will be deleted here, and the cloud library will replace your local library.</string>
     <string name="cloud_sync_restore_confirm_keep_local">Items that exist only in the cloud will be deleted from the cloud; this device keeps its library.</string>
     <string name="cloud_sync_restore_confirm_merge">Local and cloud items will be combined. Nothing is deleted.</string>
-    <string name="cloud_sync_restore_confirm_snapshot_note">A safety snapshot of this device'\''s library is saved before anything changes.</string>
+    <string name="cloud_sync_restore_confirm_snapshot_note">A safety snapshot of this device\'s library is saved before anything changes.</string>
     <string name="cloud_sync_saving_profile">Saving profile…</string>
     <string name="cloud_sync_profile_saved">Profile saved</string>
     <string name="cloud_sync_profile_failed">Profile save failed</string>
