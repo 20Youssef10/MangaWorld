@@ -26,7 +26,7 @@ private const val TAG = "RemoteConfig"
  * `/releases/latest` resolves to the newest published release (the one that
  * carries the fixed images).
  */
-const val DEFAULT_UPDATE_URL = "https://github.com/shinzero-code-test/MangaWorldApp/releases/latest"
+const val DEFAULT_UPDATE_URL = "https://github.com/20Youssef10/MangaWorld/releases/latest"
 
 /**
  * The published in-app update policy (Remote Config).
@@ -82,6 +82,28 @@ class FirebaseRemoteConfigManager @Inject constructor(
 
     fun pluginKillSwitchJson(): String? = _pluginKillSwitchJson.value.ifBlank { null }
 
+    /**
+     * Wave-1F (FE-06): control-signed kill-switch envelope transport
+     * (`plugin_kill_switch_signed`). Read-only addition — the legacy
+     * `plugin_kill_switch` key above is never reshaped (old builds would
+     * read an envelope as a valid empty policy). Present-valid supersedes
+     * legacy in `PluginKillSwitch.resolveResult`; present-invalid fails
+     * closed there.
+     */
+    private val _pluginKillSwitchSignedJson = MutableStateFlow("")
+    val pluginKillSwitchSignedJson: StateFlow<String> = _pluginKillSwitchSignedJson.asStateFlow()
+
+    fun pluginKillSwitchSignedJson(): String? = _pluginKillSwitchSignedJson.value.ifBlank { null }
+
+    /**
+     * Wave-1F (FE-05): control-signed key-revocation transport
+     * (`plugin_key_revocation_signed`, `PluginTrust.parseKeyRevocationResult`).
+     */
+    private val _pluginKeyRevocationSignedJson = MutableStateFlow("")
+    val pluginKeyRevocationSignedJson: StateFlow<String> = _pluginKeyRevocationSignedJson.asStateFlow()
+
+    fun pluginKeyRevocationSignedJson(): String? = _pluginKeyRevocationSignedJson.value.ifBlank { null }
+
     /** Effective verification keys: pinned always, RC additions only when cross-signed. */
     fun pluginTrustedKeys(): Map<String, ByteArray> =
         com.exapps.mangaworld.core.source.plugins.PluginTrust.resolveTrustedKeys(
@@ -122,6 +144,8 @@ class FirebaseRemoteConfigManager @Inject constructor(
     private fun staticDefaults(): Map<String, Any> = mapOf(
         "plugin_key_rotation" to "",
         "plugin_kill_switch" to "",
+        "plugin_kill_switch_signed" to "",
+        "plugin_key_revocation_signed" to "",
         // ── In-app update gate (v9.8.0) ──────────────────────────────────
         // Empty = "no constraint": a missing / un-fetched / typo'd value
         // must never block the app for the whole fleet. `update_url` points
@@ -157,6 +181,8 @@ class FirebaseRemoteConfigManager @Inject constructor(
         remoteConfig.setDefaultsAsync(staticDefaults()).await()
         _pluginRotationJson.value = remoteConfig.getString("plugin_key_rotation")
         _pluginKillSwitchJson.value = remoteConfig.getString("plugin_kill_switch")
+        _pluginKillSwitchSignedJson.value = remoteConfig.getString("plugin_kill_switch_signed")
+        _pluginKeyRevocationSignedJson.value = remoteConfig.getString("plugin_key_revocation_signed")
         // ── In-app update gate (v9.8.0) ───────────────────────────────────
         // Blank values are preserved as blanks (not coerced to a version):
         // "no minimum" must stay distinguishable from "minimum = 0".

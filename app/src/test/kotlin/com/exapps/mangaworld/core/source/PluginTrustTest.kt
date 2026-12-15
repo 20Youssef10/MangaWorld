@@ -27,6 +27,21 @@ class PluginTrustTest {
     }
 
     @Test
+    fun controlPinIsSeparateFromManifestPins() {
+        // FE-05 capability separation: official-2 is pinned ONLY as a
+        // control key and must never appear in the manifest pin set.
+        val control = PluginTrust.pinnedControlKeys()
+        assertEquals(setOf(PluginTrust.OFFICIAL2_KEY_ID), control.keys)
+        assertEquals(32, control.getValue(PluginTrust.OFFICIAL2_KEY_ID).size)
+        assertFalse(PluginTrust.pinnedKeys().containsKey(PluginTrust.OFFICIAL2_KEY_ID))
+        assertTrue(PluginTrust.isControlSigner(PluginTrust.OFFICIAL2_KEY_ID, control))
+        assertFalse(
+            "manifest key must not be accepted as a control signer",
+            PluginTrust.isControlSigner(PluginTrust.OFFICIAL_KEY_ID, control)
+        )
+    }
+
+    @Test
     fun freshnessGate() {
         val now = System.currentTimeMillis()
         assertTrue(PluginTrust.isFresh(nowIso(), now))

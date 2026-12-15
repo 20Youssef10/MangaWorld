@@ -52,6 +52,21 @@ interface EtagStore {
      */
     fun getUnresolved(): Set<String> = emptySet()
     fun setUnresolved(ids: Set<String>) = Unit
+
+    /**
+     * Wave-1F (FE-05/FE-06) monotonic high-water marks for control-signed
+     * payloads: highest accepted serial + canonical hash for the signed
+     * kill-switch envelope and for key revocations (separate namespaces).
+     * Defaults keep existing test fakes compiling with no persistence
+     * (serial 0 = nothing accepted yet; a valid payload re-accepts
+     * idempotently each sweep).
+     */
+    fun getKillSwitchSerial(): Long = 0L
+    fun getKillSwitchHash(): String? = null
+    fun setKillSwitchHighWater(serial: Long, hash: String) = Unit
+    fun getKeyRevocationSerial(): Long = 0L
+    fun getKeyRevocationHash(): String? = null
+    fun setKeyRevocationHighWater(serial: Long, hash: String) = Unit
 }
 
 @Singleton
@@ -73,9 +88,29 @@ class PrefsEtagStore @Inject constructor(
         prefs.edit().putStringSet(UNRESOLVED_KEY, ids.toSet()).apply()
     }
 
+    override fun getKillSwitchSerial(): Long = prefs.getLong(KILL_SERIAL_KEY, 0L)
+
+    override fun getKillSwitchHash(): String? = prefs.getString(KILL_HASH_KEY, null)
+
+    override fun setKillSwitchHighWater(serial: Long, hash: String) {
+        prefs.edit().putLong(KILL_SERIAL_KEY, serial).putString(KILL_HASH_KEY, hash).apply()
+    }
+
+    override fun getKeyRevocationSerial(): Long = prefs.getLong(REVOC_SERIAL_KEY, 0L)
+
+    override fun getKeyRevocationHash(): String? = prefs.getString(REVOC_HASH_KEY, null)
+
+    override fun setKeyRevocationHighWater(serial: Long, hash: String) {
+        prefs.edit().putLong(REVOC_SERIAL_KEY, serial).putString(REVOC_HASH_KEY, hash).apply()
+    }
+
     companion object {
         private const val KEY = "index_etag"
         private const val UNRESOLVED_KEY = "unresolved_ids"
+        private const val KILL_SERIAL_KEY = "kill_switch_signed_serial"
+        private const val KILL_HASH_KEY = "kill_switch_signed_hash"
+        private const val REVOC_SERIAL_KEY = "key_revocation_serial"
+        private const val REVOC_HASH_KEY = "key_revocation_hash"
     }
 }
 
@@ -253,7 +288,15 @@ class PluginSyncEngine @Inject constructor(
         killSwitchJson: String? = null,
         postSmoke: PostSmoke = PostSmoke.Network(),
         allowInsecure: Boolean = false,
-        baseDir: File
+        baseDir: File,
+        // Wave-1F dual-read (TRAILING params on purpose: positional
+        // mockk verifications of the old 7-arg shape must keep compiling
+        // and matching): signed envelope supersedes legacy when
+        // present-valid; revocation filters [trustedKeys] for this sweep.
+        // Defaults null keep existing callers (incl. out-of-scope screens)
+        // on the legacy lane unchanged.
+        signedKillSwitchJson: String? = null,
+        keyRevocationJson: String? = null
     ): SyncResult = syncMutex.withLock {
         // Gate 0 fleet telemetry: every sweep emits one aggregate report —
         // including 304 short-circuits (heartbeat) and transport aborts —
@@ -265,6 +308,8 @@ class PluginSyncEngine @Inject constructor(
                 host = host,
                 indexUrl = indexUrl,
                 killSwitchJson = killSwitchJson,
+                signedKillSwitchJson = signedKillSwitchJson,
+                keyRevocationJson = keyRevocationJson,
                 postSmoke = postSmoke,
                 allowInsecure = allowInsecure,
                 baseDir = baseDir
@@ -367,12 +412,67 @@ class PluginSyncEngine @Inject constructor(
             durationMs = durationMs
         )
 
+    /**
+     * Wave-1F dual-read kill-switch resolution with high-water
+     * persistence: a Valid signed envelope with a NEWER serial persists
+     * (serial, hash) before its policy is applied; idempotent replays
+     * (same serial+hash) and Ignored envelopes never move the mark.
+     */
+    private fun resolveKillPolicy(
+        legacyJson: String?,
+        signedJson: String?,
+        appVersion: String
+    ): PluginKillSwitch.ResolveResult {
+        val result = PluginKillSwitch.resolveResult(
+            legacyJson = legacyJson,
+            signedJson = signedJson,
+            highWaterSerial = etags.getKillSwitchSerial(),
+            highWaterHashHex = etags.getKillSwitchHash(),
+            appVersion = appVersion
+        )
+        if (result is PluginKillSwitch.ResolveResult.Valid) {
+            val envelope = result.signed
+            if (envelope != null && envelope.serial > etags.getKillSwitchSerial()) {
+                etags.setKillSwitchHighWater(envelope.serial, envelope.canonicalHashHex)
+            }
+        }
+        return result
+    }
+
+    /** Wave-1F key-revocation resolution with high-water persistence (same discipline as [resolveKillPolicy]). */
+    private fun resolveKeyRevocation(
+        revocationJson: String?,
+        appVersion: String
+    ): com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult {
+        val result = com.exapps.mangaworld.core.source.plugins.PluginTrust.parseKeyRevocationResult(
+            rcJson = revocationJson,
+            highWaterSerial = etags.getKeyRevocationSerial(),
+            highWaterHashHex = etags.getKeyRevocationHash(),
+            appVersion = appVersion
+        )
+        if (result is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Valid &&
+            result.revocation.serial > etags.getKeyRevocationSerial()
+        ) {
+            etags.setKeyRevocationHighWater(
+                result.revocation.serial, result.revocation.canonicalHashHex
+            )
+            log(
+                "key revocation accepted: serial=${result.revocation.serial} " +
+                    "revoked=${result.revocation.revokedKeyIds.joinToString(",")} " +
+                    "successor=${result.revocation.successorKeyId}"
+            )
+        }
+        return result
+    }
+
     @Suppress("LongParameterList")
     private suspend fun syncInner(
         trustedKeys: Map<String, ByteArray>,
         host: HostCapabilities,
         indexUrl: String = PluginDistribution.indexUrl(),
         killSwitchJson: String? = null,
+        signedKillSwitchJson: String? = null,
+        keyRevocationJson: String? = null,
         postSmoke: PostSmoke = PostSmoke.Network(),
         allowInsecure: Boolean = false,
         baseDir: File
@@ -380,16 +480,39 @@ class PluginSyncEngine @Inject constructor(
         // D8: the partial-sweep report of a CANCELLED sweep needs its own
         // clock — `sync()`'s start covers the whole call including this body.
         val sweepStart = System.currentTimeMillis()
-        val policy = when (val parsed = PluginKillSwitch.parseResult(killSwitchJson)) {
-            is PluginKillSwitch.ParseResult.Valid -> parsed.policy
-            PluginKillSwitch.ParseResult.Absent -> PluginKillSwitch.Policy.EMPTY
+        // Wave-1F: a present-but-malformed key revocation aborts the sweep
+        // (fail closed, same philosophy as an unreadable kill-switch); a
+        // valid one filters the manifest trust set for THIS sweep.
+        val effectiveTrustedKeys = when (
+            val revocation = resolveKeyRevocation(keyRevocationJson, host.appVersion)
+        ) {
+            is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Valid ->
+                com.exapps.mangaworld.core.source.plugins.PluginTrust.applyKeyRevocation(
+                    trustedKeys, revocation.revocation
+                )
+            com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Absent ->
+                trustedKeys
+            is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Ignored -> {
+                log("key revocation ignored: ${revocation.reason}")
+                trustedKeys
+            }
+            is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Malformed ->
+                throw IllegalStateException("key revocation malformed: ${revocation.reason}")
+        }
+        val policy = when (val resolved = resolveKillPolicy(killSwitchJson, signedKillSwitchJson, host.appVersion)) {
+            is PluginKillSwitch.ResolveResult.Valid -> resolved.policy
+            PluginKillSwitch.ResolveResult.Absent -> PluginKillSwitch.Policy.EMPTY
+            is PluginKillSwitch.ResolveResult.Ignored -> {
+                log("signed kill-switch ignored: ${resolved.reason}")
+                PluginKillSwitch.Policy.EMPTY
+            }
             // v9.2.5 (audit B11): a kill-switch that exists but cannot be read
             // must NOT degrade into "no policy" — that silently disables every
             // revocation and engine kill. Abort the sweep loudly instead (the
             // `sync()` tail records the abort + telemetry); nothing is installed
             // under an unreadable safety policy.
-            is PluginKillSwitch.ParseResult.Malformed ->
-                throw IllegalStateException("kill-switch malformed: ${parsed.reason}")
+            is PluginKillSwitch.ResolveResult.Malformed ->
+                throw IllegalStateException("kill-switch malformed: ${resolved.reason}")
         }
         // Revocations first (cheap, local, fail-closed), then engine kills on
         // actives: an UpToDate short-circuit must never let a killed engine
@@ -462,12 +585,13 @@ class PluginSyncEngine @Inject constructor(
                     syncEntry(
                         entry = entry,
                         indexUrl = indexUrl,
-                        trustedKeys = trustedKeys,
+                        trustedKeys = effectiveTrustedKeys,
                         host = host,
                         policy = policy,
                         postSmoke = postSmoke,
                         allowInsecure = allowInsecure,
-                        baseDir = baseDir
+                        baseDir = baseDir,
+                        forceReverify = effectiveTrustedKeys != trustedKeys
                     )
                 }.getOrElse { e ->
                     // v9.1.5: fleet builds minify class names AND many throws carry
@@ -739,7 +863,10 @@ class PluginSyncEngine @Inject constructor(
         policy: PluginKillSwitch.Policy,
         postSmoke: PostSmoke,
         allowInsecure: Boolean,
-        baseDir: File
+        baseDir: File,
+        // Wave-1F: a key revocation changed the effective trust set this
+        // sweep — UpToDate must not skip re-verification under it.
+        forceReverify: Boolean = false
     ): EntryOutcome {
         if (PluginKillSwitch.isRevoked(policy, entry.id, entry.version)) {
             applyKillSwitch(PluginKillSwitch.Policy(revoked = listOf(
@@ -775,12 +902,16 @@ class PluginSyncEngine @Inject constructor(
                 // sweep declared there was nothing to do. Re-drive the install
                 // instead; persistVerified repairs the torn dir idempotently.
                 if (registry.pluginFor(entry.id) != null &&
-                    !isHeldManagedMigrationCandidate(record, entry.id)
+                    !isHeldManagedMigrationCandidate(record, entry.id) &&
+                    !forceReverify
                 ) {
                     return EntryOutcome.UpToDate
                 }
                 log(
-                    if (registry.pluginFor(entry.id) == null) {
+                    if (forceReverify) {
+                        "sync ${entry.id}: trust set changed (key revocation) — " +
+                            "re-verifying v$current under current keys"
+                    } else if (registry.pluginFor(entry.id) == null) {
                         "sync ${entry.id}: record claims v$current but nothing is " +
                             "registered — re-driving the install"
                     } else {
@@ -1340,16 +1471,43 @@ class PluginSyncEngine @Inject constructor(
         trustedKeys: Map<String, ByteArray>,
         host: HostCapabilities,
         killSwitchJson: String? = null,
-        postSmoke: PostSmoke = PostSmoke.Network()
+        postSmoke: PostSmoke = PostSmoke.Network(),
+        // Wave-1F dual-read (TRAILING: positional compat, see sync()).
+        signedKillSwitchJson: String? = null,
+        keyRevocationJson: String? = null
     ): ApproveOutcome = syncMutex.withLock { withContext(io) {
         // v9.2.5 (audit B11): the policy is read FIRST, before any record or
         // payload inspection — an unreadable kill-switch must block approval
         // outright, not only when the rest of the state happens to line up.
-        val policy = when (val parsed = PluginKillSwitch.parseResult(killSwitchJson)) {
-            is PluginKillSwitch.ParseResult.Valid -> parsed.policy
-            PluginKillSwitch.ParseResult.Absent -> PluginKillSwitch.Policy.EMPTY
-            is PluginKillSwitch.ParseResult.Malformed ->
+        // Wave-1F: dual-read resolution (signed supersedes legacy when
+        // present-valid; present-invalid holds, same as legacy Malformed).
+        val policy = when (val resolved = resolveKillPolicy(killSwitchJson, signedKillSwitchJson, host.appVersion)) {
+            is PluginKillSwitch.ResolveResult.Valid -> resolved.policy
+            PluginKillSwitch.ResolveResult.Absent -> PluginKillSwitch.Policy.EMPTY
+            is PluginKillSwitch.ResolveResult.Ignored -> {
+                log("signed kill-switch ignored: ${resolved.reason}")
+                PluginKillSwitch.Policy.EMPTY
+            }
+            is PluginKillSwitch.ResolveResult.Malformed ->
                 return@withContext ApproveOutcome.Held("kill-switch unreadable")
+        }
+        // Wave-1F: a valid key revocation filters the keys this approval
+        // verifies under; a malformed one holds (fail closed).
+        val effectiveTrustedKeys = when (
+            val revocation = resolveKeyRevocation(keyRevocationJson, host.appVersion)
+        ) {
+            is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Valid ->
+                com.exapps.mangaworld.core.source.plugins.PluginTrust.applyKeyRevocation(
+                    trustedKeys, revocation.revocation
+                )
+            com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Absent ->
+                trustedKeys
+            is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Ignored -> {
+                log("key revocation ignored: ${revocation.reason}")
+                trustedKeys
+            }
+            is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Malformed ->
+                return@withContext ApproveOutcome.Held("key revocation unreadable")
         }
         val record = indexStore.get(id) ?: return@withContext ApproveOutcome.Unknown
         val version = record.activeVersion
@@ -1373,7 +1531,7 @@ class PluginSyncEngine @Inject constructor(
         val manifest = when (
             val v = pluginStore.verify(
                 manifestBytes = manifestBytes,
-                trustedKeys = trustedKeys,
+                trustedKeys = effectiveTrustedKeys,
                 host = host,
                 // v9.2.5 (audit B7): these are STORED bytes already verified at
                 // acquisition. Freshness gates acquisition only — enforcing it here

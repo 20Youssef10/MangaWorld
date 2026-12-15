@@ -42,28 +42,34 @@ internal class ChicoryGuestEngine(
     private val maxGuestMemoryPages: Int = WasmContract.WASM_MAX_GUEST_MEMORY_PAGES
 ) : GuestEngine {
 
-    // Same shared-state flaw as the former WamrGuestEngine shape (fixed
-    // there with TerminationTracker): a single-slot thread reference lets a
-    // concurrent call overwrite the timeout target and a finally-block
-    // null-out another call's registration. Track the SET of executing
-    // threads instead; onTimeout interrupts a snapshot of all of them
-    // (the runner watchdog names no specific call — same semantics as the
-    // production terminate-all).
-    private val executingThreads = java.util.concurrent.ConcurrentHashMap.newKeySet<Thread>()
+    // FE-04: executing threads keyed by the runner-allocated token, so
+    // onTimeout(token) interrupts ONLY that call's thread (the former
+    // set-wide interrupt was the test twin of production terminate-all).
+    private val executingThreads = java.util.concurrent.ConcurrentHashMap<Long, Thread>()
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    override fun onTimeout() {
-        executingThreads.toList().forEach { it.interrupt() }
+    override fun onTimeout(token: Long) {
+        executingThreads[token]?.interrupt()
     }
 
-    override fun invokeGuest(entryId: Int, ctxBytes: ByteArray, session: WasmBridgeSession): ByteArray {
+    override fun terminateAll() {
+        executingThreads.values.toList().forEach { it.interrupt() }
+    }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) terminateAll()
+    }
+
+    override fun invokeGuest(entryId: Int, ctxBytes: ByteArray, session: WasmBridgeSession, token: Long): ByteArray {
+        if (closed.get()) throw CancellationException("wasm engine closed")
         val self = Thread.currentThread()
-        executingThreads.add(self)
+        executingThreads[token] = self
         try {
             return invokeGuestInternal(entryId, ctxBytes, session)
         } catch (e: ChicoryInterruptedException) {
             throw CancellationException("wasm interrupted")
         } finally {
-            executingThreads.remove(self)
+            executingThreads.remove(token)
             Thread.interrupted()
         }
     }

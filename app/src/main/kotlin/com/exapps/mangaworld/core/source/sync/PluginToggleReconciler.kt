@@ -80,6 +80,8 @@ class PluginToggleReconciler @Inject constructor(
                     trustedKeys = trustKeys.current(),
                     host = PluginTrust.productionCapabilities(BuildConfig.VERSION_NAME),
                     killSwitchJson = remoteConfig.pluginKillSwitchJson(),
+                    signedKillSwitchJson = remoteConfig.pluginKillSwitchSignedJson(),
+                    keyRevocationJson = remoteConfig.pluginKeyRevocationSignedJson(),
                     postSmoke = PostSmoke.Network()
                 )
             }.getOrElse {

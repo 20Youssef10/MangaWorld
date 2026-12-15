@@ -38,6 +38,16 @@ import javax.inject.Singleton
  * invisible until something forced a re-read (the "tap refresh N times"
  * report).
  */
+/**
+ * A scraper owning a releasable native/module resource (WAMR guest
+ * module). The registry closes it when the registration is displaced
+ * (supersede/remove/clear) so `destroyModule` actually fires on runner
+ * swap (OVER-08) instead of leaking one parsed module per swap.
+ */
+interface RunnerCloser {
+    fun closeRunner()
+}
+
 @Singleton
 class SourceRegistry @Inject constructor(
     builtins: Map<String, @JvmSuppressWildcards SourcePlugin>
@@ -60,6 +70,21 @@ class SourceRegistry @Inject constructor(
 
     private fun mutated() {
         _revision.update { it + 1 }
+    }
+
+    /**
+     * Releases a displaced registration's runner resources. Never closes
+     * the seeded plugin for [id] — a seeded instance stays restorable via
+     * [clearOverride]. Close failures are swallowed: displacement must
+     * never fail because teardown hiccuped.
+     */
+    private fun closeDisplaced(id: String, previous: SourcePlugin?) {
+        if (previous == null || previous === seededBuiltins[id]) return
+        try {
+            (previous.scraper as? RunnerCloser)?.closeRunner()
+        } catch (_: Exception) {
+            // Teardown best-effort only.
+        }
     }
 
     sealed interface RegisterOutcome {
@@ -103,6 +128,7 @@ class SourceRegistry @Inject constructor(
         if (seeded != null) active[id] = seeded else active.remove(id)
         verifiedIds.remove(id)
         mutated()
+        closeDisplaced(id, current)
         return true
     }
 
@@ -133,6 +159,7 @@ class SourceRegistry @Inject constructor(
         active.remove(id)
         verifiedIds.remove(id)
         mutated()
+        closeDisplaced(id, current)
         return true
     }
 
@@ -157,6 +184,7 @@ class SourceRegistry @Inject constructor(
         active[id] = plugin
         verifiedIds += id
         mutated()
+        if (previous !== plugin) closeDisplaced(id, previous)
         return if (previous == null) {
             RegisterOutcome.Installed
         } else {
@@ -175,6 +203,7 @@ class SourceRegistry @Inject constructor(
         if (seeded != null) active[id] = seeded else active.remove(id)
         verifiedIds.remove(id)
         mutated()
+        closeDisplaced(id, current)
         return true
     }
 

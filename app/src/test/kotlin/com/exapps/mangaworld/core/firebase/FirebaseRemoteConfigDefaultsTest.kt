@@ -84,6 +84,9 @@ class FirebaseRemoteConfigDefaultsTest {
         assertTrue(fake.defaults.containsKey("update_url"))
         assertTrue(fake.defaults.containsKey("plugin_kill_switch"))
         assertTrue(fake.defaults.containsKey("plugin_key_rotation"))
+        // Wave-1F signed transports are seeded inert (empty = absent).
+        assertTrue(fake.defaults.containsKey("plugin_kill_switch_signed"))
+        assertTrue(fake.defaults.containsKey("plugin_key_revocation_signed"))
         // Removed keys must not be re-seeded: the home layout is hardcoded,
         // there is no remote banner, engagement tiers are compile-time
         // constants, and banned-keywords moderation is server-side only
@@ -127,11 +130,15 @@ class FirebaseRemoteConfigDefaultsTest {
         fake.fetched["min_supported_version"] = "9.0.0"
         fake.fetched["latest_version"] = "10.0.0"
         fake.fetched["plugin_kill_switch"] = """{"v":1}"""
+        fake.fetched["plugin_kill_switch_signed"] = """{"v":1,"serial":1}"""
+        fake.fetched["plugin_key_revocation_signed"] = """{"v":1,"serial":1}"""
         val manager = manager(fake)
         manager.refresh()
 
         assertEquals("9.0.0", manager.updateGateConfig.value.minSupportedVersion)
         assertEquals("10.0.0", manager.updateGateConfig.value.latestVersion)
         assertEquals("""{"v":1}""", manager.pluginKillSwitchJson())
+        assertEquals("""{"v":1,"serial":1}""", manager.pluginKillSwitchSignedJson())
+        assertEquals("""{"v":1,"serial":1}""", manager.pluginKeyRevocationSignedJson())
     }
 }

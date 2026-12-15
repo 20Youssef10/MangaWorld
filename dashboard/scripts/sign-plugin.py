@@ -217,6 +217,12 @@ REPO = os.path.normpath(
 )
 DASH_PIN = "o01gRyLfjV9Zxuo8rOxYB/kdMvPt9mLHbv/tKN9k9FM="
 SIGNING_KEY_ID = "official-1"
+# Wave-1F (FE-05/FE-06) CONTROL pin: signature-verification capability ONLY
+# for signed kill-switch envelopes + key revocations. This signer must
+# REFUSE a manifest signed with it (Gate 4 below derives the key and
+# compares against DASH_PIN), and the app rejects it the same way.
+CONTROL_KEY_ID = "official-2"
+CONTROL_PIN = "MlUrv3qvorZ1gpGU6yFBcm3Ai2WhJ9TpkD6PyYbPGsQ="
 
 # Mirrors of the device-side constants (ManifestParser.kt / PluginTrust.kt /
 # ScriptContract.kt). WHY duplicated here: this tool is the last cheap place to
@@ -796,6 +802,38 @@ def cmd_selftest():
                 "local keypair != pinned dashboard key"
             )
             print("keypair check: private derives the pinned public key")
+    # 4b. Wave-1F control pin: present in both mirrors, and derivation-checked
+    # against the local custody copy when it exists (never printed).
+    for label, rel in (
+        (
+            "PluginTrust.kt",
+            "app/src/main/kotlin/com/exapps/mangaworld/core/source/plugins/PluginTrust.kt",
+        ),
+        ("plugin-keys.ts", "dashboard/lib/plugin-keys.ts"),
+    ):
+        text = open(os.path.join(REPO, rel), encoding="utf-8").read()
+        assert CONTROL_PIN in text, "official-2 control pin missing in %s" % label
+    print("control-pin check: official-2 pin present in app + dashboard mirrors")
+    ctrl_seed_path = os.path.join(
+        REPO, "tmp/secrets/plugin-signing-official-2/PRIVATE_KEY.b64"
+    )
+    ctrl_pub_path = os.path.join(
+        REPO, "tmp/secrets/plugin-signing-official-2/PUBLIC_KEY.b64"
+    )
+    if os.path.exists(ctrl_seed_path) and os.path.exists(ctrl_pub_path):
+        ctrl_priv = load_private_key(ctrl_seed_path)
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        ctrl_derived = ctrl_priv.public_key().public_bytes(
+            Encoding.Raw, PublicFormat.Raw
+        )
+        assert ctrl_derived == base64.b64decode(open(ctrl_pub_path).read().strip()), (
+            "local official-2 keypair mismatch"
+        )
+        assert ctrl_derived == base64.b64decode(CONTROL_PIN), (
+            "local official-2 keypair != pinned control key"
+        )
+        print("control-keypair check: private derives the pinned control public key")
     print("SELFTEST PASS")
 
 
@@ -900,6 +938,13 @@ def cmd_sign(manifest_path, js_path, key_path, out_path, wasm_path="none"):
     # Gate 4 — the key we sign with must be the key the devices pin. A mismatch is
     # either a wrong --key file or an undocumented rotation; either way the bytes
     # would be distributed signed by a key no APK trusts.
+    if derived_pub == base64.b64decode(CONTROL_PIN):
+        refuse(
+            "private key derives the %s CONTROL pin — official-2 signs only "
+            "kill-switch envelopes + key revocations, never plugin manifests "
+            "(the app rejects official-2-signed manifests by construction)"
+            % CONTROL_KEY_ID
+        )
     if derived_pub != base64.b64decode(DASH_PIN):
         refuse(
             "private key does not derive the pinned %s public key — a rotated key must "
@@ -1218,6 +1263,8 @@ def cmd_check_published():
         text = open(os.path.join(REPO, rel), encoding="utf-8").read()
         if DASH_PIN not in text:
             fail("pinned key drift in %s" % label)
+        if CONTROL_PIN not in text:
+            fail("official-2 control pin drift in %s" % label)
     print("key pins agree across signer/dashboard/app")
 
     index_path = os.path.join(REPO, "dashboard/public/plugins/index.json")

@@ -43,6 +43,22 @@ object WasmBridgeDispatch {
         return id
     }
 
+    /**
+     * Allocates a fresh session/termination token WITHOUT registering
+     * (FE-04): `WasmRunner` allocates before dispatch so its watchdog can
+     * name exactly one call; the engine then [register]s the session
+     * under this token. Tokens come from the one global sequence, so
+     * concurrent runners/engines can never collide in this registry or
+     * in the shim's live-instance map.
+     */
+    fun allocateToken(): Long = nextId.getAndIncrement()
+
+    /** Registers [session] under a pre-allocated [token] (see [allocateToken]). */
+    fun register(session: WasmBridgeSession, token: Long): Long {
+        sessions[token] = session
+        return token
+    }
+
     fun unregister(handle: Long) {
         sessions.remove(handle)
     }

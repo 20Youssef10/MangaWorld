@@ -65,6 +65,37 @@ interface PluginTelemetry {
      * is wrong, so it has to be queryable, not just visible in a crash report.
      */
     fun logTrustReject(id: String, reason: String)
+
+    /**
+     * FE-22 queue-wait sample: time from runner submission until the guest
+     * thread actually started executing ([queueWaitMs]), plus total call
+     * wall time ([totalMs]). Default no-op so existing fakes stay valid;
+     * production emits a `wasm_queue_wait` analytics event. The guest pool
+     * size stays 2 (owner-deferred raise) — this exists to MEASURE whether
+     * a raise is warranted, not to enact one.
+     */
+    fun logWasmQueueWait(
+        pluginId: String,
+        entry: String,
+        version: Int,
+        queueWaitMs: Long,
+        totalMs: Long
+    ) {
+    }
+
+    /**
+     * FE-03 wedged-guest sample: a guest that ignored termination/interrupt
+     * through the bounded cleanup window and was abandoned on its pool
+     * thread. Default no-op; production emits `wasm_guest_wedged`.
+     */
+    fun logWasmWedged(
+        pluginId: String,
+        entry: String,
+        version: Int,
+        timeoutMs: Long,
+        cleanupMs: Long
+    ) {
+    }
 }
 
 /**
@@ -191,6 +222,52 @@ class FirebasePluginTelemetry @Inject constructor(
         analytics.logEvent(
             name = "plugin_trust_reject",
             params = mapOf("plugin_id" to id, "reason" to reason.take(40))
+        )
+    }
+
+    override fun logWasmQueueWait(
+        pluginId: String,
+        entry: String,
+        version: Int,
+        queueWaitMs: Long,
+        totalMs: Long
+    ) {
+        telemetry.crashlyticsLog(
+            "wasm_queue_wait id=$pluginId entry=$entry v=$version " +
+                "queueWaitMs=$queueWaitMs totalMs=$totalMs"
+        )
+        analytics.logEvent(
+            name = "wasm_queue_wait",
+            params = mapOf(
+                "plugin_id" to pluginId,
+                "entry" to entry.take(24),
+                "version" to version.toLong(),
+                "queue_wait_ms" to queueWaitMs.coerceAtLeast(0L),
+                "duration_ms" to totalMs.coerceAtLeast(0L)
+            )
+        )
+    }
+
+    override fun logWasmWedged(
+        pluginId: String,
+        entry: String,
+        version: Int,
+        timeoutMs: Long,
+        cleanupMs: Long
+    ) {
+        telemetry.crashlyticsLog(
+            "wasm_guest_wedged id=$pluginId entry=$entry v=$version " +
+                "timeoutMs=$timeoutMs cleanupMs=$cleanupMs"
+        )
+        analytics.logEvent(
+            name = "wasm_guest_wedged",
+            params = mapOf(
+                "plugin_id" to pluginId,
+                "entry" to entry.take(24),
+                "version" to version.toLong(),
+                "timeout_ms" to timeoutMs.coerceAtLeast(0L),
+                "cleanup_ms" to cleanupMs.coerceAtLeast(0L)
+            )
         )
     }
 }

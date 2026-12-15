@@ -38,6 +38,8 @@ class PluginSyncWorker @AssistedInject constructor(
                 trustedKeys = remoteConfigManager.pluginTrustedKeys(),
                 host = PluginTrust.productionCapabilities(BuildConfig.VERSION_NAME),
                 killSwitchJson = remoteConfigManager.pluginKillSwitchJson(),
+                signedKillSwitchJson = remoteConfigManager.pluginKillSwitchSignedJson(),
+                keyRevocationJson = remoteConfigManager.pluginKeyRevocationSignedJson(),
                 baseDir = File(applicationContext.filesDir, "plugins")
             )
             // Outcome lines are logged inside the engine (single-sourced).

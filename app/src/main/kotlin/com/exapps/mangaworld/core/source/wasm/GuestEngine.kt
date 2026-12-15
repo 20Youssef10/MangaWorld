@@ -26,11 +26,30 @@ interface GuestEngine {
      * on the dedicated Wasm dispatcher. Throws the existing
      * `ScriptException` hierarchy (see [trapResultOrThrow]); timeouts are
      * signalled via [onTimeout] from another thread.
+     *
+     * [token] is allocated by `WasmRunner` before dispatch (FE-04) and is
+     * the session/termination identity for exactly this call: the WAMR
+     * backend registers [session] under it in `WasmBridgeDispatch` (it is
+     * the JNI session handle), the Chicory backend keys its executing-
+     * thread map by it. Concurrent calls on one engine therefore never
+     * share a termination target.
      */
-    fun invokeGuest(entryId: Int, ctxBytes: ByteArray, session: WasmBridgeSession): ByteArray
+    fun invokeGuest(entryId: Int, ctxBytes: ByteArray, session: WasmBridgeSession, token: Long): ByteArray
 
-    /** Best-effort termination of the currently executing guest, if any. */
-    fun onTimeout() {}
+    /** Terminates ONLY the in-flight call registered under [token] (FE-04). */
+    fun onTimeout(token: Long) {}
+
+    /** Teardown only: terminates every in-flight call. Runners must not use this for a single-call timeout. */
+    fun terminateAll() {}
+
+    /**
+     * Releases the loaded module (OVER-08: `destroyModule` was never
+     * called, leaking one parsed module per runner swap). Production
+     * refcounts in-flight invokes and unloads only at zero; the Chicory
+     * test engine's module is GC-owned, so its close is a flag/interrupt.
+     * Idempotent; invoking after close fails as cancellation.
+     */
+    fun close() {}
 }
 
 /** Loads (validates + compiles) one guest module into a per-runner engine. */

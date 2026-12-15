@@ -6,6 +6,7 @@ import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.plugins.PluginConfigKeys
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
+import com.exapps.mangaworld.core.source.plugins.RunnerCloser
 import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultMapping
@@ -103,7 +104,12 @@ class WasmScraper(
      * shared `ScriptLogger` singleton in production.
      */
     private val logger: ScriptLogger? = null
-) : MangaScraper {
+) : MangaScraper, RunnerCloser {
+
+    /** Registry displacement hook (OVER-08): releases the guest module. */
+    override fun closeRunner() {
+        (invoker as? WasmRunner)?.close()
+    }
 
     private val manifest: PluginManifest get() = pluginDescriptor
 

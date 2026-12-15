@@ -35,6 +35,18 @@ class TerminationTrackerTest {
     }
 
     @Test
+    fun terminateOneMarksOnlyTheNamedCall() {
+        val tracker = TerminationTracker()
+        val flagA = tracker.register(1L)
+        val flagB = tracker.register(2L)
+        assertTrue(tracker.terminateOne(1L))
+        assertTrue("named call A terminated", flagA.get())
+        assertFalse("concurrent call B must be unaffected (FE-04)", flagB.get())
+        assertFalse("unknown token is a no-op", tracker.terminateOne(99L))
+        assertFalse(flagB.get())
+    }
+
+    @Test
     fun terminateAllSnapshotsOnlyCurrentlyActiveTokens() {
         val tracker = TerminationTracker()
         val flagA = tracker.register(1L)

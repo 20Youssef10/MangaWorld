@@ -57,6 +57,15 @@ class ManifestParser(
             ?: return ManifestResult.Invalid(ManifestInvalidReason.MISSING_SIGNATURE, "no signature field")
         val parsed = PluginCrypto.parseSignatureHeader(signatureHeader)
             ?: return ManifestResult.Invalid(ManifestInvalidReason.MALFORMED_SIGNATURE, "bad signature shape")
+        // Capability separation (FE-05, Wave-1F): `official-2` is a CONTROL
+        // key (signed kill-switches + key revocations only). A manifest it
+        // signed must never verify, even if a caller mistakenly passes the
+        // all-pinned set as [trustedKeys] — reject before the key lookup.
+        if (parsed.keyId == PluginTrust.OFFICIAL2_KEY_ID) {
+            return ManifestResult.Invalid(
+                ManifestInvalidReason.UNKNOWN_KEY_ID, "control key ${parsed.keyId} cannot sign manifests"
+            )
+        }
         val publicKey = trustedKeys[parsed.keyId]
             ?: return ManifestResult.Invalid(
                 ManifestInvalidReason.UNKNOWN_KEY_ID, "unknown key ${parsed.keyId}"

@@ -30,11 +30,29 @@ class RecordingPluginTelemetry : PluginTelemetry {
 
     data class TrustReject(val id: String, val reason: String)
 
+    data class WasmQueueWait(
+        val pluginId: String,
+        val entry: String,
+        val version: Int,
+        val queueWaitMs: Long,
+        val totalMs: Long
+    )
+
+    data class WasmWedged(
+        val pluginId: String,
+        val entry: String,
+        val version: Int,
+        val timeoutMs: Long,
+        val cleanupMs: Long
+    )
+
     val syncs = mutableListOf<PluginSyncReport>()
     val bootstraps = mutableListOf<Bootstrap>()
     val healths = mutableListOf<Health>()
     val scriptCalls = mutableListOf<ScriptCall>()
     val trustRejects = mutableListOf<TrustReject>()
+    val wasmQueueWaits = mutableListOf<WasmQueueWait>()
+    val wasmWedged = mutableListOf<WasmWedged>()
 
     override fun logSync(report: PluginSyncReport) {
         syncs += report
@@ -68,11 +86,33 @@ class RecordingPluginTelemetry : PluginTelemetry {
         trustRejects += TrustReject(id, reason)
     }
 
+    override fun logWasmQueueWait(
+        pluginId: String,
+        entry: String,
+        version: Int,
+        queueWaitMs: Long,
+        totalMs: Long
+    ) {
+        wasmQueueWaits += WasmQueueWait(pluginId, entry, version, queueWaitMs, totalMs)
+    }
+
+    override fun logWasmWedged(
+        pluginId: String,
+        entry: String,
+        version: Int,
+        timeoutMs: Long,
+        cleanupMs: Long
+    ) {
+        wasmWedged += WasmWedged(pluginId, entry, version, timeoutMs, cleanupMs)
+    }
+
     fun clear() {
         syncs.clear()
         bootstraps.clear()
         healths.clear()
         scriptCalls.clear()
         trustRejects.clear()
+        wasmQueueWaits.clear()
+        wasmWedged.clear()
     }
 }

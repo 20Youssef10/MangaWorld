@@ -89,8 +89,17 @@ object WasmContract {
     /** `source.wasm` byte cap (freeze Q1), same value as `SCRIPT_MAX_BYTES`. */
     const val WASM_MAX_BYTES = ScriptContract.SCRIPT_MAX_BYTES
 
-    /** Dedicated Wasm pool size (freeze Q4; mirrors SCRIPT_THREADS). */
+    /** Dedicated Wasm pool size (freeze Q4; mirrors SCRIPT_THREADS). FE-22: stays 2 — owner deferred any raise pending queue-wait telemetry. */
     const val WASM_THREADS = ScriptContract.SCRIPT_THREADS
+
+    /**
+     * FE-03 bounded post-termination cleanup budget: after a timeout or
+     * caller cancellation the runner terminates the one guest and waits
+     * AT MOST this long for it to unwind before abandoning the detached
+     * guest coroutine (the pool thread may stay wedged in native code;
+     * the caller must not). Engineering constant, not a freeze number.
+     */
+    const val WASM_CLEANUP_TIMEOUT_MS = 5_000L
 
     /** Largest single decoded string argument (freeze Q5). */
     const val MAX_STRING_ARG_CHARS = ScriptContract.MAX_STRING_ARG_CHARS

@@ -34,7 +34,12 @@ annotation class WasmDispatcher
  * - One daemon pool of [WasmContract.WASM_THREADS] threads: a wedged guest
  *   thread can never outlive the process, and leaked threads cannot keep
  *   the JVM alive in tests. Termination (not shutdown) stops a guest —
- *   see `WasmRunner.invoke`.
+ *   see `WasmRunner.invoke`. FE-22: the pool stays at 2 (owner-deferred
+ *   raise); `WasmRunner` now samples queue-wait vs execute time per call
+ *   (`PluginTelemetry.logWasmQueueWait`, wired via `WasmRunnerFactory`'s
+ *   injected telemetry) so a future raise is a measurement, not a guess.
+ *   A wedged guest is abandoned after a bounded cleanup (FE-03), so one
+ *   bad guest occupies at most its own pool thread.
  * - Production guest execution is [WamrGuestEngineFactory] (JNI/WAMR);
  *   Chicory is test-only since slice 7 (API 26 cannot initialise it).
  * - Logging routes via the shared `ScriptLogger` binding to logcat under

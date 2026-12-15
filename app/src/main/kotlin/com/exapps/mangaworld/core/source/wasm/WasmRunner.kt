@@ -1,6 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
+import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
 import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
 import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
 import com.exapps.mangaworld.core.source.scriptshared.ScriptException
@@ -10,16 +11,21 @@ import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * `WasmRunner` — execution of one signed `source.wasm` guest under the
@@ -42,12 +48,21 @@ import kotlinx.coroutines.withTimeout
  * - wall-clock timeout (below). DTO mapping stays in `WasmScraper` over
  *   the shared validators.
  *
- * Termination: the guest runs as a sibling async child on the dedicated
- * dispatcher. `withTimeout` cancels only the await, never blocking guest
- * code, so on timeout/caller-cancellation the runner calls
- * [GuestEngine.onTimeout] (WAMR: `wasm_runtime_terminate` from this
- * thread; Chicory test engine: thread interrupt) AND interrupts the
- * executing thread, then waits in `NonCancellable` for unwind.
+ * Termination (FE-03/FE-04): the guest runs detached in a runner-owned
+ * supervisor scope on the dedicated dispatcher — NOT as a `coroutineScope`
+ * child, because structured concurrency would make the caller wait for a
+ * wedged child however the body exits. The runner allocates a per-call
+ * token before dispatch and passes it to the engine; on
+ * timeout/caller-cancellation it calls [GuestEngine.onTimeout] with THAT
+ * token only (WAMR: `wasm_runtime_terminate` for that instance; Chicory
+ * test engine: interrupt that call's thread) AND interrupts the executing
+ * thread, then waits in `NonCancellable` for at most
+ * [WasmContract.WASM_CLEANUP_TIMEOUT_MS] for unwind. A guest still wedged
+ * after the bound is abandoned (its coroutine cancelled, completion
+ * logged when it eventually unwinds) with wedged-guest telemetry — the
+ * caller always returns in bounded time; only the pool thread stays
+ * occupied, never the caller. Queue-wait vs total time is sampled per
+ * call (FE-22; the pool size itself stays 2 pending measurement).
  * `ExecutorService.shutdown()` alone would never do this (it never
  * interrupts/terminates a running task). The interrupt flag is cleared
  * before the pooled thread is released so it stays reusable.
@@ -61,8 +76,29 @@ class WasmRunner internal constructor(
     private val engine: GuestEngine,
     private val dispatcher: CoroutineDispatcher,
     private val fetcher: WasmFetcher,
-    private val logger: ScriptLogger
+    private val logger: ScriptLogger,
+    private val telemetry: PluginTelemetry? = null,
+    private val cleanupTimeoutMs: Long = WasmContract.WASM_CLEANUP_TIMEOUT_MS
 ) : WasmEntryInvoker {
+
+    /** Detached guest scope (FE-03): caller cancellation/timeout never structurally waits on a guest child. */
+    private val guestScope = CoroutineScope(SupervisorJob() + dispatcher)
+
+    private val logTag: String get() = "wasm:${manifest.id.value}"
+
+    /**
+     * Releases the loaded guest module (OVER-08) via the engine (WAMR:
+     * refcounted `destroyModule`; Chicory: flag + interrupt). Called when
+     * this runner is displaced in the registry. Idempotent.
+     */
+    fun close() {
+        try {
+            engine.close()
+        } catch (_: Exception) {
+            // Teardown must never break a runner swap.
+        }
+        guestScope.cancel()
+    }
 
     /**
      * Runs one entry: fresh guest instance, `ctxJson` laid out via the
@@ -78,7 +114,7 @@ class WasmRunner internal constructor(
      * @throws CancellationException on caller cancellation or timeout —
      *   propagated, never wrapped (freeze §1.4).
      */
-    override suspend fun invoke(entryId: Int, ctxJson: String, timeoutMs: Int): String = coroutineScope {
+    override suspend fun invoke(entryId: Int, ctxJson: String, timeoutMs: Int): String {
         if (!WasmContract.isKnownEntry(entryId)) {
             throw ScriptBridgeException("unknown wasm entry id $entryId")
         }
@@ -86,11 +122,18 @@ class WasmRunner internal constructor(
             throw ScriptBridgeException("wasm timeoutMs must be positive")
         }
         val ctxBytes = ctxJson.toByteArray(Charsets.UTF_8)
+        // FE-04: the runner owns token allocation; the engine registers
+        // the session under it and its watchdog names only this call.
+        val token = WasmBridgeDispatch.allocateToken()
+        val submittedNanos = System.nanoTime()
+        val guestStartedNanos = AtomicLong(0L)
         val guestThread = AtomicReference<Thread?>(null)
-        val deferred = async(dispatcher) {
+        val abandoned = AtomicBoolean(false)
+        val deferred = guestScope.async {
+            guestStartedNanos.set(System.nanoTime())
             guestThread.set(Thread.currentThread())
             try {
-                executeGuest(entryId, ctxBytes)
+                executeGuest(entryId, ctxBytes, token)
             } finally {
                 guestThread.set(null)
                 // Clear a delivered interrupt so the pooled thread is
@@ -98,31 +141,86 @@ class WasmRunner internal constructor(
                 Thread.interrupted()
             }
         }
+        deferred.invokeOnCompletion { cause ->
+            if (abandoned.get()) {
+                logger(
+                    "warn", logTag,
+                    "wedged guest finished after abandon token=$token " +
+                        "cause=${cause?.javaClass?.simpleName ?: "none"}"
+                )
+            }
+        }
+        val entryName = WasmContract.ENTRY_NAMES.getOrNull(entryId) ?: entryId.toString()
         try {
-            withTimeout(timeoutMs.toLong()) { deferred.await() }
+            return withTimeout(timeoutMs.toLong()) { deferred.await() }
         } catch (e: CancellationException) {
-            engine.onTimeout()
+            engine.onTimeout(token)
             guestThread.get()?.interrupt()
-            try {
-                withContext(NonCancellable) { deferred.await() }
-            } catch (cleanup: Exception) {
-                // The terminated guest unwinding or a simultaneous script
-                // failure: either way the original cancellation propagates.
+            val cleanupStart = System.nanoTime()
+            // FE-03 bounded cleanup: a cooperating guest unwinds here in
+            // milliseconds; a wedged one is abandoned at the bound rather
+            // than pinning the caller forever. NonCancellable keeps a
+            // caller cancellation from aborting the cleanup wait itself.
+            val completed = withContext(NonCancellable) {
+                withTimeoutOrNull(cleanupTimeoutMs) {
+                    try {
+                        deferred.await()
+                    } catch (ce: CancellationException) {
+                        // Guest unwound AS cancellation (terminated) counts
+                        // as completed; the cleanup timeout itself throws
+                        // while the guest is still running — rethrow so
+                        // withTimeoutOrNull reports the bound. The
+                        // abandoned-check is deferred.isCompleted.
+                        if (!deferred.isCompleted) throw ce
+                    } catch (_: Exception) {
+                        // The terminated guest failure unwinding: completed.
+                    }
+                    true
+                }
+            } ?: false
+            val cleanupMs = (System.nanoTime() - cleanupStart) / 1_000_000
+            if (!completed) {
+                abandoned.set(true)
+                deferred.cancel()
+                try {
+                    telemetry?.logWasmWedged(
+                        manifest.id.value, entryName, manifest.version,
+                        timeoutMs.toLong(), cleanupMs
+                    )
+                } catch (_: Exception) {
+                    // Telemetry must never mask the original cancellation.
+                }
+                logger(
+                    "warn", logTag,
+                    "wedged guest abandoned token=$token entry=$entryName " +
+                        "timeoutMs=$timeoutMs cleanupMs=$cleanupMs"
+                )
             }
             throw e
         } finally {
-            if (deferred.isActive) {
-                engine.onTimeout()
-                guestThread.get()?.interrupt()
-                deferred.cancel()
+            val totalMs = (System.nanoTime() - submittedNanos) / 1_000_000
+            val started = guestStartedNanos.get()
+            // Never-started (queued past the timeout) reads as fully queued.
+            val queueWaitMs = if (started > 0L) {
+                (started - submittedNanos) / 1_000_000
+            } else {
+                totalMs
+            }
+            try {
+                telemetry?.logWasmQueueWait(
+                    manifest.id.value, entryName, manifest.version,
+                    queueWaitMs.coerceAtLeast(0L), totalMs.coerceAtLeast(0L)
+                )
+            } catch (_: Exception) {
+                // Telemetry must never mask the call outcome.
             }
         }
     }
 
-    private fun executeGuest(entryId: Int, ctxBytes: ByteArray): String {
+    private fun executeGuest(entryId: Int, ctxBytes: ByteArray, token: Long): String {
         val session = WasmBridgeSession(manifest, fetcher, logger)
         val bytes = try {
-            engine.invokeGuest(entryId, ctxBytes, session)
+            engine.invokeGuest(entryId, ctxBytes, session, token)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -216,7 +314,10 @@ class WasmRunnerFactory @Inject constructor(
     @WasmDispatcher private val dispatcher: CoroutineDispatcher,
     private val fetcher: WasmFetcher,
     private val logger: ScriptLogger,
-    private val guestEngineFactory: GuestEngineFactory
+    private val guestEngineFactory: GuestEngineFactory,
+    // Nullable-with-default so existing manual (test) constructions keep
+    // compiling; Hilt supplies the real PluginTelemetry binding.
+    private val telemetry: PluginTelemetry? = null
 ) {
 
     fun create(
@@ -257,7 +358,7 @@ class WasmRunnerFactory @Inject constructor(
                 )
             )
         }
-        return Result.success(WasmRunner(manifest, engine, dispatcher, fetcher, logger))
+        return Result.success(WasmRunner(manifest, engine, dispatcher, fetcher, logger, telemetry))
     }
 
     companion object {

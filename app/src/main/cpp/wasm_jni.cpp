@@ -491,6 +491,11 @@ Java_com_exapps_mangaworld_core_source_wasm_WamrNative_destroyModule(
     JNIEnv* env, jclass clazz, jlong moduleHandle) {
     (void)env;
     (void)clazz;
+    // Unload path (OVER-08): the Kotlin engine refcounts in-flight invokes
+    // and calls this only at zero live instances (plus terminateAll on
+    // close), so unloading under a live instance cannot happen from here.
+    // The exec-env / wasm_binary_freeable paths above are adjudicated
+    // safe at HEAD and deliberately untouched (audit OVER-08).
     if (moduleHandle != 0) {
         wasm_runtime_unload(reinterpret_cast<wasm_module_t>(moduleHandle));
     }
