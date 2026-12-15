@@ -31,7 +31,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
-import com.exapps.mangaworld.core.data.download.hasImageMagic
 import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -494,7 +493,7 @@ private suspend fun importManga(
                                 copyBounded(inp, out, maxImageBytes)
                             }
                         }
-                        if (copied < 0L || !coverFile.hasImageMagic()) coverFile.delete()
+                        if (copied < 0L || !DownloadQueueManager.hasImageMagic(coverFile)) coverFile.delete()
                     }
                 } catch (_: Exception) {
                     coverFile.delete()
@@ -637,7 +636,7 @@ private suspend fun importManga(
                                                     val copied = FileOutputStream(outputFile).use { out ->
                                                         copyBounded(zip, out, effectiveMax)
                                                     }
-                                                    if (copied < 0L || !outputFile.hasImageMagic()) {
+                                                    if (copied < 0L || !DownloadQueueManager.hasImageMagic(outputFile)) {
                                                         outputFile.delete()
                                                         chapterFailed = true
                                                     } else {
@@ -699,7 +698,7 @@ private suspend fun importManga(
                                         )
                                     }
                                 }
-                                if (copied < 0L || !outputFile.hasImageMagic()) {
+                                if (copied < 0L || !DownloadQueueManager.hasImageMagic(outputFile)) {
                                     outputFile.delete()
                                     chapterFailed = true
                                 } else {

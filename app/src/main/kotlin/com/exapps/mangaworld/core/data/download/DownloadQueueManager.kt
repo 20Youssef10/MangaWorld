@@ -981,7 +981,10 @@ class DownloadQueueManager @Inject constructor(
         } // forEach dir
     }
 
-    private companion object {
+    companion object {
+        /** Presentation facade for the import path's image-magic check (U-36 census: screens depend on this manager, not on DownloadStorage internals). */
+        fun hasImageMagic(file: File): Boolean = file.hasImageMagic()
+
         /** Terminal download_batches rows are kept 7 days for debugging, then GC'd. */
         const val BATCH_GC_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
 

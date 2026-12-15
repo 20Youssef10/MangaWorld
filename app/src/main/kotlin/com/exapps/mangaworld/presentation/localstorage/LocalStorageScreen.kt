@@ -33,7 +33,6 @@ import coil.request.ImageRequest
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
-import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.presentation.components.GradientDivider
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -59,8 +58,11 @@ class LocalStorageViewModel @Inject constructor(
     val downloadedMangas = manager.observeDownloadedMangas()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _confirmDelete = MutableStateFlow<DownloadedMangaEntity?>(null)
-    val confirmDelete: StateFlow<DownloadedMangaEntity?> = _confirmDelete.asStateFlow()
+    /** U-36 paydown: dialog state carries primitives, not the Room entity. */
+    data class PendingDelete(val mangaId: String, val title: String)
+
+    private val _confirmDelete = MutableStateFlow<PendingDelete?>(null)
+    val confirmDelete: StateFlow<PendingDelete?> = _confirmDelete.asStateFlow()
 
     private val _autoTags = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val autoTags: StateFlow<Map<String, List<String>>> = _autoTags.asStateFlow()
@@ -116,7 +118,9 @@ class LocalStorageViewModel @Inject constructor(
         }
     }
 
-    fun promptDelete(manga: DownloadedMangaEntity) { _confirmDelete.value = manga }
+    fun promptDelete(mangaId: String, title: String) {
+        _confirmDelete.value = PendingDelete(mangaId, title)
+    }
     fun dismissDelete() { _confirmDelete.value = null }
     fun confirmDeleteManga() {
         val manga = _confirmDelete.value ?: return
@@ -124,10 +128,10 @@ class LocalStorageViewModel @Inject constructor(
         // U-15: deleteDownloadedManga runs file IO on IO internally.
         viewModelScope.launch { manager.deleteDownloadedManga(manga.mangaId) }
     }
-    suspend fun chapterCount(entity: DownloadedMangaEntity): Int =
-        manager.countDownloadedChapters(entity.mangaId, entity.title)
+    suspend fun chapterCount(mangaId: String, title: String): Int =
+        manager.countDownloadedChapters(mangaId, title)
 
-    fun tagsFor(entity: DownloadedMangaEntity): List<String> = autoTags.value[entity.mangaId].orEmpty()
+    fun tagsFor(mangaId: String): List<String> = autoTags.value[mangaId].orEmpty()
 }
 
 @Composable
@@ -194,7 +198,11 @@ fun LocalStorageScreen(
                     items(mangas, key = { it.mangaId }) { manga ->
                         LocalMangaCard(
                             sourceNames = sourceNames,
-                            manga = manga,
+                            title = manga.title,
+                            coverPath = manga.localCoverPath,
+                            coverUrl = manga.coverUrl,
+                            sourceId = manga.sourceId,
+                            totalChapters = manga.totalChapters,
                             autoTags = autoTags[manga.mangaId].orEmpty(),
                             downloadedChapters = chapterCounts[manga.mangaId] ?: manga.downloadedChapters,
                             onClick = {
@@ -202,7 +210,7 @@ fun LocalStorageScreen(
                                 // which has local-disk loading support
                                 onMangaClick(manga.sourceId, manga.slug)
                             },
-                            onDelete = { viewModel.promptDelete(manga) }
+                            onDelete = { viewModel.promptDelete(manga.mangaId, manga.title) }
                         )
                     }
                     item { Spacer(Modifier.height(80.dp)) }
@@ -238,7 +246,11 @@ fun LocalStorageScreen(
 
 @Composable
 private fun LocalMangaCard(
-    manga: DownloadedMangaEntity,
+    title: String,
+    coverPath: String?,
+    coverUrl: String,
+    sourceId: String,
+    totalChapters: Int,
     sourceNames: Map<String, String>,
     autoTags: List<String>,
     downloadedChapters: Int,
@@ -258,12 +270,12 @@ private fun LocalMangaCard(
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             AsyncImage(
-                model = ImageRequest.Builder(ctx).data(manga.localCoverPath ?: manga.coverUrl)
+                model = ImageRequest.Builder(ctx).data(coverPath ?: coverUrl)
                     .crossfade(true)
                     .withFirebaseTrace("local_cover")
                     .build(),
                 imageLoader = ctx.imageLoader,
-                contentDescription = manga.title, contentScale = ContentScale.Crop,
+                contentDescription = title, contentScale = ContentScale.Crop,
                 modifier = Modifier.size(72.dp, 100.dp).clip(RoundedCornerShape(10.dp))
                     .background(MangaColors.SurfaceContainer)
             )
@@ -271,7 +283,7 @@ private fun LocalMangaCard(
                 // Imported titles have no online source and are often English —
                 // align by content so Latin stays left in the RTL layout.
                 com.exapps.mangaworld.presentation.theme.LocalizedText(
-                    manga.title, style = MaterialTheme.typography.titleSmall,
+                    title, style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold, color = MangaColors.OnSurface,
                     maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
@@ -282,10 +294,10 @@ private fun LocalMangaCard(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val sourceLabel = if (com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isLocal(manga.sourceId)) {
+                    val sourceLabel = if (com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isLocal(sourceId)) {
                         stringResource(R.string.source_imported)
                     } else {
-                        sourceNames[manga.sourceId] ?: stringResource(R.string.unknown)
+                        sourceNames[sourceId] ?: stringResource(R.string.unknown)
                     }
                     TagChip(sourceLabel, highlighted = true)
                     autoTags.forEach { tag -> TagChip(tag) }
@@ -296,17 +308,17 @@ private fun LocalMangaCard(
                     Icon(Icons.Filled.DownloadDone, null,
                         modifier = Modifier.size(14.dp), tint = MangaColors.Primary)
                     Text(
-                        if (manga.totalChapters > 0)
-                            stringResource(R.string.fmt_009, downloadedChapters, manga.totalChapters)
+                        if (totalChapters > 0)
+                            stringResource(R.string.fmt_009, downloadedChapters, totalChapters)
                         else stringResource(R.string.fmt_010, downloadedChapters),
                         style = MaterialTheme.typography.bodySmall,
                         color = MangaColors.OnSurfaceVariant
                     )
                 }
 
-                if (manga.totalChapters > 0 && downloadedChapters > 0) {
+                if (totalChapters > 0 && downloadedChapters > 0) {
                     LinearProgressIndicator(
-                        progress = { (downloadedChapters.toFloat() / manga.totalChapters).coerceIn(0f, 1f) },
+                        progress = { (downloadedChapters.toFloat() / totalChapters).coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
                         color = MangaColors.Primary, trackColor = MangaColors.SurfaceContainer
                     )

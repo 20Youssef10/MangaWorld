@@ -255,11 +255,14 @@ class SyncStorageViewModelTest {
             val (vm, manager) = storageVm()
             advanceUntilIdle()
             val entity = storageEntity()
-            vm.promptDelete(entity)
-            assertEquals(entity, vm.confirmDelete.value)
+            vm.promptDelete(entity.mangaId, entity.title)
+            assertEquals(
+                LocalStorageViewModel.PendingDelete(entity.mangaId, entity.title),
+                vm.confirmDelete.value
+            )
             vm.dismissDelete()
             assertNull(vm.confirmDelete.value)
-            vm.promptDelete(entity)
+            vm.promptDelete(entity.mangaId, entity.title)
             vm.confirmDeleteManga()
             advanceUntilIdle()
             coVerify { manager.deleteDownloadedManga("m1") }
@@ -276,8 +279,8 @@ class SyncStorageViewModelTest {
             val (vm, _) = storageVm(context = context)
             advanceUntilIdle()
             val entity = storageEntity()
-            assertEquals(7, vm.chapterCount(entity))
-            val tags = vm.tagsFor(entity)
+            assertEquals(7, vm.chapterCount(entity.mangaId, entity.title))
+            val tags = vm.tagsFor(entity.mangaId)
             assertTrue(tags.contains("ONGOING"))
             assertTrue(tags.contains("azora"))
         }
