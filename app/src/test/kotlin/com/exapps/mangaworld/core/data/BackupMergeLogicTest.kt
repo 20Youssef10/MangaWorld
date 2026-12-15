@@ -3,6 +3,7 @@ package com.exapps.mangaworld.core.data
 import io.mockk.mockk
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -247,6 +248,151 @@ class BackupMergeLogicTest {
         ))
         assertEquals(5, merged.getInt("2026-09-10"))
         assertTrue(!merged.has("2026-09-11"))
+    }
+
+    // ─── 2026-12-15 stored-blob guard (record / prune / display) ─────────
+    // DataStore is untestable on JVM, so these pin the extracted pure
+    // helpers the production paths delegate to: null is the abort signal
+    // and the DataStore callers assign only non-null results, leaving
+    // the stored string untouched on over-cap. Over-cap inputs are the
+    // programmatic overCapStatsJson() / at-cap padding above.
+
+    @Test
+    fun parseMapBounded_overCapIsNullMalformedIsEmpty() {
+        assertNull(stats.parseMapBounded(overCapStatsJson()))
+        assertTrue(stats.parseMapBounded("not-json")!!.isEmpty())
+        assertEquals(5, stats.parseMapBounded("""{"2026-09-10":5}""")!!["2026-09-10"])
+        assertNull(stats.parseLongMapBounded(overCapStatsJson()))
+        assertTrue(stats.parseLongMapBounded("not-json")!!.isEmpty())
+        assertEquals(5000L, stats.parseLongMapBounded("""{"2026-09-10":5000}""")!!["2026-09-10"])
+    }
+
+    @Test
+    fun updatedPagesJson_overCapStoredReturnsNullSoCallerWritesNothing() {
+        val overCap = overCapStatsJson()
+        assertTrue(overCap.length > statsCapChars)
+        // recordPageRead assigns only a non-null result; null here is
+        // exactly its abort-without-writing branch, so the stored
+        // over-cap string is never replaced by a singleton map.
+        assertNull(stats.updatedPagesJson(overCap, "2026-09-10", 3))
+    }
+
+    @Test
+    fun updatedPagesJson_oneCharOverCapStoredReturnsNull() {
+        val base = """{"2026-09-10":5}"""
+        val overCap = base.dropLast(1) + " ".repeat(statsCapChars - base.length + 1) + "}"
+        assertEquals(statsCapChars + 1, overCap.length)
+        assertNull(stats.updatedPagesJson(overCap, "2026-09-10", 3))
+    }
+
+    @Test
+    fun updatedPagesJson_atCapStoredStillUpdatesNormally() {
+        val base = """{"2026-09-10":5}"""
+        val atCap = base.dropLast(1) + " ".repeat(statsCapChars - base.length) + "}"
+        assertEquals(statsCapChars, atCap.length)
+        val updated = JSONObject(stats.updatedPagesJson(atCap, "2026-09-10", 3)!!)
+        assertEquals(8, updated.getInt("2026-09-10"))
+    }
+
+    @Test
+    fun updatedPagesJson_underCapAddsToExistingDay() {
+        val updated = JSONObject(stats.updatedPagesJson(
+            """{"2026-09-10":5,"2026-09-11":2}""", "2026-09-10", 3)!!)
+        assertEquals(8, updated.getInt("2026-09-10"))
+        assertEquals(2, updated.getInt("2026-09-11"))
+    }
+
+    @Test
+    fun updatedPagesJson_malformedStoredHealsToSingletonAsBefore() {
+        // Short garbage keeps its pre-guard behaviour: empty base plus
+        // today, overwriting the garbage. Only over-cap aborts.
+        val updated = JSONObject(stats.updatedPagesJson("not-json", "2026-09-10", 3)!!)
+        assertEquals(3, updated.getInt("2026-09-10"))
+        assertEquals(1, updated.length())
+    }
+
+    @Test
+    fun updatedTimeJson_overCapStoredReturnsNullSoCallerWritesNothing() {
+        assertNull(stats.updatedTimeJson(overCapStatsJson(), "2026-09-10", 3000L))
+    }
+
+    @Test
+    fun updatedTimeJson_underCapAddsAndMalformedHeals() {
+        val updated = JSONObject(stats.updatedTimeJson(
+            """{"2026-09-10":5000}""", "2026-09-10", 3000L)!!)
+        assertEquals(8000L, updated.getLong("2026-09-10"))
+        val healed = JSONObject(stats.updatedTimeJson("not-json", "2026-09-10", 3000L)!!)
+        assertEquals(3000L, healed.getLong("2026-09-10"))
+        assertEquals(1, healed.length())
+    }
+
+    @Test
+    fun prunedStatsJson_overCapOnEitherSideReturnsNull() {
+        val overCap = overCapStatsJson()
+        val healthy = """{"2026-09-10":5}"""
+        // Either side over-cap aborts the whole prune: pruneOldStats
+        // writes neither key on null, so the healthy side is untouched too.
+        assertNull(stats.prunedStatsJson(overCap, healthy, "2026-09-01"))
+        assertNull(stats.prunedStatsJson(healthy, overCap, "2026-09-01"))
+        assertNull(stats.prunedStatsJson(overCap, overCap, "2026-09-01"))
+    }
+
+    @Test
+    fun prunedStatsJson_underCapDropsOldEntriesOnly() {
+        val pruned = stats.prunedStatsJson(
+            """{"2026-01-01":9,"2026-09-10":5}""",
+            """{"2026-01-01":9000,"2026-09-10":5000}""",
+            "2026-09-01"
+        )!!
+        val pages = JSONObject(pruned.first)
+        assertEquals(5, pages.getInt("2026-09-10"))
+        assertTrue(!pages.has("2026-01-01"))
+        val time = JSONObject(pruned.second)
+        assertEquals(5000L, time.getLong("2026-09-10"))
+        assertTrue(!time.has("2026-01-01"))
+    }
+
+    @Test
+    fun prunedStatsJson_malformedStoredHealsToEmptyAsBefore() {
+        val pruned = stats.prunedStatsJson("not-json", "not-json", "2026-09-01")!!
+        assertEquals("{}", pruned.first)
+        assertEquals("{}", pruned.second)
+    }
+
+    @Test
+    fun parseDailyStats_overCapSideDisplaysEmptyOtherSideStillShows() {
+        val overCap = overCapStatsJson()
+        val pagesOver = stats.parseDailyStats(overCap, """{"2026-09-10":5000}""")
+        assertEquals(1, pagesOver.size)
+        assertEquals("2026-09-10", pagesOver[0].date)
+        assertEquals(0, pagesOver[0].pagesRead)
+        assertEquals(5000L, pagesOver[0].readingTimeMs)
+
+        val timeOver = stats.parseDailyStats("""{"2026-09-10":7}""", overCap)
+        assertEquals(1, timeOver.size)
+        assertEquals(7, timeOver[0].pagesRead)
+        assertEquals(0L, timeOver[0].readingTimeMs)
+
+        assertTrue(stats.parseDailyStats(overCap, overCap).isEmpty())
+    }
+
+    @Test
+    fun parseDailyStats_atCapStoredStillParsesNormally() {
+        val base = """{"2026-09-10":7}"""
+        val atCap = base.dropLast(1) + " ".repeat(statsCapChars - base.length) + "}"
+        assertEquals(statsCapChars, atCap.length)
+        val rows = stats.parseDailyStats(atCap, """{"2026-09-10":5000}""")
+        assertEquals(1, rows.size)
+        assertEquals(7, rows[0].pagesRead)
+        assertEquals(5000L, rows[0].readingTimeMs)
+    }
+
+    @Test
+    fun parseDailyStats_malformedAndAbsentFallbackStayEmpty() {
+        // "[]" is the dailyStats flow's absent-key fallback; both it and
+        // short garbage keep the pre-guard empty-display behaviour.
+        assertTrue(stats.parseDailyStats("not-json", "[]").isEmpty())
+        assertTrue(stats.parseDailyStats("[]", "[]").isEmpty())
     }
 
     @Test

@@ -65,7 +65,12 @@ class FirebaseStartupCoordinator @Inject constructor(
      * recreation re-renders the same pending request. Null (fallback)
      * proceeds immediately — the pre-wipe snapshot + retry remains the
      * safety core, and a headless process start (no Activity ever
-     * created) has no UI to ask.
+     * created) has no UI to ask. When a UI host is armed, the pending
+     * request is additionally persisted via [AppPreferences] before
+     * awaiting, so process death mid-dialog replays the prompt on the
+     * next interactive start (see
+     * [preparePendingAccountSwitchConfirmation]); the headless null
+     * fallback is unchanged and clears the marker at wipe completion.
      */
     @Volatile
     var onAccountSwitchRequiresConfirmation: (suspend () -> Boolean)? = null
@@ -85,9 +90,22 @@ class FirebaseStartupCoordinator @Inject constructor(
      * as [onAccountSwitchRequiresConfirmation] from the UI host.
      */
     suspend fun awaitAccountSwitchConfirmation(): Boolean {
-        val deferred = CompletableDeferred<Boolean>()
-        pendingAccountSwitchConfirmation.value = deferred
-        return deferred.await()
+        // Reuse a replayed deferred when preparePendingAccountSwitchConfirmation
+        // already published one for this switch (process-death replay); the
+        // dialog may even have been answered before this await began.
+        val deferred = pendingAccountSwitchConfirmation.value
+            ?: CompletableDeferred<Boolean>().also { pendingAccountSwitchConfirmation.value = it }
+        val confirmed = deferred.await()
+        if (!confirmed) {
+            // Denied: the question is answered and no wipe will run, so the
+            // persisted marker is spent (re-asked — and re-persisted — on a
+            // later launch). A confirm is deliberately NOT cleared here:
+            // the marker must survive until wipe completion, so death
+            // between confirm and wipe-complete still replays the prompt.
+            // Cancellation/process death never reach this line either way.
+            clearPendingAccountSwitchMarker()
+        }
+        return confirmed
     }
 
     /** E-5: answer the pending confirmation (UI host buttons). No-op when nothing is pending. */
@@ -95,6 +113,58 @@ class FirebaseStartupCoordinator @Inject constructor(
         val deferred = pendingAccountSwitchConfirmation.value ?: return
         pendingAccountSwitchConfirmation.value = null
         deferred.complete(confirmed)
+    }
+
+    /**
+     * E-5 persistence: make a named→named confirmation survive process
+     * death. Reads the persisted marker:
+     * - it already names exactly this switch → keep it (original
+     *   timestamp preserved) and, when a UI host is armed ([publish]),
+     *   re-publish a fresh deferred on [pendingAccountSwitchConfirmation]
+     *   so the dialog renders on this launch and
+     *   [awaitAccountSwitchConfirmation] reuses that same deferred;
+     * - no matching marker → persist one now, before any await. A marker
+     *   naming a different pair is overwritten, never replayed. A persist
+     *   failure only loses the cross-process replay (the in-memory gate
+     *   still applies this process) and never blocks the switch.
+     *
+     * Publishing is gated on a UI host being armed: on the headless
+     * null-fallback path nobody could answer, so no dialog-shaped state is
+     * published — the marker is still persisted (covering death between
+     * here and wipe completion) and is cleared at wipe completion.
+     */
+    private suspend fun preparePendingAccountSwitchConfirmation(
+        fromUid: String,
+        toUid: String,
+        publish: Boolean
+    ) {
+        val marker = suspendRunCatching { prefs.getPendingAccountSwitchConfirmation() }.getOrNull()
+        if (marker != null && marker.fromUid == fromUid && marker.toUid == toUid) {
+            if (publish && pendingAccountSwitchConfirmation.value == null) {
+                pendingAccountSwitchConfirmation.value = CompletableDeferred()
+            }
+            return
+        }
+        suspendRunCatching {
+            prefs.persistPendingAccountSwitchConfirmation(fromUid, toUid, System.currentTimeMillis())
+        }.onFailure { throwable ->
+            logW("pending-switch marker persist failed; confirmation stays in-memory only this process (switch ${fromUid.take(4)}…): ${throwable.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * E-5 persistence: drop the published deferred and the persisted
+     * marker. Fail-safe — a clear failure is logged and swallowed; a
+     * surviving stale marker can never replay for a different uid pair
+     * (prepare matches the exact pair) and is overwritten by the next
+     * switch, so it never blocks or re-prompts spuriously.
+     */
+    private suspend fun clearPendingAccountSwitchMarker() {
+        pendingAccountSwitchConfirmation.value = null
+        suspendRunCatching { prefs.clearPendingAccountSwitchConfirmation() }
+            .onFailure { throwable ->
+                logW("pending-switch marker clear failed; stale marker is inert: ${throwable.javaClass.simpleName}")
+            }
     }
     private val prefsStore by lazy {
         context.getSharedPreferences("firebase_startup_prefs", Context.MODE_PRIVATE)
@@ -215,6 +285,13 @@ class FirebaseStartupCoordinator @Inject constructor(
             }
         if (nonEmpty) {
             val gate = onAccountSwitchRequiresConfirmation
+            // E-5 persistence: record (or replay) the pending-switch marker
+            // BEFORE any confirmation await, so process death while the
+            // dialog is up does not lose the prompt. Publish only when a
+            // UI host is armed; the null-gate headless path keeps its
+            // existing immediate snapshot+wipe semantics (marker cleared
+            // at wipe completion below).
+            preparePendingAccountSwitchConfirmation(lastUid, uid, publish = gate != null)
             if (gate != null) {
                 val confirmed = suspendRunCatching { gate() }.getOrElse { throwable ->
                     logW("account-switch confirmation threw, aborting wipe (switch ${uid.take(4)}…): ${throwable.javaClass.simpleName}")
@@ -255,6 +332,42 @@ class FirebaseStartupCoordinator @Inject constructor(
             logW("download-dir capture failed, aborting wipe, flags unchanged (switch ${uid.take(4)}…)")
             telemetry.crashlyticsLog("account_switch_download_capture_failed")
             return false
+        }
+
+        // Pending-delete tracking: persist every captured directory
+        // BEFORE the wipe transaction and BEFORE any delete attempt,
+        // clearing each entry only after its directory is confirmed
+        // gone (below). A crash anywhere in the wipe→delete window
+        // then loses at worst an entry for an already-deleted
+        // directory (the boot lane sees it missing and clears it),
+        // never a stranded previous-account directory with no record.
+        // Recording only the failures AFTER the attempts would lose
+        // exactly the not-yet-attempted remainder on a mid-loop death.
+        // Early recording is safe even when the transaction below
+        // fails and rolls back: the boot lane's DB-reference guard
+        // de-lists entries for directories the (still-current) account
+        // rows reference, deleting nothing. Fail-safe like the capture:
+        // a recording failure is logged + breadcrumbed and the wipe
+        // proceeds — the metadata-inference boot lane remains as cover.
+        val pendingStoreFile = downloadsRoot?.let {
+            DownloadStorage.pendingDeleteStoreFile(context.filesDir)
+        }
+        if (pendingStoreFile != null && downloadsRoot != null && downloadDirs.isNotEmpty()) {
+            val capturedAtMillis = System.currentTimeMillis()
+            suspendRunCatching {
+                DownloadStorage.recordPendingDeletes(
+                    pendingStoreFile,
+                    downloadsRoot,
+                    downloadDirs.map { dir ->
+                        DownloadStorage.PendingDeleteEntry(capturedAtMillis, dir.name)
+                    }
+                )
+            }.onFailure { throwable ->
+                logW("pending-delete record failed, proceeding without tracking (switch ${uid.take(4)}…): ${throwable.javaClass.simpleName}")
+                telemetry.crashlyticsLog(
+                    "account_switch_pending_record_failed error=${throwable.javaClass.simpleName}"
+                )
+            }
         }
 
         val wipe = suspendRunCatching {
@@ -333,27 +446,67 @@ class FirebaseStartupCoordinator @Inject constructor(
         // M-1b files-on-disk: delete the captured manga dirs only AFTER
         // the DB wipe committed. Fail-safe by design: a file-delete
         // failure is logged + breadcrumbed but NEVER rolls the DB back
-        // or blocks the flag advance. Accepted residual (Round-3 B-F3):
-        // a leftover dir is NOT unreachable — syncFileSystemWithDatabase
-        // rebuilds rows from any orphan carrying metadata.json when the
-        // user opens Local Storage, so a stranded previous-account dir
-        // can resurface under the new account until the
-        // DownloadOrphanSweeper boot sweep deletes it on a later
-        // process start (the sweep runs in MangaWorldApp after
-        // recoverOrphanTasks() and ahead of initialize()); a
-        // same-session resurrection before that boot remains possible.
+        // or blocks the flag advance. Persistence across that failure
+        // is the pending-delete store recorded above: each directory is
+        // deleted here and its pending entry cleared only once the
+        // directory is confirmed gone, so a failed or interrupted
+        // delete leaves a durable record instead of a silent orphan.
+        // The DownloadOrphanSweeper boot lane (MangaWorldApp, after
+        // recoverOrphanTasks() and ahead of initialize()) consumes the
+        // pending list on the next process start — even while
+        // downloaded_manga is empty — under a DB-reference guard that
+        // keeps (and merely de-lists) any directory the new account
+        // has since re-downloaded; and syncFileSystemWithDatabase
+        // skips pending directories, so leftovers cannot resurrect
+        // rows this session. Residual: the files themselves remain on
+        // disk until that next boot, so re-downloading the same manga
+        // this session would still dual-read into the leftover
+        // directory (the guard then preserves it as the new account's).
         // Privacy: without this the next account downloading the same
         // manga would rediscover the previous account's pages via
         // DownloadStorage dual-read resolution.
         if (downloadsRoot != null && downloadDirs.isNotEmpty()) {
-            suspendRunCatching { DownloadStorage.deleteMangaDirectories(downloadsRoot, downloadDirs) }
-                .onFailure { throwable ->
-                    logW("account-switch download-dir delete failed, orphans remain (switch ${uid.take(4)}…): ${throwable.javaClass.simpleName}")
-                    telemetry.crashlyticsLog(
-                        "account_switch_download_delete_failed error=${throwable.javaClass.simpleName}"
-                    )
+            var retainedPending = 0
+            downloadDirs.forEach { dir ->
+                suspendRunCatching { DownloadStorage.deleteMangaDirectories(downloadsRoot, listOf(dir)) }
+                    .onFailure { throwable ->
+                        logW("account-switch download-dir delete failed, orphans remain (switch ${uid.take(4)}…): ${throwable.javaClass.simpleName}")
+                        telemetry.crashlyticsLog(
+                            "account_switch_download_delete_failed error=${throwable.javaClass.simpleName}"
+                        )
+                    }
+                if (!dir.exists()) {
+                    // Confirmed gone — clear only this entry. A clear
+                    // failure is harmless: the entry survives and the
+                    // boot lane resolves it idempotently (missing dir).
+                    if (pendingStoreFile != null) {
+                        suspendRunCatching {
+                            DownloadStorage.clearPendingDeletes(
+                                pendingStoreFile, downloadsRoot, listOf(dir.name)
+                            )
+                        }.onFailure { throwable ->
+                            logW("pending-delete clear failed, boot lane will resolve (switch ${uid.take(4)}…): ${throwable.javaClass.simpleName}")
+                        }
+                    }
+                } else {
+                    // Still on disk (deleteMangaDirectories already
+                    // logged it): the pending entry recorded pre-wipe
+                    // is retained for the boot lane — count-only here.
+                    retainedPending++
                 }
+            }
+            if (retainedPending > 0) {
+                logW("account-switch download-dir delete incomplete, $retainedPending pending for boot lane (switch ${uid.take(4)}…)")
+                telemetry.crashlyticsLog("account_switch_download_delete_failed pending=$retainedPending")
+            }
         }
+
+        // E-5: the switch has completed (wipe committed, files handled) —
+        // clear any persisted pending-confirmation marker (including one
+        // surviving via the headless null fallback, which never awaited)
+        // immediately before the identity flags advance, so no stale
+        // prompt ever replays on a later launch.
+        clearPendingAccountSwitchMarker()
 
         prefsStore.edit()
             .putString(KEY_LAST_UID, uid)

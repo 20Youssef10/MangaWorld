@@ -12,7 +12,10 @@ import com.exapps.mangaworld.core.source.sync.PluginToggleReconciler
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.*
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,8 +44,29 @@ class PluginToggleReconcilerTest {
         override suspend fun remove(id: String) = map.remove(id) != null
     }
 
+    /**
+     * Real engine (fix-toggle-race): the bare flips now run the block passed
+     * to `engine.withSyncLock`, which a relaxed mock would swallow without
+     * executing — the flip would never reach the settings fake and the
+     * verifies below would pass vacuously. Only the mutex is exercised
+     * here; every other dependency is inert for these paths, so relaxed
+     * mocks are sufficient (the held-enable tests pass their own strict
+     * engine mock and stub `approveHeld` directly).
+     */
+    private fun realEngine(settings: SettingsRepository): PluginSyncEngine = PluginSyncEngine(
+        indexStore = FakeIndex(),
+        pluginStore = mockk(relaxed = true),
+        registry = mockk(relaxed = true),
+        fetcher = mockk(relaxed = true),
+        etags = mockk(relaxed = true),
+        runnerFactory = mockk(relaxed = true),
+        settingsRepo = settings,
+        telemetry = RecordingPluginTelemetry(),
+        io = kotlinx.coroutines.Dispatchers.Unconfined
+    )
+
     private fun reconciler(
-        engine: PluginSyncEngine = mockk(relaxed = true),
+        engine: PluginSyncEngine? = null,
         settings: SettingsRepository = mockk(relaxed = true),
         index: PluginIndexStore = mockk(relaxed = true)
     ): PluginToggleReconciler {
@@ -52,7 +76,7 @@ class PluginToggleReconcilerTest {
             every { filesDir } returns tmp.root
         }
         return PluginToggleReconciler(
-            engine = engine,
+            engine = engine ?: realEngine(settings),
             settingsRepo = settings,
             trustKeys = trustKeys,
             remoteConfig = remoteConfig,
@@ -113,5 +137,64 @@ class PluginToggleReconcilerTest {
             .setEnabled("gated", true)
         assertTrue(outcome is PluginToggleReconciler.ToggleOutcome.ApprovalFailed)
         coVerify(exactly = 0) { settings.toggleSource("gated", true) }
+    }
+
+    /**
+     * fix-toggle-race: while a sweep holds the engine mutex (simulated by
+     * holding `withSyncLock` the way `sync()` does for its whole body), a
+     * user disable must QUEUE — the pref flip must not land mid-sweep,
+     * where the lane tail's snapshot-derived `toggleSource(id, true)`
+     * would overwrite it back on. After release the flip lands exactly
+     * once, so last user intent wins.
+     */
+    @Test
+    fun disableQueuesBehindRunningSweepLock() = runTest {
+        val settings: SettingsRepository = mockk(relaxed = true)
+        val engine = realEngine(settings)
+        val index = FakeIndex(mutableMapOf("azora" to held("azora")))
+        val reconciler = reconciler(engine = engine, settings = settings, index = index)
+        val sweepEntered = CompletableDeferred<Unit>()
+        val releaseSweep = CompletableDeferred<Unit>()
+        val sweep = async {
+            engine.withSyncLock {
+                sweepEntered.complete(Unit)
+                releaseSweep.await()
+            }
+        }
+        sweepEntered.await()
+        val disable = async { reconciler.setEnabled("azora", false) }
+        runCurrent()
+        // Still queued behind the sweep: no pref write has landed yet.
+        coVerify(exactly = 0) { settings.toggleSource("azora", false) }
+        releaseSweep.complete(Unit)
+        sweep.await()
+        val outcome = disable.await()
+        assertTrue(outcome is PluginToggleReconciler.ToggleOutcome.Disabled)
+        coVerify(exactly = 1) { settings.toggleSource("azora", false) }
+    }
+
+    /** Symmetric guard for the bare-enable flip (no payload/approval path). */
+    @Test
+    fun plainEnableQueuesBehindRunningSweepLock() = runTest {
+        val settings: SettingsRepository = mockk(relaxed = true)
+        val engine = realEngine(settings)
+        val reconciler = reconciler(engine = engine, settings = settings)
+        val sweepEntered = CompletableDeferred<Unit>()
+        val releaseSweep = CompletableDeferred<Unit>()
+        val sweep = async {
+            engine.withSyncLock {
+                sweepEntered.complete(Unit)
+                releaseSweep.await()
+            }
+        }
+        sweepEntered.await()
+        val enable = async { reconciler.setEnabled("azora", true) }
+        runCurrent()
+        coVerify(exactly = 0) { settings.toggleSource("azora", true) }
+        releaseSweep.complete(Unit)
+        sweep.await()
+        val outcome = enable.await()
+        assertTrue(outcome is PluginToggleReconciler.ToggleOutcome.Enabled)
+        coVerify(exactly = 1) { settings.toggleSource("azora", true) }
     }
 }

@@ -21,6 +21,7 @@ import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
@@ -29,6 +30,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -363,6 +365,90 @@ class PhaseTwoSettingsTest {
             verify { docRef.collection("loginLogs") }
             verify { docRef.collection("sessions") }
             verify { docRef.collection("syncTombstones") }
+            // 2026-12-15 parity pass: readMarks (FS-7) and the server-owned
+            // achievements tree join the wipe scope (dashboard DELETE parity).
+            verify { docRef.collection("readMarks") }
+            verify { docRef.collection("achievements") }
+            verify { docRef.collection("achievementEvents") }
+            verify { docRef.collection("achievementMetrics") }
+            verify { firestore.collection("user_achievements") }
+        }
+    }
+
+    @Test
+    fun deleteAccount_listsItemsPurgedBeforeListDocs() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+            Dispatchers.setMain(dispatcher)
+            stubBase()
+            val user = mockk<FirebaseUser>(relaxed = true)
+            every { auth.currentUser } returns user
+            every { user.uid } returns "u1"
+            every { user.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
+
+            // Root chain (mirrors the success test's own mocks).
+            val docRef = mockk<DocumentReference>(relaxed = true)
+            val topCol = mockk<CollectionReference>(relaxed = true)
+            every { firestore.collection(any()) } returns topCol
+            every { topCol.document(any()) } returns docRef
+            every { docRef.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
+
+            // Every subcollection reads one empty page, except "lists":
+            // one list doc holding one item (size 1 < page size, so each
+            // loop exits after its first page).
+            val emptyCol = mockk<CollectionReference>(relaxed = true)
+            val emptyQuery = mockk<Query>(relaxed = true)
+            val emptySnap = mockk<QuerySnapshot>()
+            every { emptySnap.isEmpty } returns true
+            every { emptyCol.limit(any()) } returns emptyQuery
+            every { emptyCol.whereEqualTo(any<String>(), any()) } returns emptyQuery
+            every { emptyQuery.limit(any()) } returns emptyQuery
+            every { emptyQuery.get() } returns com.google.android.gms.tasks.Tasks.forResult(emptySnap)
+
+            val itemRef = mockk<DocumentReference>(relaxed = true)
+            every { itemRef.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
+            val itemSnapDoc = mockk<DocumentSnapshot>(relaxed = true)
+            every { itemSnapDoc.reference } returns itemRef
+            val itemsSnap = mockk<QuerySnapshot>()
+            every { itemsSnap.isEmpty } returns false
+            every { itemsSnap.size() } returns 1
+            every { itemsSnap.documents } returns listOf(itemSnapDoc)
+            val itemsQuery = mockk<Query>(relaxed = true)
+            every { itemsQuery.get() } returns com.google.android.gms.tasks.Tasks.forResult(itemsSnap)
+            val itemsCol = mockk<CollectionReference>(relaxed = true)
+            every { itemsCol.limit(any()) } returns itemsQuery
+
+            val listRef = mockk<DocumentReference>(relaxed = true)
+            every { listRef.collection("items") } returns itemsCol
+            every { listRef.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
+            val listSnapDoc = mockk<DocumentSnapshot>(relaxed = true)
+            every { listSnapDoc.reference } returns listRef
+            val listsSnap = mockk<QuerySnapshot>()
+            every { listsSnap.isEmpty } returns false
+            every { listsSnap.size() } returns 1
+            every { listsSnap.documents } returns listOf(listSnapDoc)
+            val listsQuery = mockk<Query>(relaxed = true)
+            every { listsQuery.get() } returns com.google.android.gms.tasks.Tasks.forResult(listsSnap)
+            val listsCol = mockk<CollectionReference>(relaxed = true)
+            every { listsCol.limit(any()) } returns listsQuery
+
+            every { docRef.collection(any()) } answers {
+                if (firstArg<String>() == "lists") listsCol else emptyCol
+            }
+
+            val vm = createVm()
+            advanceUntilIdle()
+            var deleted = false
+            vm.deleteAccount(onDeleted = { deleted = true })
+            advanceUntilIdle()
+
+            assertTrue(deleted)
+            // Firestore doc deletes do not cascade: the nested item must be
+            // deleted BEFORE its parent list doc.
+            verifyOrder {
+                itemRef.delete()
+                listRef.delete()
+            }
         }
     }
 

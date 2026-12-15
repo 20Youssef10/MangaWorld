@@ -344,6 +344,211 @@ class DownloadOrphanSweepTest {
         }
     }
 
+    // ─── Pending-delete store + boot-lane consumption ─────────────────────
+
+    private fun pendingEntry(name: String, capturedAt: Long = 1_700_000_000_000L) =
+        DownloadStorage.PendingDeleteEntry(capturedAt, name)
+
+    @Test
+    fun pendingDeleteWriteReadClearRoundTrip() {
+        val root = temporaryDirectory()
+        val internal = temporaryDirectory()
+        try {
+            val store = DownloadStorage.pendingDeleteStoreFile(internal)
+            val first = File(root, "azora_old_hash").apply { mkdirs() }
+            val second = File(root, "olympus_old_hash").apply { mkdirs() }
+            DownloadStorage.recordPendingDeletes(
+                store, root,
+                listOf(pendingEntry(first.name, 100L), pendingEntry(second.name, 200L))
+            )
+
+            val read = DownloadStorage.readPendingDeletes(store, root)
+            assertEquals(setOf(first.name, second.name), read.map { it.directoryName }.toSet())
+            assertEquals(100L, read.first { it.directoryName == first.name }.capturedAtMillis)
+            assertEquals(200L, read.first { it.directoryName == second.name }.capturedAtMillis)
+            // Pure membership predicate (the filesystem-sync seam).
+            assertTrue(DownloadStorage.isPendingDelete(first.name, read))
+            assertFalse(DownloadStorage.isPendingDelete("never_recorded", read))
+
+            // Re-recording the same name keeps the earliest capture.
+            DownloadStorage.recordPendingDeletes(store, root, listOf(pendingEntry(first.name, 300L)))
+            val reread = DownloadStorage.readPendingDeletes(store, root)
+            assertEquals(2, reread.size)
+            assertEquals(100L, reread.first { it.directoryName == first.name }.capturedAtMillis)
+
+            DownloadStorage.clearPendingDeletes(store, root, listOf(first.name))
+            assertEquals(
+                listOf(second.name),
+                DownloadStorage.readPendingDeletes(store, root).map { it.directoryName }
+            )
+
+            DownloadStorage.clearPendingDeletes(store, root, listOf(second.name))
+            assertTrue(DownloadStorage.readPendingDeletes(store, root).isEmpty())
+            assertFalse(store.exists())
+        } finally {
+            root.deleteRecursively()
+            internal.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pendingDeleteEscapeAndMalformedLinesAreDropped() {
+        val root = temporaryDirectory()
+        val internal = temporaryDirectory()
+        try {
+            File(root, "valid_hash").mkdirs()
+            // A symlink inside the root pointing outside must not validate.
+            val outside = temporaryDirectory()
+            try {
+                File(outside, "1.jpg").writeText("x")
+                java.nio.file.Files.createSymbolicLink(
+                    File(root, "link_hash").toPath(), outside.toPath()
+                )
+                val store = DownloadStorage.pendingDeleteStoreFile(internal)
+                store.writeText(
+                    buildString {
+                        appendLine("1700000000000\tvalid_hash")
+                        appendLine("1700000000000\t../escape")
+                        appendLine("1700000000000\t/abs/outside")
+                        appendLine("1700000000000\ta/b")
+                        appendLine("1700000000000\t..")
+                        appendLine("not-a-timestamp\tother_hash")
+                        appendLine("# comment")
+                        appendLine("1700000001000\tvalid_hash")
+                        appendLine("1700000000000\tlink_hash")
+                        appendLine("")
+                    }
+                )
+
+                val read = DownloadStorage.readPendingDeletes(store, root)
+
+                assertEquals(listOf("valid_hash"), read.map { it.directoryName })
+                assertEquals(1_700_000_000_000L, read.single().capturedAtMillis)
+                assertTrue(outside.exists())
+            } finally {
+                outside.deleteRecursively()
+            }
+        } finally {
+            root.deleteRecursively()
+            internal.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pendingDeleteConsumedEvenWhenDownloadedTableEmpty() = runBlocking {
+        val root = temporaryDirectory()
+        val internal = temporaryDirectory()
+        try {
+            val orphan = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+            val store = DownloadStorage.pendingDeleteStoreFile(internal)
+            DownloadStorage.recordPendingDeletes(store, root, listOf(pendingEntry(orphan.name)))
+
+            // Empty downloaded_manga: the classifier lane deletes nothing,
+            // but coordinator capture is positive identification, so the
+            // pending lane still deletes (no DB reference can exist).
+            val result = sweeper(emptyList()).sweep(root, store)
+
+            assertEquals(1, result.scanned)
+            assertEquals(1, result.deleted)
+            assertFalse(orphan.exists())
+            assertTrue(DownloadStorage.readPendingDeletes(store, root).isEmpty())
+        } finally {
+            root.deleteRecursively()
+            internal.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pendingDeleteForRedownloadedMangaIsKeptAndDelisted() = runBlocking {
+        val root = temporaryDirectory()
+        val internal = temporaryDirectory()
+        try {
+            val orphan = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+            val store = DownloadStorage.pendingDeleteStoreFile(internal)
+            DownloadStorage.recordPendingDeletes(store, root, listOf(pendingEntry(orphan.name)))
+
+            // New account has since downloaded the same manga: the row
+            // reference wins — files preserved, pending entry dropped.
+            val result = sweeper(listOf(downloadedRow("azora_old"))).sweep(root, store)
+
+            assertEquals(0, result.deleted)
+            assertTrue(orphan.exists())
+            assertTrue(DownloadStorage.readPendingDeletes(store, root).isEmpty())
+        } finally {
+            root.deleteRecursively()
+            internal.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pendingDeleteWithLiveTaskIsKeptAndDelisted() = runBlocking {
+        val root = temporaryDirectory()
+        val internal = temporaryDirectory()
+        try {
+            val orphan = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+            val store = DownloadStorage.pendingDeleteStoreFile(internal)
+            DownloadStorage.recordPendingDeletes(store, root, listOf(pendingEntry(orphan.name)))
+            val taskDao = taskDaoWith(listOf(DownloadTaskStatusRow("azora_old", "queued")))
+
+            val result = sweeper(
+                downloadedRows = listOf(downloadedRow("olympus_other", "olympus")),
+                taskDao = taskDao
+            ).sweep(root, store)
+
+            assertEquals(0, result.deleted)
+            assertTrue(orphan.exists())
+            assertTrue(DownloadStorage.readPendingDeletes(store, root).isEmpty())
+        } finally {
+            root.deleteRecursively()
+            internal.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pendingDeleteFailureRetainsEntry() = runBlocking {
+        val root = temporaryDirectory()
+        val internal = temporaryDirectory()
+        val orphan = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+        try {
+            val store = DownloadStorage.pendingDeleteStoreFile(internal)
+            DownloadStorage.recordPendingDeletes(store, root, listOf(pendingEntry(orphan.name)))
+            // Read-only directory: the unlink of its child must fail for a
+            // non-root test runner, simulating a persistent delete failure.
+            orphan.setReadOnly()
+
+            val result = sweeper(listOf(downloadedRow("olympus_other", "olympus"))).sweep(root, store)
+
+            assertEquals(0, result.deleted)
+            assertTrue(orphan.exists())
+            assertEquals(
+                listOf(orphan.name),
+                DownloadStorage.readPendingDeletes(store, root).map { it.directoryName }
+            )
+        } finally {
+            orphan.setWritable(true)
+            root.deleteRecursively()
+            internal.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pendingDeleteForMissingDirectoryIsClearedWithoutDelete() = runBlocking {
+        val root = temporaryDirectory()
+        val internal = temporaryDirectory()
+        try {
+            val store = DownloadStorage.pendingDeleteStoreFile(internal)
+            DownloadStorage.recordPendingDeletes(store, root, listOf(pendingEntry("already_gone_hash")))
+
+            val result = sweeper(emptyList()).sweep(root, store)
+
+            assertEquals(0, result.deleted)
+            assertTrue(DownloadStorage.readPendingDeletes(store, root).isEmpty())
+        } finally {
+            root.deleteRecursively()
+            internal.deleteRecursively()
+        }
+    }
+
     private fun temporaryDirectory(): File = File(
         System.getProperty("java.io.tmpdir"),
         "mangaworld-orphan-sweep-test-${System.nanoTime()}"

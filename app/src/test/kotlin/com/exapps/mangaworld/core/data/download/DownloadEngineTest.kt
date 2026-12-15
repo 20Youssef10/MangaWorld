@@ -387,6 +387,7 @@ class DownloadEngineTest {
     val tmp = TemporaryFolder()
 
     private lateinit var externalFiles: File // app.getExternalFilesDir(null)
+    private lateinit var internalFiles: File // app.filesDir (pending-delete store)
     private lateinit var taskDao: FakeDownloadTaskDao
     private lateinit var batchDao: FakeDownloadBatchDao
     private lateinit var mangaDao: FakeDownloadedMangaDao
@@ -470,6 +471,7 @@ class DownloadEngineTest {
     @Before
     fun setUp() {
         externalFiles = tmp.newFolder("external")
+        internalFiles = tmp.newFolder("internal")
         taskDao = FakeDownloadTaskDao()
         batchDao = FakeDownloadBatchDao()
         mangaDao = FakeDownloadedMangaDao()
@@ -494,6 +496,7 @@ class DownloadEngineTest {
 
         val app = mockk<Application>(relaxed = true)
         every { app.getExternalFilesDir(any()) } returns externalFiles
+        every { app.filesDir } returns internalFiles
 
         // Fresh page resolution is a no-op here: the retry path falls back to
         // the cached page list, which is what the state machine is about.
@@ -974,6 +977,34 @@ class DownloadEngineTest {
         val row = mangaDao.get("azora_solo")!!
         assertEquals(7, row.downloadedChapters)
         assertEquals("Existing Title", row.title)
+    }
+
+    @Test
+    fun `syncFileSystemWithDatabase skips pending-delete dirs`() = runBlocking {
+        // A coordinator-captured pre-wipe dir awaiting boot-lane deletion
+        // must not resurrect this session; a non-pending orphan still does.
+        val pendingDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
+        completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
+        writeMetadata(pendingDir, "azora_solo")
+        val controlDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "olympus_other")
+        completedChapterDir("olympus_other", "https://x.com/other/1", listOf("1.jpg"))
+        writeMetadata(controlDir, "olympus_other")
+
+        val store = DownloadStorage.pendingDeleteStoreFile(internalFiles)
+        DownloadStorage.recordPendingDeletes(
+            store, downloadsRoot(),
+            listOf(DownloadStorage.PendingDeleteEntry(1_700_000_000_000L, pendingDir.name))
+        )
+
+        manager.syncFileSystemWithDatabase()
+
+        // Pending dir: skipped (no row), but NOT deleted by the sync —
+        // deletion stays with the boot lane.
+        assertEquals(null, mangaDao.get("azora_solo"))
+        assertTrue(pendingDir.exists())
+        // Control orphan: resurrected normally.
+        assertNotNull(mangaDao.get("olympus_other"))
+        assertEquals(1, mangaDao.getAll().size)
     }
 
     @Test

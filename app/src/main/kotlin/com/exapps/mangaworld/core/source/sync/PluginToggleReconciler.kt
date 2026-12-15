@@ -30,6 +30,15 @@ import javax.inject.Singleton
  * switch snaps back with the failure notice. Plain builtins (and DISABLED
  * rows without payload) keep the cheap flip plus the 9.1.1 badge-clear.
  * Disabling never touches the index (re-enable stays one tap).
+ *
+ * Both bare flips (disable, plain enable) run under the sync engine's
+ * [PluginSyncEngine.withSyncLock] serialisation (fix-toggle-race,
+ * 2026-12-15): a finishing sweep derives its enable/disable pref writes
+ * from the snapshot taken at entry start, so an unserialised user flip
+ * tapped mid-sweep could be silently overwritten by the lane tail. The
+ * flip queues behind the sweep instead (same QUEUE semantics as a manual
+ * refresh). The held-enable path needs no wrap here — `approveHeld`
+ * already takes the mutex itself, and wrapping it would self-deadlock.
  */
 @Singleton
 class PluginToggleReconciler @Inject constructor(
@@ -49,7 +58,11 @@ class PluginToggleReconciler @Inject constructor(
 
     suspend fun setEnabled(id: String, enabled: Boolean): ToggleOutcome {
         if (!enabled) {
-            settingsRepo.toggleSource(id, false)
+            // fix-toggle-race: serialised with sync()/approveHeld() so a
+            // finishing sweep cannot flip the pref back on from its stale
+            // entry snapshot after the user tapped disable. Still index-
+            // untouched: the flip is pref-only, under syncMutex outermost.
+            engine.withSyncLock { settingsRepo.toggleSource(id, false) }
             return ToggleOutcome.Disabled
         }
         // U-13: both envelopes below wrap suspend calls. A bare `runCatching`
@@ -94,7 +107,11 @@ class PluginToggleReconciler @Inject constructor(
         if (status == PluginStatus.QUARANTINED || status == PluginStatus.REVOKED) {
             return ToggleOutcome.ApprovalFailed("held for safety: reverify required")
         }
-        settingsRepo.toggleSource(id, true)
+        // fix-toggle-race (symmetric): the bare enable flip takes the same
+        // serialisation, so a sweep's smoke-failure rollback
+        // (toggleSource(id, false)) cannot silently overwrite it either.
+        // Only this flip is wrapped — never the approveHeld call above.
+        engine.withSyncLock { settingsRepo.toggleSource(id, true) }
         return ToggleOutcome.Enabled
     }
 }

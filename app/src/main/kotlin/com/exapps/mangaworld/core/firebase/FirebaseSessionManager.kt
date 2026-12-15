@@ -270,7 +270,29 @@ class FirebaseSessionManager @Inject constructor(
                 repeat(ANON_WIPE_MAX_PAGES) {
                     val snap = userRef.collection(subcol).limit(ANON_WIPE_PAGE_SIZE).get().await()
                     if (snap.isEmpty) return@suspendRunCatching
-                    snap.documents.forEach { suspendRunCatching { it.reference.delete().await() } }
+                    snap.documents.forEach { doc ->
+                        // lists/{id}/items is NESTED and anonymous sessions
+                        // CAN create it (list writes go through
+                        // ensureFirebaseSession with no named-uid gate, and
+                        // the rules admit the anon owner), so empty each
+                        // list's items before deleting the list doc — doc
+                        // deletes never cascade. Same paging caps and
+                        // per-doc guards as the outer loop.
+                        if (subcol == "lists") {
+                            suspendRunCatching {
+                                repeat(ANON_WIPE_MAX_PAGES) {
+                                    val itemsSnap = doc.reference.collection("items")
+                                        .limit(ANON_WIPE_PAGE_SIZE).get().await()
+                                    if (itemsSnap.isEmpty) return@suspendRunCatching
+                                    itemsSnap.documents.forEach {
+                                        suspendRunCatching { it.reference.delete().await() }
+                                    }
+                                    if (itemsSnap.size() < ANON_WIPE_PAGE_SIZE) return@suspendRunCatching
+                                }
+                            }
+                        }
+                        suspendRunCatching { doc.reference.delete().await() }
+                    }
                     if (snap.size() < ANON_WIPE_PAGE_SIZE) return@suspendRunCatching
                 }
             }
@@ -338,8 +360,16 @@ private const val ERROR_CREDENTIAL_ALREADY_IN_USE = "ERROR_CREDENTIAL_ALREADY_IN
 private const val ERROR_EMAIL_ALREADY_IN_USE = "ERROR_EMAIL_ALREADY_IN_USE"
 
 // A-20 fallback-wipe scope (anonymous cloud subtree only — named-user data
-// is never touched here).
-private val ANON_WIPE_SUBCOLLECTIONS = listOf(
+// is never touched here). Deliberately NOT the account-deletion list:
+// readMarks are named-only (FirebaseSyncManager.namedUid() gate + the
+// rules' anonymous-provider deny), and achievements/achievementEvents/
+// achievementMetrics are server-owned (Admin events route rejects
+// anonymous users; client writes denied) — an anonymous uid can create
+// none of them, so they stay out. lists/{id}/items IS anon-creatable and
+// is purged nested in wipeAnonymousData. `internal` so the unit test can
+// pin this exact scope — wipeAnonymousData itself has no JVM test seam
+// (static FirebaseFirestore/FirebaseAuth singletons).
+internal val ANON_WIPE_SUBCOLLECTIONS = listOf(
     "favorites", "readingHistory", "readerAnnotations", "devices",
     "lists", "notifications", "loginLogs", "sessions",
     "preferences", "syncTombstones"

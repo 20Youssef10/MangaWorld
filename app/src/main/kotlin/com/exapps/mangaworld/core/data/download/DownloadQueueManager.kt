@@ -80,6 +80,10 @@ class DownloadQueueManager @Inject constructor(
     private val downloadsRoot: File
         get() = File(app.getExternalFilesDir(null), "downloads")
 
+    /** Pending-delete store in internal storage (see DownloadStorage). */
+    private fun pendingDeleteStoreFile(): File =
+        DownloadStorage.pendingDeleteStoreFile(app.filesDir)
+
     private fun mangaDir(mangaId: String, title: String? = null): File =
         DownloadStorage.resolveExistingMangaDir(downloadsRoot, mangaId, title)
 
@@ -915,8 +919,22 @@ class DownloadQueueManager @Inject constructor(
     suspend fun syncFileSystemWithDatabase() = withContext(Dispatchers.IO) {
         if (!downloadsRoot.exists()) return@withContext
         val existingIds = downloadedMangaDao.getAll().map { it.mangaId }.toMutableSet()
+        // Pending-delete guard: directories the account-switch
+        // coordinator captured pre-wipe and has not yet confirmed
+        // deleted are previous-account leftovers awaiting the boot
+        // sweeper — never resurrect rows for them this session.
+        // Skip WITHOUT deleting: deletion stays with the boot lane
+        // (DownloadOrphanSweeper), which re-reads task statuses fresh
+        // immediately before deleting; this scan runs at arbitrary
+        // times on the LocalStorage path, when workers may be active,
+        // and doubling it as a deleter would duplicate that guard on
+        // a weaker snapshot. Pending entries therefore remain for the
+        // next process start, which consumes them even beside an
+        // empty downloaded_manga table.
+        val pendingEntries = DownloadStorage.readPendingDeletes(pendingDeleteStoreFile(), downloadsRoot)
 
         downloadsRoot.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+            if (DownloadStorage.isPendingDelete(dir.name, pendingEntries)) return@forEach
             val metadataFile = File(dir, "metadata.json")
             if (!metadataFile.exists()) return@forEach
             try {

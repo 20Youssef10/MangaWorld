@@ -39,9 +39,13 @@ class ReadingStatsStore @Inject constructor(
         const val MAX_DAILY_STATS_ENTRIES = 3665
 
         /**
-         * Length pre-check for the merge helpers below, applied BEFORE any
-         * JSON parsing so a crafted/legacy blob cannot transiently
-         * materialise a huge map that is only filtered afterwards.
+         * Length pre-check for every daily-stats JSON parse, applied BEFORE
+         * any JSON parsing so a crafted/legacy/corrupt blob cannot
+         * transiently materialise a huge map that is only filtered
+         * afterwards. The bounded variants ([parseMapBounded] /
+         * [parseLongMapBounded]) are the single choke point: they return
+         * null iff the blob is over-cap, distinguishing it from short
+         * malformed JSON, which keeps its existing empty-map parse result.
          *
          * Arithmetic: a legitimate entry is a quoted 10-char ISO key, a
          * colon, value digits and a comma. The widest legitimate entry is a
@@ -78,16 +82,30 @@ class ReadingStatsStore @Inject constructor(
     suspend fun addReadingTime(durationMs: Long) {
         if (durationMs <= 0L) return
         val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-        // Read previousDate AND update atomically inside dataStore.edit
+        // Read previousDate AND update atomically inside dataStore.edit.
+        // The daily-time blob is length-checked BEFORE any mutation: an
+        // over-cap stored blob aborts the whole write (totals and streak
+        // included) with every stored value untouched, while short
+        // malformed JSON keeps its existing heal-to-empty behaviour inside
+        // updatedTimeJson.
         dataStore.edit { prefs ->
             val previousDate = prefs[lastReadDateKey]
-            prefs[totalReadingTimeKey] = (prefs[totalReadingTimeKey] ?: 0L) + durationMs
-            prefs[lastReadDateKey] = today
-            // Also record daily reading time for the stats chart (use Long to avoid truncation)
-            val timeMap = parseLongMap(prefs[dailyTimeKey] ?: "{}")
-            timeMap[today] = (timeMap[today] ?: 0L) + durationMs
-            prefs[dailyTimeKey] = longMapToJson(timeMap)
-            updateStreakInPlace(prefs, today, previousDate)
+            val storedTimeJson = prefs[dailyTimeKey] ?: "{}"
+            val newTimeJson = updatedTimeJson(storedTimeJson, today, durationMs)
+            if (newTimeJson == null) {
+                runCatching {
+                    Log.w(
+                        "ReadingStatsStore",
+                        "addReadingTime aborted: daily time blob over cap " +
+                            "(${storedTimeJson.length} chars); stored stats left untouched"
+                    )
+                }
+            } else {
+                prefs[totalReadingTimeKey] = (prefs[totalReadingTimeKey] ?: 0L) + durationMs
+                prefs[lastReadDateKey] = today
+                prefs[dailyTimeKey] = newTimeJson
+                updateStreakInPlace(prefs, today, previousDate)
+            }
         }
     }
 
@@ -95,9 +113,22 @@ class ReadingStatsStore @Inject constructor(
         if (pagesRead <= 0) return
         dataStore.edit { prefs ->
             val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-            val pagesMap = parseMap(prefs[dailyPagesKey] ?: "{}")
-            pagesMap[today] = (pagesMap[today] ?: 0) + pagesRead
-            prefs[dailyPagesKey] = mapToJson(pagesMap)
+            val storedPagesJson = prefs[dailyPagesKey] ?: "{}"
+            // Over-cap stored blob: abort without writing (see
+            // updatedPagesJson) so legitimate history is never replaced by
+            // a singleton map. Short malformed JSON still heals as before.
+            val newPagesJson = updatedPagesJson(storedPagesJson, today, pagesRead)
+            if (newPagesJson == null) {
+                runCatching {
+                    Log.w(
+                        "ReadingStatsStore",
+                        "recordPageRead aborted: daily pages blob over cap " +
+                            "(${storedPagesJson.length} chars); stored stats left untouched"
+                    )
+                }
+            } else {
+                prefs[dailyPagesKey] = newPagesJson
+            }
         }
     }
 
@@ -132,9 +163,16 @@ class ReadingStatsStore @Inject constructor(
         }
     }
 
-    private fun parseDailyStats(pagesJson: String, timeJson: String): List<DailyStat> {
-        val pagesMap = parseMap(pagesJson)
-        val timeMap = parseLongMap(timeJson)
+    /**
+     * Display-only projection of both daily blobs. An over-cap side
+     * contributes an empty map for display (nothing is written back, so
+     * nothing is lost and the other side still displays); short malformed
+     * JSON keeps its existing empty-map behaviour.
+     * Internal for unit tests — DataStore itself is untestable on JVM.
+     */
+    internal fun parseDailyStats(pagesJson: String, timeJson: String): List<DailyStat> {
+        val pagesMap = parseMapBounded(pagesJson) ?: emptyMap<String, Int>()
+        val timeMap = parseLongMapBounded(timeJson) ?: emptyMap<String, Long>()
         val allDates = (pagesMap.keys + timeMap.keys).distinct().sorted()
 
         return allDates.takeLast(30).map { date ->
@@ -150,14 +188,26 @@ class ReadingStatsStore @Inject constructor(
     suspend fun pruneOldStats(keepDays: Int = 60) {
         dataStore.edit { prefs ->
             val cutoff = java.time.LocalDate.now().minusDays(keepDays.toLong()).toString()
-            val pagesMap = parseMap(prefs[dailyPagesKey] ?: "{}")
-            val timeMap = parseLongMap(prefs[dailyTimeKey] ?: "{}")
-
-            val prunedPages = pagesMap.filterKeys { it >= cutoff }
-            val prunedTime = timeMap.filterKeys { it >= cutoff }
-
-            prefs[dailyPagesKey] = mapToJson(prunedPages)
-            prefs[dailyTimeKey] = longMapToJson(prunedTime)
+            val storedPagesJson = prefs[dailyPagesKey] ?: "{}"
+            val storedTimeJson = prefs[dailyTimeKey] ?: "{}"
+            // Either blob over-cap: abort the whole prune without writing
+            // either key (see prunedStatsJson) — what we refuse to parse we
+            // must not prune/rewrite. Short malformed JSON still heals to
+            // empty inside that helper, exactly as before.
+            val pruned = prunedStatsJson(storedPagesJson, storedTimeJson, cutoff)
+            if (pruned == null) {
+                runCatching {
+                    Log.w(
+                        "ReadingStatsStore",
+                        "pruneOldStats aborted: daily stats blob over cap " +
+                            "(pages=${storedPagesJson.length} chars, " +
+                            "time=${storedTimeJson.length} chars); stored stats left untouched"
+                    )
+                }
+            } else {
+                prefs[dailyPagesKey] = pruned.first
+                prefs[dailyTimeKey] = pruned.second
+            }
         }
     }
 
@@ -234,8 +284,9 @@ class ReadingStatsStore @Inject constructor(
      * Internal for unit tests — DataStore itself is untestable on JVM.
      */
     internal fun mergeIntMapJson(localJson: String, incomingJson: String): String {
-        // Input length bound BEFORE parseMap materialises either map
-        // (2026-12-15, cap arithmetic at MAX_DAILY_STATS_JSON_CHARS):
+        // Input length bound BEFORE any parse materialises either map
+        // (2026-12-15, cap arithmetic at MAX_DAILY_STATS_JSON_CHARS),
+        // enforced by parseMapBounded returning null iff over-cap:
         // - over-cap LOCAL (stored) blob: keep it verbatim — the merge is a
         //   no-op for this key. Over-cap is not malformed: it may be
         //   legitimate data we refuse to materialise transiently, so wiping
@@ -245,16 +296,13 @@ class ReadingStatsStore @Inject constructor(
         // - over-cap INCOMING blob: it contributes nothing, exactly as a
         //   malformed incoming string does today (parseMap -> empty map),
         //   so the result is the filtered/capped local map.
-        if (localJson.length > MAX_DAILY_STATS_JSON_CHARS) return localJson
+        val localBounded = parseMapBounded(localJson) ?: return localJson
         // M-3: only ISO-date keys survive a restore, newest entries win the
         // cap — a crafted backup must not plant a million synthetic dates
         // that every later stats read then re-parses.
-        val local = parseMap(localJson).filterKeys { ISO_DATE_REGEX.matches(it) }
-        val incoming = if (incomingJson.length > MAX_DAILY_STATS_JSON_CHARS) {
-            emptyMap()
-        } else {
-            parseMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
-        }
+        val local = localBounded.filterKeys { ISO_DATE_REGEX.matches(it) }
+        val incomingBounded = parseMapBounded(incomingJson) ?: emptyMap<String, Int>()
+        val incoming = incomingBounded.filterKeys { ISO_DATE_REGEX.matches(it) }
         val merged = (local.keys + incoming.keys).sorted().takeLast(MAX_DAILY_STATS_ENTRIES)
             .associateWith { date -> maxOf(local[date] ?: 0, incoming[date] ?: 0).coerceAtLeast(0) }
         return mapToJson(merged)
@@ -265,13 +313,10 @@ class ReadingStatsStore @Inject constructor(
         // mergeIntMapJson (see there): over-cap local is kept verbatim,
         // over-cap incoming contributes nothing (the malformed-incoming
         // behaviour), so neither side can wipe the other's legitimate stats.
-        if (localJson.length > MAX_DAILY_STATS_JSON_CHARS) return localJson
-        val local = parseLongMap(localJson).filterKeys { ISO_DATE_REGEX.matches(it) }
-        val incoming = if (incomingJson.length > MAX_DAILY_STATS_JSON_CHARS) {
-            emptyMap()
-        } else {
-            parseLongMap(incomingJson).filterKeys { ISO_DATE_REGEX.matches(it) }
-        }
+        val localBounded = parseLongMapBounded(localJson) ?: return localJson
+        val local = localBounded.filterKeys { ISO_DATE_REGEX.matches(it) }
+        val incomingBounded = parseLongMapBounded(incomingJson) ?: emptyMap<String, Long>()
+        val incoming = incomingBounded.filterKeys { ISO_DATE_REGEX.matches(it) }
         val merged = (local.keys + incoming.keys).sorted().takeLast(MAX_DAILY_STATS_ENTRIES)
             .associateWith { date -> maxOf(local[date] ?: 0L, incoming[date] ?: 0L).coerceAtLeast(0L) }
         return longMapToJson(merged)
@@ -279,6 +324,71 @@ class ReadingStatsStore @Inject constructor(
 
     internal fun mergeLastReadDate(local: String, incoming: String): String =
         listOf(local, incoming).filter { it.isNotBlank() }.maxOrNull() ?: ""
+
+    /**
+     * Length-bounded parse choke point for every daily-stats blob read.
+     * Returns null iff [json] exceeds [MAX_DAILY_STATS_JSON_CHARS] — the
+     * caller then applies its over-cap semantics (abort the write, keep
+     * the stored string untouched, or contribute an empty map for
+     * display). At or under the cap this delegates to [parseMap]
+     * unchanged, so short malformed JSON keeps its exact existing
+     * behaviour (empty map, never a throw). Internal for unit tests.
+     */
+    internal fun parseMapBounded(json: String): MutableMap<String, Int>? =
+        if (json.length > MAX_DAILY_STATS_JSON_CHARS) null else parseMap(json)
+
+    /**
+     * Long twin of [parseMapBounded]. The [parseLongMap] Int fallback is
+     * only reachable from here after the length check has passed, so its
+     * re-parse of the same string is necessarily under-cap too.
+     */
+    internal fun parseLongMapBounded(json: String): MutableMap<String, Long>? =
+        if (json.length > MAX_DAILY_STATS_JSON_CHARS) null else parseLongMap(json)
+
+    /**
+     * Pure daily-pages read-modify-write: the new stored JSON, or null
+     * when the stored blob is over-cap. Callers must treat null as
+     * "abort without writing anything" ([recordPageRead] does), so an
+     * over-cap blob is never replaced by a singleton map. Short
+     * malformed stored JSON parses to an empty base inside
+     * [parseMapBounded], preserving the existing heal behaviour.
+     * Internal for unit tests — DataStore itself is untestable on JVM.
+     */
+    internal fun updatedPagesJson(storedJson: String, today: String, pagesRead: Int): String? {
+        val pagesMap = parseMapBounded(storedJson) ?: return null
+        pagesMap[today] = (pagesMap[today] ?: 0) + pagesRead
+        return mapToJson(pagesMap)
+    }
+
+    /**
+     * Pure daily-time twin of [updatedPagesJson] for [addReadingTime]:
+     * null iff the stored blob is over-cap (caller aborts the whole
+     * write before mutating totals or streak).
+     */
+    internal fun updatedTimeJson(storedJson: String, today: String, durationMs: Long): String? {
+        val timeMap = parseLongMapBounded(storedJson) ?: return null
+        timeMap[today] = (timeMap[today] ?: 0L) + durationMs
+        return longMapToJson(timeMap)
+    }
+
+    /**
+     * Pure prune of both daily blobs: the pair of new stored strings, or
+     * null when EITHER blob is over-cap. [pruneOldStats] treats null as
+     * "abort without writing either key" — what we refuse to parse we
+     * must not prune or rewrite. Short malformed JSON heals to empty
+     * exactly as the unguarded prune did.
+     */
+    internal fun prunedStatsJson(
+        pagesJson: String,
+        timeJson: String,
+        cutoff: String
+    ): Pair<String, String>? {
+        val pagesMap = parseMapBounded(pagesJson) ?: return null
+        val timeMap = parseLongMapBounded(timeJson) ?: return null
+        val prunedPages = pagesMap.filterKeys { it >= cutoff }
+        val prunedTime = timeMap.filterKeys { it >= cutoff }
+        return mapToJson(prunedPages) to longMapToJson(prunedTime)
+    }
 
     /** Parse a JSON object into a mutable Int map (used for page counts). */
     private fun parseMap(json: String): MutableMap<String, Int> {

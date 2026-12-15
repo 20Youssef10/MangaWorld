@@ -177,6 +177,24 @@ class PluginSyncEngine @Inject constructor(
      */
     private val syncMutex = kotlinx.coroutines.sync.Mutex()
 
+    /**
+     * Runs [block] under the same serialisation as [sync] / [approveHeld]
+     * (fix-toggle-race, 2026-12-15): a user toggle flip must not interleave
+     * with a finishing sweep, whose enable writes are derived from the
+     * entry snapshot taken at sweep start — a disable tapped mid-sweep used
+     * to be overwritten back ON by `toggleSource(id, true)` at the lane
+     * tail (new-id / remote-update / approve). Queuing is the documented
+     * [syncMutex] semantics: the flip applies after the sweep finishes, so
+     * last user intent wins instead of the sweep's stale snapshot.
+     *
+     * Contract for callers: SHORT blocks only (a settings pref flip), and
+     * NEVER call [sync] / [approveHeld] inside [block] — [syncMutex] is
+     * not re-entrant, so that self-deadlocks. Lock order is unchanged:
+     * [syncMutex] stays outermost (syncMutex -> PluginStore.payloadLock
+     * inside sweeps); the current reconciler flips acquire no other lock.
+     */
+    suspend fun <T> withSyncLock(block: suspend () -> T): T = syncMutex.withLock { block() }
+
     sealed interface EntryOutcome {
         data object UpToDate : EntryOutcome
         data class Updated(val hostsExpanded: Boolean) : EntryOutcome

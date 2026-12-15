@@ -62,6 +62,13 @@ class AppPreferences @Inject constructor(
         // U-10 finish: reader doc carries its own updatedAt — separate watermark
         // so a stale reader doc cannot be masked by a fresh user doc.
         val KEY_SETTINGS_READER_APPLIED_AT = longPreferencesKey("settings_reader_applied_at_ms")
+        // E-5 gate persistence: a named→named account switch awaiting user
+        // confirmation (see PendingAccountSwitchConfirmation below). Written
+        // by FirebaseStartupCoordinator before the confirmation await so
+        // process death mid-dialog replays the prompt on the next launch.
+        val KEY_PENDING_SWITCH_FROM_UID = stringPreferencesKey("pending_switch_from_uid")
+        val KEY_PENDING_SWITCH_TO_UID = stringPreferencesKey("pending_switch_to_uid")
+        val KEY_PENDING_SWITCH_REQUESTED_AT = longPreferencesKey("pending_switch_requested_at_ms")
 
         val KEY_READER_MODE = stringPreferencesKey("reader_mode")
         val KEY_BRIGHTNESS = floatPreferencesKey("brightness")
@@ -317,6 +324,48 @@ class AppPreferences @Inject constructor(
     }
 
     /**
+     * E-5: record a pending account-switch confirmation (uid pair + time)
+     * before FirebaseStartupCoordinator awaits the user's answer, so the
+     * prompt survives process death and replays on the next interactive
+     * start. Deliberately NOT part of [resetAccountScopedSettings]: the
+     * marker must survive until the coordinator clears it on deny or at
+     * wipe completion — a wipe-envelope failure must not silently spend it.
+     */
+    suspend fun persistPendingAccountSwitchConfirmation(
+        fromUid: String,
+        toUid: String,
+        requestedAtMs: Long
+    ) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PENDING_SWITCH_FROM_UID] = fromUid
+            prefs[KEY_PENDING_SWITCH_TO_UID] = toUid
+            prefs[KEY_PENDING_SWITCH_REQUESTED_AT] = requestedAtMs
+        }
+    }
+
+    /** E-5: the persisted pending-switch marker, or null when none is recorded. */
+    suspend fun getPendingAccountSwitchConfirmation(): PendingAccountSwitchConfirmation? {
+        val prefs = safeData.first()
+        val fromUid = prefs[KEY_PENDING_SWITCH_FROM_UID]
+        val toUid = prefs[KEY_PENDING_SWITCH_TO_UID]
+        if (fromUid.isNullOrBlank() || toUid.isNullOrBlank()) return null
+        return PendingAccountSwitchConfirmation(
+            fromUid = fromUid,
+            toUid = toUid,
+            requestedAtMs = prefs[KEY_PENDING_SWITCH_REQUESTED_AT] ?: 0L
+        )
+    }
+
+    /** E-5: drop the pending-switch marker (answered, or switch completed). */
+    suspend fun clearPendingAccountSwitchConfirmation() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_PENDING_SWITCH_FROM_UID)
+            prefs.remove(KEY_PENDING_SWITCH_TO_UID)
+            prefs.remove(KEY_PENDING_SWITCH_REQUESTED_AT)
+        }
+    }
+
+    /**
      * M-1 (account switch): reset every account-scoped setting this store
      * carries, plus all sync watermarks, so the next account cannot inherit
      * the previous account's settings or have its own cloud docs masked by
@@ -487,6 +536,18 @@ class AppPreferences @Inject constructor(
     suspend fun setSourceNotification(sourceId: String, enabled: Boolean) =
         dataStore.edit { it[sourceNotificationKey(sourceId)] = enabled }
 }
+
+/**
+ * E-5: a named→named account switch whose destructive wipe is awaiting
+ * user confirmation. Persisted by [AppPreferences.persistPendingAccountSwitchConfirmation]
+ * so process death while the dialog is up does not lose the prompt; the
+ * timestamp is informational (first-asked time) — no expiry is applied.
+ */
+data class PendingAccountSwitchConfirmation(
+    val fromUid: String,
+    val toUid: String,
+    val requestedAtMs: Long
+)
 
 // ─── M-11 uniform DataStore corruption policy ────────────────────────────────
 // Top-level (no store instance needed) so the policy is unit-testable without

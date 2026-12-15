@@ -564,11 +564,18 @@ class ProfileSettingsViewModel @Inject constructor(
         const val MAX_TEXT_TITLE = 200
         const val MAX_TEXT_DESC = 500
         const val MAX_URL = 2048
-        // A-9 full-account wipe scope.
+        // A-9 full-account wipe scope. Kept in step with the dashboard
+        // DELETE /api/users purge and the firestore.rules users/{uid} block:
+        // readMarks (FS-7 client sync) and the server-owned achievements
+        // tree were missing and would have orphaned on self-delete. The
+        // achievements deletes are attempted best-effort — current rules
+        // deny client writes there (write: false), so the dashboard Admin
+        // purge remains the effective path; the names stay for parity.
         val ACCOUNT_SUBCOLLECTIONS = listOf(
-            "favorites", "readingHistory", "readerAnnotations", "devices",
-            "lists", "notifications", "loginLogs", "sessions",
-            "preferences", "syncTombstones"
+            "favorites", "readingHistory", "readerAnnotations", "readMarks",
+            "devices", "lists", "notifications", "loginLogs", "sessions",
+            "preferences", "achievements", "achievementEvents",
+            "achievementMetrics", "syncTombstones"
         )
         val OWN_CONTENT_GROUPS = listOf("comments", "reviews")
         const val DELETE_PAGE_SIZE = 200L
@@ -623,10 +630,12 @@ class ProfileSettingsViewModel @Inject constructor(
      * consistent end state.
      *
      * Cleanup covers the whole users/{uid} subtree (favorites, history,
-     * annotations, devices, lists, notifications, login logs, sessions,
-     * preferences, tombstones), the public profile + username claim, and the
-     * author's own community comments/reviews (author-delete is rule-allowed),
-     * so a deleted account leaves no orphan identity or undeletable content.
+     * annotations, read marks, devices, lists incl. their nested items,
+     * notifications, login logs, sessions, preferences, the achievements
+     * tree, tombstones), the public profile, the legacy user_achievements
+     * doc + username claim, and the author's own community
+     * comments/reviews (author-delete is rule-allowed), so a deleted
+     * account leaves no orphan identity or undeletable content.
      */
     fun deleteAccount(onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
@@ -683,19 +692,47 @@ class ProfileSettingsViewModel @Inject constructor(
      */
     private suspend fun wipeUserData(uid: String, oldUsername: String?) {
         val userRef = firestore.collection("users").document(uid)
-        // users/{uid} subtree (mirrors the dashboard admin DELETE scope, plus
-        // the loginLogs/sessions/preferences/syncTombstones it misses — D-5).
+        // users/{uid} subtree (mirrors the dashboard admin DELETE scope —
+        // D-5 loginLogs/sessions/preferences/syncTombstones included).
         for (subcol in ACCOUNT_SUBCOLLECTIONS) {
             suspendRunCatching {
                 repeat(MAX_DELETE_PAGES) {
                     val snap = userRef.collection(subcol).limit(DELETE_PAGE_SIZE).get().await()
                     if (snap.isEmpty) return@suspendRunCatching
-                    snap.documents.forEach { suspendRunCatching { it.reference.delete().await() } }
+                    snap.documents.forEach { doc ->
+                        // lists/{id}/items is NESTED: deleting the list doc
+                        // does not cascade (Firestore deletes never do), so
+                        // empty each list's items before its doc — the same
+                        // pattern FirebaseCommunityRepository.deleteList
+                        // uses. Same paging caps and per-doc guards as the
+                        // outer loop: a failed items purge must not abort
+                        // the rest of the wipe.
+                        if (subcol == "lists") {
+                            suspendRunCatching {
+                                repeat(MAX_DELETE_PAGES) {
+                                    val itemsSnap = doc.reference.collection("items")
+                                        .limit(DELETE_PAGE_SIZE).get().await()
+                                    if (itemsSnap.isEmpty) return@suspendRunCatching
+                                    itemsSnap.documents.forEach {
+                                        suspendRunCatching { it.reference.delete().await() }
+                                    }
+                                    if (itemsSnap.size() < DELETE_PAGE_SIZE) return@suspendRunCatching
+                                }
+                            }
+                        }
+                        suspendRunCatching { doc.reference.delete().await() }
+                    }
                     if (snap.size() < DELETE_PAGE_SIZE) return@suspendRunCatching
                 }
             }
         }
         suspendRunCatching { userRef.delete().await() }
+        // Legacy achievements history (root doc, dashboard parity). Best-
+        // effort like the identity deletes below: current repo rules deny
+        // client writes on it, so this is a swallowed no-op there.
+        suspendRunCatching {
+            firestore.collection("user_achievements").document(uid).delete().await()
+        }
         // Public identity.
         suspendRunCatching {
             firestore.collection("publicProfiles").document(uid).delete().await()

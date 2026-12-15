@@ -396,6 +396,21 @@ service cloud.firestore {
         allow read, write: if owner(userId);
       }
 
+      // FS-7 read marks (CODE-F7 F-2): the app syncs these DIRECTLY via the
+      // client SDK from FirebaseSyncManager (push/pull/merge/preview and the
+      // KEEP_LOCAL sweep all list the collection; writes and tombstone/sweep
+      // deletes go through batched set/delete), so this match is
+      // load-bearing — without it every readMarks operation default-denied.
+      // Named users only, mirroring the app's namedUid() gate (FS-13:
+      // anonymous sessions never sync) and the named-owner idiom used for
+      // publicProfiles below. Direct children only: no subcollection exists
+      // under a read mark in app or dashboard code, so deeper paths
+      // default-deny.
+      match /readMarks/{markId} {
+        allow read, write: if owner(userId)
+          && request.auth.token.firebase.sign_in_provider != 'anonymous';
+      }
+
       match /lists/{listId} {
         // Same legacy-default rule as publicProfiles above: a missing
         // showListsPublic flag reads as public (app default). A list doc's

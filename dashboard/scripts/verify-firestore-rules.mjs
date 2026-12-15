@@ -12,7 +12,7 @@
  * Exits non-zero on the first failed assertion (CI gate).
  */
 import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";import { readFileSync } from "node:fs";
-import { doc, setDoc, getDoc, collection, query, where, orderBy, limit, getDocs } from "firebase/firestore";
+import { doc, setDoc, getDoc, deleteDoc, collection, query, where, orderBy, limit, getDocs, writeBatch, FieldPath } from "firebase/firestore";
 
 const PROJECT_ID = process.env.FIRESTORE_EMULATOR_PROJECT_ID ?? "mangaworld-live-260519";
 const STATUSES = ["reading", "completed", "plan_to_read", "on_hold", "dropped"];
@@ -198,6 +198,67 @@ async function main() {
     check("legacy user_achievements write is denied", true);
     await assertSucceeds(getDoc(doc(ownerDb, "user_achievements", "owner-uid")));
     check("legacy user_achievements owner read succeeds (control)", true);
+
+    // 9. FS-7 readMarks: the app syncs these DIRECTLY via the client SDK
+    // (FirebaseSyncManager push/pull/merge/preview + KEEP_LOCAL sweep list
+    // the whole collection ordered by documentId; writes merge in batches;
+    // tombstone/sweep deletes batch-delete). The rules must allow exactly
+    // the named owner — and nobody else, including an anonymous session
+    // presenting the owner's uid (the app's namedUid() gate, FS-13).
+    const markRef = doc(ownerDb, "users", "owner-uid", "readMarks", "m1|10.123");
+    await assertSucceeds(setDoc(markRef, { mangaId: "m1", chapterNumber: 10.123, readAt: 123 }));
+    check("owner readMark write succeeds", true);
+    await assertSucceeds(getDoc(markRef));
+    check("owner readMark get succeeds", true);
+    const markList = await assertSucceeds(getDocs(query(
+      collection(doc(ownerDb, "users", "owner-uid"), "readMarks"),
+      orderBy(FieldPath.documentId()), limit(1000)
+    )));
+    check("owner readMark list succeeds (fetchAllCollection shape)", markList.docs.length === 1);
+    const markBatch = writeBatch(ownerDb);
+    markBatch.set(doc(ownerDb, "users", "owner-uid", "readMarks", "m1|10.5"),
+      { mangaId: "m1", chapterNumber: 10.5, readAt: 200 }, { merge: true });
+    await assertSucceeds(markBatch.commit());
+    check("owner readMark batched merge write succeeds", true);
+    const markDeleteBatch = writeBatch(ownerDb);
+    markDeleteBatch.delete(doc(ownerDb, "users", "owner-uid", "readMarks", "m1|10.123"));
+    await assertSucceeds(markDeleteBatch.commit());
+    check("owner readMark batched delete succeeds", true);
+    await assertSucceeds(deleteDoc(doc(ownerDb, "users", "owner-uid", "readMarks", "m1|10.5")));
+    check("owner readMark delete succeeds", true);
+    // Keep one live mark so the deny-side get/write cases below target an
+    // existing document (a missing-doc read would succeed under an allow).
+    await assertSucceeds(setDoc(doc(ownerDb, "users", "owner-uid", "readMarks", "m1|9.999"),
+      { mangaId: "m1", chapterNumber: 9.999, readAt: 42 }));
+
+    const visitorMarkRef = doc(visitorDb, "users", "owner-uid", "readMarks", "m1|9.999");
+    await assertFails(setDoc(visitorMarkRef, { mangaId: "m1", chapterNumber: 10.123, readAt: 999 }));
+    check("other user's readMark write is denied", true);
+    await assertFails(getDocs(query(
+      collection(doc(visitorDb, "users", "owner-uid"), "readMarks"),
+      orderBy(FieldPath.documentId()), limit(1000)
+    )));
+    check("other user's readMark list is denied", true);
+
+    const anonOwner = testEnv.authenticatedContext("owner-uid", { firebase: { sign_in_provider: "anonymous" } });
+    const anonOwnerDb = anonOwner.firestore();
+    await assertFails(
+      setDoc(doc(anonOwnerDb, "users", "owner-uid", "readMarks", "m1|9.999"), { mangaId: "m1", chapterNumber: 9.999, readAt: 999 })
+    );
+    check("anonymous-provider owner-uid readMark write is denied", true);
+    await assertFails(getDoc(doc(anonOwnerDb, "users", "owner-uid", "readMarks", "m1|9.999")));
+    check("anonymous-provider owner-uid readMark read is denied", true);
+
+    await assertFails(getDoc(doc(signedOutDb, "users", "owner-uid", "readMarks", "m1|9.999")));
+    check("signed-out readMark read is denied", true);
+    await assertFails(
+      setDoc(doc(signedOutDb, "users", "owner-uid", "readMarks", "m1|9.999"), { mangaId: "m1", chapterNumber: 9.999, readAt: 999 })
+    );
+    check("signed-out readMark write is denied", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "readMarks", "m1|9.999", "forged", "x"), { forged: true })
+    );
+    check("forged subcollection under a readMark is denied (direct children only)", true);
 
     await testEnv.clearFirestore();
   } finally {

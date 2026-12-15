@@ -9,6 +9,7 @@ import com.exapps.mangaworld.core.data.LocalBackupManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.data.download.DownloadStorage
 import com.exapps.mangaworld.core.data.local.AppPreferences
+import com.exapps.mangaworld.core.data.local.PendingAccountSwitchConfirmation
 import com.exapps.mangaworld.core.data.local.MangaDatabase
 import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
@@ -63,7 +64,8 @@ class FirebaseStartupCoordinatorTest {
         val prefs: AppPreferences,
         val downloadTaskDao: DownloadTaskDao,
         val database: MangaDatabase,
-        val externalFilesDir: File
+        val externalFilesDir: File,
+        val internalFilesDir: File
     )
 
     private fun newHarness(
@@ -72,7 +74,8 @@ class FirebaseStartupCoordinatorTest {
         currentUid: String = "uB",
         currentAnonymous: Boolean = false,
         libraryHasData: Boolean = false,
-        snapshotFile: File? = File("account_switch_20260101_000000_1234567890123.json")
+        snapshotFile: File? = File("account_switch_20260101_000000_1234567890123.json"),
+        appPreferences: AppPreferences = mockk(relaxed = true)
     ): Harness {
         val context = mockk<Context>(relaxed = true)
         val prefsStore = mockk<SharedPreferences>(relaxed = true)
@@ -82,6 +85,9 @@ class FirebaseStartupCoordinatorTest {
         // run against the real filesystem); empty unless a test seeds it.
         val externalParent = java.nio.file.Files.createTempDirectory("mw-coord-test").toFile()
         every { context.getExternalFilesDir(any()) } returns externalParent
+        // Pending-delete store parent (real temp dir, like externalParent).
+        val internalParent = java.nio.file.Files.createTempDirectory("mw-coord-internal-test").toFile()
+        every { context.filesDir } returns internalParent
         every { prefsStore.edit() } returns editor
         every { prefsStore.getString(any(), any()) } returns lastUid
         // Only the account-identity flag reads lastNamed — merge/throttle keys
@@ -115,7 +121,7 @@ class FirebaseStartupCoordinatorTest {
         val bookmarkManager = mockk<BookmarkManager>(relaxed = true)
         every { bookmarkManager.snapshot() } returns emptyMap()
 
-        val prefs = mockk<AppPreferences>(relaxed = true)
+        val prefs = appPreferences
         val downloadTaskDao = mockk<DownloadTaskDao>(relaxed = true)
         // M-1a: Room 2.6.1 withTransaction dispatches on transactionExecutor
         // (LocalBackupManagerImportTest/DownloadEngineTest pattern) — a
@@ -151,7 +157,7 @@ class FirebaseStartupCoordinatorTest {
             coordinator, favoriteDao, historyDao, annotationDao,
             readChapterDao, progressDao, syncManager, sessionManager, editor, prefsStore,
             backupManager, readingStatsStore, collectionManager, bookmarkManager, goalsStore,
-            prefs, downloadTaskDao, database, externalParent
+            prefs, downloadTaskDao, database, externalParent, internalParent
         )
     }
 
@@ -359,6 +365,161 @@ class FirebaseStartupCoordinatorTest {
         assertEquals(false, answer.await())
     }
 
+    // E-5 persistence fake: a stateful AppPreferences stand-in for the
+    // pending-switch marker, shareable across two harnesses to simulate
+    // process death + restart with the same persisted store.
+    private class PendingSwitchPrefsFake {
+        var stored: PendingAccountSwitchConfirmation? = null
+        val prefs: AppPreferences = mockk(relaxed = true)
+
+        init {
+            coEvery { prefs.persistPendingAccountSwitchConfirmation(any(), any(), any()) } answers {
+                stored = PendingAccountSwitchConfirmation(firstArg(), secondArg(), thirdArg())
+            }
+            coEvery { prefs.getPendingAccountSwitchConfirmation() } answers { stored }
+            coEvery { prefs.clearPendingAccountSwitchConfirmation() } answers { stored = null }
+        }
+    }
+
+    // E-5 persistence: the marker is written BEFORE the gate suspends
+    // (the pre-wipe snapshot must not have run yet), a deny spends it,
+    // and flags stay unchanged so the switch is re-asked next launch.
+    @Test
+    fun pendingSwitchMarker_persistedBeforeAwait_andClearedOnDeny() =
+        runTest(StandardTestDispatcher()) {
+            val fake = PendingSwitchPrefsFake()
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB",
+                currentAnonymous = false, libraryHasData = true,
+                appPreferences = fake.prefs
+            )
+            h.coordinator.onAccountSwitchRequiresConfirmation = {
+                h.coordinator.awaitAccountSwitchConfirmation()
+            }
+            val init = async { h.coordinator.initialize() }
+            advanceUntilIdle()
+
+            val marker = fake.stored
+            assertNotNull(marker)
+            assertEquals("uA", marker?.fromUid)
+            assertEquals("uB", marker?.toUid)
+            assertTrue((marker?.requestedAtMs ?: 0L) > 0L)
+            assertNotNull(h.coordinator.pendingAccountSwitchConfirmation.value)
+            coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
+
+            h.coordinator.resolveAccountSwitchConfirmation(false)
+            advanceUntilIdle()
+
+            assertTrue(init.isCompleted)
+            assertEquals(null, fake.stored)
+            assertEquals(null, h.coordinator.pendingAccountSwitchConfirmation.value)
+            coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+            verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
+        }
+
+    // E-5 persistence across process death: a marker persisted by the
+    // dead process is republished BEFORE the gate is invoked on the next
+    // launch (so the await reuses that deferred), its original timestamp
+    // survives (not re-persisted), and confirming + completing the wipe
+    // clears it at wipe completion.
+    @Test
+    fun pendingSwitchMarker_replaysAfterRestart_andClearsOnWipeComplete() =
+        runTest(StandardTestDispatcher()) {
+            val fake = PendingSwitchPrefsFake().apply {
+                stored = PendingAccountSwitchConfirmation("uA", "uB", 123_000L)
+            }
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB",
+                currentAnonymous = false, libraryHasData = true,
+                appPreferences = fake.prefs
+            )
+            var publishedAtGate: Boolean? = null
+            h.coordinator.onAccountSwitchRequiresConfirmation = {
+                publishedAtGate = h.coordinator.pendingAccountSwitchConfirmation.value != null
+                h.coordinator.awaitAccountSwitchConfirmation()
+            }
+            val init = async { h.coordinator.initialize() }
+            advanceUntilIdle()
+
+            assertEquals(true, publishedAtGate)
+            assertNotNull(h.coordinator.pendingAccountSwitchConfirmation.value)
+            assertEquals(123_000L, fake.stored?.requestedAtMs)
+
+            h.coordinator.resolveAccountSwitchConfirmation(true)
+            advanceUntilIdle()
+
+            assertTrue(init.isCompleted)
+            coVerify { h.backupManager.exportAccountSwitchSnapshot(any()) }
+            coVerify { h.favoriteDao.clearAll() }
+            verify { h.editor.putString("last_sync_uid", "uB") }
+            // Cleared at wipe completion (the confirm path does not clear
+            // in the await continuation — that is deny-only).
+            assertEquals(null, fake.stored)
+            assertEquals(null, h.coordinator.pendingAccountSwitchConfirmation.value)
+        }
+
+    // E-5 headless semantics preserved: with no UI host armed, initialize
+    // still completes via the null fallback (it never waits on a replayed
+    // prompt), and the stale marker is cleared at wipe completion rather
+    // than replayed pointlessly on a later launch.
+    @Test
+    fun pendingSwitchMarker_headlessFallbackWipesAndClearsStaleMarker() =
+        runTest(StandardTestDispatcher()) {
+            val fake = PendingSwitchPrefsFake().apply {
+                stored = PendingAccountSwitchConfirmation("uA", "uB", 123_000L)
+            }
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB",
+                currentAnonymous = false, libraryHasData = true,
+                appPreferences = fake.prefs
+            )
+            // No gate installed: headless process start.
+            val init = async { h.coordinator.initialize() }
+            advanceUntilIdle()
+
+            assertTrue(init.isCompleted)
+            coVerify { h.backupManager.exportAccountSwitchSnapshot(any()) }
+            coVerify { h.favoriteDao.clearAll() }
+            verify { h.editor.putString("last_sync_uid", "uB") }
+            assertEquals(null, fake.stored)
+            assertEquals(null, h.coordinator.pendingAccountSwitchConfirmation.value)
+        }
+
+    // E-5 persistence: a marker naming a different uid pair is never
+    // replayed — it is overwritten with the current switch before any
+    // await, and nothing is published at gate-invocation time.
+    @Test
+    fun pendingSwitchMarker_mismatchedPairIsOverwrittenNotReplayed() =
+        runTest(StandardTestDispatcher()) {
+            val fake = PendingSwitchPrefsFake().apply {
+                stored = PendingAccountSwitchConfirmation("uX", "uB", 111L)
+            }
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB",
+                currentAnonymous = false, libraryHasData = true,
+                appPreferences = fake.prefs
+            )
+            var publishedAtGate: Boolean? = null
+            h.coordinator.onAccountSwitchRequiresConfirmation = {
+                publishedAtGate = h.coordinator.pendingAccountSwitchConfirmation.value != null
+                h.coordinator.awaitAccountSwitchConfirmation()
+            }
+            val init = async { h.coordinator.initialize() }
+            advanceUntilIdle()
+
+            // No replay for a foreign pair: gate fires with nothing
+            // published (the await creates its own deferred, as before).
+            assertEquals(false, publishedAtGate)
+            assertEquals("uA", fake.stored?.fromUid)
+            assertEquals("uB", fake.stored?.toUid)
+            assertTrue((fake.stored?.requestedAtMs ?: 0L) != 111L)
+
+            h.coordinator.resolveAccountSwitchConfirmation(false)
+            advanceUntilIdle()
+            assertTrue(init.isCompleted)
+            assertEquals(null, fake.stored)
+        }
+
     // Round-3 B-F3: an unreadable downloads root (mangaDirectories
     // returns null) must abort the wipe BEFORE the DB transaction —
     // no DAO clear, no settings reset, flags unchanged, no merge.
@@ -384,5 +545,88 @@ class FirebaseStartupCoordinatorTest {
             coVerify(exactly = 0) { h.prefs.resetAccountScopedSettings() }
             verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
             coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
+        }
+
+    // Pending-delete tracking: captured dirs are recorded BEFORE any
+    // delete attempt; a failed delete retains the entry (boot lane
+    // retries), a confirmed delete clears only that entry. Object-mocked
+    // DownloadStorage so the failure is deterministic (the real helper
+    // swallows per-dir failures by design).
+    @Test
+    fun pendingDeleteRecordedBeforeDeleteAndRetainedOnFailure() =
+        runTest(StandardTestDispatcher()) {
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB", currentAnonymous = false
+            )
+            val mangaDir = File(File(h.externalFilesDir, "downloads"), "manga_a")
+                .apply {
+                    mkdirs()
+                    File(this, "1.jpg").writeText("x")
+                }
+            val sequence = mutableListOf<String>()
+            var recorded: List<DownloadStorage.PendingDeleteEntry> = emptyList()
+            val cleared = mutableListOf<String>()
+            mockkObject(DownloadStorage)
+            try {
+                every { DownloadStorage.pendingDeleteStoreFile(any()) } returns File("pending.txt")
+                every { DownloadStorage.mangaDirectories(any()) } returns listOf(mangaDir)
+                every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } answers {
+                    sequence += "record"
+                    recorded = thirdArg<List<DownloadStorage.PendingDeleteEntry>>()
+                }
+                every { DownloadStorage.clearPendingDeletes(any(), any(), any()) } answers {
+                    cleared += thirdArg<Collection<String>>()
+                }
+                every { DownloadStorage.deleteMangaDirectories(any(), any()) } answers {
+                    sequence += "delete"
+                    // Failure simulation: directory remains on disk.
+                }
+                h.coordinator.initialize()
+                advanceUntilIdle()
+            } finally {
+                unmockkObject(DownloadStorage)
+            }
+
+            assertEquals(listOf(mangaDir.name), recorded.map { it.directoryName })
+            assertTrue(recorded.single().capturedAtMillis > 0L)
+            // Recorded before the first delete attempt (crash-window rule).
+            assertEquals(listOf("record", "delete"), sequence)
+            // Failed delete: entry retained, directory still present.
+            assertTrue(cleared.isEmpty())
+            assertTrue(mangaDir.exists())
+            verify { h.editor.putString("last_sync_uid", "uB") }
+        }
+
+    @Test
+    fun pendingDeleteClearedOnConfirmedDelete() =
+        runTest(StandardTestDispatcher()) {
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB", currentAnonymous = false
+            )
+            val mangaDir = File(File(h.externalFilesDir, "downloads"), "manga_a")
+                .apply {
+                    mkdirs()
+                    File(this, "1.jpg").writeText("x")
+                }
+            val cleared = mutableListOf<String>()
+            mockkObject(DownloadStorage)
+            try {
+                every { DownloadStorage.pendingDeleteStoreFile(any()) } returns File("pending.txt")
+                every { DownloadStorage.mangaDirectories(any()) } returns listOf(mangaDir)
+                every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } returns Unit
+                every { DownloadStorage.clearPendingDeletes(any(), any(), any()) } answers {
+                    cleared += thirdArg<Collection<String>>()
+                }
+                every { DownloadStorage.deleteMangaDirectories(any(), any()) } answers {
+                    secondArg<List<File>>().forEach { it.deleteRecursively() }
+                }
+                h.coordinator.initialize()
+                advanceUntilIdle()
+            } finally {
+                unmockkObject(DownloadStorage)
+            }
+
+            assertFalse(mangaDir.exists())
+            assertEquals(listOf(mangaDir.name), cleared)
         }
 }

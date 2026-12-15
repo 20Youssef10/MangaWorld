@@ -251,6 +251,79 @@ describe("DELETE /api/users", () => {
     });
   });
 
+  it("purges readMarks, the server-owned achievements tree, list items and the legacy user_achievements doc", async () => {
+    const auth = mockAuth();
+    fake.put("users/uid-1/readMarks", "m1|10.5", { mangaId: "m1", chapterNumber: 10.5, readAt: 123 });
+    fake.put("users/uid-1/achievements", "_metrics", { totalPagesRead: 42 });
+    fake.put("users/uid-1/achievements", "bookworm", { achievementId: "bookworm", awarded: true });
+    fake.put("users/uid-1/achievementEvents", "evt-12345678", { event: "PAGE_READ", count: 1, createdAt: 1 });
+    fake.put("users/uid-1/lists", "list-1", { name: "Favourites" });
+    fake.put("users/uid-1/lists/list-1/items", "m1", { mangaId: "m1" });
+    fake.put("user_achievements", "uid-1", { points: 10 });
+
+    const res = await DELETE(req({ uid: "uid-1" }));
+    expect(res.status).toBe(200);
+    expect(auth.deleteUser).toHaveBeenCalledWith("uid-1");
+    expect(fake.read("users/uid-1/readMarks", "m1|10.5")).toBeUndefined();
+    expect(fake.read("users/uid-1/achievements", "_metrics")).toBeUndefined();
+    expect(fake.read("users/uid-1/achievements", "bookworm")).toBeUndefined();
+    expect(fake.read("users/uid-1/achievementEvents", "evt-12345678")).toBeUndefined();
+    expect(fake.read("users/uid-1/lists", "list-1")).toBeUndefined();
+    // Deleting the list doc alone would orphan its items — both must go.
+    expect(fake.read("users/uid-1/lists/list-1/items", "m1")).toBeUndefined();
+    expect(fake.read("user_achievements", "uid-1")).toBeUndefined();
+    expect(fake.writesFor("users/uid-1/readMarks")).toHaveLength(1);
+    expect(fake.writesFor("users/uid-1/lists/list-1/items")).toHaveLength(1);
+  });
+
+  it("aborts the purge when a subcollection read fails, matching the existing collections' behaviour", async () => {
+    const auth = mockAuth();
+    fake.put("users/uid-1/favorites", "f1", { mangaId: "m1" });
+    fake.put("users/uid-1/readMarks", "m1|10.5", { mangaId: "m1", chapterNumber: 10.5, readAt: 123 });
+    fake.put("users/uid-1/syncTombstones", "t1", { collection: "favorites", documentId: "f1" });
+
+    // Fail ONLY the readMarks listing; every other collection delegates to
+    // the shared fake so the rest of the route runs for real.
+    const realDb = fake.db as any;
+    vi.mocked(getAdminDb).mockReturnValue({
+      ...realDb,
+      collection: (name: string) =>
+        name !== "users"
+          ? realDb.collection(name)
+          : {
+              doc: (docId: string) => ({
+                collection: (sub: string) =>
+                  sub === "readMarks"
+                    ? {
+                        limit: () => ({
+                          get: async () => {
+                            throw new Error("readMarks unavailable");
+                          },
+                        }),
+                      }
+                    : realDb.collection("users").doc(docId).collection(sub),
+              }),
+            },
+    } as never);
+
+    const res = await DELETE(req({ uid: "uid-1" }));
+    // Generic error mapping: plain Error -> 500, no internals leaked.
+    expect(res.status).toBe(500);
+    // Auth is deleted FIRST (pre-existing order), so it has happened even
+    // though the purge then aborted.
+    expect(auth.deleteUser).toHaveBeenCalledWith("uid-1");
+    // Collections before readMarks in the loop were purged; readMarks and
+    // everything after it survive — the unwind is identical to any other
+    // subcollection failing in this loop (no per-collection isolation).
+    expect(fake.read("users/uid-1/favorites", "f1")).toBeUndefined();
+    expect(fake.read("users/uid-1/readMarks", "m1|10.5")).toBeDefined();
+    expect(fake.read("users/uid-1/syncTombstones", "t1")).toBeDefined();
+    expect(vi.mocked(logSecurityEvent)).not.toHaveBeenCalledWith(
+      "admin_user_delete",
+      expect.anything(),
+    );
+  });
+
   it("refuses to delete the last super-admin", async () => {
     const auth = mockAuth();
     vi.mocked(wouldStrandLastSuperAdmin).mockResolvedValue(true);

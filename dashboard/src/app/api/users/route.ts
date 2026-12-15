@@ -263,23 +263,58 @@ export async function DELETE(request: NextRequest) {
 
     // Delete profile
     await getAdminDb().collection("publicProfiles").doc(uid).delete().catch(() => {});
+    // Legacy achievements doc (user_achievements/{uid}, frozen pre-cutover
+    // history): root-keyed by uid like publicProfiles — purge if present
+    // (a delete of an absent doc is a no-op).
+    await getAdminDb().collection("user_achievements").doc(uid).delete().catch(() => {});
 
     // Delete user subcollections — paginate to completion so residual PII
     // doesn't survive when a subcollection exceeds the first page.
     // devices/lists/notifications leave push tokens + PII behind otherwise.
     // D-5: loginLogs/sessions/preferences/syncTombstones were missing —
     // without them a "deleted" account's sign-in history, session registry,
-    // settings, and deletion markers survive.
+    // settings, and deletion markers survive. 2026-12-15 parity pass: the
+    // list now matches the firestore.rules users/{uid} block exactly —
+    // readMarks (FS-7 client sync), achievements + achievementEvents
+    // (server-owned tree written by POST /api/achievements/events) and
+    // achievementMetrics (rules-only legacy surface, no current writer)
+    // were all missing and would have orphaned on delete.
+    //
+    // lists/items is handled first: deleting a list doc does NOT delete
+    // its items subcollection, so each list's items are purged (same
+    // 500-page/batch discipline — re-query after each committed batch
+    // until empty) before the list docs themselves.
+    const listsRef = getAdminDb().collection("users").doc(uid).collection("lists");
+    for (;;) {
+      const listsSnap = await listsRef.limit(500).get();
+      if (listsSnap.empty) break;
+      for (const listDoc of listsSnap.docs) {
+        for (;;) {
+          const itemsSnap = await listsRef.doc(listDoc.id).collection("items").limit(500).get();
+          if (itemsSnap.empty) break;
+          const batch = getAdminDb().batch();
+          itemsSnap.docs.forEach((doc: any) => batch.delete(doc.ref));
+          await batch.commit();
+        }
+      }
+      const batch = getAdminDb().batch();
+      listsSnap.docs.forEach((doc: any) => batch.delete(doc.ref));
+      await batch.commit();
+    }
+
     const subcols = [
       "favorites",
       "readingHistory",
       "readerAnnotations",
+      "readMarks",
       "devices",
-      "lists",
       "notifications",
       "loginLogs",
       "sessions",
       "preferences",
+      "achievements",
+      "achievementEvents",
+      "achievementMetrics",
       "syncTombstones",
     ];
     for (const subcol of subcols) {

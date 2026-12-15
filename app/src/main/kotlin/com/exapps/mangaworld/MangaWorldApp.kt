@@ -197,9 +197,18 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
             // rows are exactly what the sweep's task-status snapshot must
             // see) and ahead of the network-bound initialize(), so it can
             // never queue behind a stalled Firebase session and always
-            // runs before any filesystem sync in this process.
+            // runs before any filesystem sync in this process. The sweep
+            // first consumes the persisted pending-delete list (dirs the
+            // account-switch coordinator captured pre-wipe whose post-commit
+            // deletion failed) — even beside an empty downloaded_manga
+            // table — under a DB-reference guard that keeps any directory
+            // the new account has since re-downloaded.
             suspendRunCatching {
-                downloadOrphanSweeper.sweep(getExternalFilesDir(null)?.let { File(it, "downloads") })
+                downloadOrphanSweeper.sweep(
+                    downloadsRoot = getExternalFilesDir(null)?.let { File(it, "downloads") },
+                    pendingStoreFile = com.exapps.mangaworld.core.data.download.DownloadStorage
+                        .pendingDeleteStoreFile(filesDir)
+                )
             }.onFailure { android.util.Log.w("MangaWorldApp", "Download orphan sweep failed: ${it.message}") }
             firebaseStartupCoordinator.initialize()
             // Bound daily reading-stat maps (no-op when nothing to prune).

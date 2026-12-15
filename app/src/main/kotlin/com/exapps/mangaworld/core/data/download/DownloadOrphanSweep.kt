@@ -48,15 +48,20 @@ internal data class OrphanSweepCandidate(
  * | any task not `cancelled` (queued/running/paused/failed/completed/…) | KEEP |
  * | only `cancelled` tasks, or no tasks at all | DELETE |
  *
- * Empty-table guard: while `downloaded_manga` is empty the sweep
- * deletes NOTHING. An empty table cannot distinguish an account-wipe
- * leftover (the B-F3 target) from a crash/import-recovery directory
- * that `syncFileSystemWithDatabase` exists to resurrect — backup
- * restore never empties the table (import reads no download sections
- * and clears nothing) and a fresh install has no directories, so the
- * only case lost is a new account that opens Local Storage before its
- * first download; its next boot after any download sweeps normally.
- * Deleting user files on that ambiguity is the worse failure.
+ * Empty-table guard: while `downloaded_manga` is empty this
+ * metadata-inference lane deletes NOTHING. An empty table cannot
+ * distinguish an account-wipe leftover (the B-F3 target) from a
+ * crash/import-recovery directory that `syncFileSystemWithDatabase`
+ * exists to resurrect — backup restore never empties the table
+ * (import reads no download sections and clears nothing) and a fresh
+ * install has no directories. Deleting user files on that ambiguity
+ * is the worse failure. The exception is the pending-delete lane
+ * (see [DownloadOrphanSweeper.consumePendingDeletes]): directories
+ * the account-switch coordinator captured BEFORE its wipe carry
+ * positive identification from the wipe itself, not from metadata
+ * inference, so the pending lane deletes them even beside an empty
+ * table — but only after the same DB-reference recheck below proves
+ * the new account has not since re-downloaded that manga.
  *
  * `completed` tasks keep their directory (a deliberate narrowing of
  * the brief's "completed may be sweepable"): a completed task whose
@@ -134,6 +139,14 @@ data class OrphanSweepResult(val scanned: Int, val deleted: Int)
  * goes through the descent-guarded
  * `DownloadStorage.deleteMangaDirectories`. Failures propagate to the
  * call site's `suspendRunCatching` — the sweep never crashes boot.
+ *
+ * Pending-delete lane (runs FIRST, before classification): entries the
+ * account-switch coordinator persisted pre-wipe are consumed here —
+ * including while `downloaded_manga` is empty — under a reference
+ * guard (see [consumePendingDeletes]) that keeps any directory the
+ * new account has since claimed. The general lane below is unchanged:
+ * it still sweeps nothing beside an empty table, and non-pending
+ * directories are never deleted by the pending lane.
  */
 @Singleton
 class DownloadOrphanSweeper @Inject constructor(
@@ -141,30 +154,54 @@ class DownloadOrphanSweeper @Inject constructor(
     private val downloadedMangaDao: DownloadedMangaDao
 ) {
 
-    suspend fun sweep(downloadsRoot: File?): OrphanSweepResult = withContext(Dispatchers.IO) {
+    suspend fun sweep(
+        downloadsRoot: File?,
+        pendingStoreFile: File? = null
+    ): OrphanSweepResult = withContext(Dispatchers.IO) {
         if (downloadsRoot == null) return@withContext OrphanSweepResult(scanned = 0, deleted = 0)
         // Null = existing but unreadable root: sweep nothing rather
         // than guess (same distinction mangaDirectories makes for the
-        // account-switch capture).
+        // account-switch capture). Pending entries are likewise kept
+        // for the next boot — an unreadable root cannot be validated
+        // or deleted against, so nothing is resolved this pass.
         val directories = DownloadStorage.mangaDirectories(downloadsRoot)
         if (directories == null) {
             logW("Boot orphan sweep skipped: unreadable downloads root")
             return@withContext OrphanSweepResult(scanned = 0, deleted = 0)
         }
-        if (directories.isEmpty()) return@withContext OrphanSweepResult(scanned = 0, deleted = 0)
 
-        // F-6: one downloaded-ids snapshot for the whole sweep (both the
-        // initial classification and every recheck). Task statuses are NOT
-        // hoisted: they are re-read fresh per target below.
+        // F-6: one downloaded-ids snapshot for the whole sweep (pending
+        // guard, initial classification and every recheck). Task
+        // statuses are NOT hoisted: they are re-read fresh per target.
         val downloadedSnapshot = downloadedIds()
+
+        // Pending lane first: it may delete directories the classifier
+        // would keep beside an empty table, and entries it resolves
+        // (deleted / gone / re-claimed) must not be re-encountered by
+        // the classification lane below.
+        var deleted = 0
+        if (pendingStoreFile != null) {
+            deleted += consumePendingDeletes(downloadsRoot, pendingStoreFile, downloadedSnapshot)
+        }
+        if (directories.isEmpty()) {
+            // Nothing was enumerated (missing/empty root). Pending
+            // entries were still consumed above — their directories are
+            // gone, so they resolve as cleared — but there is nothing
+            // for the classifier to scan.
+            if (deleted > 0) logW("Boot pending-delete consumption: deleted=$deleted")
+            return@withContext OrphanSweepResult(scanned = 0, deleted = deleted)
+        }
+        // The pending lane may have deleted enumerated directories;
+        // classify only what is still on disk.
+        val remaining = directories.filter { it.exists() }
+
         val targets = DownloadOrphanClassifier.orphanDirectories(
-            candidates = directories.map { candidateOf(it) },
+            candidates = remaining.map { candidateOf(it) },
             downloadedMangaIds = downloadedSnapshot,
             taskStatusesByMangaId = taskStatuses()
         )
-        var deleted = 0
         targets.forEach { directoryName ->
-            val dir = directories.firstOrNull { it.name == directoryName } ?: return@forEach
+            val dir = remaining.firstOrNull { it.name == directoryName } ?: return@forEach
             // Re-check right before deleting: a download enqueued (task row
             // written before its worker and before its downloaded row, by
             // construction) or a worker-claimed task landing during the
@@ -184,6 +221,88 @@ class DownloadOrphanSweeper @Inject constructor(
         // Count-only logging: directory names are slug-derived (C L-4).
         logW("Boot orphan sweep: scanned=${directories.size} deleted=$deleted")
         OrphanSweepResult(scanned = directories.size, deleted = deleted)
+    }
+
+    /**
+     * Consume persisted pending deletes (coordinator-captured pre-wipe
+     * directories whose post-commit deletion failed or never ran).
+     *
+     * Per entry, in order:
+     * - directory gone → clear the entry (its intent is fulfilled);
+     * - directory's sidecar mangaId is referenced by a
+     *   `downloaded_manga` row OR a non-`cancelled` task → clear the
+     *   entry WITHOUT deleting: the new account re-downloaded that
+     *   manga into the same directory after the switch (enqueue writes
+     *   the row before the worker touches pages, so a live claim is
+     *   always visible here). Deleting would destroy the new account's
+     *   files — this guard is load-bearing;
+     * - otherwise → attempt the descent-guarded delete; clear the
+     *   entry only when the directory is confirmed gone, and retain
+     *   it on failure for the next boot (bounded, count-only logging).
+     *
+     * Positive identification is the coordinator capture itself, so
+     * this lane runs even while `downloaded_manga` is empty and even
+     * when the sidecar is missing/unreadable (no mangaId means no
+     * reference can be proven, and a re-download always rewrites the
+     * sidecar via `saveCoverAndMetadata` before pages land). Imported
+     * sidecars get no exemption here: the pending list mirrors the
+     * wipe's own capture intent (which captures every root child),
+     * and only a live DB reference stops a pending deletion.
+     *
+     * @return count of directories actually deleted this pass.
+     */
+    private suspend fun consumePendingDeletes(
+        downloadsRoot: File,
+        pendingStoreFile: File,
+        downloadedSnapshot: Map<String, String>
+    ): Int {
+        val entries = DownloadStorage.readPendingDeletes(pendingStoreFile, downloadsRoot)
+        if (entries.isEmpty()) return 0
+        var deleted = 0
+        val resolved = mutableListOf<String>()
+        entries.forEach { entry ->
+            val dir = File(downloadsRoot, entry.directoryName)
+            if (!dir.exists()) {
+                resolved += entry.directoryName
+                return@forEach
+            }
+            // Re-validate canonical descent (readPendingDeletes already
+            // did; this closes a symlink swap between read and use).
+            // A directory that fails validation keeps its pending entry
+            // unresolved rather than being cleared or deleted.
+            val canonicalDir = runCatching { dir.canonicalFile }.getOrNull()
+            if (canonicalDir == null || !DownloadStorage.isMangaDirectory(downloadsRoot, canonicalDir)) {
+                return@forEach
+            }
+            val mangaId = candidateOf(canonicalDir).mangaId
+            // Reference guard: fresh task read per entry (never hoisted,
+            // same F-6 rationale as the classifier recheck); the row
+            // check short-circuits first. `cancelled`-only tasks do not
+            // reference — the wipe deletes task rows wholesale, so a
+            // cancelled-only claim is a stale remnant, not live work.
+            val referenced = mangaId != null && (
+                mangaId in downloadedSnapshot ||
+                    taskStatuses()[mangaId].orEmpty().any { it != "cancelled" }
+                )
+            if (referenced) {
+                resolved += entry.directoryName
+                return@forEach
+            }
+            DownloadStorage.deleteMangaDirectories(downloadsRoot, listOf(canonicalDir))
+            if (!canonicalDir.exists()) {
+                deleted++
+                resolved += entry.directoryName
+            }
+        }
+        if (resolved.isNotEmpty()) {
+            DownloadStorage.clearPendingDeletes(pendingStoreFile, downloadsRoot, resolved)
+        }
+        // Count-only logging: directory names are slug-derived (C L-4).
+        logW(
+            "Boot pending-delete consumption: entries=${entries.size} " +
+                "deleted=$deleted retained=${entries.size - resolved.size}"
+        )
+        return deleted
     }
 
     private suspend fun downloadedIds(): Map<String, String> =

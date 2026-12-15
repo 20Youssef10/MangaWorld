@@ -237,22 +237,25 @@ internal object DownloadStorage {
      * [downloadsRoot] (re-validated here, so a stale or tampered list can
      * never delete outside the downloads root). Best-effort per directory:
      * failures are logged and swallowed — a file-delete failure must never
-     * roll back an already-committed DB wipe. Accepted residual
-     * (Round-3 B-F3): a leftover directory is NOT unreachable —
+     * roll back an already-committed DB wipe. A leftover directory is
+     * NOT unreachable —
      * `DownloadQueueManager.syncFileSystemWithDatabase()` rebuilds
      * `downloaded_manga` rows from any orphan carrying `metadata.json`
      * when the user opens Local Storage, so a stranded previous-account
-     * directory can resurface under the new account. Capture-before
-     * (above) prevents the common unreadable-root case. The boot-time
-     * `DownloadOrphanSweeper` (`DownloadOrphanSweep.kt`) closes the
-     * failed-delete remainder on the NEXT process start: a directory
-     * whose metadata positively identifies a manga (mangaId + real
-     * sourceId) with no `downloaded_manga` row and no non-cancelled
-     * task is deleted there before any filesystem sync can run. It
-     * deliberately sweeps nothing while `downloaded_manga` is empty
-     * (an empty table cannot tell wipe leftovers from crash/import
-     * recovery dirs), so a same-session resurrection before the first
-     * post-switch boot can still occur.
+     * directory can resurface under the new account. Three lanes close
+     * that remainder (see the pending-delete store below): the
+     * coordinator records every captured directory BEFORE its delete
+     * attempts and clears each entry only on confirmed deletion; the
+     * boot-time `DownloadOrphanSweeper` (`DownloadOrphanSweep.kt`)
+     * consumes the pending list on the next process start — including
+     * while `downloaded_manga` is empty, because coordinator capture
+     * is positive identification — guarded by a DB-reference recheck
+     * so a directory the new account has since re-downloaded is kept
+     * and merely de-listed; and the filesystem sync skips pending
+     * directories outright, so no rows resurrect this session. The
+     * sweeper's general metadata-inference lane still sweeps nothing
+     * while `downloaded_manga` is empty (an empty table cannot tell
+     * wipe leftovers from crash/import recovery dirs).
      */
     fun deleteMangaDirectories(downloadsRoot: File, directories: List<File>) {
         val root = runCatching { downloadsRoot.canonicalFile }.getOrNull() ?: return
@@ -268,6 +271,169 @@ internal object DownloadStorage {
 
     private fun isDescendant(parent: File, child: File): Boolean =
         child.toPath().startsWith(parent.toPath()) && child != parent
+
+    // ─── Pending-delete store (account-switch file cleanup) ───────────────
+    //
+    // The account-switch wipe commits its DB transaction BEFORE deleting
+    // the captured download directories (fail-safe: a file failure must
+    // never roll the DB back). A process death or delete failure in that
+    // window strands previous-account directories that the Local Storage
+    // filesystem sync would resurrect under the new account. This store
+    // is the durable hand-off: the coordinator records every captured
+    // directory BEFORE attempting any delete and clears each entry only
+    // after that directory is confirmed gone, so a crash anywhere in the
+    // window loses at worst an entry for an already-deleted directory
+    // (self-healing: the boot lane sees it missing and clears it) rather
+    // than a stranded directory with no surviving record. The boot sweep
+    // consumes the list on the next process start (even while
+    // `downloaded_manga` is empty — coordinator capture IS positive
+    // identification, unlike metadata inference), and the filesystem
+    // sync skips listed directories so they cannot resurrect rows this
+    // session. See DownloadOrphanSweep.kt for the consumption guard.
+
+    /** One directory awaiting deletion, with its coordinator capture time. */
+    data class PendingDeleteEntry(val capturedAtMillis: Long, val directoryName: String)
+
+    const val PENDING_DELETE_FILE_NAME = "download-pending-deletes.txt"
+
+    /** The pending-delete store lives in internal storage (`filesDir`). */
+    fun pendingDeleteStoreFile(filesDir: File): File = File(filesDir, PENDING_DELETE_FILE_NAME)
+
+    /**
+     * Merge [entries] into the store (deduplicated by directory name,
+     * earliest capture wins). Entries that are not a single path segment
+     * canonically under [downloadsRoot] are dropped. Never throws: a
+     * failed write is logged count-only and the caller's delete attempts
+     * still proceed (the metadata-inference boot lane remains as cover).
+     *
+     * File format: one `<epochMillis>\t<directoryName>` line per entry.
+     * Directory names here are single segments minted by this object
+     * (control characters stripped at sanitisation), so the tab
+     * separator cannot appear inside a name minted by the coordinator.
+     */
+    fun recordPendingDeletes(storeFile: File, downloadsRoot: File, entries: List<PendingDeleteEntry>) {
+        try {
+            if (storeFile.path.isBlank()) return
+            val validNew = entries.filter { isValidPendingName(downloadsRoot, it.directoryName) }
+            if (validNew.isEmpty()) return
+            val merged = (readPendingDeletes(storeFile, downloadsRoot) + validNew)
+                .groupBy { it.directoryName }
+                .values
+                .mapNotNull { group -> group.minByOrNull { it.capturedAtMillis } }
+                .sortedBy { it.directoryName }
+            writePendingDeletes(storeFile, merged)
+        } catch (t: Throwable) {
+            logPendingStoreFailure("record", entries.size, t)
+        }
+    }
+
+    /**
+     * Read the store, validating EVERY line: the timestamp must parse
+     * and the directory name must be a single segment whose canonical
+     * path is a strict descendant of [downloadsRoot] (dropping
+     * `../`-escapes, absolute paths and symlink escapes). Invalid lines
+     * are dropped, never followed. An oversized store (> 256 KiB) reads
+     * as empty rather than being parsed unboundedly. Never throws.
+     */
+    fun readPendingDeletes(storeFile: File, downloadsRoot: File): List<PendingDeleteEntry> {
+        try {
+            if (storeFile.path.isBlank() || !storeFile.isFile) return emptyList()
+            if (storeFile.length() > MAX_PENDING_DELETE_BYTES) {
+                logPendingStoreFailure("read-oversized", 0, null)
+                return emptyList()
+            }
+            val root = downloadsRoot.canonicalFile
+            val byName = LinkedHashMap<String, PendingDeleteEntry>()
+            storeFile.readLines().forEach { rawLine ->
+                val line = rawLine.trimEnd('\r')
+                if (line.isBlank() || line.startsWith("#")) return@forEach
+                val separator = line.indexOf('\t')
+                if (separator <= 0) return@forEach
+                val capturedAt = line.substring(0, separator).toLongOrNull() ?: return@forEach
+                val directoryName = line.substring(separator + 1).trim()
+                if (!isValidPendingName(root, directoryName)) return@forEach
+                byName.putIfAbsent(directoryName, PendingDeleteEntry(capturedAt, directoryName))
+            }
+            return byName.values.toList()
+        } catch (t: Throwable) {
+            logPendingStoreFailure("read", 0, t)
+            return emptyList()
+        }
+    }
+
+    /**
+     * Remove [directoryNames] from the store (rewriting the remainder,
+     * or deleting the store file when nothing remains). Names are
+     * matched literally against the validated read, so clearing an
+     * absent name is a no-op rewrite of the same remainder. Never
+     * throws — a failed clear leaves entries the boot lane resolves
+     * idempotently (missing directory clears; referenced keeps files).
+     */
+    fun clearPendingDeletes(storeFile: File, downloadsRoot: File, directoryNames: Collection<String>) {
+        try {
+            if (directoryNames.isEmpty()) return
+            val names = directoryNames.toSet()
+            val remaining = readPendingDeletes(storeFile, downloadsRoot)
+                .filter { it.directoryName !in names }
+            writePendingDeletes(storeFile, remaining)
+        } catch (t: Throwable) {
+            logPendingStoreFailure("clear", directoryNames.size, t)
+        }
+    }
+
+    /** Pure pending-membership predicate (the filesystem-sync seam). */
+    fun isPendingDelete(directoryName: String, entries: List<PendingDeleteEntry>): Boolean =
+        entries.any { it.directoryName == directoryName }
+
+    private fun isValidPendingName(downloadsRoot: File, directoryName: String): Boolean {
+        if (directoryName.isBlank() || directoryName == "." || directoryName == "..") return false
+        if (directoryName.contains('/') || directoryName.contains('\\')) return false
+        return runCatching {
+            val root = downloadsRoot.canonicalFile
+            // Canonical resolution defeats symlink escapes as well as
+            // `..` segments (already excluded above, belt and braces).
+            isDescendant(root, File(root, directoryName).canonicalFile)
+        }.getOrDefault(false)
+    }
+
+    private fun writePendingDeletes(storeFile: File, entries: List<PendingDeleteEntry>) {
+        if (entries.isEmpty()) {
+            runCatching { storeFile.delete() }
+            return
+        }
+        // Temp sibling + rename: a crash mid-write keeps the previous
+        // store intact instead of truncating the only copy.
+        val text = entries.joinToString("\n") { "${it.capturedAtMillis}\t${it.directoryName}" } + "\n"
+        var written = false
+        runCatching {
+            storeFile.parentFile?.mkdirs()
+            val tmp = File(storeFile.parentFile, storeFile.name + ".tmp")
+            tmp.writeText(text)
+            written = if (tmp.renameTo(storeFile)) {
+                true
+            } else {
+                storeFile.writeText(text)
+                tmp.delete()
+                true
+            }
+        }
+        if (!written) logPendingStoreFailure("write", entries.size, null)
+    }
+
+    private fun logPendingStoreFailure(operation: String, count: Int, throwable: Throwable?) {
+        // Guarded (sweeper/coordinator precedent): android.util.Log is a
+        // stub under JVM tests, and a logging failure must never mask
+        // the caller's control flow. Count-only — names are slug-derived.
+        runCatching {
+            if (throwable != null) {
+                android.util.Log.w("DownloadStorage", "Pending-delete store $operation failed (count=$count)", throwable)
+            } else {
+                android.util.Log.w("DownloadStorage", "Pending-delete store $operation failed (count=$count)")
+            }
+        }
+    }
+
+    private const val MAX_PENDING_DELETE_BYTES = 256L * 1024L
 }
 
 /**
