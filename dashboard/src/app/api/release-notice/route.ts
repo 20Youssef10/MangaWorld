@@ -3,7 +3,7 @@ import { getAdminRemoteConfig } from "@/lib/firebase-admin";
 
 export const dynamic = "force-dynamic";
 
-const FALLBACK_RELEASE_URL = "https://github.com/shinzero-code-test/MangaWorldApp/releases/latest";
+const FALLBACK_RELEASE_URL = "https://github.com/20Youssef10/MangaWorld/releases/latest";
 
 /**
  * GET /api/release-notice — the release floor, for the LOGIN page.

@@ -4,7 +4,7 @@ import { genericErrorResponse } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
-const REPO = "shinzero-code-test/MangaWorldApp";
+const REPO = "20Youssef10/MangaWorld";
 
 // Short in-memory cache: GitHub's unauthenticated quota is 60 req/hr/IP.
 let cached: { at: number; releases: unknown[] } | null = null;

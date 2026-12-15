@@ -343,9 +343,10 @@ dependencies {
     implementation(libs.play.services.auth)
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
-    // Facebook SDK
-    implementation("com.facebook.android:facebook-android-sdk:16.3.0")
-    implementation("com.facebook.android:facebook-login:16.3.0")
+    // Facebook SDK (version catalogued in libs.versions.toml; AutoLog and
+    // advertiser-ID collection are disabled in the manifest — PRIV-01/D6)
+    implementation(libs.facebook.android.sdk)
+    implementation(libs.facebook.login)
 
     // Testing
     testImplementation(libs.junit)

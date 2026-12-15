@@ -43,7 +43,7 @@ npm install
 ### 3. متغيرات البيئة
 
 ```bash
-cp .env.local.example .env.local
+cp .env.example .env.local
 ```
 
 عدّل `.env.local` بإضافة بيانات Firebase:

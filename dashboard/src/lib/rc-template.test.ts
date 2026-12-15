@@ -46,7 +46,7 @@ describe("remoteconfig.template.json", () => {
     expect(template.parameters?.min_supported_version?.defaultValue?.value).toBe("");
     expect(template.parameters?.latest_version?.defaultValue?.value).toBe("");
     expect(template.parameters?.update_url?.defaultValue?.value).toBe(
-      "https://github.com/shinzero-code-test/MangaWorldApp/releases/latest",
+      "https://github.com/20Youssef10/MangaWorld/releases/latest",
     );
   });
 
@@ -54,6 +54,13 @@ describe("remoteconfig.template.json", () => {
     const template = loadTemplate();
     if (!template) return;
     expect(template.parameters?.community_banned_keywords?.defaultValue?.value).toBe("");
+  });
+
+  it("keeps the signed-distribution transports inert by default", () => {
+    const template = loadTemplate();
+    if (!template) return;
+    expect(template.parameters?.plugin_key_rotation?.defaultValue?.value).toBe("");
+    expect(template.parameters?.plugin_kill_switch?.defaultValue?.value).toBe("");
   });
 
   it("carries no removed UI or engagement parameters", () => {
@@ -69,11 +76,16 @@ describe("remoteconfig.template.json", () => {
     ]) {
       expect(keys).not.toContain(key);
     }
-    // Exactly the retained set: update-gate trio + server moderation.
+    // Exactly the retained set: update-gate trio + server moderation + the
+    // two signed-distribution transports (documented inert "" here, mirroring
+    // the app's staticDefaults — RC-01; the live values are published only
+    // through rc-gate.mjs, never from this template).
     expect(keys.sort()).toEqual([
       "community_banned_keywords",
       "latest_version",
       "min_supported_version",
+      "plugin_key_rotation",
+      "plugin_kill_switch",
       "update_url",
     ]);
   });

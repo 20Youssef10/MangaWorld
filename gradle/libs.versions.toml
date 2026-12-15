@@ -33,6 +33,14 @@ palette = "1.0.0"
 firebase-bom = "34.2.0"
 google-services-plugin = "4.4.2"
 play-services-auth = "21.3.0"
+# Facebook SDK (login kept deliberately per owner decision D6). 19.0.1 is the
+# latest stable on Maven Central (metadata lastUpdated 2026-11-04); its AARs
+# declare minSdk 15 and retain every symbol this app uses (LoginManager in
+# facebook-common, CallbackManager.Factory, LoginResult, AccessToken.getToken,
+# FacebookSdk.sdkInitialize(Context) — verified against the published AARs).
+# 19.x merges ACCESS_ADSERVICES_* permissions from facebook-core; the app
+# manifest strips them with tools:node="remove" (advertiser collection is off).
+facebook = "19.0.1"
 firebase-crashlytics-plugin = "3.0.2"
 firebase-perf-plugin = "1.4.2"
 # Macrobenchmark (device measure gate for the Stage-2 perf work, U-26/U-27).
@@ -116,6 +124,10 @@ glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", versi
 glance-material3 = { group = "androidx.glance", name = "glance-material3", version.ref = "glance" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version.ref = "palette" }
+
+# Facebook SDK (owner decision D6: keep FB login, AutoLog/advertiser collection off)
+facebook-android-sdk = { group = "com.facebook.android", name = "facebook-android-sdk", version.ref = "facebook" }
+facebook-login = { group = "com.facebook.android", name = "facebook-login", version.ref = "facebook" }
 
 # Firebase (non-KTX artifacts — KTX merged into main artifacts)
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }
