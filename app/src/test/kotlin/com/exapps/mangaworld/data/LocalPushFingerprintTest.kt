@@ -83,4 +83,66 @@ class LocalPushFingerprintTest {
             fingerprint(tombstones = listOf(SyncTombstone("favorites", "m1", 99L))),
         )
     }
+
+    // SYNC-06: collection rows combine commutatively — order must not
+    // matter for ANY collection (the sorted-copy fold is gone), while a
+    // changed row in any collection must still differ.
+    @Test
+    fun shuffledCollections_collide() {
+        val h1 = ReadingHistoryEntity(mangaId = "mh1", slug = "s", title = "t", coverUrl = "", sourceId = "azora", lastChapterNumberMilli = 1000L, lastReadAt = 10L)
+        val h2 = ReadingHistoryEntity(mangaId = "mh2", slug = "s", title = "t", coverUrl = "", sourceId = "azora", lastChapterNumberMilli = 2000L, lastReadAt = 20L)
+        assertEquals(
+            fingerprint(history = listOf(h1, h2)),
+            fingerprint(history = listOf(h2, h1)),
+        )
+
+        val a1 = ReaderAnnotationEntity("ma", "ch1", 0, "n1", true, 100L)
+        val a2 = ReaderAnnotationEntity("ma", "ch2", 1, "n2", false, 200L)
+        assertEquals(
+            fingerprint(annotations = listOf(a1, a2)),
+            fingerprint(annotations = listOf(a2, a1)),
+        )
+
+        val r1 = ReadChapterEntity("mr", 1000L, 10L)
+        val r2 = ReadChapterEntity("mr", 2000L, 20L)
+        assertEquals(
+            fingerprint(readMarks = listOf(r1, r2)),
+            fingerprint(readMarks = listOf(r2, r1)),
+        )
+
+        val t1 = SyncTombstone("favorites", "mt1", 10L)
+        val t2 = SyncTombstone("favorites", "mt2", 20L)
+        assertEquals(
+            fingerprint(tombstones = listOf(t1, t2)),
+            fingerprint(tombstones = listOf(t2, t1)),
+        )
+
+        // Stored enabled sources are a set: iteration order must not matter.
+        assertEquals(
+            fingerprint(storedEnabledSources = linkedSetOf("azora", "hijala")),
+            fingerprint(storedEnabledSources = linkedSetOf("hijala", "azora")),
+        )
+    }
+
+    @Test
+    fun changedRowInAnyCollection_differs() {
+        val base = fingerprint(
+            annotations = listOf(ReaderAnnotationEntity("ma", "ch1", 0, "n1", true, 100L)),
+            readMarks = listOf(ReadChapterEntity("mr", 1000L, 10L)),
+        )
+        assertNotEquals(
+            base,
+            fingerprint(
+                annotations = listOf(ReaderAnnotationEntity("ma", "ch1", 0, "n1", true, 101L)),
+                readMarks = listOf(ReadChapterEntity("mr", 1000L, 10L)),
+            ),
+        )
+        assertNotEquals(
+            base,
+            fingerprint(
+                annotations = listOf(ReaderAnnotationEntity("ma", "ch1", 0, "n1", true, 100L)),
+                readMarks = listOf(ReadChapterEntity("mr", 1000L, 11L)),
+            ),
+        )
+    }
 }

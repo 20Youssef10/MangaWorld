@@ -149,4 +149,141 @@ class SyncTombstoneTest {
         assertFalse(ReadingPositionSyncManager.shouldPushPosition(100L, 200L))
         assertTrue(ReadingPositionSyncManager.shouldPushPosition(200L, 100L))
     }
+
+    // ─── SYNC-11: milli-direct position keys + dual lookup ───────────────
+
+    @Test
+    fun positionKeyMilli_distinctWhereFloatRenderingCollapses() {
+        // Date-shaped magnitude: milli values 1 apart must never share a key
+        // (their Float renderings at this scale are not milli-exact).
+        val a = ReadingPositionSyncManager.positionKeyMilli("m", 20_000_000L)
+        val b = ReadingPositionSyncManager.positionKeyMilli("m", 20_000_001L)
+        assertEquals("m_20000000", a)
+        assertEquals("m_20000001", b)
+        assertFalse(a == b)
+        // Realistic chapters keep the legacy rendering available for lookup.
+        assertEquals(
+            "m_12.5",
+            ReadingPositionSyncManager.legacyPositionKey("m", 12_500L)
+        )
+    }
+
+    @Test
+    fun remotePositionUpdatedAt_dualLookupTakesNewestOfEitherKey() {
+        val milliKey = ReadingPositionSyncManager.positionKeyMilli("m", 12_500L)
+        val legacyKey = ReadingPositionSyncManager.legacyPositionKey("m", 12_500L)
+        // Old-build copy only (legacy key): its timestamp is respected.
+        assertEquals(
+            300L,
+            ReadingPositionSyncManager.remotePositionUpdatedAt(
+                mapOf(legacyKey to 300L), milliKey, legacyKey
+            )
+        )
+        // Both keys present: the NEWEST blocks the push, whichever scheme.
+        assertEquals(
+            400L,
+            ReadingPositionSyncManager.remotePositionUpdatedAt(
+                mapOf(milliKey to 200L, legacyKey to 400L), milliKey, legacyKey
+            )
+        )
+        assertEquals(
+            400L,
+            ReadingPositionSyncManager.remotePositionUpdatedAt(
+                mapOf(milliKey to 400L, legacyKey to 200L), milliKey, legacyKey
+            )
+        )
+        // Absent under both keys: push allowed.
+        assertTrue(
+            ReadingPositionSyncManager.remotePositionUpdatedAt(emptyMap(), milliKey, legacyKey) == null
+        )
+    }
+
+    // ─── SYNC-04: chunk plan dedupe (monotonic union) ────────────────────
+
+    private fun progress(mangaId: String, milli: Long, page: Int = 0, updatedAt: Long = 100L) =
+        com.exapps.mangaworld.core.data.local.entity.ReadingProgressEntity(
+            mangaId = mangaId,
+            chapterNumberMilli = milli,
+            currentPage = page,
+            totalPages = 10,
+            updatedAt = updatedAt
+        )
+
+    @Test
+    fun planPositionChunks_noKeyAppearsInTwoChunks() {
+        // 201 distinct positions + a duplicate of the first (layout-shift
+        // shape): the plan must contain each key exactly once.
+        val positions = (0 until 201).map { progress("m$it", 1000L) } +
+            progress("m0", 1000L, page = 99)
+        val chunks = ReadingPositionSyncManager.planPositionChunks(positions, chunkSize = 200)
+        assertEquals(listOf(200, 1), chunks.map { it.size })
+        val keys = chunks.flatten().map { it.mangaId to it.chapterNumberMilli }
+        assertEquals(201, keys.size)
+        assertEquals(201, keys.toSet().size)
+        // First occurrence wins.
+        assertEquals(0, chunks.flatten().first { it.mangaId == "m0" }.currentPage)
+    }
+
+    @Test
+    fun dedupePositionsByNewest_picksMaxUpdatedAtAcrossChunks() {
+        val stale = progress("m", 1000L, updatedAt = 100L)
+        val fresh = progress("m", 1000L, updatedAt = 300L)
+        val other = progress("m", 2000L, updatedAt = 50L)
+        val deduped = ReadingPositionSyncManager.dedupePositionsByNewest(listOf(stale, other, fresh))
+        assertEquals(2, deduped.size)
+        assertEquals(fresh, deduped.first { it.chapterNumberMilli == 1000L })
+    }
+
+    // ─── SYNC-12: watermark only on cleanup success ──────────────────────
+
+    @Test
+    fun shouldStampPositionWatermark_onlyOnCleanupSuccess() {
+        assertTrue(ReadingPositionSyncManager.shouldStampPositionWatermark(cleanupSucceeded = true))
+        assertFalse(ReadingPositionSyncManager.shouldStampPositionWatermark(cleanupSucceeded = false))
+    }
+
+    // ─── SYNC-16 pull cache + SYNC-10 truncation predicate ───────────────
+
+    @Test
+    fun shouldPullPositions_cacheGateAndForce() {
+        val interval = ReadingPositionSyncManager.POSITION_PULL_CACHE_MS
+        val uid = "uid-1"
+        // First pull ever (no cache entry) runs.
+        assertTrue(
+            ReadingPositionSyncManager.shouldPullPositions(
+                nowMs = 10_000L, lastPullMs = 0L, lastPullUid = null, uid = uid, force = false
+            )
+        )
+        // Inside the window for the same account: cached.
+        assertFalse(
+            ReadingPositionSyncManager.shouldPullPositions(
+                nowMs = 10_000L + interval - 1, lastPullMs = 10_000L, lastPullUid = uid, uid = uid, force = false
+            )
+        )
+        // At the boundary: runs again.
+        assertTrue(
+            ReadingPositionSyncManager.shouldPullPositions(
+                nowMs = 10_000L + interval, lastPullMs = 10_000L, lastPullUid = uid, uid = uid, force = false
+            )
+        )
+        // Account switch invalidates; force (destructive restore) bypasses.
+        assertTrue(
+            ReadingPositionSyncManager.shouldPullPositions(
+                nowMs = 10_001L, lastPullMs = 10_000L, lastPullUid = "uid-2", uid = uid, force = false
+            )
+        )
+        assertTrue(
+            ReadingPositionSyncManager.shouldPullPositions(
+                nowMs = 10_001L, lastPullMs = 10_000L, lastPullUid = uid, uid = uid, force = true
+            )
+        )
+    }
+
+    @Test
+    fun isPullTruncated_fullPageAtCapOnly() {
+        assertTrue(ReadingPositionSyncManager.isPullTruncated(pages = 500, lastPageSize = 50, pageSize = 50, maxPages = 500))
+        // Partial final page = exhausted collection, not truncation.
+        assertFalse(ReadingPositionSyncManager.isPullTruncated(pages = 500, lastPageSize = 49, pageSize = 50, maxPages = 500))
+        assertFalse(ReadingPositionSyncManager.isPullTruncated(pages = 499, lastPageSize = 50, pageSize = 50, maxPages = 500))
+    }
 }

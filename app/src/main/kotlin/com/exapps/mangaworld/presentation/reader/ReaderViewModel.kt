@@ -176,6 +176,14 @@ class ReaderViewModel @Inject constructor(
     private var prefetchedNextChapterUrl: String? = null
     private val inFlightPrefetches = mutableSetOf<String>()
     private var lastReadAnalyticsKey: String? = null
+    // SYNC-16: reader-triggered sync gates (in-memory; the hourly startup
+    // push and the 12 h worker push remain the flush guarantee, so gating
+    // here only DEFERS reader-triggered uploads, never loses them). The
+    // gates are checked BEFORE the sync calls — that ordering is the fix:
+    // pushLocalSnapshot loads the whole library before its own
+    // fingerprint debounce can skip anything.
+    private var lastReaderFullPushMs = 0L
+    private var lastReaderPositionPushMs = 0L
     private var periodicSaveJob: kotlinx.coroutines.Job? = null
     private val activeDownloadStatuses = setOf("queued", "running", "paused")
     /** U-16: single reactions collector; page flips only update the target. */
@@ -322,7 +330,11 @@ class ReaderViewModel @Inject constructor(
                                     chapterUrl = chapterUrl,
                                     totalChapters = local.totalChapters
                                 )
-                                viewModelScope.launch { suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() } }
+                                // SYNC-16: NO full push on chapter open (was
+                                // a second full-library push per chapter,
+                                // fingerprint always busted by the history
+                                // write itself). The history row rides the
+                                // gated chapter-end push / hourly / worker.
                             }
                         }
                     }
@@ -334,9 +346,18 @@ class ReaderViewModel @Inject constructor(
             return
         }
 
-        // Pull remote positions to get latest from other devices
+        // Pull remote positions to get latest from other devices.
+        // SYNC-16: the manager caches this (15 min/account, in-memory).
+        // SYNC-10: a truncated pull is surfaced to telemetry, not discarded.
         viewModelScope.launch {
-            suspendRunCatching { positionSyncManager.pullRemotePositions() }
+            val truncated = suspendRunCatching { positionSyncManager.pullRemotePositions() }
+                .getOrNull() ?: false
+            if (truncated) {
+                analyticsManager.logEvent(
+                    "position_pull_truncated",
+                    mapOf("surface" to "reader_open")
+                )
+            }
         }
         loadJob = viewModelScope.launch {
             val chapterMeta = resolveChapterMeta(mangaId, chapterUrl, source)
@@ -429,9 +450,10 @@ class ReaderViewModel @Inject constructor(
                     observeCommunity(mangaId, chapterUrl)
                     refreshAllChaptersOnline(mangaId, chapterUrl, source)
                     beginSession(mangaId, chapterUrl)
-                    if (!_state.value.incognitoMode) {
-                        viewModelScope.launch { suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() } }
-                    }
+                    // SYNC-16: NO full push on chapter open (removed — the
+                    // history write above guaranteed a fingerprint miss,
+                    // so every open was a full-library push). Chapter-end
+                    // pushes are gated at >=15 min; hourly/worker flush.
                     viewModelScope.launch { widgetShortcutCoordinator.refreshWidgetsAndShortcuts() }
                 }
                 .onFailure { e ->
@@ -507,8 +529,16 @@ class ReaderViewModel @Inject constructor(
             trackReadingTime()
             if (!st.incognitoMode) {
                 libraryRepo.saveReadingProgress(st.mangaId, chNum, inChapter, chapterTotal)
+                // SYNC-16: position push at most once per 5 min (checked
+                // BEFORE the call — pushLocalPositions loads every
+                // progress row and sweeps every chunk). The 5-page
+                // trigger stays as the attempt cadence inside the gate.
                 if (pos % 5 == 0) {
-                    suspendRunCatching { positionSyncManager.pushLocalPositions() }
+                    val nowMs = System.currentTimeMillis()
+                    if (shouldRunGatedSync(nowMs, lastReaderPositionPushMs, READER_POSITION_PUSH_INTERVAL_MS)) {
+                        lastReaderPositionPushMs = nowMs
+                        suspendRunCatching { positionSyncManager.pushLocalPositions() }
+                    }
                 }
             }
             // U-16: reuses the single reactions collector (target update only).
@@ -534,7 +564,17 @@ class ReaderViewModel @Inject constructor(
                     achievementReporter.recordChapterRead()
                     readingStatsStore.incrementMangaRead()
                     scheduleAutoCleanupIfNeeded(st.mangaId, activeChapterUrl)
-                    suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
+                    // SYNC-16: chapter-end full push at most once per
+                    // 15 min, gated BEFORE the call (the manager loads
+                    // the whole library before its fingerprint check, so
+                    // a post-load gate saves nothing). First chapter end
+                    // of the session always pushes (lastReaderFullPushMs
+                    // starts at 0); hourly/worker pushes flush the rest.
+                    val nowMs = System.currentTimeMillis()
+                    if (shouldRunGatedSync(nowMs, lastReaderFullPushMs, READER_FULL_PUSH_INTERVAL_MS)) {
+                        lastReaderFullPushMs = nowMs
+                        suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
+                    }
                     val analyticsKey = "${st.mangaId}|$activeChapterUrl|$chNum"
                     if (lastReadAnalyticsKey != analyticsKey) {
                         lastReadAnalyticsKey = analyticsKey
@@ -765,6 +805,21 @@ class ReaderViewModel @Inject constructor(
         private const val BOUNDS_PAGE_OFFSET = 5
         /** Prefetch cover/images of freshly appended pages. */
         private const val APPEND_PREFETCH_COUNT = 6
+
+        // ─── SYNC-16 reader sync gates ───────────────────────────────────
+        // Pure predicates (companion precedent: shouldPushPosition):
+        // first-ever run (lastRunMs == 0) always passes; afterwards a run
+        // is allowed only once [intervalMs] has elapsed since the last
+        // attempt. A backwards clock reads as "inside the window".
+
+        /** Chapter-end full-library push: at most once per 15 min. */
+        internal const val READER_FULL_PUSH_INTERVAL_MS = 15 * 60_000L
+
+        /** Position push: at most once per 5 min. */
+        internal const val READER_POSITION_PUSH_INTERVAL_MS = 5 * 60_000L
+
+        internal fun shouldRunGatedSync(nowMs: Long, lastRunMs: Long, intervalMs: Long): Boolean =
+            lastRunMs <= 0L || nowMs - lastRunMs >= intervalMs
     }
 
     fun toggleControls() = _state.update { it.copy(showControls = !it.showControls) }

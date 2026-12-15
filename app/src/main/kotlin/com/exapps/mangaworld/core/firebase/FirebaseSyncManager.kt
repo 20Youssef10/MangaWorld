@@ -25,6 +25,7 @@ import com.exapps.mangaworld.domain.model.CloudRestoreStrategy
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -161,16 +162,30 @@ class FirebaseSyncManager @Inject constructor(
             val userRef = firestore.collection("users").document(uid)
             // FS-1: read remote timestamps first — a stale device must never
             // regress newer cloud rows. Ties keep the cloud row (skip).
-            val remoteFavTs = fetchAllCollection(userRef.collection("favorites")).docs
+            // SYNC-01 (hot path, U3 hybrid): the 10k cap stays here — a
+            // truncated guard read cannot delete anything — but it must not
+            // be silent: a truncated tail disables the FS-1 guard for tail
+            // rows, so surface it to telemetry instead of discarding it.
+            val remoteFavs = fetchAllCollection(userRef.collection("favorites"))
+            val remoteHist = fetchAllCollection(userRef.collection("readingHistory"))
+            val remoteAnnos = fetchAllCollection(userRef.collection("readerAnnotations"))
+            val remoteMarks = fetchAllCollection(userRef.collection("readMarks"))
+            if (FirebaseSyncMerge.anyTruncated(
+                    listOf(remoteFavs.truncated, remoteHist.truncated, remoteAnnos.truncated, remoteMarks.truncated)
+                )
+            ) {
+                firebaseTelemetry.crashlyticsLog("push_remote_ts_truncated")
+            }
+            val remoteFavTs = remoteFavs.docs
                 .mapNotNull { FirebaseSyncMerge.favorite(it) }
                 .associate { it.mangaId to it.addedAt }
-            val remoteHistTs = fetchAllCollection(userRef.collection("readingHistory")).docs
+            val remoteHistTs = remoteHist.docs
                 .mapNotNull { FirebaseSyncMerge.history(it) }
                 .associate { it.mangaId to it.lastReadAt }
-            val remoteAnnoTs = fetchAllCollection(userRef.collection("readerAnnotations")).docs
+            val remoteAnnoTs = remoteAnnos.docs
                 .mapNotNull { FirebaseSyncMerge.annotation(it) }
                 .associate { annotationDocId(it) to it.updatedAt }
-            val remoteMarkTs = fetchAllCollection(userRef.collection("readMarks")).docs
+            val remoteMarkTs = remoteMarks.docs
                 .mapNotNull { parseReadMark(it) }
                 .associate { (id, _, readAt) -> id to readAt }
 
@@ -280,30 +295,44 @@ class FirebaseSyncManager @Inject constructor(
         FirebaseSyncMerge.shouldPushLocal(localTs, remoteTs)
 
     /**
-     * Fetch all documents from a Firestore collection using cursor-based pagination.
+     * Fetch documents from a Firestore collection using cursor-based pagination.
      * Caps at [maxDocs] total to prevent unbounded reads for power users.
+     *
+     * SYNC-01/07: `truncated` is exact — a collection of exactly [maxDocs]
+     * docs probes one successor doc and reports NOT truncated (the old
+     * code flagged every exactly-at-cap collection, which would have made
+     * refuse-on-truncated paths unusable for precisely-at-cap libraries).
+     *
+     * U3 hybrid (owner-resolved): hot paths (push guard, pull, merge) keep
+     * the 10k cap; DESTRUCTIVE paths (REMOTE_OVERWRITE staging,
+     * KEEP_LOCAL sweep) pass [DESTRUCTIVE_FETCH_CAP_DOCS] to paginate to
+     * completion, and refuse when even that cap truncates.
      */
     private suspend fun fetchAllCollection(
         ref: CollectionReference,
-        maxDocs: Int = 10_000
+        maxDocs: Int = FETCH_CAP_DOCS
     ): FetchResult {
         val result = mutableListOf<DocumentSnapshot>()
         var lastDocId: String? = null
-        var truncated = false
         while (result.size < maxDocs) {
             val pageSize = minOf(1000, maxDocs - result.size)
             val query = if (lastDocId != null) {
-                ref.orderBy(com.google.firebase.firestore.FieldPath.documentId())
+                ref.orderBy(FieldPath.documentId())
                     .startAfter(lastDocId).limit(pageSize.toLong())
             } else {
-                ref.orderBy(com.google.firebase.firestore.FieldPath.documentId()).limit(pageSize.toLong())
+                ref.orderBy(FieldPath.documentId()).limit(pageSize.toLong())
             }
             val snap = query.get().await()
             if (snap.isEmpty) break
             result.addAll(snap.documents)
             lastDocId = snap.documents.lastOrNull()?.id ?: break
             if (snap.size() < pageSize) break
-            if (result.size >= maxDocs) truncated = true
+        }
+        var truncated = false
+        if (result.size >= maxDocs && lastDocId != null) {
+            val probe = ref.orderBy(FieldPath.documentId())
+                .startAfter(lastDocId).limit(1).get().await()
+            truncated = !probe.isEmpty
         }
         return FetchResult(result, truncated)
     }
@@ -315,11 +344,25 @@ class FirebaseSyncManager @Inject constructor(
         firebaseTelemetry.traceDatabaseSync(operation = "pull") {
             val userRef = firestore.collection("users").document(uid)
             val profile = userRef.get().await()
-            val favorites = fetchAllCollection(userRef.collection("favorites")).docs
-            val history = fetchAllCollection(userRef.collection("readingHistory")).docs
-            val annotations = fetchAllCollection(userRef.collection("readerAnnotations")).docs
-            val readMarks = fetchAllCollection(userRef.collection("readMarks")).docs
-            val remoteTombstones = fetchAllCollection(userRef.collection("syncTombstones")).docs
+            // SYNC-07-adjacent surfacing: the union pull is non-destructive,
+            // so a truncated tail proceeds — but never silently (tail
+            // tombstones missed here can resurrect tail rows elsewhere).
+            val favFetch = fetchAllCollection(userRef.collection("favorites"))
+            val histFetch = fetchAllCollection(userRef.collection("readingHistory"))
+            val annoFetch = fetchAllCollection(userRef.collection("readerAnnotations"))
+            val markFetch = fetchAllCollection(userRef.collection("readMarks"))
+            val tombFetch = fetchAllCollection(userRef.collection("syncTombstones"))
+            if (FirebaseSyncMerge.anyTruncated(
+                    listOf(favFetch.truncated, histFetch.truncated, annoFetch.truncated, markFetch.truncated, tombFetch.truncated)
+                )
+            ) {
+                firebaseTelemetry.crashlyticsLog("pull_remote_truncated")
+            }
+            val favorites = favFetch.docs
+            val history = histFetch.docs
+            val annotations = annoFetch.docs
+            val readMarks = markFetch.docs
+            val remoteTombstones = tombFetch.docs
                 .mapNotNull { it.toObject(SyncTombstone::class.java) }
             val readerPrefs = userRef.collection("preferences").document("reader").get().await()
 
@@ -413,12 +456,23 @@ class FirebaseSyncManager @Inject constructor(
     }
 
     /**
-     * FS-2: KEEP_LOCAL truly keeps local — cloud docs absent locally are
-     * deleted (with tombstones so other devices converge), then a forced
-     * guarded push uploads the rest. Legacy-keyed annotation dups are
-     * collected as migration cleanup.
+     * FS-2 + SYNC-03: KEEP_LOCAL truly keeps local — cloud docs absent
+     * locally are tombstoned, then a forced guarded push uploads local
+     * truth; the push's own tombstone-delete tail removes the cloud-only
+     * docs only AFTER the entity writes commit. (The old order committed
+     * the cloud deletes BEFORE the push: a failed push left the cloud
+     * copies gone while the local tombstones propagated the loss on the
+     * next push.) Legacy-keyed duplicate docs carry no tombstone (the
+     * canonical doc is the truth) and are deleted explicitly only after
+     * a successful push.
+     *
+     * SYNC-01/U3: the sweep fetches paginate to completion (100k hard
+     * cap) and REFUSE — before any tombstone is marked — when even that
+     * truncates. All four fetches land first, so a failed/truncated
+     * sweep marks nothing at all.
      */
     private suspend fun pushKeepLocal() {
+        val explicitDeletes = mutableListOf<DocumentReference>()
         val sweepDone = syncMutex.withLock {
             val uid = namedUid() ?: return@withLock false
             val userRef = firestore.collection("users").document(uid)
@@ -429,142 +483,256 @@ class FirebaseSyncManager @Inject constructor(
             val localMarkIds = readChapterDao.getAll()
                 .map { FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli) }.toSet()
 
-            val staleCloud = mutableListOf<Pair<String, String>>()
-            suspend fun sweep(collection: String, localIds: Set<String>) {
-                suspendRunCatching {
-                    fetchAllCollection(userRef.collection(collection)).docs.forEach { doc ->
-                        val key = when (collection) {
-                            "favorites" -> FirebaseSyncMerge.favorite(doc)?.mangaId
-                            "readingHistory" -> FirebaseSyncMerge.history(doc)?.mangaId
-                            "readerAnnotations" -> FirebaseSyncMerge.annotation(doc)?.let { annotationDocId(it) }
-                            "readMarks" -> parseReadMark(doc)?.first
-                            else -> null
-                        } ?: doc.id
-                        // Legacy annotation dup: same content, old key — collect
-                        // without tombstoning (the new-keyed twin is the truth).
-                        if (collection == "readerAnnotations" && key in localIds && doc.id != key) {
-                            staleCloud += collection to doc.id
-                        } else if (collection == "readMarks") {
-                            // CODE-F7 F-2: readMarks parse to a computed milli id
-                            // that can differ from the listed legacy rendering
-                            // for the same chapter (e.g. >3dp labels). Decide on
-                            // the listed doc id so the divergent doc is actually
-                            // deleted instead of only the computed id (which may
-                            // not exist in the cloud) — see readMarkSweepDecision.
-                            val decision = readMarkSweepDecision(
-                                listedDocId = doc.id,
-                                computedDocId = key,
-                                localMarkIds = localIds
-                            )
-                            decision.deletionIds.forEach { staleCloud += collection to it }
-                            decision.tombstoneKey?.let { tombstoneKey ->
-                                suspendRunCatching { prefs.markSyncTombstone(collection, tombstoneKey, now) }
-                            }
-                        } else if (key !in localIds) {
-                            staleCloud += collection to key
-                            suspendRunCatching { prefs.markSyncTombstone(collection, key, now) }
-                        }
+            // Fetch-then-decide: no tombstone is marked unless every
+            // collection arrived complete (SYNC-01 refuse-before-delete).
+            val favFetch = fetchAllCollection(userRef.collection("favorites"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val histFetch = fetchAllCollection(userRef.collection("readingHistory"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val annoFetch = fetchAllCollection(userRef.collection("readerAnnotations"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val markFetch = fetchAllCollection(userRef.collection("readMarks"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            if (FirebaseSyncMerge.shouldRefuseDestructiveRestore(
+                    listOf(favFetch.truncated, histFetch.truncated, annoFetch.truncated, markFetch.truncated)
+                )
+            ) {
+                error("KEEP_LOCAL refused: a collection exceeds the $DESTRUCTIVE_FETCH_CAP_DOCS-doc destructive fetch cap")
+            }
+
+            suspend fun tombstone(collection: String, key: String) {
+                suspendRunCatching { prefs.markSyncTombstone(collection, key, now) }
+                    .onFailure { firebaseTelemetry.crashlyticsLog("keep_local_tombstone_failed $collection") }
+            }
+
+            favFetch.docs.forEach { doc ->
+                val key = FirebaseSyncMerge.favorite(doc)?.mangaId ?: doc.id
+                if (key !in localFavIds) {
+                    tombstone("favorites", key)
+                    if (doc.id != key) {
+                        explicitDeletes += userRef.collection("favorites").document(doc.id)
                     }
                 }
             }
-            sweep("favorites", localFavIds)
-            sweep("readingHistory", localHistIds)
-            sweep("readerAnnotations", localAnnoIds)
-            sweep("readMarks", localMarkIds)
-            if (staleCloud.isNotEmpty()) {
-                // distinct: a divergent readMark deletion lists both the
-                // canonical key and the listed id, so the canonical key can
-                // appear twice when its own canonical doc is also swept.
-                commitChunkedDeletes(staleCloud.distinct().map { (collection, id) -> userRef.collection(collection).document(id) })
+            histFetch.docs.forEach { doc ->
+                val key = FirebaseSyncMerge.history(doc)?.mangaId ?: doc.id
+                if (key !in localHistIds) {
+                    tombstone("readingHistory", key)
+                    if (doc.id != key) {
+                        explicitDeletes += userRef.collection("readingHistory").document(doc.id)
+                    }
+                }
+            }
+            annoFetch.docs.forEach { doc ->
+                val key = FirebaseSyncMerge.annotation(doc)?.let { annotationDocId(it) } ?: doc.id
+                // Legacy annotation dup: same content, old key — collect
+                // for post-push deletion without tombstoning (the
+                // new-keyed twin is the truth).
+                if (key in localAnnoIds && doc.id != key) {
+                    explicitDeletes += userRef.collection("readerAnnotations").document(doc.id)
+                } else if (key !in localAnnoIds) {
+                    tombstone("readerAnnotations", key)
+                    if (doc.id != key) {
+                        explicitDeletes += userRef.collection("readerAnnotations").document(doc.id)
+                    }
+                }
+            }
+            markFetch.docs.forEach { doc ->
+                val key = parseReadMark(doc)?.first ?: doc.id
+                // CODE-F7 F-2: readMarks parse to a computed milli id that
+                // can differ from the listed legacy rendering for the same
+                // chapter (e.g. >3dp labels). Decide on the listed doc id
+                // so the divergent doc is actually deleted instead of only
+                // the computed id (which may not exist in the cloud) — see
+                // readMarkSweepDecision. SYNC-03: the canonical deletion
+                // rides the push tombstone tail; only the divergent listed
+                // id needs the explicit post-push delete.
+                val decision = readMarkSweepDecision(
+                    listedDocId = doc.id,
+                    computedDocId = key,
+                    localMarkIds = localMarkIds
+                )
+                decision.tombstoneKey?.let { tombstoneKey -> tombstone("readMarks", tombstoneKey) }
+                decision.deletionIds
+                    .filter { it != decision.tombstoneKey }
+                    .forEach { explicitDeletes += userRef.collection("readMarks").document(it) }
             }
             // Positions are fully rewritten from local (+ stale chunks removed).
             suspendRunCatching { positionSyncManager.pushLocalPositions() }
             true
         }
         if (sweepDone) {
-            // Forced guarded push uploads local truth + the new tombstone docs.
+            // Forced guarded push FIRST: uploads local truth + tombstone
+            // docs, and its tail deletes the tombstoned cloud docs only
+            // after the writes commit. If it throws, nothing cloud-side
+            // has been deleted by this strategy.
             pushLocalSnapshot(force = true)
+            // Explicit legacy/divergent deletes run only on a verified push.
+            commitChunkedDeletes(explicitDeletes.distinct())
         }
     }
 
     /**
-     * FS-2: REMOTE_OVERWRITE truly overwrites — local-only rows are deleted
-     * (with tombstones so the next push propagates the deletion cloud-wide),
-     * then the pull inserts the remote snapshot. Positions are replaced.
+     * FS-2 + SYNC-01/02: REMOTE_OVERWRITE truly overwrites — stage-once.
+     *
+     * Everything is fetched and parsed BEFORE anything local is mutated:
+     * the five collections at the destructive cap (U3: paginate to
+     * completion, refuse beyond 100k docs), the settings docs, and the
+     * reading positions (fetch-only — pulled BEFORE the local clear, not
+     * after). Any truncated fetch refuses here, before a single delete.
+     * The delete-set and the inserts then come from that ONE staged
+     * snapshot (the old code fetched twice, across a mutex release, so
+     * the two could disagree), applied — local-only deletes, tombstone
+     * application, progress replacement, staged inserts — inside ONE
+     * Room transaction. A failure anywhere before/at the transaction
+     * leaves local state untouched; the fresh tombstones are persisted
+     * only AFTER the commit, so a rolled-back overwrite cannot propagate
+     * phantom deletions on the next push. Positions are replaced
+     * outright (no position tombstones — monotonic union, U4).
      */
     private suspend fun pullRemoteOverwrite() {
-        val pulled = syncMutex.withLock {
-            val uid = namedUid() ?: return@withLock false
+        syncMutex.withLock {
+            val uid = namedUid() ?: return@withLock
             val userRef = firestore.collection("users").document(uid)
             val now = System.currentTimeMillis()
-            val remoteFavIds = fetchAllCollection(userRef.collection("favorites")).docs
-                .mapNotNull { FirebaseSyncMerge.favorite(it) }.map { it.mangaId }.toSet()
-            val remoteHistIds = fetchAllCollection(userRef.collection("readingHistory")).docs
-                .mapNotNull { FirebaseSyncMerge.history(it) }.map { it.mangaId }.toSet()
-            val remoteAnnoDocs = fetchAllCollection(userRef.collection("readerAnnotations")).docs
-            val remoteAnnoIds = remoteAnnoDocs
-                .mapNotNull { FirebaseSyncMerge.annotation(it) }.map { annotationDocId(it) }.toSet()
-            val remoteAnnoRawIds = remoteAnnoDocs.map { it.id }.toSet()
-            val remoteMarkIds = fetchAllCollection(userRef.collection("readMarks")).docs
-                .mapNotNull { parseReadMark(it) }.map { it.first }.toSet()
 
-            favoriteDao.getAllLibraryEntries()
+            // ── Stage (no local mutation above this line) ──
+            val favFetch = fetchAllCollection(userRef.collection("favorites"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val histFetch = fetchAllCollection(userRef.collection("readingHistory"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val annoFetch = fetchAllCollection(userRef.collection("readerAnnotations"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val markFetch = fetchAllCollection(userRef.collection("readMarks"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val tombFetch = fetchAllCollection(userRef.collection("syncTombstones"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val stagedPositions = positionSyncManager.fetchRemotePositions()
+            if (FirebaseSyncMerge.shouldRefuseDestructiveRestore(
+                    listOf(
+                        favFetch.truncated, histFetch.truncated, annoFetch.truncated,
+                        markFetch.truncated, tombFetch.truncated, stagedPositions.truncated
+                    )
+                )
+            ) {
+                error("REMOTE_OVERWRITE refused: a collection exceeds the $DESTRUCTIVE_FETCH_CAP_DOCS-doc destructive fetch cap")
+            }
+            val profile = userRef.get().await()
+            val readerPrefs = userRef.collection("preferences").document("reader").get().await()
+
+            val parsedFavorites = favFetch.docs.mapNotNull { FirebaseSyncMerge.favorite(it) }
+            val parsedHistory = histFetch.docs.mapNotNull { FirebaseSyncMerge.history(it) }
+            val parsedAnnotations = annoFetch.docs.mapNotNull { FirebaseSyncMerge.annotation(it) }
+            val parsedReadMarks = markFetch.docs.mapNotNull { parseReadMark(it) }
+            val remoteTombstoneList = tombFetch.docs
+                .mapNotNull { it.toObject(SyncTombstone::class.java) }
+
+            val remoteFavIds = parsedFavorites.map { it.mangaId }.toSet()
+            val remoteHistIds = parsedHistory.map { it.mangaId }.toSet()
+            val remoteAnnoIds = parsedAnnotations.map { annotationDocId(it) }.toSet()
+            val remoteAnnoRawIds = annoFetch.docs.map { it.id }.toSet()
+            val remoteMarkIds = parsedReadMarks.map { it.first }.toSet()
+
+            // ── Plan local-only deletions (still no mutation) ──
+            val localOnlyFavorites = favoriteDao.getAllLibraryEntries()
                 .filterNot { it.mangaId in remoteFavIds }
-                .forEach {
-                    favoriteDao.deleteIfOlder(it.mangaId, Long.MAX_VALUE)
-                    suspendRunCatching { prefs.markSyncTombstone("favorites", it.mangaId, now) }
-                }
-            historyDao.getAll()
+            val localOnlyHistory = historyDao.getAll()
                 .filterNot { it.mangaId in remoteHistIds }
-                .forEach {
-                    historyDao.delete(it.mangaId)
-                    suspendRunCatching { prefs.markSyncTombstone("readingHistory", it.mangaId, now) }
-                }
-            readerAnnotationDao.getAll()
+            val localOnlyAnnotations = readerAnnotationDao.getAll()
                 .filterNot {
                     annotationDocId(it) in remoteAnnoIds ||
                         FirebaseSyncMerge.legacyAnnotationDocId(it) in remoteAnnoRawIds
                 }
-                .forEach {
-                    readerAnnotationDao.delete(it.mangaId, it.chapterUrl, it.pageIndex)
-                    suspendRunCatching { prefs.markSyncTombstone("readerAnnotations", annotationDocId(it), now) }
-                }
-            readChapterDao.getAll()
+            val localOnlyReadMarks = readChapterDao.getAll()
                 .filterNot { FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli) in remoteMarkIds }
-                .forEach {
-                    readChapterDao.markUnread(it.mangaId, it.chapterNumberMilli)
-                    suspendRunCatching {
-                        prefs.markSyncTombstone(
-                            "readMarks",
-                            FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli),
-                            now
-                        )
-                    }
+
+            val freshTombstones = mutableListOf<SyncTombstone>()
+            freshTombstones += localOnlyFavorites.map { SyncTombstone("favorites", it.mangaId, deletedAt = now) }
+            freshTombstones += localOnlyHistory.map { SyncTombstone("readingHistory", it.mangaId, deletedAt = now) }
+            freshTombstones += localOnlyAnnotations.map {
+                SyncTombstone("readerAnnotations", annotationDocId(it), deletedAt = now)
+            }
+            freshTombstones += localOnlyReadMarks.map {
+                SyncTombstone(
+                    "readMarks",
+                    FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli),
+                    deletedAt = now
+                )
+            }
+            val combinedTombstones = newestTombstones(
+                prefs.getSyncTombstones() + remoteTombstoneList + freshTombstones
+            )
+
+            val stagedFavorites = parsedFavorites
+                .filterNot { isTombstoned("favorites", it.mangaId, it.addedAt, combinedTombstones) }
+            val stagedHistory = parsedHistory
+                .filterNot { isTombstoned("readingHistory", it.mangaId, it.lastReadAt, combinedTombstones) }
+            val stagedAnnotations = parsedAnnotations
+                .filterNot { isAnnotationTombstoned(it, combinedTombstones) }
+            val stagedReadMarks = parsedReadMarks
+                .filterNot { (id, _, readAt) -> isReadMarkTombstoned(id, readAt, combinedTombstones) }
+
+            // ── Apply atomically ──
+            database.withTransaction {
+                localOnlyFavorites.forEach { favoriteDao.deleteIfOlder(it.mangaId, Long.MAX_VALUE) }
+                localOnlyHistory.forEach { historyDao.delete(it.mangaId) }
+                localOnlyAnnotations.forEach {
+                    readerAnnotationDao.delete(it.mangaId, it.chapterUrl, it.pageIndex)
                 }
-            progressDao.clearAll()
-            true
-        }
-        if (pulled) {
-            pullRemoteSnapshot()
-            // Positions have no tombstones (write-only locally) — replace outright.
-            suspendRunCatching { positionSyncManager.pullRemotePositions() }
+                localOnlyReadMarks.forEach { readChapterDao.markUnread(it.mangaId, it.chapterNumberMilli) }
+                applyTombstones(combinedTombstones)
+                progressDao.clearAll()
+                stagedFavorites.forEach { favoriteDao.insert(it) }
+                stagedHistory.forEach { historyDao.insertOrUpdate(it) }
+                stagedAnnotations.forEach { readerAnnotationDao.upsert(it) }
+                stagedReadMarks.forEach { (_, entity, _) -> readChapterDao.markRead(entity) }
+                if (stagedPositions.positions.isNotEmpty()) {
+                    progressDao.insertAll(stagedPositions.positions)
+                }
+            }
+
+            // Persist tombstones only AFTER the commit (see KDoc): a
+            // rolled-back transaction must not leave deletion tombstones
+            // behind for rows that were never deleted.
+            (remoteTombstoneList + freshTombstones).forEach { tombstone ->
+                suspendRunCatching {
+                    prefs.markSyncTombstone(tombstone.collection, tombstone.documentId, tombstone.deletedAt)
+                }.onFailure {
+                    firebaseTelemetry.crashlyticsLog("overwrite_tombstone_persist_failed ${tombstone.collection}")
+                }
+            }
+
+            applyUserDocSettings(profile)
+            applyReaderSettings(readerPrefs)
+            applyStatsAndAchievements(userRef)
         }
     }
 
-    /** Merge remote state into local (safe both directions — last-write-wins + tombstones). */
+    /**
+     * Merge remote state into local (safe both directions — last-write-wins + tombstones).
+     *
+     * SYNC-07: any truncated fetch THROWS before anything is applied — a
+     * partial merge must not look successful. The startup coordinator
+     * stamps its once-per-uid `initial_merge_done` flag (and pushes) only
+     * on a normal return, so throwing here means a truncated first merge
+     * is retried on the next launch instead of suppressing every later
+     * merge for that uid forever.
+     */
     suspend fun mergeRemoteSnapshot() = syncMutex.withLock {
         val uid = namedUid() ?: return@withLock
         firebaseTelemetry.traceDatabaseSync(operation = "merge") {
             val userRef = firestore.collection("users").document(uid)
-            val remoteFavorites = fetchAllCollection(userRef.collection("favorites")).docs
+            val favFetch = fetchAllCollection(userRef.collection("favorites"))
+            val histFetch = fetchAllCollection(userRef.collection("readingHistory"))
+            val annoFetch = fetchAllCollection(userRef.collection("readerAnnotations"))
+            val markFetch = fetchAllCollection(userRef.collection("readMarks"))
+            val tombFetch = fetchAllCollection(userRef.collection("syncTombstones"))
+            if (FirebaseSyncMerge.anyTruncated(
+                    listOf(favFetch.truncated, histFetch.truncated, annoFetch.truncated, markFetch.truncated, tombFetch.truncated)
+                )
+            ) {
+                error("mergeRemoteSnapshot refused: a collection fetch was truncated at the $FETCH_CAP_DOCS-doc cap")
+            }
+            val remoteFavorites = favFetch.docs
                 .mapNotNull { FirebaseSyncMerge.favorite(it) }
-            val remoteHistory = fetchAllCollection(userRef.collection("readingHistory")).docs
+            val remoteHistory = histFetch.docs
                 .mapNotNull { FirebaseSyncMerge.history(it) }
-            val remoteAnnotations = fetchAllCollection(userRef.collection("readerAnnotations")).docs
+            val remoteAnnotations = annoFetch.docs
                 .mapNotNull { FirebaseSyncMerge.annotation(it) }
-            val remoteReadMarks = fetchAllCollection(userRef.collection("readMarks")).docs
+            val remoteReadMarks = markFetch.docs
                 .mapNotNull { parseReadMark(it) }
-            val remoteTombstones = fetchAllCollection(userRef.collection("syncTombstones")).docs
+            val remoteTombstones = tombFetch.docs
                 .mapNotNull { it.toObject(SyncTombstone::class.java) }
             remoteTombstones.forEach { prefs.markSyncTombstone(it.collection, it.documentId, it.deletedAt) }
             val tombstones = newestTombstones(prefs.getSyncTombstones())
@@ -623,13 +791,20 @@ class FirebaseSyncManager @Inject constructor(
                 settingsRepository.updateTheme(theme)
             }
         }
-        (profile.get("enabledSources") as? List<*>)?.mapNotNull { it?.toString() }?.toSet()?.let { sourceIds ->
-            // Drop unknown IDs (hijacked/corrupt docs must not plant phantom
-            // sources). Known = frozen legacy ∪ installed remote (slice 4),
-            // so a remote source enabled on this device survives a cloud pull.
+        (profile.get("enabledSources") as? List<*>)?.mapNotNull { it?.toString() }
+            ?.filter { it.isNotBlank() }?.toSet()?.let { sourceIds ->
+            // SYNC-05: store the FULL cloud set — do not intersect with the
+            // locally-known ids. An id enabled on device A that this device
+            // has never fetched has no registry entry / plugin_index record
+            // here yet; intersecting it away and then pushing the reduced
+            // set permanently disables the source on A too. Unknown ids are
+            // inert in the stored set (every list screen gates on SERVING +
+            // enabled, and no runner exists for an unknown id), so filtering
+            // stays render-time only. Blank ids are dropped above as
+            // corrupt-doc hygiene. Seam: FirebaseSyncMerge.enabledSourcesToStore.
             val known = com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
                 .knownOnlineIds(registry, indexStore)
-            settingsRepository.setEnabledSources(sourceIds.intersect(known))
+            settingsRepository.setEnabledSources(FirebaseSyncMerge.enabledSourcesToStore(sourceIds, known))
         }
         profile.getBoolean("useDynamicColors")?.let { settingsRepository.setDynamicColors(it) }
         // Security-sensitive: biometric lock is DEVICE-LOCAL and never pulled
@@ -812,26 +987,47 @@ class FirebaseSyncManager @Inject constructor(
     }
 
     private suspend fun applyTombstones(tombstones: Map<String, SyncTombstone>) {
+        // SYNC-08: build the annotation + read-mark indexes ONCE (only when
+        // such tombstones exist) instead of getAll() + linear find per
+        // tombstone — O(tombstones × table) with a full materialisation
+        // each time. Favourites/history were already single-statement.
+        val annotationIndex: Map<String, ReaderAnnotationEntity> =
+            if (tombstones.values.any { it.collection == "readerAnnotations" }) {
+                FirebaseSyncMerge.annotationIndexByDocId(readerAnnotationDao.getAll())
+            } else {
+                emptyMap()
+            }
+        val readMarkIndex: Map<Pair<String, Long>, ReadChapterEntity> =
+            if (tombstones.values.any { it.collection == "readMarks" }) {
+                FirebaseSyncMerge.readMarkIndex(readChapterDao.getAll())
+            } else {
+                emptyMap()
+            }
         tombstones.values.forEach { tombstone ->
             when (tombstone.collection) {
                 "favorites" -> favoriteDao.deleteIfOlder(tombstone.documentId, tombstone.deletedAt)
                 "readingHistory" -> historyDao.deleteIfOlder(tombstone.documentId, tombstone.deletedAt)
                 "readerAnnotations" -> {
-                    // annotationDocId = "mangaId_chapterUrlHash_pageIndex"
-                    // We can't reverse the chapterUrl hash, so find by matching key and delete atomically
-                    val all = readerAnnotationDao.getAll()
-                    all.find { (annotationDocId(it) == tombstone.documentId || FirebaseSyncMerge.legacyAnnotationDocId(it) == tombstone.documentId) && it.updatedAt <= tombstone.deletedAt }
-                        ?.let { readerAnnotationDao.deleteIfOlder(it.mangaId, it.chapterUrl, it.pageIndex, tombstone.deletedAt) }
+                    // annotationDocId = "mangaId_chapterUrlHash_pageIndex" —
+                    // the chapterUrl hash cannot be reversed, so resolve the
+                    // row through the prebuilt dual-scheme index and delete
+                    // atomically by PK.
+                    val entity = annotationIndex[tombstone.documentId]
+                    if (entity != null && entity.updatedAt <= tombstone.deletedAt) {
+                        readerAnnotationDao.deleteIfOlder(
+                            entity.mangaId, entity.chapterUrl, entity.pageIndex, tombstone.deletedAt
+                        )
+                    }
                 }
                 // FS-7: read-mark tombstones (unmark propagates like any delete).
                 "readMarks" -> {
                     val (mangaId, chapter) = FirebaseSyncMerge.parseReadMarkDocId(tombstone.documentId)
                         ?: return@forEach
                     val milli = ChapterNumberMilli.fromFloat(chapter) ?: return@forEach
-                    val marks = readChapterDao.getAll()
-                    marks.find {
-                        it.mangaId == mangaId && it.chapterNumberMilli == milli && it.readAt <= tombstone.deletedAt
-                    }?.let { readChapterDao.markUnread(mangaId, milli) }
+                    val mark = readMarkIndex[mangaId to milli]
+                    if (mark != null && mark.readAt <= tombstone.deletedAt) {
+                        readChapterDao.markUnread(mangaId, milli)
+                    }
                 }
             }
         }
@@ -856,12 +1052,26 @@ class FirebaseSyncManager @Inject constructor(
         tombstones: Map<String, SyncTombstone>
     ): Boolean = FirebaseSyncMerge.isAnnotationTombstoned(entity, tombstones)
 
+    // SYNC-13: reversible percent-encoding lives in FirebaseSyncMerge
+    // ("%"/ -> "%25" first, then "/" -> "%2F") — the old "/" -> "_" replace
+    // collided "a/b" with "a_b" and lost cloud deletions.
     private fun tombstoneDocumentId(tombstone: SyncTombstone): String =
-        "${tombstone.collection}_${tombstone.documentId}".replace("/", "_")
+        FirebaseSyncMerge.tombstoneDocumentId(tombstone.collection, tombstone.documentId)
 
     private companion object {
         /** FS-12: UI-toggle pushes closer than this are coalesced (force bypasses). */
         const val PUSH_DEBOUNCE_MS = 60_000L
+
+        /** Hot-path fetch cap (push guard / pull / merge). */
+        const val FETCH_CAP_DOCS = 10_000
+
+        /**
+         * U3 hybrid hard cap for destructive-path fetches (REMOTE_OVERWRITE
+         * staging, KEEP_LOCAL sweep): paginate to completion up to this
+         * many docs, refuse beyond it — a pathological collection must
+         * still fail closed before any delete.
+         */
+        const val DESTRUCTIVE_FETCH_CAP_DOCS = 100_000
     }
 }
 
@@ -941,7 +1151,8 @@ internal fun isReadMarkTombstoned(
 /**
  * U-27(c) cached-diff fingerprint over every value [FirebaseSyncManager.pushLocalSnapshot]
  * writes. Identical inputs ⇒ the push would write identical bytes, so the
- * second push is a safe no-op. Lists are combined in id-sorted order (Room
+ * second push is a safe no-op. Collection rows combine commutatively
+ * (sum+xor of per-row hashes — SYNC-06, no sorted copies; Room
  * `ORDER BY <ts>` tie order can vary between reads); all pushed scalar/map
  * fields are included so any user-visible change fails the match. Pure
  * function (no Android/Firestore) → unit-tested.
@@ -986,31 +1197,82 @@ internal fun computeLocalPushFingerprint(
         return h
     }
 
+    // SYNC-06: collection rows combine COMMUTATIVELY (sum + xor of
+    // per-row hashes) instead of folding sorted copies — Room's ORDER BY
+    // tie order can shuffle between reads, and sorting four full lists
+    // just to fingerprint them materialised sorted duplicates of an
+    // already fully-loaded push on every call. Row ORDER no longer
+    // matters; the collection size is mixed separately so any
+    // add/remove still changes the value. Scalar settings below stay
+    // sequential (fixed field order, bounded).
+    fun mixLong(seed: Long, value: Long): Long = seed * 31 + value
+    fun mixInt(seed: Long, value: Int): Long = seed * 31 + value.toLong()
+    fun mixStr(seed: Long, value: String): Long = seed * 31 + value.hashCode().toLong()
+    fun mixBool(seed: Long, value: Boolean): Long = seed * 31 + (if (value) 1 else 0)
+
     uid.mix()
     favorites.size.mix()
-    favorites.sortedBy { it.mangaId }.forEach {
-        it.mangaId.mix(); it.addedAt.mix(); it.readChapters.mix(); it.totalChapters.mix()
-        it.isFavorite.mix(); it.readingStatus.orEmpty().mix()
+    run {
+        var sum = 0L; var xor = 0L
+        favorites.forEach { e ->
+            var r = 17L
+            r = mixStr(r, e.mangaId); r = mixLong(r, e.addedAt); r = mixInt(r, e.readChapters)
+            r = mixInt(r, e.totalChapters); r = mixBool(r, e.isFavorite); r = mixStr(r, e.readingStatus.orEmpty())
+            sum += r; xor = xor xor r
+        }
+        sum.mix(); xor.mix()
     }
     history.size.mix()
-    history.sortedBy { it.mangaId }.forEach {
-        it.mangaId.mix(); it.lastReadAt.mix(); it.lastChapterNumberMilli.mix()
-        it.readChapters.mix(); it.totalChapters.mix(); it.durationMs.mix()
+    run {
+        var sum = 0L; var xor = 0L
+        history.forEach { e ->
+            var r = 17L
+            r = mixStr(r, e.mangaId); r = mixLong(r, e.lastReadAt); r = mixLong(r, e.lastChapterNumberMilli)
+            r = mixInt(r, e.readChapters); r = mixInt(r, e.totalChapters); r = mixLong(r, e.durationMs)
+            sum += r; xor = xor xor r
+        }
+        sum.mix(); xor.mix()
     }
     annotations.size.mix()
-    annotations.sortedBy { it.mangaId + "|" + it.chapterUrl + "|" + it.pageIndex }.forEach {
-        it.mangaId.mix(); it.chapterUrl.mix(); it.pageIndex.mix()
-        it.updatedAt.mix(); it.note.mix(); it.isBookmarked.mix()
+    run {
+        var sum = 0L; var xor = 0L
+        annotations.forEach { e ->
+            var r = 17L
+            r = mixStr(r, e.mangaId); r = mixStr(r, e.chapterUrl); r = mixInt(r, e.pageIndex)
+            r = mixLong(r, e.updatedAt); r = mixStr(r, e.note); r = mixBool(r, e.isBookmarked)
+            sum += r; xor = xor xor r
+        }
+        sum.mix(); xor.mix()
     }
     readMarks.size.mix()
-    readMarks.sortedWith(
-        compareBy<ReadChapterEntity>({ it.mangaId }, { it.chapterNumberMilli })
-    ).forEach { it.mangaId.mix(); it.chapterNumberMilli.mix(); it.readAt.mix() }
-    tombstones.size.mix()
-    tombstones.sortedBy { it.collection + "|" + it.documentId }.forEach {
-        it.collection.mix(); it.documentId.mix(); it.deletedAt.mix()
+    run {
+        var sum = 0L; var xor = 0L
+        readMarks.forEach { e ->
+            var r = 17L
+            r = mixStr(r, e.mangaId); r = mixLong(r, e.chapterNumberMilli); r = mixLong(r, e.readAt)
+            sum += r; xor = xor xor r
+        }
+        sum.mix(); xor.mix()
     }
-    storedEnabledSources.sorted().forEach { it.mix() }
+    tombstones.size.mix()
+    run {
+        var sum = 0L; var xor = 0L
+        tombstones.forEach { e ->
+            var r = 17L
+            r = mixStr(r, e.collection); r = mixStr(r, e.documentId); r = mixLong(r, e.deletedAt)
+            sum += r; xor = xor xor r
+        }
+        sum.mix(); xor.mix()
+    }
+    storedEnabledSources.size.mix()
+    run {
+        var sum = 0L; var xor = 0L
+        storedEnabledSources.forEach { e ->
+            val r = mixStr(17L, e)
+            sum += r; xor = xor xor r
+        }
+        sum.mix(); xor.mix()
+    }
     settings.theme.name.mix()
     settings.useDynamicColors.mix()
     settings.secureReaderEnabled.mix()

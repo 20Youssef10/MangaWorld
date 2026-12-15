@@ -445,4 +445,82 @@ class FirebaseSyncMergeTest {
         org.junit.Assert.assertTrue(parsed.isBookmarked)
         org.junit.Assert.assertEquals("n", parsed.note)
     }
+
+    // ─── SYNC-13: reversible tombstone doc-id encoding ───────────────────
+
+    @org.junit.Test
+    fun tombstoneDocumentId_slashUnderscoreAndEscapedSlashAreDistinct() {
+        val slash = FirebaseSyncMerge.tombstoneDocumentId("favorites", "a/b")
+        val underscore = FirebaseSyncMerge.tombstoneDocumentId("favorites", "a_b")
+        val escaped = FirebaseSyncMerge.tombstoneDocumentId("favorites", "a%2Fb")
+        org.junit.Assert.assertEquals("favorites_a%2Fb", slash)
+        org.junit.Assert.assertEquals("favorites_a_b", underscore)
+        org.junit.Assert.assertEquals("favorites_a%252Fb", escaped)
+        org.junit.Assert.assertEquals(3, setOf(slash, underscore, escaped).size)
+    }
+
+    @org.junit.Test
+    fun tombstoneDocumentId_roundTrips() {
+        for (documentId in listOf("a/b", "a_b", "a%2Fb", "100%/x", "plain_id")) {
+            val encoded = FirebaseSyncMerge.tombstoneDocumentId("readMarks", documentId)
+            org.junit.Assert.assertEquals(
+                "readMarks_$documentId",
+                FirebaseSyncMerge.decodeTombstoneDocumentId(encoded)
+            )
+        }
+        // Percent-slash in the collection part encodes/decodes the same way.
+        org.junit.Assert.assertEquals(
+            "col/x_id",
+            FirebaseSyncMerge.decodeTombstoneDocumentId(
+                FirebaseSyncMerge.tombstoneDocumentId("col/x", "id")
+            )
+        )
+    }
+
+    // ─── SYNC-05: unknown enabledSources survive apply+push ──────────────
+
+    @org.junit.Test
+    fun enabledSourcesToStore_preservesUnknownIds() {
+        val cloud = setOf("azora", "future_remote_source")
+        val known = setOf("azora")
+        org.junit.Assert.assertEquals(
+            cloud,
+            FirebaseSyncMerge.enabledSourcesToStore(cloud, known)
+        )
+        // Blank ids are still dropped (corrupt-doc hygiene).
+        org.junit.Assert.assertEquals(
+            setOf("azora"),
+            FirebaseSyncMerge.enabledSourcesToStore(setOf("azora", " ", ""), known)
+        )
+    }
+
+    // ─── SYNC-01/07: truncation predicates ───────────────────────────────
+
+    @org.junit.Test
+    fun truncationPredicates_anyTruncatedRefuses() {
+        org.junit.Assert.assertFalse(FirebaseSyncMerge.anyTruncated(listOf(false, false)))
+        org.junit.Assert.assertTrue(FirebaseSyncMerge.anyTruncated(listOf(false, true, false)))
+        org.junit.Assert.assertFalse(FirebaseSyncMerge.shouldRefuseDestructiveRestore(emptyList()))
+        org.junit.Assert.assertTrue(FirebaseSyncMerge.shouldRefuseDestructiveRestore(listOf(false, false, true)))
+    }
+
+    // ─── SYNC-08: hoisted tombstone indexes ──────────────────────────────
+
+    @org.junit.Test
+    fun annotationIndex_coversBothIdSchemes() {
+        val entity = ReaderAnnotationEntity("m1", "http://x/ch1", 2, "n", true, 100L)
+        val index = FirebaseSyncMerge.annotationIndexByDocId(listOf(entity))
+        org.junit.Assert.assertEquals(entity, index[FirebaseSyncMerge.annotationDocId(entity)])
+        org.junit.Assert.assertEquals(entity, index[FirebaseSyncMerge.legacyAnnotationDocId(entity)])
+        org.junit.Assert.assertEquals(2, index.size)
+    }
+
+    @org.junit.Test
+    fun readMarkIndex_keysByMangaAndMilli() {
+        val mark = com.exapps.mangaworld.core.data.local.entity.ReadChapterEntity("m1", 12500L, 900L)
+        val index = FirebaseSyncMerge.readMarkIndex(listOf(mark))
+        org.junit.Assert.assertEquals(mark, index["m1" to 12500L])
+        org.junit.Assert.assertNull(index["m1" to 12501L])
+        org.junit.Assert.assertNull(index["m2" to 12500L])
+    }
 }

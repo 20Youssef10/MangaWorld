@@ -2,6 +2,7 @@ package com.exapps.mangaworld.core.firebase
 
 import com.exapps.mangaworld.core.data.local.SyncTombstone
 import com.exapps.mangaworld.core.data.local.entity.FavoriteEntity
+import com.exapps.mangaworld.core.data.local.entity.ReadChapterEntity
 import com.exapps.mangaworld.core.data.local.entity.ReaderAnnotationEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadingHistoryEntity
 import com.exapps.mangaworld.domain.model.ChapterNumberMilli
@@ -77,8 +78,101 @@ internal object FirebaseSyncMerge {
     // cannot be faked on the JVM). A stale device push must not revert newer
     // local settings on every other device: skip strictly-older docs only —
     // an equal watermark re-applies (idempotent push, same bytes).
+    //
+    // SYNC-14 / owner decision U6 (accepted): this is deliberately plain
+    // document-updatedAt last-writer-wins. The applied watermark is the last
+    // *remote* doc applied, never a local-edit time, so an unpushed local
+    // edit (inside the 60 s debounce or after a failed push) can be
+    // overwritten by a newer cloud doc — and the next push then propagates
+    // the overwritten values. Prompting on settings conflicts was rejected
+    // as disproportionate for theme/toggles; the hourly/worker flush keeps
+    // the unpushed window short in practice.
     fun shouldApplySettings(remoteUpdatedAt: Long, appliedAt: Long): Boolean =
         remoteUpdatedAt >= appliedAt
+
+    /**
+     * SYNC-05: the cloud `enabledSources` set to persist verbatim. Unknown
+     * ids are PRESERVED, never intersected away at apply time: an id enabled
+     * on device A that device B has not fetched yet (no registry entry, no
+     * plugin_index record) must survive B's apply+push round trip, or B's
+     * push permanently disables it on A too. Filtering is a render-time
+     * concern only (screens already gate on SERVING + enabled), so an
+     * unknown id in the stored set is inert until a runner exists for it;
+     * only blank ids are dropped (corrupt-doc hygiene).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun enabledSourcesToStore(cloudSourceIds: Set<String>, knownIds: Set<String>): Set<String> {
+        // knownIds is deliberately NOT intersected (see KDoc) — it is taken
+        // so callers make the preserve-vs-filter choice explicitly and the
+        // seam stays regression-testable in the BuiltinKnownIdsTest style.
+        return cloudSourceIds.filter { it.isNotBlank() }.toSet()
+    }
+
+    // ─── Fetch-completeness guards (SYNC-01 / SYNC-07) ───────────────────
+    //
+    // Pure predicates behind the destructive-restore and merge paths.
+    // A capped fetch that reports truncated must never drive deletes
+    // (SYNC-01) and must never be recorded as a completed merge
+    // (SYNC-07 — the startup coordinator only stamps its once-per-uid
+    // merge flag, and only pushes, when merge returns normally).
+    fun anyTruncated(truncatedFlags: Collection<Boolean>): Boolean =
+        truncatedFlags.any { it }
+
+    /** True when a destructive path must refuse before deleting anything. */
+    fun shouldRefuseDestructiveRestore(truncatedFlags: Collection<Boolean>): Boolean =
+        anyTruncated(truncatedFlags)
+
+    // ─── Tombstone application indexes (SYNC-08) ─────────────────────────
+    //
+    // Built ONCE per applyTombstones call (was: getAll() + linear find per
+    // annotation/read-mark tombstone — O(tombstones × table) with a full
+    // materialisation each time). Keys cover both annotation id schemes so
+    // legacy tombstones still resolve (FS-9).
+
+    fun annotationIndexByDocId(
+        entities: Collection<ReaderAnnotationEntity>
+    ): Map<String, ReaderAnnotationEntity> =
+        entities.flatMap { entity ->
+            listOf(annotationDocId(entity) to entity, legacyAnnotationDocId(entity) to entity)
+        }.toMap()
+
+    fun readMarkIndex(
+        marks: Collection<ReadChapterEntity>
+    ): Map<Pair<String, Long>, ReadChapterEntity> =
+        marks.associateBy { it.mangaId to it.chapterNumberMilli }
+
+    // ─── Cloud tombstone doc ids (SYNC-13) ───────────────────────────────
+    //
+    // Reversible percent-encoding: "%" -> "%25" FIRST, then "/" -> "%2F".
+    // The old replace("/", "_") collided ("a/b" == "a_b" in one collection),
+    // losing the loser's cloud deletion. Cloud tombstone bodies carry
+    // (collection, documentId) fields and readers read fields, not doc ids,
+    // so the new encoding needs no read migration; newestTombstones dedupes
+    // any transition duplicates by key.
+
+    fun tombstoneDocumentId(collection: String, documentId: String): String =
+        "${encodeTombstonePart(collection)}_${encodeTombstonePart(documentId)}"
+
+    /** Inverse of [tombstoneDocumentId]'s encoding, as one `collection_documentId` string. */
+    fun decodeTombstoneDocumentId(encoded: String): String {
+        val out = StringBuilder(encoded.length)
+        var i = 0
+        while (i < encoded.length) {
+            val c = encoded[i]
+            if (c == '%' && i + 2 < encoded.length) {
+                when (encoded.substring(i + 1, i + 3)) {
+                    "25" -> { out.append('%'); i += 3; continue }
+                    "2F" -> { out.append('/'); i += 3; continue }
+                }
+            }
+            out.append(c)
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun encodeTombstonePart(part: String): String =
+        part.replace("%", "%25").replace("/", "%2F")
 
     // ─── Tombstone predicates (U-11) ─────────────────────────────────────
     //
