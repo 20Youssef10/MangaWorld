@@ -35,6 +35,19 @@ class AutoDownloadWorker @AssistedInject constructor(
         if (!settings.autoDownloadNewChapters) return Result.success()
         if (settings.downloadOnWifiOnly && isNetworkMetered()) return Result.success()
 
+        // NET-11 pre-flight: below the engine's 500 MB reserve floor on the
+        // downloads volume, skip the whole sweep (one audit line, no
+        // per-manga spam, success so the 6h cadence is preserved) instead
+        // of enqueueing chapters that will fail mid-write against a full disk.
+        val downloadsRoot = java.io.File(applicationContext.getExternalFilesDir(null), "downloads")
+        if (!hasStorageReserve(availableBytesOn(downloadsRoot))) {
+            android.util.Log.w(
+                "AutoDownload",
+                "skipped sweep: free space below reserve floor on downloads volume"
+            )
+            return Result.success()
+        }
+
         val favorites = favoriteDao.getFavoritesList()
         // Slice 4: installed remotes are known-online for auto-download too.
         val knownIds = com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
@@ -70,7 +83,7 @@ class AutoDownloadWorker @AssistedInject constructor(
                     if (alreadyDownloaded) continue
 
                     val pages = mangaRepository.getChapterPages(
-                        favorite.slug, chapter.url, source
+                        chapter.url, source
                     ).getOrNull() ?: continue
 
                     if (pages.isNotEmpty()) {
@@ -116,6 +129,16 @@ class AutoDownloadWorker @AssistedInject constructor(
         return Result.success()
     }
 
+    /**
+     * NET-11 seam: available bytes on [dir]'s volume — StatFs, falling back
+     * to [java.io.File.usableSpace] when StatFs is unavailable (JVM stub in
+     * unit tests; an unmounted Android volume reports 0 from both, which
+     * fails safe into the reserve check). Mirrors the engine's provider.
+     */
+    internal fun availableBytesOn(dir: java.io.File): Long =
+        runCatching { android.os.StatFs(dir.absolutePath).availableBytes }
+            .getOrElse { dir.usableSpace }
+
     private fun isNetworkMetered(): Boolean =
         applicationContext.getSystemService(ConnectivityManager::class.java)
             ?.isActiveNetworkMetered
@@ -148,3 +171,7 @@ class AutoDownloadWorker @AssistedInject constructor(
         }
     }
 }
+
+/** NET-11 pure predicate: at/above the engine reserve floor. Top-level so the JVM suite can pin it without a Worker instance. */
+internal fun hasStorageReserve(availableBytes: Long): Boolean =
+    availableBytes >= ChapterDownloadEngine.MIN_FREE_BYTES

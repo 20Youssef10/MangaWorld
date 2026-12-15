@@ -84,6 +84,17 @@ interface FavoriteDao {
 
     @Query("SELECT * FROM favorites WHERE isFavorite = 1 ORDER BY addedAt DESC")
     suspend fun getFavoritesList(): List<FavoriteEntity>
+
+    /**
+     * FE-24: count+offset pair for the widget random-favourite fallback —
+     * a uniformly random favourite without loading the whole list (and
+     * never just the first/most-recent row).
+     */
+    @Query("SELECT COUNT(*) FROM favorites WHERE isFavorite = 1")
+    suspend fun countFavorites(): Int
+
+    @Query("SELECT * FROM favorites WHERE isFavorite = 1 ORDER BY addedAt DESC, mangaId ASC LIMIT 1 OFFSET :offset")
+    suspend fun getFavoriteAtOffset(offset: Int): FavoriteEntity?
 }
 
 @Dao
@@ -230,8 +241,17 @@ interface MangaCacheDao {
     @Query("SELECT * FROM manga_cache WHERE mangaId IN (:mangaIds)")
     suspend fun getByIds(mangaIds: List<String>): List<MangaCacheEntity>
 
-    @Query("SELECT * FROM manga_cache ORDER BY RANDOM() LIMIT 1")
-    suspend fun getRandom(): MangaCacheEntity?
+    /**
+     * FE-24: count+offset random pick replaces `ORDER BY RANDOM()` (which
+     * materialises/sorts the whole table per call). Caller picks
+     * `Random.nextInt(count)` (guarding count=0) then [getAtOffset];
+     * `ORDER BY mangaId` (the PK) makes the offset deterministic.
+     */
+    @Query("SELECT COUNT(*) FROM manga_cache")
+    suspend fun countAll(): Int
+
+    @Query("SELECT * FROM manga_cache ORDER BY mangaId LIMIT 1 OFFSET :offset")
+    suspend fun getAtOffset(offset: Int): MangaCacheEntity?
 
     @Query("SELECT * FROM manga_cache ORDER BY cachedAt DESC LIMIT :limit")
     suspend fun getAll(limit: Int = 200): List<MangaCacheEntity>

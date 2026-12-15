@@ -23,7 +23,7 @@ interface MangaRepository {
     suspend fun getMangaDetail(slug: String, source: SourceId): Result<MangaDetail>
 
     // Chapters
-    suspend fun getChapterPages(mangaSlug: String, chapterUrl: String, source: SourceId): Result<List<ChapterPage>>
+    suspend fun getChapterPages(chapterUrl: String, source: SourceId): Result<List<ChapterPage>>
 
     // Popular / Featured
     suspend fun getPopularManga(source: SourceId): Result<List<MangaItem>>

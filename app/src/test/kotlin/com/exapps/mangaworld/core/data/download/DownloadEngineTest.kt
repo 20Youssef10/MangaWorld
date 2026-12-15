@@ -532,7 +532,7 @@ class DownloadEngineTest {
         // Fresh page resolution is a no-op here: the retry path falls back to
         // the cached page list, which is what the state machine is about.
         mangaRepository = mockk(relaxed = true)
-        coEvery { mangaRepository.getChapterPages(any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { mangaRepository.getChapterPages(any(), any()) } returns Result.success(emptyList())
 
         // Room 2.6.1's `withTransaction` dispatches on
         // `RoomDatabase.transactionExecutor` (the Java executor);
@@ -1492,7 +1492,7 @@ class DownloadEngineTest {
 
         // Fresh resolution succeeds, but the user cancels (all) DURING it.
         clearMocks(mangaRepository)
-        coEvery { mangaRepository.getChapterPages(any(), any(), any()) } coAnswers {
+        coEvery { mangaRepository.getChapterPages(any(), any()) } coAnswers {
             taskDao.upsert(task(id = "t1", chapterUrl = url, status = "cancelled"))
             Result.success(listOf(ChapterPage(0, "https://cdn.x.com/fresh.jpg")))
         }

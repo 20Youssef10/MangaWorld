@@ -279,6 +279,76 @@ class CommunityWriteDrainerTest {
         assertFalse(key == communityChapterKey("https://x.com/series/chapter-13"))
     }
 
+    // ─── Wave-2D REPLY anchors ────────────────────────────────────────────
+
+    @Test
+    fun `a reply write is delivered by the drainer and leaves the outbox`() = runBlocking {
+        val outbox = FakeCommunityWriteOutbox()
+        val executor = FakeCommunityWriteExecutor()
+        outbox.enqueue(write(id = "reply-1", kind = CommunityWriteKind.REPLY).copy(reviewTitle = "root1"))
+
+        val result = CommunityWriteDrainer(outbox, executor).drain()
+
+        assertEquals(1, result.delivered)
+        assertEquals(0, result.retryable)
+        assertEquals(0, result.failed)
+        assertTrue(outbox.pending().isEmpty())
+        assertEquals(listOf("reply-1"), executor.executed)
+    }
+
+    @Test
+    fun `a retryable reply failure keeps the row for the bounded retry`() = runBlocking {
+        val outbox = FakeCommunityWriteOutbox()
+        val executor = FakeCommunityWriteExecutor()
+        outbox.enqueue(write(id = "reply-1", kind = CommunityWriteKind.REPLY).copy(reviewBody = "rev1"))
+        executor.failWith = IOException("endpoint HTTP 503")
+
+        val result = CommunityWriteDrainer(outbox, executor).drain()
+
+        assertEquals(1, result.retryable)
+        assertTrue(result.shouldRetry)
+        assertEquals(1, outbox.row("reply-1")!!.attempts)
+        assertTrue(outbox.recordedFailures.isEmpty())
+    }
+
+    @Test
+    fun `a reply write codec round-trips`() {
+        val original = write(id = "reply-1", kind = CommunityWriteKind.REPLY)
+            .copy(reviewTitle = "root1", reviewBody = null, attempts = 3, lastError = "HTTP 503")
+
+        val decoded = decodeCommunityWrites(encodeCommunityWrites(listOf(original)))
+
+        assertEquals(1, decoded.size)
+        val restored = decoded.single()
+        assertEquals(original.kind, restored.kind)
+        assertEquals("root1", restored.reviewTitle)
+        assertEquals(original.attempts, restored.attempts)
+        assertTrue(restored.isReplyAnchor())
+    }
+
+    @Test
+    fun `a legacy wave-1D comment anchor is recognised as a reply anchor`() {
+        // Persisted under COMMENT with the target in the review-only fields.
+        val legacy = write(kind = CommunityWriteKind.COMMENT).copy(reviewTitle = "root1")
+        assertTrue(legacy.isReplyAnchor())
+        // A genuine top-level comment anchor carries nulls there.
+        assertFalse(write(kind = CommunityWriteKind.COMMENT).isReplyAnchor())
+        // Review writes also carry the fields, under REVIEW — not replies.
+        val review = write(kind = CommunityWriteKind.REVIEW).copy(reviewTitle = "T", reviewBody = "B")
+        assertFalse(review.isReplyAnchor())
+    }
+
+    @Test
+    fun `reply HTTP statuses map to retryable vs terminal`() {
+        assertTrue(isRetryableReplyHttpStatus(408))
+        assertTrue(isRetryableReplyHttpStatus(429))
+        assertTrue(isRetryableReplyHttpStatus(503))
+        assertFalse(isRetryableReplyHttpStatus(400))
+        assertFalse(isRetryableReplyHttpStatus(401))
+        assertFalse(isRetryableReplyHttpStatus(403))
+        assertFalse(isRetryableReplyHttpStatus(404))
+    }
+
     @Test
     fun `mentions are extracted and capped`() {
         assertEquals(listOf("friend"), communityMentions("hello @friend"))

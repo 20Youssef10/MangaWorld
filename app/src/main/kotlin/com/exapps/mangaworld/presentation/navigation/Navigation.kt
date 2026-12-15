@@ -605,8 +605,11 @@ fun MangaNavGraph(
             // Imported chapters are local dir names (never absolute URLs) — skip
             // the host check for them.
             val descriptor = registry.descriptorFor(sourceId)
-            val trustedBase = descriptor?.baseUrl
-            if (!isImported && (trustedBase == null || !isTrustedChapterHost(chapterUrl, trustedBase))) {
+            // FE-08: gate against the descriptor's full effective host set
+            // (declared hosts + base host), not the base host alone — a
+            // declared API/CDN subdomain chapter URL is legitimate.
+            val trustedHosts = descriptor?.effectiveHosts
+            if (!isImported && (trustedHosts == null || !isTrustedChapterHost(chapterUrl, trustedHosts))) {
                 navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
                     popUpTo(Screen.Home.route)
                 }
@@ -763,11 +766,21 @@ private fun launchFacebookLogin(context: android.content.Context) {
  * source host. Internal (not private) so the gate is unit-testable.
  */
 internal fun isTrustedChapterHost(chapterUrl: String, baseUrl: String): Boolean {
+    val expectedHost = baseUrl.toHttpUrlOrNull()?.host ?: return false
+    return isTrustedChapterHost(chapterUrl, setOf(expectedHost))
+}
+
+/**
+ * FE-08 set form: the chapter URL's host must be in the descriptor's
+ * `effectiveHosts` set (lowercase compare, trailing dot normalised).
+ * Scheme/relative handling is identical to the base-host form above.
+ */
+internal fun isTrustedChapterHost(chapterUrl: String, trustedHosts: Set<String>): Boolean {
     val trimmed = chapterUrl.trim()
     val linkUrl = trimmed.toHttpUrlOrNull()
     if (linkUrl != null) {
-        val expectedHost = baseUrl.toHttpUrlOrNull()?.host ?: return false
-        return linkUrl.host.equals(expectedHost, ignoreCase = true)
+        val host = linkUrl.host.lowercase().trimEnd('.')
+        return trustedHosts.any { it.lowercase().trimEnd('.') == host }
     }
     // Not an http(s) URL. A true relative path cannot carry a scheme: reject
     // protocol-relative links and any <scheme>-looking prefix. A colon only

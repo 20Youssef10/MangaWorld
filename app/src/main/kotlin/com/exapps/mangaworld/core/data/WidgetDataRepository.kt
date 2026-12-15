@@ -106,7 +106,13 @@ class WidgetDataRepository @Inject constructor(
         }.distinctBy { it.mangaId }.take(limit)
 
     suspend fun getRandomMangaTarget(): WidgetMangaEntry? {
-        val cache = cacheDao.getRandom()
+        // FE-24: COUNT + random OFFSET instead of ORDER BY RANDOM().
+        val cacheCount = cacheDao.countAll()
+        val cache = if (cacheCount > 0) {
+            cacheDao.getAtOffset(kotlin.random.Random.nextInt(cacheCount))
+        } else {
+            null
+        }
         if (cache != null) {
             return WidgetMangaEntry(
                 mangaId = cache.mangaId,
@@ -118,7 +124,13 @@ class WidgetDataRepository @Inject constructor(
             )
         }
 
-        val favorite = favoriteDao.getFavoritesList().firstOrNull()
+        // FE-24: random favourite via COUNT+OFFSET, not the first row.
+        val favoriteCount = favoriteDao.countFavorites()
+        val favorite = if (favoriteCount > 0) {
+            favoriteDao.getFavoriteAtOffset(kotlin.random.Random.nextInt(favoriteCount))
+        } else {
+            null
+        }
         if (favorite != null) {
             return WidgetMangaEntry(
                 mangaId = favorite.mangaId,
@@ -161,10 +173,11 @@ class WidgetDataRepository @Inject constructor(
         val validHomes = homeData.mapNotNull { (source, data) -> data?.let { source to it } }
 
         val featured = validHomes.flatMap { (source, data) -> data.featured.map { source to it } }
-            .distinctBy { it.second.id }
+            // FE-20: (source, id) — same slug on two sources must both survive.
+            .distinctBy { it.first.value to it.second.id }
             .filterNot { it.second.isBlockedBy(settings.contentBlacklist) }
         val trending = validHomes.flatMap { (source, data) -> data.trending.map { source to it } }
-            .distinctBy { it.second.id }
+            .distinctBy { it.first.value to it.second.id }
             .filterNot { it.second.isBlockedBy(settings.contentBlacklist) }
         val latest = validHomes.flatMap { (_, data) -> data.latestChapters }
             .distinctBy { it.chapterUrl }

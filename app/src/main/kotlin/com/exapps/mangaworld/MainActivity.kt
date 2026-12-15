@@ -52,9 +52,9 @@ import com.exapps.mangaworld.presentation.theme.*
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import dagger.hilt.android.AndroidEntryPoint
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -68,7 +68,15 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var analyticsManager: FirebaseAnalyticsManager
     // E-5: account-switch confirmation gate host (see onCreate).
     @Inject lateinit var startupCoordinator: FirebaseStartupCoordinator
-    private val deepLinkIntents = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
+    /**
+     * FE-11: buffered Channel instead of a replay-0 SharedFlow. A warm
+     * `onNewIntent` arriving before the collector composes (login/onboarding
+     * overlay, account-switch gate) is queued and delivered exactly once to
+     * the next collector — never dropped, and never replayed again on
+     * collector restart (the naive replay=1 fix re-navigated every time).
+     * The cold-start path (`launchIntent` in MangaWorldContent) is untouched.
+     */
+    private val deepLinkIntents = Channel<Intent>(Channel.BUFFERED)
 
     // Facebook login callback manager — set by the login composable
     private var facebookCallbackManager: com.facebook.CallbackManager? = null
@@ -77,7 +85,7 @@ class MainActivity : FragmentActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestStoragePermissionsIfNeeded()
+        requestNotificationPermissionIfNeeded()
 
         splash.setKeepOnScreenCondition { false }
 
@@ -100,7 +108,7 @@ class MainActivity : FragmentActivity() {
                 analyticsManager = analyticsManager,
                 startupCoordinator = startupCoordinator,
                 launchIntent = intent,
-                deepLinkIntents = deepLinkIntents.asSharedFlow(),
+                deepLinkIntents = deepLinkIntents.receiveAsFlow(),
                 setFacebookCallbackManager = { facebookCallbackManager = it }
             )
         }
@@ -109,22 +117,13 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLinkIntents.tryEmit(intent)
+        deepLinkIntents.trySend(intent)
     }
 
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         facebookCallbackManager?.onActivityResult(requestCode, resultCode, data)
-    }
-
-    private val storagePermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val denied = permissions.filterValues { !it }.keys
-        if (denied.isNotEmpty()) {
-            android.util.Log.w("MainActivity", "Permissions denied: $denied")
-        }
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -135,21 +134,15 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun requestStoragePermissionsIfNeeded() {
-        val base = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
-        } else {
-            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        }
-
-        val missing = base.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) {
-            storagePermissionLauncher.launch(missing.toTypedArray())
-        }
-
-        // Request notification permission separately (Android 13+)
+    /**
+     * FE-10: no launch-time media/storage prompt — nothing in the app reads
+     * media (imports are SAF, downloads are app-specific, page-save is a
+     * MediaStore insert of our own contribution). READ_MEDIA_IMAGES /
+     * READ_EXTERNAL_STORAGE are no longer declared; WRITE_EXTERNAL_STORAGE
+     * (≤API 28) is requested lazily at the save-page site in ReaderScreen.
+     */
+    private fun requestNotificationPermissionIfNeeded() {
+        // Request notification permission (Android 13+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val notifPermission = Manifest.permission.POST_NOTIFICATIONS
             if (ContextCompat.checkSelfPermission(this, notifPermission) != PackageManager.PERMISSION_GRANTED) {

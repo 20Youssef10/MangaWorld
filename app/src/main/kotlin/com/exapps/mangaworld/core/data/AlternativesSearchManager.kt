@@ -43,7 +43,8 @@ class AlternativesSearchManager @Inject constructor(
 
         deferredResults.awaitAll()
             .flatten()
-            .distinctBy { it.id }
+            // FE-20: (source, id) — the same slug on two sources is two rows.
+            .distinctBy { it.source.value to it.id }
             .sortedByDescending { it.rating ?: 0f }
             .take(limit)
     }

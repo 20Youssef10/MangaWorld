@@ -44,8 +44,11 @@ import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
 import com.exapps.mangaworld.core.data.local.dao.ReadChapterDao
 import com.exapps.mangaworld.core.data.local.dao.ReadingHistoryDao
 import com.exapps.mangaworld.core.firebase.CloudinaryUploader
+import com.exapps.mangaworld.core.di.FirstPartyClient
+import com.exapps.mangaworld.core.di.IoDispatcher
 import com.exapps.mangaworld.core.firebase.AccountMergeRequiredException
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
+import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.core.firebase.ProviderManagementRequiresSignInException
 import com.exapps.mangaworld.domain.model.AppSettings
@@ -66,9 +69,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import com.google.firebase.firestore.AggregateSource
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -76,6 +85,9 @@ import java.util.Locale
 import javax.inject.Inject
 
 // ─── ViewModel ──────────────────────────────────────────────────────────────
+
+/** Wave-2B (ACC-04): how the current account must re-authenticate before deletion. */
+enum class DeleteReauthMethod { PASSWORD, GOOGLE, FACEBOOK, UNSUPPORTED }
 
 @HiltViewModel
 class ProfileSettingsViewModel @Inject constructor(
@@ -88,6 +100,14 @@ class ProfileSettingsViewModel @Inject constructor(
     private val historyDao: ReadingHistoryDao,
     private val readChapterDao: ReadChapterDao,
     private val cloudinaryUploader: CloudinaryUploader,
+    // Wave-2B (ACC-04/05): post-server-success local wipe seam + the
+    // dashboard purge call. The OkHttpClient MUST be the qualified
+    // first-party client (core/di) — the unqualified shared client is
+    // host-gated to scraper origins and would reject the dashboard
+    // origin (NET-01 class). core.firebase imports are not census-counted.
+    private val startupCoordinator: FirebaseStartupCoordinator,
+    @FirstPartyClient private val okHttpClient: OkHttpClient,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val auth: com.google.firebase.auth.FirebaseAuth,
     private val firestore: com.google.firebase.firestore.FirebaseFirestore,
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context
@@ -136,6 +156,10 @@ class ProfileSettingsViewModel @Inject constructor(
     private val _saveError = MutableStateFlow<String?>(null)
     val saveError: StateFlow<String?> = _saveError.asStateFlow()
     fun clearSaveError() { _saveError.value = null }
+
+    // Wave-2B deletion flow busy flag (reauth + server purge in flight).
+    private val _deleteBusy = MutableStateFlow(false)
+    val deleteBusy: StateFlow<Boolean> = _deleteBusy.asStateFlow()
 
     // Lists export/import result (surfaced as a one-shot message).
     private val _listsMessage = MutableStateFlow<String?>(null)
@@ -404,6 +428,14 @@ class ProfileSettingsViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             try {
+                // ACC-01: park the account gate on the outgoing named uid
+                // and reset account-scoped stores BEFORE auth drops, while
+                // the uid is still known. The coordinator's authState
+                // collector repeats this idempotently on the null emission;
+                // stating it here makes the ordering deterministic.
+                sessionManager.currentUser()?.takeIf { !it.isAnonymous }?.uid?.let { outgoingUid ->
+                    suspendRunCatching { startupCoordinator.handleSignedOut(outgoingUid) }
+                }
                 sessionManager.signOut()
             } finally {
                 _userEmail.value = null
@@ -564,22 +596,10 @@ class ProfileSettingsViewModel @Inject constructor(
         const val MAX_TEXT_TITLE = 200
         const val MAX_TEXT_DESC = 500
         const val MAX_URL = 2048
-        // A-9 full-account wipe scope. Kept in step with the dashboard
-        // DELETE /api/users purge and the firestore.rules users/{uid} block:
-        // readMarks (FS-7 client sync) and the server-owned achievements
-        // tree were missing and would have orphaned on self-delete. The
-        // achievements deletes are attempted best-effort — current rules
-        // deny client writes there (write: false), so the dashboard Admin
-        // purge remains the effective path; the names stay for parity.
-        val ACCOUNT_SUBCOLLECTIONS = listOf(
-            "favorites", "readingHistory", "readerAnnotations", "readMarks",
-            "devices", "lists", "notifications", "loginLogs", "sessions",
-            "preferences", "achievements", "achievementEvents",
-            "achievementMetrics", "syncTombstones"
-        )
-        val OWN_CONTENT_GROUPS = listOf("comments", "reviews")
-        const val DELETE_PAGE_SIZE = 200L
-        const val MAX_DELETE_PAGES = 25
+        // Wave-2B: the old client-side Firestore wipe scope (ACCOUNT_SUBCOLLECTIONS
+        // et al.) is deleted with wipeUserData — the server purge
+        // (dashboard DELETE /api/users, self-token path) is now the single
+        // owner of cloud deletion, so there is no client list to keep in step.
         const val MIN_PASSWORD_LENGTH = 6
         // Client-side email gate (mirrors LoginViewModel; server is truth).
         val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
@@ -620,59 +640,145 @@ class ProfileSettingsViewModel @Inject constructor(
     fun clearPasswordMessage() { _passwordMessage.value = null }
 
     /**
-     * Deletes the Firebase Auth account.
-     *
-     * Order matters (A-9): Firestore cleanup runs FIRST while the session is
-     * still authenticated (owner rules evaluate). Auth deletion then retires
-     * the account server-side (tokens die with it). If Auth deletion fails,
-     * nothing is signed out and a precise error is reported — a network error
-     * is never misreported as a re-login demand, and the user can retry to a
-     * consistent end state.
-     *
-     * Cleanup covers the whole users/{uid} subtree (favorites, history,
-     * annotations, read marks, devices, lists incl. their nested items,
-     * notifications, login logs, sessions, preferences, the achievements
-     * tree, tombstones), the public profile, the legacy user_achievements
-     * doc + username claim, and the author's own community
-     * comments/reviews (author-delete is rule-allowed), so a deleted
-     * account leaves no orphan identity or undeletable content.
+     * Wave-2B (ACC-04/05) deletion re-auth routing, derived from the
+     * account's linked providers (`FirebaseUser.providerData`).
+     * Engineering judgement: password wins when present (deterministic,
+     * no Play Services round-trip); otherwise the sole social provider is
+     * re-consented interactively. UNSUPPORTED (no password/Google/
+     * Facebook provider — e.g. phone-only, which this app never creates)
+     * surfaces the add-a-password fallback message; re-auth is NEVER
+     * faked by skipping the gate.
      */
-    fun deleteAccount(onDeleted: () -> Unit = {}) {
-        viewModelScope.launch {
-            val user = auth.currentUser
-            if (user == null) {
-                _saveError.value = context.getString(R.string.settings_provider_sign_in_error)
-                return@launch
-            }
-            val uid = user.uid
-            val oldUsername = suspendRunCatching { communityRepository.getCurrentProfile() }
-                .getOrNull()?.username?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-            // Best-effort Firestore wipe while still authenticated.
-            suspendRunCatching { wipeUserData(uid, oldUsername) }
-            val deleteResult = suspendRunCatching { user.delete().await() }
-            if (deleteResult.isFailure) {
-                _saveError.value = deleteAccountErrorMessage(deleteResult.exceptionOrNull())
-                return@launch
-            }
-            try { sessionManager.signOut() } catch (_: Exception) {}
-            _userEmail.value = null
-            onDeleted()
+    fun deleteReauthMethod(): DeleteReauthMethod {
+        val providers = auth.currentUser?.providerData
+            ?.mapNotNull { it.providerId }
+            ?.toSet()
+            .orEmpty()
+        return when {
+            "password" in providers -> DeleteReauthMethod.PASSWORD
+            "google.com" in providers -> DeleteReauthMethod.GOOGLE
+            "facebook.com" in providers -> DeleteReauthMethod.FACEBOOK
+            else -> DeleteReauthMethod.UNSUPPORTED
+        }
+    }
+
+    fun reportDeleteReauthUnsupported() {
+        _saveError.value = context.getString(R.string.settings_delete_reauth_password_required)
+    }
+
+    fun reportDeleteReauthFailed() {
+        _saveError.value = context.getString(R.string.settings_delete_reauth_failed)
+    }
+
+    fun deleteAccountWithPassword(password: String, onDeleted: () -> Unit = {}) {
+        val email = auth.currentUser?.email
+        if (email.isNullOrBlank()) {
+            reportDeleteReauthFailed()
+            return
+        }
+        deleteAccountAfterReauth(onDeleted) {
+            val user = requireNotNull(auth.currentUser) { "no user" }
+            val credential = com.google.firebase.auth.EmailAuthProvider.getCredential(email, password)
+            user.reauthenticate(credential).await()
+        }
+    }
+
+    fun deleteAccountWithGoogleIdToken(idToken: String?, onDeleted: () -> Unit = {}) {
+        if (idToken.isNullOrBlank()) {
+            reportDeleteReauthFailed()
+            return
+        }
+        deleteAccountAfterReauth(onDeleted) {
+            val user = requireNotNull(auth.currentUser) { "no user" }
+            val credential = com.google.firebase.auth.GoogleAuthProvider.getCredential(idToken, null)
+            user.reauthenticate(credential).await()
+        }
+    }
+
+    fun deleteAccountWithFacebookAccessToken(accessToken: String, onDeleted: () -> Unit = {}) {
+        deleteAccountAfterReauth(onDeleted) {
+            val user = requireNotNull(auth.currentUser) { "no user" }
+            val credential = com.google.firebase.auth.FacebookAuthProvider.getCredential(accessToken)
+            user.reauthenticate(credential).await()
         }
     }
 
     /**
-     * A-9: network trouble reports a connectivity message, stale auth reports
-     * re-login — never the reverse. The cause walk is defensive (runCatching
-     * per step): exotic throwables must not crash the mapping itself.
+     * ACC-04/05 ordering (D4: re-auth + server purge as single owner of
+     * cloud deletion; local wipe only after server success):
+     *  1. re-authenticate (fresh auth_time) — failure aborts, NOTHING wiped;
+     *  2. server purge via DELETE /api/users (fresh ID token, own uid) —
+     *     failure aborts, NOTHING wiped locally;
+     *  3. local wipe (Room + downloads + prefs/stats via the coordinator
+     *     envelope), then sign-out. A local-wipe failure still signs out:
+     *     the account no longer exists server-side.
+     * The old flow wiped Firestore first and only then called
+     * `user.delete()`, so a recent-login failure left an emptied but
+     * living account — the KDoc rationale for that order was false.
      */
-    private fun deleteAccountErrorMessage(failure: Throwable?): String {
+    private fun deleteAccountAfterReauth(onDeleted: () -> Unit, reauthenticate: suspend () -> Unit) {
+        if (_deleteBusy.value) return
+        viewModelScope.launch {
+            _deleteBusy.value = true
+            try {
+                val user = auth.currentUser
+                if (user == null) {
+                    _saveError.value = context.getString(R.string.settings_provider_sign_in_error)
+                    return@launch
+                }
+                val uid = user.uid
+                val reauthResult = suspendRunCatching { reauthenticate() }
+                if (reauthResult.isFailure) {
+                    _saveError.value = deleteReauthErrorMessage(reauthResult.exceptionOrNull())
+                    return@launch
+                }
+                val purgeResult = purgeAccountOnServer(uid)
+                if (purgeResult.isFailure) {
+                    _saveError.value = context.getString(R.string.settings_delete_server_failed)
+                    return@launch
+                }
+                suspendRunCatching { startupCoordinator.wipeLocalAccountDataAfterDeletion() }
+                try { sessionManager.signOut() } catch (_: Exception) {}
+                _userEmail.value = null
+                onDeleted()
+            } finally {
+                _deleteBusy.value = false
+            }
+        }
+    }
+
+    /**
+     * Network trouble reports connectivity; every other re-auth failure
+     * reports the typed re-auth message — never a bare/generic failure.
+     */
+    private fun deleteReauthErrorMessage(failure: Throwable?): String {
         return when (rootCause(failure)) {
-            is com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException ->
-                context.getString(R.string.settings_delete_account_reauth)
             is com.google.firebase.FirebaseNetworkException ->
                 context.getString(R.string.str_215)
-            else -> context.getString(R.string.settings_security_action_failed)
+            else -> context.getString(R.string.settings_delete_reauth_failed)
         }
+    }
+
+    /**
+     * Server purge (single owner of cloud deletion): POSTs nothing —
+     * DELETE $DASHBOARD_BASE_URL/api/users with the fresh ID token in
+     * Authorization and {"uid": uid} in the body, on the qualified
+     * first-party client. The server re-verifies the token, freshness
+     * (auth_time window) and uid equality before purging.
+     */
+    private suspend fun purgeAccountOnServer(uid: String): Result<Unit> = suspendRunCatching {
+        val user = requireNotNull(auth.currentUser) { "no user" }
+        val token = user.getIdToken(true).await().token ?: error("no token")
+        val body = org.json.JSONObject().put("uid", uid).toString()
+        val request = Request.Builder()
+            .url("${CloudinaryUploader.DASHBOARD_BASE_URL}/api/users")
+            .delete(body.toRequestBody("application/json".toMediaType()))
+            .header("Authorization", "Bearer $token")
+            .build()
+        val code = withContext(ioDispatcher) {
+            okHttpClient.newCall(request).execute().use { it.code }
+        }
+        check(code in 200..299) { "server delete failed: $code" }
     }
 
     private fun rootCause(failure: Throwable?): Throwable? {
@@ -684,75 +790,6 @@ class ProfileSettingsViewModel @Inject constructor(
             current = next
         }
         return current
-    }
-
-    /**
-     * Best-effort wipe of everything owned by [uid]. Every step is individually
-     * guarded: one denied/failed collection must not abort the rest.
-     */
-    private suspend fun wipeUserData(uid: String, oldUsername: String?) {
-        val userRef = firestore.collection("users").document(uid)
-        // users/{uid} subtree (mirrors the dashboard admin DELETE scope —
-        // D-5 loginLogs/sessions/preferences/syncTombstones included).
-        for (subcol in ACCOUNT_SUBCOLLECTIONS) {
-            suspendRunCatching {
-                repeat(MAX_DELETE_PAGES) {
-                    val snap = userRef.collection(subcol).limit(DELETE_PAGE_SIZE).get().await()
-                    if (snap.isEmpty) return@suspendRunCatching
-                    snap.documents.forEach { doc ->
-                        // lists/{id}/items is NESTED: deleting the list doc
-                        // does not cascade (Firestore deletes never do), so
-                        // empty each list's items before its doc — the same
-                        // pattern FirebaseCommunityRepository.deleteList
-                        // uses. Same paging caps and per-doc guards as the
-                        // outer loop: a failed items purge must not abort
-                        // the rest of the wipe.
-                        if (subcol == "lists") {
-                            suspendRunCatching {
-                                repeat(MAX_DELETE_PAGES) {
-                                    val itemsSnap = doc.reference.collection("items")
-                                        .limit(DELETE_PAGE_SIZE).get().await()
-                                    if (itemsSnap.isEmpty) return@suspendRunCatching
-                                    itemsSnap.documents.forEach {
-                                        suspendRunCatching { it.reference.delete().await() }
-                                    }
-                                    if (itemsSnap.size() < DELETE_PAGE_SIZE) return@suspendRunCatching
-                                }
-                            }
-                        }
-                        suspendRunCatching { doc.reference.delete().await() }
-                    }
-                    if (snap.size() < DELETE_PAGE_SIZE) return@suspendRunCatching
-                }
-            }
-        }
-        suspendRunCatching { userRef.delete().await() }
-        // Legacy achievements history (root doc, dashboard parity). Best-
-        // effort like the identity deletes below: current repo rules deny
-        // client writes on it, so this is a swallowed no-op there.
-        suspendRunCatching {
-            firestore.collection("user_achievements").document(uid).delete().await()
-        }
-        // Public identity.
-        suspendRunCatching {
-            firestore.collection("publicProfiles").document(uid).delete().await()
-            if (oldUsername != null) {
-                firestore.collection("usernames").document(oldUsername).delete().await()
-            }
-        }
-        // Own community content (author-delete is rule-allowed). Without this,
-        // a deleted account's comments/reviews could never be removed by anyone.
-        for (group in OWN_CONTENT_GROUPS) {
-            suspendRunCatching {
-                repeat(MAX_DELETE_PAGES) {
-                    val snap = firestore.collectionGroup(group)
-                        .whereEqualTo("authorUid", uid).limit(DELETE_PAGE_SIZE).get().await()
-                    if (snap.isEmpty) return@suspendRunCatching
-                    snap.documents.forEach { suspendRunCatching { it.reference.delete().await() } }
-                    if (snap.size() < DELETE_PAGE_SIZE) return@suspendRunCatching
-                }
-            }
-        }
     }
 
     fun blockUser(uid: String) {
@@ -884,12 +921,17 @@ fun ProfileSettingsScreen(
     val securityError by viewModel.securityError.collectAsStateWithLifecycle()
     val passwordMessage by viewModel.passwordMessage.collectAsStateWithLifecycle()
     val saveError by viewModel.saveError.collectAsStateWithLifecycle()
+    val deleteBusy by viewModel.deleteBusy.collectAsStateWithLifecycle()
     val listsMessage by viewModel.listsMessage.collectAsStateWithLifecycle()
     val avatarUri = viewModel.avatarUri
 
     var expandedSection by remember { mutableStateOf<String?>(null) }
     var showEditProfile by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDeletePassword by remember { mutableStateOf(false) }
+    // Wave-2B: the shared Facebook callback serves both provider linking
+    // and deletion re-auth; this flag routes a login result to re-auth.
+    var facebookReauthPending by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var showSignOutAllConfirm by remember { mutableStateOf(false) }
     var showBlockedUsers by remember { mutableStateOf(false) }
@@ -916,14 +958,43 @@ fun ProfileSettingsScreen(
             viewModel.onProviderLinkError(context.getString(R.string.fmt_078, e.localizedMessage ?: context.getString(R.string.unknown_error)))
         }
     }
+    // Wave-2B: fresh interactive Google sign-in for deletion re-auth
+    // (reauthenticate with the Google credential — never a fake skip).
+    val googleDeleteReauthLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val task = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(result.data)
+            val account = runCatching { task.getResult(java.lang.Exception::class.java) }.getOrNull()
+            viewModel.deleteAccountWithGoogleIdToken(account?.idToken, onDeleted = { showDeleteConfirm = false; onSignedOut() })
+        } else {
+            viewModel.reportDeleteReauthFailed()
+        }
+    }
     val facebookCallbackManager = remember { com.facebook.CallbackManager.Factory.create() }
     DisposableEffect(facebookCallbackManager) {
         val callback = object : com.facebook.FacebookCallback<com.facebook.login.LoginResult> {
             override fun onSuccess(result: com.facebook.login.LoginResult) {
-                viewModel.linkFacebook(result.accessToken.token)
+                if (facebookReauthPending) {
+                    facebookReauthPending = false
+                    viewModel.deleteAccountWithFacebookAccessToken(
+                        result.accessToken.token,
+                        onDeleted = { showDeleteConfirm = false; onSignedOut() }
+                    )
+                } else {
+                    viewModel.linkFacebook(result.accessToken.token)
+                }
             }
-            override fun onCancel() = Unit
-            override fun onError(error: com.facebook.FacebookException) = Unit
+            override fun onCancel() {
+                if (facebookReauthPending) {
+                    facebookReauthPending = false
+                    viewModel.reportDeleteReauthFailed()
+                }
+            }
+            override fun onError(error: com.facebook.FacebookException) {
+                if (facebookReauthPending) {
+                    facebookReauthPending = false
+                    viewModel.reportDeleteReauthFailed()
+                }
+            }
         }
         val loginManager = com.facebook.login.LoginManager.getInstance()
         loginManager.registerCallback(facebookCallbackManager, callback)
@@ -1087,7 +1158,44 @@ fun ProfileSettingsScreen(
     if (showEditProfile) EditProfileDialog(profile, { showEditProfile = false }) { u, d, b, loc, bd ->
         viewModel.updateProfile(u, b, d, loc, bd); showEditProfile = false
     }
-    if (showDeleteConfirm) ConfirmDialog(stringResource(R.string.settings_delete_account), stringResource(R.string.settings_delete_account_confirm), stringResource(R.string.delete), { viewModel.deleteAccount(onDeleted = { showDeleteConfirm = false; onSignedOut() }) }, { showDeleteConfirm = false })
+    // Wave-2B: confirming deletion routes to the provider's re-auth gate
+    // before anything is wiped or sent to the server.
+    if (showDeleteConfirm) ConfirmDialog(
+        stringResource(R.string.settings_delete_account),
+        stringResource(R.string.settings_delete_account_confirm),
+        stringResource(R.string.delete),
+        {
+            when (viewModel.deleteReauthMethod()) {
+                DeleteReauthMethod.PASSWORD -> showDeletePassword = true
+                DeleteReauthMethod.GOOGLE -> googleDeleteReauthLauncher.launch(viewModel.googleSignInIntent())
+                DeleteReauthMethod.FACEBOOK -> {
+                    facebookReauthPending = true
+                    (context as? android.app.Activity)?.let { activity ->
+                        com.facebook.login.LoginManager.getInstance().logInWithReadPermissions(
+                            activity,
+                            listOf("email", "public_profile")
+                        )
+                    } ?: run {
+                        facebookReauthPending = false
+                        viewModel.reportDeleteReauthFailed()
+                    }
+                }
+                DeleteReauthMethod.UNSUPPORTED -> viewModel.reportDeleteReauthUnsupported()
+            }
+        },
+        { showDeleteConfirm = false }
+    )
+    if (showDeletePassword) DeleteReauthPasswordDialog(
+        busy = deleteBusy,
+        onDismiss = { showDeletePassword = false },
+        onConfirm = { password ->
+            viewModel.deleteAccountWithPassword(password, onDeleted = {
+                showDeletePassword = false
+                showDeleteConfirm = false
+                onSignedOut()
+            })
+        }
+    )
     if (saveError != null) AlertDialog(
         onDismissRequest = viewModel::clearSaveError,
         containerColor = MangaColors.Background,
@@ -1556,6 +1664,37 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
     )
 }
 
+@Composable private fun DeleteReauthPasswordDialog(busy: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDismiss, containerColor = MangaColors.Background,
+        title = { Text(stringResource(R.string.settings_delete_account), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.settings_delete_reauth_password_hint), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(
+                value = password, onValueChange = { password = it },
+                label = { Text(stringResource(R.string.auth_password_hint)) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    TextButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Text(stringResource(if (passwordVisible) R.string.hide else R.string.show), color = MangaColors.Cyan)
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = MangaColors.OnSurface, unfocusedTextColor = MangaColors.OnSurface)
+            )
+        }},
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(password) },
+                colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Error),
+                enabled = !busy && password.isNotBlank()
+            ) { Text(stringResource(R.string.delete), color = Color.White) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = MangaColors.Muted) } }
+    )
+}
+
 @Composable private fun AddPasswordDialog(initialEmail: String, linkError: String?, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
     var email by remember { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf("") }
@@ -1779,6 +1918,9 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                     TextButton(onClick = onSignOutAll, enabled = !busy, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_security_sign_out_all), color = MangaColors.Error) }
+                    // ACC-14: per-session revoke only cuts push delivery —
+                    // say so where the button lives, not behind the label.
+                    Text(stringResource(R.string.settings_security_revoke_note), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                     sessions.forEach { session ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Security, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
@@ -1800,7 +1942,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
                                 )
                             }
                             if (!session.revoked && !session.isCurrent) {
-                                TextButton(onClick = { onRevoke(session.id) }, enabled = !busy) { Text(stringResource(R.string.settings_security_revoke), color = MangaColors.Pink) }
+                                TextButton(onClick = { onRevoke(session.id) }, enabled = !busy) { Text(stringResource(R.string.settings_security_revoke_push_only), color = MangaColors.Pink) }
                             }
                         }
                     }

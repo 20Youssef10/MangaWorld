@@ -56,7 +56,7 @@ class RepositoryUnavailableSourceTest {
         val detail = r.getMangaDetail("some-slug", dead)
         assertTrue("detail must fail, not throw", detail.isFailure)
 
-        val pages = r.getChapterPages("slug", "https://x.example/c/1", dead)
+        val pages = r.getChapterPages("https://x.example/c/1", dead)
         assertTrue("pages must fail, not throw", pages.isFailure)
     }
 

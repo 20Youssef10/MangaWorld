@@ -39,10 +39,8 @@ class FirebaseNetworkInterceptor @Inject constructor(
         val request = chain.request()
         val host = request.url.host.lowercase(Locale.US)
         val sourceId = runCatching { registryProvider.get().all() }.getOrDefault(emptyList())
-            .firstOrNull { plugin ->
-            val bundled = HostPolicy.hostOf(plugin.descriptor.baseUrl)
-            host == bundled || host.endsWith(".$bundled")
-        }?.descriptor?.id?.value
+            .firstOrNull { plugin -> hostMatchesDescriptor(host, plugin.descriptor) }
+            ?.descriptor?.id?.value
 
         val tunedChain = chain
             .withConnectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -139,3 +137,20 @@ class FirebaseNetworkInterceptor @Inject constructor(
  */
 internal fun isIdempotentMethod(method: String): Boolean =
     method.equals("GET", ignoreCase = true) || method.equals("HEAD", ignoreCase = true)
+
+/**
+ * NET-10 pure seam for trace attribution: a host belongs to a descriptor when
+ * it is in `effectiveHosts` (declared hosts + base host), equals the base
+ * host, or is a subdomain of the base host. Non-subdomain effective hosts
+ * (CDNs, apex mirrors) attribute correctly instead of going missing.
+ */
+internal fun hostMatchesDescriptor(
+    host: String,
+    descriptor: com.exapps.mangaworld.core.source.plugins.PluginManifest
+): Boolean {
+    val normalized = host.lowercase(Locale.US).trimEnd('.')
+    if (normalized.isBlank()) return false
+    val base = HostPolicy.hostOf(descriptor.baseUrl)
+    if (normalized == base || normalized.endsWith(".$base")) return true
+    return descriptor.effectiveHosts.any { it.lowercase(Locale.US).trimEnd('.') == normalized }
+}

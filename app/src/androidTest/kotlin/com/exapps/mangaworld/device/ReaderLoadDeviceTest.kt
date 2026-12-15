@@ -101,7 +101,6 @@ class ReaderLoadDeviceTest {
         var failure: Throwable? = null
 
         override suspend fun getChapterPages(
-            mangaSlug: String,
             chapterUrl: String,
             source: SourceId
         ): Result<List<ChapterPage>> {

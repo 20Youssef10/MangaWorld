@@ -4,7 +4,12 @@ import com.exapps.mangaworld.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-private fun domainCandidates(domain: String): List<String> {
+/**
+ * NET-12: host → itself + every parent up to the top private domain.
+ * Internal so SourcesViewModel can compute the full clear set (called
+ * fully-qualified there to keep the presentation→core.data import census).
+ */
+internal fun domainCandidates(domain: String): List<String> {
     val normalized = domain.lowercase().trim().trim('.')
     if (normalized.isBlank()) return emptyList()
 

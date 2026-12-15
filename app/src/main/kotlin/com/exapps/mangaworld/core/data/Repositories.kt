@@ -24,6 +24,13 @@ import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * DB-11 pure seam: whole-day age of a `manga_cache` row (never negative —
+ * a future cachedAt from clock skew reads as 0). JVM-testable.
+ */
+internal fun cacheAgeDays(cachedAt: Long, nowMs: Long): Long =
+    ((nowMs - cachedAt).coerceAtLeast(0L) / 86_400_000L)
+
 // ─── Chapter serialisation helpers ───────────────────────────────────────────
 
 private fun Chapter.toJson(): JSONObject = JSONObject().apply {
@@ -182,8 +189,11 @@ class MangaRepositoryImpl @Inject constructor(
         if (com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isLocal(source.value)) return Result.failure(IllegalStateException("Cannot fetch detail for local manga"))
         val mangaId = "${source.value}_$slug"
 
-        // Load cached version (with chapters) to return as immediate fallback
-        val cached = suspendRunCatching { cacheDao.get(mangaId)?.toDetail(source) }.getOrNull()
+        // Load cached version (with chapters) to return as immediate fallback.
+        // DB-11: keep the entity so its cachedAt age can be surfaced when the
+        // fallback is actually served (previously discarded unread).
+        val cachedEntity = suspendRunCatching { cacheDao.get(mangaId) }.getOrNull()
+        val cached = cachedEntity?.toDetail(source)
 
         // v9.2.5 (audit O-3): the cache-fallback tail below ends in
         // `cached ?: throw e`, which re-threw the unavailable-source failure out
@@ -214,12 +224,22 @@ class MangaRepositoryImpl @Inject constructor(
             }
             .recoverCatching { e ->
                 // Failure already logged by withScraper("detail").
-                // Network failed — return cache if available, else re-throw
+                // Network failed — return cache if available, else re-throw.
+                // DB-11: serving the fallback logs its age so staleness is
+                // diagnosable from the field (no badge/TTL policy change —
+                // DB-01 eviction bounds the age; surfacing is the residual).
+                if (cached != null && cachedEntity != null) {
+                    android.util.Log.w(
+                        "MangaRepo",
+                        "detail cache fallback served source=${source.value} " +
+                            "ageDays=${cacheAgeDays(cachedEntity.cachedAt, System.currentTimeMillis())}"
+                    )
+                }
                 cached ?: throw e
             }
     }
 
-    override suspend fun getChapterPages(mangaSlug: String, chapterUrl: String, source: com.exapps.mangaworld.core.source.plugins.SourceId): Result<List<ChapterPage>> {
+    override suspend fun getChapterPages(chapterUrl: String, source: com.exapps.mangaworld.core.source.plugins.SourceId): Result<List<ChapterPage>> {
         if (com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isLocal(source.value)) return Result.success(emptyList())
         val result = withScraper(source, "pages") { it.getChapterPages(chapterUrl) }
         suspendRunCatching { health.observePages(source.value, result) }
@@ -390,7 +410,9 @@ class MangaPagingSource(
             val rawResults: List<MangaItem> = outcomes
                 .filterIsInstance<SourceFetchOutcome.Ok>()
                 .flatMap { it.items }
-                .distinctBy { it.id }
+                // FE-20: dedupe by (source, id) — identical slugs across
+                // Madara-family sources are distinct rows, not duplicates.
+                .distinctBy { it.source.value to it.id }
 
             var filtered = rawResults
             if (filters.blockedKeywords.isNotEmpty()) {

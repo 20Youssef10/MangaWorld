@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.exapps.mangaworld.core.data.remote.scraper.SCRAPER_USER_AGENT
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import dagger.hilt.EntryPoint
@@ -41,20 +42,44 @@ class WebViewSolverActivity : ComponentActivity() {
         const val RESULT_COOKIES = "result_cookies"
 
         /**
-         * Computed per call (not a static val) from the live registry
-         * descriptors, so a solver launch always sees the current hosts.
+         * NET-09 (owner choice: remap, NOT widen): resolve the host to SOLVE
+         * on. If [domain] is a descriptor's base host, solve there; if it is
+         * another `effectiveHosts` entry (e.g. an `api.` subdomain that threw
+         * the CF challenge), remap to that descriptor's BASE host — cf_clearance
+         * is zone-scoped and the solver already solves on the origin, so
+         * widening the JS-WebView surface to CDN/API hosts buys nothing.
+         * Returns null for any off-list domain. Pure (JVM-testable).
          */
-        private fun isAllowedDomain(
+        internal fun solverSolveDomain(
             domain: String,
-            effectiveHosts: Set<String>,
-            defaultHosts: Set<String>
-        ): Boolean {
-            val lower = domain.lowercase()
-            if (lower in effectiveHosts) return true
-            // Descriptor base hosts stay solvable (cookies saved under the
-            // base host must remain clearable/solvable).
-            if (lower in defaultHosts) return true
-            return false
+            descriptors: List<com.exapps.mangaworld.core.source.plugins.PluginManifest>
+        ): String? {
+            val lower = domain.lowercase().trimEnd('.')
+            if (lower.isBlank()) return null
+            for (descriptor in descriptors) {
+                val baseHost = HostPolicy.hostOf(descriptor.baseUrl)
+                if (baseHost.isBlank()) continue
+                if (lower == baseHost) return baseHost
+                if (lower in descriptor.effectiveHosts.map { it.lowercase().trimEnd('.') }) {
+                    return baseHost
+                }
+            }
+            return null
+        }
+
+        /**
+         * NET-09 predicate (parity with HostGateInterceptor): https only,
+         * NO userinfo, NO explicit non-443 port. Pure OkHttp parse so it is
+         * JVM-testable (android.net.Uri is stubbed off-device). Defence in
+         * depth: the loaded URL is rebuilt from the solved host regardless,
+         * but a credential/port-bearing input must never pass the gate.
+         */
+        internal fun isSolverUrlAllowed(url: String): Boolean {
+            val parsed = url.toHttpUrlOrNull() ?: return false
+            if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+            if (parsed.port != 443) return false
+            return true
         }
     }
 
@@ -68,18 +93,18 @@ class WebViewSolverActivity : ComponentActivity() {
             applicationContext, WebViewRegistryEntryPoint::class.java
         ).sourceRegistry()
         val descriptors = registry.allDescriptors()
-        val effectiveHosts = descriptors.map {
-            HostPolicy.hostOf(it.baseUrl)
-        }.toSet()
-        val defaultHosts = descriptors.map { HostPolicy.hostOf(it.baseUrl) }.toSet()
-        if (!isAllowedDomain(domain, effectiveHosts, defaultHosts) || !url.startsWith("https://")) {
+        // NET-09: remap an effective-host challenge domain to its descriptor's
+        // base host (solve there — cf_clearance is zone-scoped); off-list
+        // domains and userinfo/non-443 input URLs are rejected outright.
+        val solveDomain = solverSolveDomain(domain, descriptors)
+        if (solveDomain == null || !isSolverUrlAllowed(url)) {
             finish()
             return
         }
         // Bind URL host to the expected domain: a confused caller must not let
         // us harvest another host's cookies under an allowlisted domain.
-        val urlHost = runCatching { android.net.Uri.parse(url).host?.lowercase() }.getOrNull()
-        if (urlHost == null || urlHost != domain.lowercase()) {
+        val urlHost = url.toHttpUrlOrNull()?.host?.lowercase()
+        if (urlHost == null || urlHost != domain.lowercase().trimEnd('.')) {
             finish()
             return
         }
@@ -88,12 +113,12 @@ class WebViewSolverActivity : ComponentActivity() {
         // doesn't immediately close thinking the old cf_clearance is still valid
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
-        cm.getCookie("https://$domain")?.let { oldCookies ->
+        cm.getCookie("https://$solveDomain")?.let { oldCookies ->
             // Remove each old cookie individually
             oldCookies.split(";").forEach { c ->
                 val name = c.trim().substringBefore("=")
                 if (name.isNotBlank()) {
-                    cm.setCookie("https://$domain", "$name=; Max-Age=0; path=/")
+                    cm.setCookie("https://$solveDomain", "$name=; Max-Age=0; path=/")
                 }
             }
             cm.flush()
@@ -103,11 +128,12 @@ class WebViewSolverActivity : ComponentActivity() {
             MangaWorldTheme(darkTheme = true) {
                 CloudflareWebView(
                     url = url,
-                    domain = domain,
+                    // NET-09: solve (and harvest) on the remapped base host.
+                    domain = solveDomain,
                     onVerified = { cookies ->
                         setResult(RESULT_OK,
                             Intent().putExtra(RESULT_COOKIES, cookies)
-                                    .putExtra(EXTRA_DOMAIN, domain))
+                                    .putExtra(EXTRA_DOMAIN, solveDomain))
                         finish()
                     },
                     onClose = { finish() }

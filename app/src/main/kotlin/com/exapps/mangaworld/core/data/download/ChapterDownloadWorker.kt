@@ -163,7 +163,13 @@ class ChapterDownloadWorker @AssistedInject constructor(
         } catch (e: Throwable) {
             val current = downloadTaskDao.getById(taskId)
             val retries = (current?.retries ?: 0) + 1
-            val userFacingError = ERROR_DOWNLOAD_FAILED
+            // NET-11: the engine's storage-floor token survives to Room so
+            // Downloads/Reader render it distinctly (never a localised string).
+            val userFacingError = if (e is InsufficientStorageException) {
+                ERROR_INSUFFICIENT_STORAGE
+            } else {
+                ERROR_DOWNLOAD_FAILED
+            }
             if (runAttemptCount + 1 < MAX_DOWNLOAD_ATTEMPTS) {
                 val wasRescheduled = downloadTaskDao.updateFailureStateIfActive(
                     id = taskId,
@@ -310,6 +316,9 @@ class ChapterDownloadWorker @AssistedInject constructor(
         const val ERROR_RETRY_UNAVAILABLE = "retry_unavailable"
         const val ERROR_DOWNLOAD_FAILED = "download_error"
         const val ERROR_CANCELLED = "cancelled"
+
+        /** NET-11: engine reserve-floor failure, persisted distinctly so the UI renders the storage warning, not a generic error. */
+        const val ERROR_INSUFFICIENT_STORAGE = "insufficient_storage"
 
         // Notification ID ranges are disjoint: progress [1001..10_000],
         // completion [20_000..29_999], failure [30_000..39_999], batch [40_000..40_999].

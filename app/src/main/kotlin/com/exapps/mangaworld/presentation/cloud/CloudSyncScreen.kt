@@ -35,6 +35,7 @@ import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
+import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.CloudRestorePreview
@@ -58,7 +59,10 @@ data class CloudSyncUiState(
     val busy: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
-    val restorePreview: CloudRestorePreview? = null
+    val restorePreview: CloudRestorePreview? = null,
+    /** ACC-03: chip selection only — nothing applies until Apply + confirm. */
+    val selectedRestoreStrategy: CloudRestoreStrategy? = null,
+    val showRestoreConfirm: Boolean = false
 )
 
 @HiltViewModel
@@ -66,6 +70,9 @@ class CloudSyncViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val sessionManager: FirebaseSessionManager,
     private val syncManager: FirebaseSyncManager,
+    // SYNC-15: pre-restore snapshot seam (core.firebase — no core.data
+    // import needed here; the coordinator owns LocalBackupManager).
+    private val startupCoordinator: FirebaseStartupCoordinator,
     private val remoteConfigManager: FirebaseRemoteConfigManager,
     private val communityRepository: CommunityRepository,
     private val analyticsManager: FirebaseAnalyticsManager
@@ -89,56 +96,85 @@ class CloudSyncViewModel @Inject constructor(
     fun googleSignInIntent(): Intent = sessionManager.googleSignInClient().signInIntent
     fun hasGoogleSignIn(): Boolean = sessionManager.hasGoogleClientId()
 
+    /**
+     * ACC-02/X1: sign-in converges (merge) BEFORE any upload, and a failed
+     * merge aborts the flow with NO force-push — the previous bug discarded
+     * the merge result and pushed anyway, copying the guest/previous
+     * library (and its tombstones) into the new account's cloud tree while
+     * reporting "signed in and synced". Mirrors the startup coordinator's
+     * mergeJustSucceeded gate. Returns true when the caller may push.
+     */
+    private suspend fun mergeBeforePushOrReport(): Boolean {
+        val merged = suspendRunCatching { syncManager.mergeRemoteSnapshot() }
+        if (merged.isFailure) {
+            _state.value = CloudSyncUiState(
+                errorMessage = context.getString(R.string.cloud_sync_merge_failed_cloud_untouched)
+            )
+            return false
+        }
+        return true
+    }
+
     fun signInWithGoogleIdToken(idToken: String?) {
         if (idToken.isNullOrBlank()) { _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_no_token)); return }
         viewModelScope.launch {
             _state.value = CloudSyncUiState(busy = true, statusMessage = context.getString(R.string.cloud_sync_signing_in))
-            suspendRunCatching {
+            val authResult = suspendRunCatching {
                 val uid = sessionManager.signInWithGoogleIdToken(idToken)
                 if (uid != null) {
                     suspendRunCatching { communityRepository.ensureSocialProfile(sessionManager.currentUser(), uid) }
                 }
-                // FS-3: converge before uploading — a blind push would copy the
-                // previous (guest) library into this account's cloud tree.
-                suspendRunCatching { syncManager.mergeRemoteSnapshot() }
+            }
+            if (authResult.isFailure) {
+                _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_google_failed))
+                return@launch
+            }
+            if (!mergeBeforePushOrReport()) return@launch
+            suspendRunCatching {
                 syncManager.pushLocalSnapshot(force = true); remoteConfigManager.refresh()
             }
                 .onSuccess { _state.value = CloudSyncUiState(statusMessage = context.getString(R.string.cloud_sync_signed_in_synced)) }
-                .onFailure { e -> _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_google_failed)) }
+                .onFailure { _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_google_failed)) }
         }
     }
 
     fun signInWithEmail(email: String, password: String) {
         viewModelScope.launch {
             _state.value = CloudSyncUiState(busy = true, statusMessage = context.getString(R.string.cloud_sync_signing_in))
-            suspendRunCatching {
+            val authResult = suspendRunCatching {
                 val uid = sessionManager.signInWithEmail(email, password)
                 if (uid != null) {
                     suspendRunCatching { communityRepository.ensureSocialProfile(sessionManager.currentUser(), uid) }
                 }
-                // FS-3: converge before uploading (see above).
-                suspendRunCatching { syncManager.mergeRemoteSnapshot() }
-                syncManager.pushLocalSnapshot(force = true)
             }
+            if (authResult.isFailure) {
+                _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_sign_in_failed))
+                return@launch
+            }
+            if (!mergeBeforePushOrReport()) return@launch
+            suspendRunCatching { syncManager.pushLocalSnapshot(force = true) }
                 .onSuccess { _state.value = CloudSyncUiState(statusMessage = context.getString(R.string.cloud_sync_signed_in)) }
-                .onFailure { e -> _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_sign_in_failed)) }
+                .onFailure { _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_sign_in_failed)) }
         }
     }
 
     fun signUpWithEmail(email: String, password: String) {
         viewModelScope.launch {
             _state.value = CloudSyncUiState(busy = true, statusMessage = context.getString(R.string.cloud_sync_creating))
-            suspendRunCatching {
+            val authResult = suspendRunCatching {
                 val uid = sessionManager.signUpWithEmail(email, password, displayName = "", username = "")
                 if (uid != null) {
                     suspendRunCatching { communityRepository.ensureSocialProfile(sessionManager.currentUser(), uid) }
                 }
-                // FS-3: converge before uploading (see above).
-                suspendRunCatching { syncManager.mergeRemoteSnapshot() }
-                syncManager.pushLocalSnapshot(force = true)
             }
+            if (authResult.isFailure) {
+                _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_create_failed))
+                return@launch
+            }
+            if (!mergeBeforePushOrReport()) return@launch
+            suspendRunCatching { syncManager.pushLocalSnapshot(force = true) }
                 .onSuccess { _state.value = CloudSyncUiState(statusMessage = context.getString(R.string.cloud_sync_created_synced)) }
-                .onFailure { e -> _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_create_failed)) }
+                .onFailure { _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_create_failed)) }
         }
     }
 
@@ -155,14 +191,83 @@ class CloudSyncViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = CloudSyncUiState(busy = true, statusMessage = context.getString(R.string.cloud_sync_fetching))
             suspendRunCatching { syncManager.previewRemoteSnapshot() }
-                .onSuccess { preview -> _state.value = CloudSyncUiState(restorePreview = preview, statusMessage = context.getString(R.string.cloud_sync_review_conflicts)) }
+                .onSuccess { preview ->
+                    _state.value = CloudSyncUiState(
+                        restorePreview = preview,
+                        selectedRestoreStrategy = preview.suggestedStrategy,
+                        statusMessage = context.getString(R.string.cloud_sync_review_conflicts)
+                    )
+                }
                 .onFailure { e -> _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_preview_failed)) }
         }
     }
 
+    /** ACC-03: chips only select — applying requires Apply + confirmation. */
+    fun selectRestoreStrategy(strategy: CloudRestoreStrategy) {
+        val current = _state.value
+        if (current.restorePreview == null || current.busy) return
+        _state.value = current.copy(selectedRestoreStrategy = strategy, showRestoreConfirm = false)
+    }
+
+    fun requestRestoreApply() {
+        val current = _state.value
+        val strategy = current.selectedRestoreStrategy ?: return
+        val preview = current.restorePreview ?: return
+        // Defence in depth behind the disabled UI: a truncated preview
+        // refuses destructive strategies before any snapshot/apply work.
+        if (preview.truncated && strategy != CloudRestoreStrategy.MERGE) {
+            _state.value = current.copy(
+                errorMessage = context.getString(R.string.cloud_sync_restore_truncated_refused),
+                showRestoreConfirm = false
+            )
+            return
+        }
+        _state.value = current.copy(showRestoreConfirm = true)
+    }
+
+    fun cancelRestoreApply() {
+        _state.value = _state.value.copy(showRestoreConfirm = false)
+    }
+
+    fun confirmRestoreApply() {
+        val strategy = _state.value.selectedRestoreStrategy ?: run {
+            cancelRestoreApply()
+            return
+        }
+        cancelRestoreApply()
+        applyRestore(strategy)
+    }
+
+    /**
+     * SYNC-15/ACC-03: destructive strategies snapshot FIRST (abort +
+     * typed error when the snapshot cannot be written — nothing is
+     * restored), then delegate to the engine, which itself refuses
+     * before deleting when its paginated fetch truncates (SYNC-01).
+     * MERGE is non-destructive and needs no snapshot.
+     */
     fun applyRestore(strategy: CloudRestoreStrategy) {
         viewModelScope.launch {
+            val preview = _state.value.restorePreview
+            if (preview != null && preview.truncated && strategy != CloudRestoreStrategy.MERGE) {
+                _state.value = CloudSyncUiState(
+                    restorePreview = preview,
+                    selectedRestoreStrategy = strategy,
+                    errorMessage = context.getString(R.string.cloud_sync_restore_truncated_refused)
+                )
+                return@launch
+            }
             _state.value = CloudSyncUiState(busy = true, statusMessage = context.getString(R.string.cloud_sync_applying))
+            if (strategy != CloudRestoreStrategy.MERGE) {
+                val snapshot = suspendRunCatching { startupCoordinator.exportRestoreSnapshot() }.getOrNull()
+                if (snapshot == null) {
+                    _state.value = CloudSyncUiState(
+                        restorePreview = preview,
+                        selectedRestoreStrategy = strategy,
+                        errorMessage = context.getString(R.string.cloud_sync_restore_snapshot_failed)
+                    )
+                    return@launch
+                }
+            }
             suspendRunCatching { syncManager.applyRemoteRestore(strategy) }
                 .onSuccess { _state.value = CloudSyncUiState(statusMessage = context.getString(R.string.cloud_sync_applied)) }
                 .onFailure { e -> _state.value = CloudSyncUiState(errorMessage = context.getString(R.string.cloud_sync_restore_failed)) }
@@ -332,7 +437,12 @@ fun CloudSyncScreen(
                 onPush = viewModel::syncNow,
                 onPull = viewModel::restoreFromCloud,
                 restorePreview = state.restorePreview,
-                onApplyRestore = viewModel::applyRestore
+                selectedStrategy = state.selectedRestoreStrategy,
+                showConfirm = state.showRestoreConfirm,
+                onSelectStrategy = viewModel::selectRestoreStrategy,
+                onRequestApply = viewModel::requestRestoreApply,
+                onConfirmApply = viewModel::confirmRestoreApply,
+                onCancelApply = viewModel::cancelRestoreApply
             )
 
             // Notifications
@@ -518,7 +628,12 @@ private fun SyncActionsCard(
     onPush: () -> Unit,
     onPull: () -> Unit,
     restorePreview: com.exapps.mangaworld.domain.model.CloudRestorePreview?,
-    onApplyRestore: (CloudRestoreStrategy) -> Unit
+    selectedStrategy: CloudRestoreStrategy?,
+    showConfirm: Boolean,
+    onSelectStrategy: (CloudRestoreStrategy) -> Unit,
+    onRequestApply: () -> Unit,
+    onConfirmApply: () -> Unit,
+    onCancelApply: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -578,11 +693,16 @@ private fun SyncActionsCard(
                 Text(stringResource(R.string.fmt_063, preview.localFavorites, preview.remoteFavorites), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 Text(stringResource(R.string.fmt_051, preview.localHistory, preview.remoteHistory), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 
+                // ACC-03: chips are selection-only. Destructive strategies
+                // are disabled while the preview is truncated (the engine
+                // also refuses, but the user must see why immediately).
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CloudRestoreStrategy.entries.forEach { strategy ->
+                        val destructiveBlocked = preview.truncated && strategy != CloudRestoreStrategy.MERGE
                         FilterChip(
-                            selected = preview.suggestedStrategy == strategy,
-                            onClick = { onApplyRestore(strategy) },
+                            selected = selectedStrategy == strategy,
+                            onClick = { onSelectStrategy(strategy) },
+                            enabled = !isSyncing && !destructiveBlocked,
                             label = { Text(when(strategy) {
                                 CloudRestoreStrategy.MERGE -> stringResource(R.string.merge)
                                 CloudRestoreStrategy.REMOTE_OVERWRITE -> stringResource(R.string.str_002)
@@ -592,9 +712,135 @@ private fun SyncActionsCard(
                         )
                     }
                 }
+
+                val strategy = selectedStrategy
+                val applyBlocked = strategy == null ||
+                    (preview.truncated && strategy != CloudRestoreStrategy.MERGE)
+                Button(
+                    onClick = onRequestApply,
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    enabled = !isSyncing && !applyBlocked
+                ) {
+                    Text(stringResource(R.string.apply))
+                }
+                if (preview.truncated) {
+                    Text(
+                        stringResource(R.string.cloud_sync_restore_truncated_refused),
+                        color = MangaColors.Yellow,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                if (showConfirm && strategy != null) {
+                    RestoreConfirmDialog(
+                        preview = preview,
+                        strategy = strategy,
+                        onConfirm = onConfirmApply,
+                        onDismiss = onCancelApply
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun RestoreConfirmDialog(
+    preview: com.exapps.mangaworld.domain.model.CloudRestorePreview,
+    strategy: CloudRestoreStrategy,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    // Preview carries per-collection TOTALS only (no overlap sets), so the
+    // dialog states them honestly and names the strategy's consequence
+    // instead of inventing exact local-only/cloud-only deletion counts.
+    val strategyLabel = when (strategy) {
+        CloudRestoreStrategy.MERGE -> stringResource(R.string.merge)
+        CloudRestoreStrategy.REMOTE_OVERWRITE -> stringResource(R.string.str_002)
+        CloudRestoreStrategy.KEEP_LOCAL -> stringResource(R.string.local_storage)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MangaColors.Background,
+        title = {
+            Text(
+                stringResource(R.string.cloud_sync_restore_confirm_title),
+                color = MangaColors.OnSurface,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.cloud_sync_restore_strategy_label, strategyLabel),
+                    color = MangaColors.OnSurface,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    stringResource(R.string.fmt_063, preview.localFavorites, preview.remoteFavorites),
+                    color = MangaColors.OnSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    stringResource(R.string.fmt_051, preview.localHistory, preview.remoteHistory),
+                    color = MangaColors.OnSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    stringResource(R.string.cloud_sync_restore_counts_annotations, preview.localAnnotations, preview.remoteAnnotations),
+                    color = MangaColors.OnSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    stringResource(R.string.cloud_sync_restore_counts_read_marks, preview.localReadMarks, preview.remoteReadMarks),
+                    color = MangaColors.OnSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                when (strategy) {
+                    CloudRestoreStrategy.REMOTE_OVERWRITE -> Text(
+                        stringResource(R.string.cloud_sync_restore_confirm_overwrite),
+                        color = MangaColors.Error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    CloudRestoreStrategy.KEEP_LOCAL -> Text(
+                        stringResource(R.string.cloud_sync_restore_confirm_keep_local),
+                        color = MangaColors.Error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    CloudRestoreStrategy.MERGE -> Text(
+                        stringResource(R.string.cloud_sync_restore_confirm_merge),
+                        color = MangaColors.OnSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (preview.truncated) {
+                    Text(
+                        stringResource(R.string.cloud_sync_restore_truncated_refused),
+                        color = MangaColors.Yellow,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Text(
+                    stringResource(R.string.cloud_sync_restore_confirm_snapshot_note),
+                    color = MangaColors.OnSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Error),
+                enabled = !(preview.truncated && strategy != CloudRestoreStrategy.MERGE)
+            ) { Text(stringResource(R.string.apply), color = Color.White) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel), color = MangaColors.Muted)
+            }
+        }
+    )
 }
 
 @Composable

@@ -132,6 +132,16 @@ data class ReaderUiState(
     val lastTapNormalizedY: Float = 0.5f
 )
 
+/**
+ * FE-01: mangaId is `<sourceId>_<slug>` and source ids may legally contain
+ * `_` (ManifestParser id grammar), so the slug must be stripped by the
+ * KNOWN source prefix — never by the first underscore, which truncates
+ * slugs of underscore-bearing sources. Falls back to the full id when the
+ * prefix is absent (e.g. `imported_…`).
+ */
+internal fun slugOf(mangaId: String, sourceValue: String): String =
+    mangaId.removePrefix("${sourceValue}_").ifBlank { mangaId }
+
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context,
@@ -400,7 +410,7 @@ class ReaderViewModel @Inject constructor(
                 beginSession(mangaId, chapterUrl)
                 return@launch
             }
-            mangaRepo.getChapterPages("", chapterUrl, source)
+            mangaRepo.getChapterPages(chapterUrl, source)
                 .onSuccess { pages ->
                     // U-16: only the latest generation may write state; a
                     // stale fetch (rapid switch) must not clobber position.
@@ -643,7 +653,7 @@ class ReaderViewModel @Inject constructor(
                         downloadQueueManager.getLocalChapterPages(mangaId, next.url)
                     }
                     if (local.isNotEmpty()) local
-                    else mangaRepo.getChapterPages("", next.url, currentSource).getOrNull().orEmpty()
+                    else mangaRepo.getChapterPages(next.url, currentSource).getOrNull().orEmpty()
                 }
                 if (fetched.isEmpty()) {
                     _state.update { it.copy(isAppendingNextChapter = false) }
@@ -741,14 +751,20 @@ class ReaderViewModel @Inject constructor(
     /** Full ordered chapter list for imported manga (disk order = reading order). */
     private suspend fun refreshAllChaptersLocal(mangaId: String) {
         try {
-            val mangaDirPath = withContext(ioDispatcher) {
-                downloadQueueManager.getMangaDirPath(mangaId)
+            // DB-09: union over every existing manga root (canonical + legacy
+            // plain), not just the single resolved root — chapters migrated
+            // incompletely would otherwise vanish from the local list.
+            val mangaDirPaths = withContext(ioDispatcher) {
+                downloadQueueManager.getMangaDirPaths(mangaId)
             }
-            val orderedNames = java.io.File(mangaDirPath).listFiles()
-                ?.filter { it.isDirectory && java.io.File(it, ".completed").exists() }
-                ?.sortedBy { it.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f }
-                ?.map { it.name }
-                .orEmpty()
+            val orderedNames = mangaDirPaths.flatMap { path ->
+                    java.io.File(path).listFiles()
+                        ?.filter { it.isDirectory && java.io.File(it, ".completed").exists() }
+                        .orEmpty()
+                }
+                .distinctBy { it.name }
+                .sortedBy { it.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f }
+                .map { it.name }
             if (orderedNames.isEmpty()) return
             val synth = orderedNames.map { name ->
                 val num = name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f
@@ -777,15 +793,18 @@ class ReaderViewModel @Inject constructor(
     private suspend fun computeAdjacentLocalChaptersFor(mangaId: String, currentUrl: String) {
         try {
             // Reuse disk scan order from detail (metadata + .completed dirs).
-            val mangaDirPath = withContext(ioDispatcher) {
-                downloadQueueManager.getMangaDirPath(mangaId)
+            // DB-09: union over all existing manga roots (see above).
+            val mangaDirPaths = withContext(ioDispatcher) {
+                downloadQueueManager.getMangaDirPaths(mangaId)
             }
-            val mangaDir = java.io.File(mangaDirPath)
-            val ordered = mangaDir.listFiles()
-                ?.filter { it.isDirectory && java.io.File(it, ".completed").exists() }
-                ?.sortedBy { it.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f }
-                ?.map { it.name }
-                .orEmpty()
+            val ordered = mangaDirPaths.flatMap { path ->
+                    java.io.File(path).listFiles()
+                        ?.filter { it.isDirectory && java.io.File(it, ".completed").exists() }
+                        .orEmpty()
+                }
+                .distinctBy { it.name }
+                .sortedBy { it.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f }
+                .map { it.name }
             val idx = ordered.indexOf(currentUrl)
             _state.update {
                 it.copy(
@@ -864,7 +883,7 @@ class ReaderViewModel @Inject constructor(
             val mangaTitle = withContext(ioDispatcher) {
                 cacheDao.get(st.mangaId)?.title
                     ?: resolveDetailForChapter(st.mangaId, currentSource)?.title
-                    ?: st.mangaId.substringAfter("_").ifBlank { st.mangaId }
+                    ?: slugOf(st.mangaId, currentSource.value)
             }
             _state.update { it.copy(downloadInProgress = true, downloadProgress = 0f, downloadMessage = context.getString(R.string.starting_download), lastDownloadFailed = false, activeDownloadTaskId = taskId) }
             val wasEnqueued = downloadQueueManager.enqueueAndRun(
@@ -954,13 +973,16 @@ class ReaderViewModel @Inject constructor(
     private fun String?.toDownloadCodeMessage(): String? = when (this) {
         ChapterDownloadWorker.ERROR_CANCELLED -> context.getString(R.string.cancelled)
         ChapterDownloadWorker.ERROR_RETRY_UNAVAILABLE -> context.getString(R.string.download_retry_unavailable)
+        // NET-11: storage-full renders distinctly; the retry affordance stays
+        // available (manual downloads are warned, never blocked, by the UI).
+        ChapterDownloadWorker.ERROR_INSUFFICIENT_STORAGE -> context.getString(R.string.download_insufficient_storage)
         ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED -> context.getString(R.string.download_error)
         else -> null
     }
 
     fun postReaderComment(text: String, spoiler: Boolean) {
         val st = _state.value
-        val slug = st.mangaId.substringAfter('_')
+        val slug = slugOf(st.mangaId, currentSource.value)
         viewModelScope.launch {
             // Surface failures — a silent runCatching left guests (or flaky networks)
             // staring at a cleared composer with zero feedback.
@@ -1096,7 +1118,17 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch {
             val appContext = context.applicationContext
             // U-15: bitmap encode (CPU) + MediaStore insert (IO) off Main.
-            val ok = withContext(ioDispatcher) {
+            // FE-10: on API < 29 the MediaStore insert needs the legacy WRITE
+            // permission (requested lazily by ReaderScreen's save dialog —
+            // the ViewModel holds only an ApplicationContext and cannot
+            // launch a permission request). Without it, fail honestly
+            // through the existing failure message instead of a silent
+            // insert exception.
+            val writeGranted = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    appContext, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val ok = if (!writeGranted) false else withContext(ioDispatcher) {
                 try {
                     val bitmap = imageLoader.execute(
                         coil.request.ImageRequest.Builder(appContext)
@@ -1281,7 +1313,7 @@ class ReaderViewModel @Inject constructor(
         if (!inFlightPrefetches.add(nextUrl)) return
         prefetchedNextChapterUrl = nextUrl
         try {
-            val pages = mangaRepo.getChapterPages("", nextUrl, currentSource).getOrNull().orEmpty()
+            val pages = mangaRepo.getChapterPages(nextUrl, currentSource).getOrNull().orEmpty()
             if (pages.isEmpty()) return
             // U-26: pass the live filter so prefetch matches the display request.
             imagePrefetcher.prefetchPages(pages, imageFilter = state.imageFilter)
@@ -1292,7 +1324,7 @@ class ReaderViewModel @Inject constructor(
 
     private suspend fun resolveDetailForChapter(mangaId: String, source: SourceId): MangaDetail? =
         if (BuiltinSourceIds.isLocal(source.value)) null
-        else cacheDao.get(mangaId)?.toDetail(source) ?: mangaRepo.getMangaDetail(mangaId.substringAfter("_"), source).getOrNull()
+        else cacheDao.get(mangaId)?.toDetail(source) ?: mangaRepo.getMangaDetail(slugOf(mangaId, source.value), source).getOrNull()
 
     private suspend fun resolveChapterMeta(mangaId: String, chapterUrl: String, source: SourceId): Chapter? =
         resolveDetailForChapter(mangaId, source)?.chapters?.firstOrNull { it.url == chapterUrl }

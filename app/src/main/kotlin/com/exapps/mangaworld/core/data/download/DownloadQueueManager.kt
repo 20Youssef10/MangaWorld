@@ -301,12 +301,41 @@ class DownloadQueueManager @Inject constructor(
     private suspend fun persistMangaMetadata(mangaId: String, mangaMetadata: DownloadedMangaEntity?) {
         mangaMetadata ?: return
         val existing = downloadedMangaDao.get(mangaId)
-        downloadedMangaDao.upsert(
-            mangaMetadata.copy(
-                downloadedChapters = existing?.downloadedChapters ?: 0,
-                downloadedAt = existing?.downloadedAt ?: System.currentTimeMillis()
+        if (existing == null) {
+            downloadedMangaDao.upsert(
+                mangaMetadata.copy(
+                    downloadedChapters = 0,
+                    downloadedAt = System.currentTimeMillis()
+                )
             )
-        )
+        } else {
+            // DB-08 wiring: targeted descriptive-column update only, so a
+            // stale caller snapshot can never revert the counter lane
+            // (downloadedChapters/downloadedAt) or the cover lane
+            // (localCoverPath) written concurrently. 0 rows (row deleted
+            // between read and update) falls back to the whole-entity upsert.
+            val updated = downloadedMangaDao.updateMetadata(
+                mangaId = mangaId,
+                slug = mangaMetadata.slug,
+                title = mangaMetadata.title,
+                coverUrl = mangaMetadata.coverUrl,
+                sourceId = mangaMetadata.sourceId,
+                totalChapters = mangaMetadata.totalChapters,
+                genresJson = mangaMetadata.genresJson,
+                statusStr = mangaMetadata.statusStr,
+                typeStr = mangaMetadata.typeStr,
+                description = mangaMetadata.description,
+                lastUpdatedAt = mangaMetadata.lastUpdatedAt
+            )
+            if (updated == 0) {
+                downloadedMangaDao.upsert(
+                    mangaMetadata.copy(
+                        downloadedChapters = existing.downloadedChapters,
+                        downloadedAt = existing.downloadedAt
+                    )
+                )
+            }
+        }
         saveCoverAndMetadata(canonicalMangaDir(mangaId), mangaMetadata)
     }
 
@@ -682,8 +711,7 @@ class DownloadQueueManager @Inject constructor(
             }
             if (!com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isKnownOnline(rawId, knownIds)) return emptyList()
             val source = com.exapps.mangaworld.core.source.plugins.SourceId(rawId)
-            val slug = task.mangaSlug.ifBlank { task.mangaId.substringAfter("${source.value}_") }
-            return mangaRepository.getChapterPages(slug, task.chapterUrl, source).getOrDefault(emptyList())
+            return mangaRepository.getChapterPages(task.chapterUrl, source).getOrDefault(emptyList())
         }
 
         return if (ignoreCache) {
@@ -837,12 +865,27 @@ class DownloadQueueManager @Inject constructor(
         if (metadata.coverUrl.isNotBlank() && (!coverFile.exists() || !coverFile.hasImageMagic())) {
             if (coverFile.exists()) coverFile.delete()
             suspendRunCatching {
-                val req = Request.Builder().url(metadata.coverUrl)
+                val reqBuilder = Request.Builder().url(metadata.coverUrl)
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36")
                     .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
-                    .build()
+                // NET-07: hot-link-protected CDNs check the site origin —
+                // send the source's registry baseUrl, header-encoded
+                // (non-ASCII Referers throw in OkHttp).
+                registry?.descriptorFor(metadata.sourceId)?.baseUrl
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { reqBuilder.header("Referer", it.encodeForHeader()) }
+                val req = reqBuilder.build()
                 val partFile = File(dir, "cover.jpg.part")
-                okHttpClient.newCall(req).execute().use { resp ->
+                val call = okHttpClient.newCall(req)
+                // NET-07: tie the blocking execute() to coroutine cancellation
+                // (engine parity) so a cancelled caller stops streaming.
+                kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                    ?.invokeOnCompletion { cause ->
+                        if (cause is kotlinx.coroutines.CancellationException) {
+                            runCatching { call.cancel() }
+                        }
+                    }
+                call.execute().use { resp ->
                     check(resp.isSuccessful) { "Cover HTTP ${resp.code}" }
                     val body = resp.body ?: error("Empty cover body")
                     var copied = 0L
@@ -900,6 +943,18 @@ class DownloadQueueManager @Inject constructor(
 
     fun getMangaDirPath(mangaId: String, title: String? = null): String =
         mangaDir(mangaId, title).absolutePath
+
+    /**
+     * DB-09 facade: EVERY existing manga root for [mangaId] (canonical hashed,
+     * plain legacy, and title-based legacy when [title] is known), via
+     * [DownloadStorage.existingMangaDirectories]. Presentation enumerates
+     * chapter listings over this union instead of one resolved root, so a
+     * generation that has not migrated yet stays visible. Keeps presentation
+     * off DownloadStorage internals (import census).
+     */
+    fun getMangaDirPaths(mangaId: String, title: String? = null): List<String> =
+        DownloadStorage.existingMangaDirectories(downloadsRoot, mangaId, title)
+            .map { it.absolutePath }
 
     // ─── DB helpers ────────────────────────────────────────────────────────
 
@@ -975,7 +1030,10 @@ class DownloadQueueManager @Inject constructor(
                     downloadedAt = json.optLong("downloadedAt",
                         json.optLong("importedAt", System.currentTimeMillis()))
                 )
-                downloadedMangaDao.upsert(entity)
+                // DB-08 scan path: insert-only-if-absent — a row that appeared
+                // after the start-of-scan snapshot must never be REPLACE-clobbered
+                // by stale scan data.
+                downloadedMangaDao.insertIfAbsent(entity)
                 existingIds.add(mangaId) // avoid duplicates in same scan
             } catch (_: Exception) { /* skip malformed metadata */ }
         } // forEach dir

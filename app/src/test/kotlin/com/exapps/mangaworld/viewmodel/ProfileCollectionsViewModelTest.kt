@@ -45,6 +45,7 @@ import com.exapps.mangaworld.core.data.local.dao.ReadingHistoryDao
 import com.exapps.mangaworld.core.data.local.entity.MangaCacheEntity
 import com.exapps.mangaworld.core.firebase.CloudinaryUploader
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
+import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.CommunityComment
 import com.exapps.mangaworld.domain.model.CommunityProfile
@@ -175,6 +176,9 @@ class ProfileCollectionsViewModelTest {
         historyDao = historyDao,
         readChapterDao = readChapterDao,
         cloudinaryUploader = cloudinaryUploader,
+        startupCoordinator = mockk<FirebaseStartupCoordinator>(relaxed = true),
+        okHttpClient = mockk(relaxed = true),
+        ioDispatcher = Dispatchers.IO,
         auth = auth,
         firestore = firestore,
         context = context

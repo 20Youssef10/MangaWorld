@@ -31,6 +31,7 @@ import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
+import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.core.widget.WidgetShortcutCoordinator
 import com.exapps.mangaworld.domain.model.AppSettings
@@ -97,7 +98,8 @@ class SyncStorageViewModelTest {
         val vm: CloudSyncViewModel,
         val sync: FirebaseSyncManager,
         val session: FirebaseSessionManager,
-        val context: Context
+        val context: Context,
+        val coordinator: FirebaseStartupCoordinator
     )
 
     private fun cloudVm(
@@ -115,6 +117,8 @@ class SyncStorageViewModelTest {
         val context = mockk<Context>(relaxed = true)
         val session = mockk<FirebaseSessionManager>(relaxed = true)
         val sync = mockk<FirebaseSyncManager>(relaxed = true)
+        val coordinator = mockk<FirebaseStartupCoordinator>(relaxed = true)
+        coEvery { coordinator.exportRestoreSnapshot() } returns mockk(relaxed = true)
         every { session.authState } returns flowOf(null)
         every { session.currentUser() } returns null
         val community = mockk<CommunityRepository>(relaxed = true)
@@ -128,23 +132,26 @@ class SyncStorageViewModelTest {
                 context = context,
                 sessionManager = session,
                 syncManager = sync,
+                startupCoordinator = coordinator,
                 remoteConfigManager = mockk<FirebaseRemoteConfigManager>(relaxed = true),
                 communityRepository = community,
                 analyticsManager = mockk<FirebaseAnalyticsManager>(relaxed = true)
             ),
             sync,
             session,
-            context
+            context,
+            coordinator
         )
     }
 
-    private fun testPreview() = CloudRestorePreview(
+    private fun testPreview(truncated: Boolean = false) = CloudRestorePreview(
         localFavorites = 3, remoteFavorites = 5,
         localHistory = 10, remoteHistory = 12,
         localAnnotations = 1, remoteAnnotations = 2,
         localLatestHistoryAt = 100L, remoteLatestHistoryAt = 200L,
         localLatestAnnotationAt = 50L, remoteLatestAnnotationAt = 60L,
         localTheme = AppTheme.DARK,
+        truncated = truncated,
         suggestedStrategy = CloudRestoreStrategy.MERGE
     )
 
@@ -199,6 +206,84 @@ class SyncStorageViewModelTest {
                 h.sync.pushLocalSnapshot(force = true)
             }
             assertFalse(h.vm.state.value.busy)
+        }
+    }
+
+    @Test
+    fun cloudSync_mergeFailureNeverForcePushesAndSurfacesError() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+            Dispatchers.setMain(dispatcher)
+            val h = cloudHarness()
+            coEvery { h.session.signInWithEmail(any(), any()) } returns "u1"
+            coEvery { h.sync.mergeRemoteSnapshot() } throws RuntimeException("merge offline")
+            advanceUntilIdle()
+            h.vm.signInWithEmail("user@example.com", "password123")
+            advanceUntilIdle()
+            // ACC-02/X1: a failed merge must abort before ANY push — the
+            // previous code discarded the merge result and force-pushed.
+            coVerify(exactly = 0) { h.sync.pushLocalSnapshot(any()) }
+            assertFalse(h.vm.state.value.busy)
+            assertNotNull(h.vm.state.value.errorMessage)
+            assertNull(h.vm.state.value.statusMessage)
+        }
+    }
+
+    @Test
+    fun cloudSync_destructiveConfirmWithoutSnapshotAbortsApply() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+            Dispatchers.setMain(dispatcher)
+            val h = cloudHarness(preview = testPreview())
+            coEvery { h.coordinator.exportRestoreSnapshot() } returns null
+            advanceUntilIdle()
+            h.vm.restoreFromCloud()
+            advanceUntilIdle()
+            h.vm.selectRestoreStrategy(CloudRestoreStrategy.REMOTE_OVERWRITE)
+            h.vm.confirmRestoreApply()
+            advanceUntilIdle()
+            // SYNC-15: snapshot null => typed abort, zero restore calls.
+            coVerify(exactly = 0) { h.sync.applyRemoteRestore(any()) }
+            assertNotNull(h.vm.state.value.errorMessage)
+            assertFalse(h.vm.state.value.busy)
+        }
+    }
+
+    @Test
+    fun cloudSync_truncatedPreviewRefusesDestructiveRestoreBeforeSnapshot() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+            Dispatchers.setMain(dispatcher)
+            val h = cloudHarness(preview = testPreview(truncated = true))
+            advanceUntilIdle()
+            h.vm.restoreFromCloud()
+            advanceUntilIdle()
+            h.vm.applyRestore(CloudRestoreStrategy.KEEP_LOCAL)
+            advanceUntilIdle()
+            coVerify(exactly = 0) { h.coordinator.exportRestoreSnapshot() }
+            coVerify(exactly = 0) { h.sync.applyRemoteRestore(any()) }
+            assertNotNull(h.vm.state.value.errorMessage)
+        }
+    }
+
+    @Test
+    fun cloudSync_snapshotPrecedesDestructiveApply() {
+        val dispatcher = newDispatcher()
+        runTest(dispatcher) {
+            Dispatchers.setMain(dispatcher)
+            val h = cloudHarness(preview = testPreview())
+            advanceUntilIdle()
+            h.vm.restoreFromCloud()
+            advanceUntilIdle()
+            h.vm.selectRestoreStrategy(CloudRestoreStrategy.KEEP_LOCAL)
+            h.vm.confirmRestoreApply()
+            advanceUntilIdle()
+            io.mockk.coVerifyOrder {
+                h.coordinator.exportRestoreSnapshot()
+                h.sync.applyRemoteRestore(CloudRestoreStrategy.KEEP_LOCAL)
+            }
+            assertFalse(h.vm.state.value.busy)
+            assertNotNull(h.vm.state.value.statusMessage)
         }
     }
 

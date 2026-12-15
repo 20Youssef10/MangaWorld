@@ -124,7 +124,13 @@ class SettingsViewModel @Inject constructor(
             when (val result = localBackupManager.importFrom(uri)) {
                 is com.exapps.mangaworld.core.data.LocalBackupManager.ImportResult.Success -> {
                     firebaseSyncManager.pushLocalSnapshot(force = true)
-                    context.getString(R.string.str_238)
+                    // DB-12: surface skipped (parse-failed/overflow) rows instead
+                    // of claiming a clean import.
+                    if (result.skipped > 0) {
+                        context.getString(R.string.backup_imported_skipped, result.skipped)
+                    } else {
+                        context.getString(R.string.str_238)
+                    }
                 }
                 // Sync push only runs on success: pushing after an aborted import
                 // would upload a half-merged library over good cloud state.

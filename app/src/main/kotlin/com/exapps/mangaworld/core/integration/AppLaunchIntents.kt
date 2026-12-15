@@ -20,13 +20,19 @@ object AppLaunchIntents {
 
     fun library(context: Context): Intent = intent(context, "$Scheme://screen/library")
 
-    fun sourceBrowse(context: Context, sourceId: String): Intent = intent(context, "$Scheme://screen/source_browse/$sourceId")
+    // FE-09: path segments are built with appendPath (percent-escapes `/`,
+    // `?`, `#` in untrusted push/scraped values) instead of raw string
+    // concatenation, which let a crafted slug forge extra path segments
+    // against the `mangaworld://manga/{sourceId}/{slug}` pattern. Navigation
+    // decodes the segment back into the original argument.
+    fun sourceBrowse(context: Context, sourceId: String): Intent =
+        intent(context, pathUri("screen", listOf("source_browse", sourceId)))
 
     fun detail(context: Context, sourceId: String, slug: String): Intent =
-        intent(context, "$Scheme://manga/$sourceId/$slug")
+        intent(context, pathUri("manga", listOf(sourceId, slug)))
 
     fun profile(context: Context, userId: String): Intent =
-        intent(context, "$Scheme://screen/profile/$userId")
+        intent(context, pathUri("screen", listOf("profile", userId)))
 
     fun reader(context: Context, sourceId: String, mangaId: String, chapterUrl: String): Intent {
         val uri = Uri.Builder()
@@ -42,6 +48,11 @@ object AppLaunchIntents {
     fun randomShortcut(context: Context): Intent = Intent(context, RandomShortcutActivity::class.java).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
+
+    private fun pathUri(authority: String, segments: List<String>): Uri =
+        Uri.Builder().scheme(Scheme).authority(authority)
+            .apply { segments.forEach { appendPath(it) } }
+            .build()
 
     private fun intent(context: Context, uri: String): Intent = intent(context, Uri.parse(uri))
 

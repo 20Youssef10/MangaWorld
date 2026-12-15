@@ -69,6 +69,44 @@ class MangaPagingSourceDedupTest {
         coVerify(exactly = 4) { scraper.browseManga(any(), any(), any(), any(), any()) }
     }
 
+    // FE-20: merged multi-source results dedupe by (source, id) — the same
+    // slug served by two sources is two rows, not one.
+    @Test
+    fun sameIdAcrossSourcesBothSurvive() = runTest {
+        fun scraperFor(src: String): MangaScraper {
+            val s = mockk<MangaScraper>(relaxed = true)
+            coEvery { s.searchManga(any(), any()) } returns Result.success(
+                listOf(
+                    MangaItem(
+                        id = "naruto",
+                        slug = "naruto",
+                        title = "Naruto",
+                        coverUrl = "",
+                        source = SourceId(src),
+                        status = MangaStatus.ONGOING,
+                    )
+                )
+            )
+            return s
+        }
+        val source = MangaPagingSource(
+            mapOf("src_a" to scraperFor("src_a"), "src_b" to scraperFor("src_b")),
+            SearchFilters(
+                query = "naruto",
+                enabledSourceIds = setOf("src_a", "src_b"),
+            ),
+        )
+
+        val result = loadPage(source, key = 1)
+
+        assertTrue(result is PagingSource.LoadResult.Page)
+        val data = (result as PagingSource.LoadResult.Page).data
+        assertTrue(
+            "expected both sources' naruto rows, got ${data.map { it.source.value }}",
+            data.map { it.source.value }.toSet() == setOf("src_a", "src_b")
+        )
+    }
+
     @Test
     fun invalidation_clearsWindowMemo() = runTest {
         val scraper = scraperReturningPageItems()

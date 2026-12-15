@@ -10,6 +10,7 @@ import com.exapps.mangaworld.core.firebase.work.classifyCommunityWriteFailure
 import com.exapps.mangaworld.core.firebase.work.communityChapterKey
 import com.exapps.mangaworld.core.firebase.work.communityMentions
 import com.exapps.mangaworld.core.firebase.work.describeCommunityWriteFailure
+import com.exapps.mangaworld.core.firebase.work.isReplyAnchor
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import android.content.Context
 import com.exapps.mangaworld.R
@@ -359,6 +360,12 @@ class FirebaseCommunityRepository @Inject constructor(
                 spoiler = spoiler,
                 replyTarget = replyTarget!!
             )
+            // Wave-2D: arm the recovery worker for the anchor (mirrors the
+            // top-level path below). The worker's REPLY delivery replays the
+            // same replyId, so it cannot race the foreground attempt into a
+            // duplicate — and if this process dies mid-attempt, the anchor
+            // is still delivered later instead of waiting for a manual retry.
+            communityWriteScheduler.schedule()
             try {
                 createReplyViaEndpoint(
                     mangaId = mangaId,
@@ -379,6 +386,12 @@ class FirebaseCommunityRepository @Inject constructor(
             communityWriteOutbox.remove(anchor.id)
             return@nonCancellableTimed
         }
+        // FB-02 (Wave-2D): the create rules require an existing publicProfiles
+        // doc whose snapshot equals this comment's. A legacy named user who
+        // never completed profile setup has none — ensure one (create-if-
+        // absent, private by default) before enqueueing, and build the
+        // snapshot from the ensured profile so the two always agree.
+        val ensuredProfile = ensurePublicProfile(profile)
         val comment = CommunityComment(
             id = UUID.randomUUID().toString(),
             mangaId = mangaId,
@@ -390,11 +403,11 @@ class FirebaseCommunityRepository @Inject constructor(
             reviewId = replyTarget?.reviewId,
             replyToUid = replyTarget?.replyToUid,
             replyToUsername = replyTarget?.replyToUsername,
-            authorUid = profile.uid,
-            authorName = profile.displayName.ifBlank { profile.username },
-            authorUsername = profile.username,
-            authorAvatarUrl = profile.avatarUrl,
-            authorBadge = profile.badgeLabel,
+            authorUid = ensuredProfile.uid,
+            authorName = ensuredProfile.displayName.ifBlank { ensuredProfile.username },
+            authorUsername = ensuredProfile.username,
+            authorAvatarUrl = ensuredProfile.avatarUrl,
+            authorBadge = ensuredProfile.badgeLabel,
             text = trimmed,
             mentions = extractMentions(trimmed),
             spoiler = spoiler,
@@ -414,11 +427,11 @@ class FirebaseCommunityRepository @Inject constructor(
             sourceId = sourceId,
             text = trimmed,
             spoiler = spoiler,
-            authorUid = profile.uid,
-            authorName = profile.displayName.ifBlank { profile.username },
-            authorUsername = profile.username,
-            authorAvatarUrl = profile.avatarUrl,
-            authorBadge = profile.badgeLabel,
+            authorUid = ensuredProfile.uid,
+            authorName = ensuredProfile.displayName.ifBlank { ensuredProfile.username },
+            authorUsername = ensuredProfile.username,
+            authorAvatarUrl = ensuredProfile.avatarUrl,
+            authorBadge = ensuredProfile.badgeLabel,
             createdAt = comment.createdAt
         )
         communityWriteOutbox.enqueue(write)
@@ -476,13 +489,12 @@ class FirebaseCommunityRepository @Inject constructor(
      * replyCount increment however many attempts actually committed.
      *
      * The target is encoded in the anchor's review-only fields
-     * (reviewTitle = parentId, reviewBody = reviewId): the COMMENT
-     * executor ignores both, and genuine top-level comment anchors always
-     * carry nulls there, so a reply anchor can never be mistaken for one.
-     * Recovery is deliberately NOT scheduled for anchors — the Firestore
-     * executor has no REPLY delivery yet (that needs a REPLY kind in the
-     * work models/executor, outside this change); the foreground attempt
-     * plus manual retry reuse the id, and a landed reply removes the row.
+     * (reviewTitle = parentId, reviewBody = reviewId) and the anchor's kind
+     * is REPLY (Wave-2D): the recovery worker delivers it through the same
+     * replies endpoint with the same replyId, so a process death mid-attempt
+     * still lands exactly one reply. Wave-1D anchors persisted under COMMENT
+     * with the same field encoding are recognised by [isReplyAnchor] and
+     * reused, never delivered as top-level comments.
      */
     private suspend fun resolveReplyOutboxWrite(
         profile: CommunityProfile,
@@ -497,7 +509,7 @@ class FirebaseCommunityRepository @Inject constructor(
         val parentId = replyTarget.parentId
         val reviewId = replyTarget.reviewId
         val existing = communityWriteOutbox.pending().firstOrNull { write ->
-            write.kind == CommunityWriteKind.COMMENT &&
+            write.isReplyAnchor() &&
                 write.mangaId == mangaId &&
                 write.chapterUrl == chapterUrl &&
                 write.slug == slug &&
@@ -511,7 +523,7 @@ class FirebaseCommunityRepository @Inject constructor(
         if (existing != null) return existing
         val anchor = PendingCommunityWrite(
             id = UUID.randomUUID().toString(),
-            kind = CommunityWriteKind.COMMENT,
+            kind = CommunityWriteKind.REPLY,
             mangaId = mangaId,
             chapterUrl = chapterUrl,
             slug = slug,
@@ -803,6 +815,73 @@ class FirebaseCommunityRepository @Inject constructor(
             error(context.getString(R.string.community_error_sign_in))
         }
         return currentProfileOrThrow()
+    }
+
+    /**
+     * FB-02 follow-through (Wave-2D): guarantees a `publicProfiles` doc exists
+     * before a DIRECT Firestore comment/review create, because the Wave-1E
+     * create rules require one (missing doc fails closed) whose snapshot
+     * fields equal the submitted author snapshot.
+     *
+     * Create-if-absent ONLY: an existing doc is returned as parsed and never
+     * written, so existing privacy flags are untouched. A missing doc is
+     * created in one transaction with private-by-default flags
+     * (`isPublic: false` + the three show* flags — the same posture as the
+     * FB-01 backfill) and the snapshot fields of the in-memory [profile]
+     * (bounded/coerced to what `validProfileStrings` accepts), and that
+     * ensured profile is returned for the caller to build the snapshot from.
+     * A concurrent creator wins the transaction; the loser re-reads theirs.
+     *
+     * Blank/invalid usernames are OMITTED rather than written empty (the
+     * rules reject a present-but-blank username); the rules' `.get(field,
+     * default)` reads then resolve to `""`, matching the ensured profile.
+     *
+     * Callers: the comment and review CREATE seams only (before enqueueing
+     * the durable write, so a worker replay finds the doc already there).
+     * Replies are server-created (Admin SDK) and need no doc. A failure here
+     * surfaces to the caller before anything is enqueued — nothing is lost,
+     * the composer text is retained for a manual retry.
+     */
+    private suspend fun ensurePublicProfile(profile: CommunityProfile): CommunityProfile {
+        val profileRef = firestore.collection("publicProfiles").document(profile.uid)
+        val existingSnap = profileRef.get().await()
+        if (existingSnap.exists()) {
+            return existingSnap.toProfile() ?: profile
+        }
+        val now = System.currentTimeMillis()
+        val ensured = profile.copy(
+            username = profile.username.takeIf { UsernameRules.REGEX.matches(it) } ?: "",
+            displayName = profile.displayName.take(64),
+            avatarUrl = profile.avatarUrl?.take(2048),
+            badgeLabel = profile.badgeLabel.takeIf { it in ENSURED_PROFILE_BADGES } ?: "Beginner",
+            isPublic = false,
+            showListsPublic = false,
+            showActivityPublic = false,
+            showLibraryPublic = false,
+            createdAt = profile.createdAt.takeIf { it > 0L } ?: now,
+            updatedAt = now
+        )
+        val data = mutableMapOf<String, Any>(
+            "displayName" to ensured.displayName,
+            "badgeLabel" to ensured.badgeLabel,
+            "isPublic" to false,
+            "showListsPublic" to false,
+            "showActivityPublic" to false,
+            "showLibraryPublic" to false,
+            "createdAt" to ensured.createdAt,
+            "updatedAt" to ensured.updatedAt
+        )
+        if (ensured.username.isNotBlank()) data["username"] = ensured.username
+        ensured.avatarUrl?.let { data["avatarUrl"] = it }
+        var stored: CommunityProfile? = null
+        firestore.runTransaction { transaction ->
+            val current = transaction.get(profileRef)
+            if (!current.exists()) {
+                transaction.set(profileRef, data)
+                stored = ensured
+            }
+        }.await()
+        return stored ?: profileRef.get().await().toProfile() ?: ensured
     }
 
     private suspend fun defaultProfile(uid: String): CommunityProfile {
@@ -1588,8 +1667,14 @@ class FirebaseCommunityRepository @Inject constructor(
             }
             validateModeration(trimmedTitle)
             validateModeration(trimmedBody)
+            // FB-02 (Wave-2D): same ensure-before-create seam as the comment
+            // path — a profile-less legacy named user gets a private default
+            // doc (create-if-absent) and the review snapshot is built from
+            // the ensured profile, so the create-time snapshot equality in
+            // the rules can pass.
+            val ensuredProfile = ensurePublicProfile(profile)
             val write = PendingCommunityWrite(
-                id = profile.uid,
+                id = ensuredProfile.uid,
                 kind = CommunityWriteKind.REVIEW,
                 mangaId = mangaId,
                 chapterUrl = null,
@@ -1597,11 +1682,11 @@ class FirebaseCommunityRepository @Inject constructor(
                 sourceId = sourceId,
                 text = trimmedBody,
                 spoiler = false,
-                authorUid = profile.uid,
-                authorName = profile.displayName.ifBlank { profile.username },
-                authorUsername = profile.username,
-                authorAvatarUrl = profile.avatarUrl,
-                authorBadge = profile.badgeLabel,
+                authorUid = ensuredProfile.uid,
+                authorName = ensuredProfile.displayName.ifBlank { ensuredProfile.username },
+                authorUsername = ensuredProfile.username,
+                authorAvatarUrl = ensuredProfile.avatarUrl,
+                authorBadge = ensuredProfile.badgeLabel,
                 createdAt = System.currentTimeMillis(),
                 rating = rating.coerceIn(1, 5),
                 reviewTitle = trimmedTitle,
@@ -1620,7 +1705,7 @@ class FirebaseCommunityRepository @Inject constructor(
             communityWriteOutbox.remove(write.id)
             // Edit-mentions: the dashboard diffs @mentions in title+body against
             // already-notified ones and notifies only fresh mentions (best-effort).
-            notifyEdit(mangaId = mangaId, chapterUrl = null, commentId = null, reviewId = profile.uid)
+            notifyEdit(mangaId = mangaId, chapterUrl = null, commentId = null, reviewId = ensuredProfile.uid)
             }
         }
 
@@ -1903,6 +1988,12 @@ class FirebaseCommunityRepository @Inject constructor(
 
     private companion object {
         const val MAX_USERNAME_LOOKUP = 100
+
+        /** The seven badge tiers `validProfileStrings` accepts (mirrors the rules list). */
+        val ENSURED_PROFILE_BADGES = setOf(
+            "Beginner", "Page Turner", "Chapter Hunter", "Manga Enthusiast",
+            "Shonen Specialist", "Avid Reader", "Pirate King"
+        )
     }
 }
 

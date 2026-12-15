@@ -70,4 +70,29 @@ class TrustedChapterHostTest {
     fun `unusable base url rejects absolute links`() {
         assertFalse(isTrustedChapterHost("https://example.com/manga/slug", "not a url"))
     }
+
+    // FE-08: the gate takes the descriptor's effectiveHosts set, so a
+    // declared non-base host passes while undeclared hosts still fail.
+    private val effectiveHosts = setOf("example.com", "api.example.com")
+
+    @Test
+    fun `effective hosts set accepts base and declared subdomain`() {
+        assertTrue(isTrustedChapterHost("https://example.com/manga/slug/ch-1", effectiveHosts))
+        assertTrue(isTrustedChapterHost("https://api.example.com/chapters/1", effectiveHosts))
+    }
+
+    @Test
+    fun `effective hosts set rejects undeclared and lookalike hosts`() {
+        assertFalse(isTrustedChapterHost("https://other.example.com/ch/1", effectiveHosts))
+        assertFalse(isTrustedChapterHost("https://evil-example.com/ch/1", effectiveHosts))
+        assertFalse(isTrustedChapterHost("https://example.com.evil.com/ch/1", effectiveHosts))
+    }
+
+    @Test
+    fun `effective hosts set keeps scheme and relative rules`() {
+        assertTrue(isTrustedChapterHost("/manga/slug/chapter-1", effectiveHosts))
+        assertFalse(isTrustedChapterHost("//evil.com/manga/slug", effectiveHosts))
+        assertFalse(isTrustedChapterHost("javascript:alert(1)", effectiveHosts))
+        assertFalse(isTrustedChapterHost("https://api.example.com/ch/1", emptySet()))
+    }
 }

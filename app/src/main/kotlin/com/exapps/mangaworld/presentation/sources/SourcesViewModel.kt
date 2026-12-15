@@ -151,14 +151,23 @@ class SourcesViewModel @Inject constructor(
             // a bare flip that would make the row vanish with nothing
             // registered behind it.
             if (!enabled) {
-                reconciler.setEnabled(sourceId, false)
-                // M-9: push so the toggle reaches the cloud doc — identical
-                // guard shape to SettingsViewModel.toggleSource (the push
-                // itself is named-account gated, debounced and
-                // fingerprint-skipped inside FirebaseSyncManager).
-                suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
-                _state.update {
-                    it.copy(enabledSources = it.enabledSources + (sourceId to false))
+                // FE-07: the disable path shows busy too — it queues on the
+                // same sync mutex as enable (held across a running sweep),
+                // so without this the tap looks dead until the sweep ends.
+                // The lock itself is NOT split (fix-toggle-race invariant).
+                _busyId.value = sourceId
+                try {
+                    reconciler.setEnabled(sourceId, false)
+                    // M-9: push so the toggle reaches the cloud doc — identical
+                    // guard shape to SettingsViewModel.toggleSource (the push
+                    // itself is named-account gated, debounced and
+                    // fingerprint-skipped inside FirebaseSyncManager).
+                    suspendRunCatching { firebaseSyncManager.pushLocalSnapshot() }
+                    _state.update {
+                        it.copy(enabledSources = it.enabledSources + (sourceId to false))
+                    }
+                } finally {
+                    _busyId.value = null
                 }
                 return@launch
             }
@@ -254,7 +263,9 @@ class SourcesViewModel @Inject constructor(
             _busyId.value = null
             _notice.emit(
                 if (ok.getOrDefault(false)) {
-                    SourceNotice(R.string.plugin_rechecked)
+                    // FE-02: honest copy — reverify never re-enables (deliberate
+                    // posture); the user enables from the row above.
+                    SourceNotice(R.string.plugin_rechecked_enable)
                 } else {
                     SourceNotice(
                         R.string.plugin_recheck_failed_reason,
@@ -268,12 +279,17 @@ class SourcesViewModel @Inject constructor(
 
     fun clearCookies(sourceId: String) {
         val descriptor = sourceRegistry.descriptorFor(sourceId)
+        // NET-12: clear base ∪ effectiveHosts ∪ every parent-domain key in
+        // BOTH stores — a cookie persisted under a parent (apex) or an
+        // effective host must not survive "clear cookies". domainCandidates
+        // is core.data-internal, called fully-qualified (import census).
         val hosts = if (descriptor == null) {
             emptySet()
         } else {
-            setOf(
-                HostPolicy.hostOf(descriptor.baseUrl)
-            ).filter { it.isNotBlank() }.toSet()
+            val seeds = descriptor.effectiveHosts + HostPolicy.hostOf(descriptor.baseUrl)
+            seeds.flatMap { host ->
+                com.exapps.mangaworld.core.data.domainCandidates(host)
+            }.filter { it.isNotBlank() }.toSet()
         }
         hosts.forEach { CookieCache.clearDomain(it) }
         viewModelScope.launch {

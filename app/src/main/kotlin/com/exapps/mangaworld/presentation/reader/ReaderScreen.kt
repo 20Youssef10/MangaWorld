@@ -124,6 +124,23 @@ fun ReaderScreen(
         }
     }
 
+    // FE-10: legacy WRITE_EXTERNAL_STORAGE (≤API 28 page-save) is requested
+    // lazily here, at the save site — never at launch. On grant, save proceeds.
+    val writeStorageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.saveCurrentPage()
+    }
+    fun savePageOrRequestWrite() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            writeStorageLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            viewModel.saveCurrentPage()
+        }
+    }
+
     val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
 
     Box(
@@ -386,7 +403,7 @@ fun ReaderScreen(
                 text = { Text(stringResource(R.string.fmt_080, state.pageInChapter + 1)) },
                 confirmButton = {
                     TextButton(onClick = {
-                        viewModel.saveCurrentPage()
+                        savePageOrRequestWrite()
                         showSavePageDialog = false
                     }) { Text(stringResource(R.string.save)) }
                 },

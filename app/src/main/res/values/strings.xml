@@ -152,6 +152,12 @@
     <string name="settings_delete_account">حذف الحساب</string>
     <string name="settings_delete_account_confirm">هل أنت متأكد من حذف حسابك؟ هذا الإجراء لا يمكن التراجع عنه.</string>
     <string name="settings_delete_account_reauth">لأسباب أمنية، سجّل الخروج ثم سجّل الدخول مرة أخرى قبل حذف الحساب.</string>
+    <string name="settings_delete_reauth_password_hint">أدخل كلمة المرور الحالية لتأكيد حذف الحساب.</string>
+    <string name="settings_delete_reauth_failed">تعذّر تأكيد الهوية. لم يتم حذف أي شيء.</string>
+    <string name="settings_delete_reauth_google">تأكيد عبر Google</string>
+    <string name="settings_delete_reauth_facebook">تأكيد عبر Facebook</string>
+    <string name="settings_delete_reauth_password_required">لا يمكن تأكيد الحذف بهذا النوع من الحساب. أضف كلمة مرور من قسم الأمان أولاً ثم حاول مجدداً.</string>
+    <string name="settings_delete_server_failed">تعذّر حذف الحساب على الخادم. لم يتم حذف أي شيء محلياً. حاول مجدداً.</string>
     <string name="settings_sign_out">تسجيل الخروج</string>
     <string name="settings_sign_out_confirm">هل تريد تسجيل الخروج من حسابك؟</string>
     <string name="settings_email">البريد الإلكتروني</string>
@@ -192,6 +198,8 @@
     <string name="settings_security_sign_out_all_confirm">سيتم إبطال جميع الجلسات وتسجيل خروجك من كل الأجهزة بما فيها هذا الجهاز. متابعة؟</string>
     <string name="settings_security_current">الحالي</string>
     <string name="settings_security_revoke">إنهاء</string>
+    <string name="settings_security_revoke_push_only">قطع الإشعارات</string>
+    <string name="settings_security_revoke_note">قطع الإشعارات لا ينهي الجلسة: يظل الوصول إلى البيانات قائماً حتى «تسجيل الخروج من كل الأجهزة».</string>
     <string name="settings_security_remove">إزالة</string>
     <string name="settings_security_clear_logs">مسح السجل</string>
     <string name="settings_security_empty">لا عناصر بعد</string>
@@ -612,6 +620,8 @@
     <string name="unknown_error">خطأ غير معروف</string>
     <string name="search_error">خطأ في البحث</string>
     <string name="download_error">خطأ في التحميل</string>
+    <!-- NET-11: stable insufficient_storage token rendered distinctly. -->
+    <string name="download_insufficient_storage">مساحة التخزين ممتلئة تقريباً — حرّر مساحة ثم حاول مجدداً</string>
     <string name="local_manga_load_error">خطأ في تحميل المانجا المحلية</string>
     <string name="options">خيارات</string>
     <string name="download_options">خيارات التنزيل</string>
@@ -730,6 +740,8 @@
     <string name="plugin_approve">اعتماد</string>
     <string name="plugin_keep_disabled">إبقاء معطل</string>
     <string name="plugin_recheck">إعادة الفحص</string>
+    <!-- FE-02: reverify keeps the source disabled by design; say so honestly. -->
+    <string name="plugin_rechecked_enable">تم التحقق من المصدر — فعّله من الأعلى إن كان معطلاً</string>
     <string name="plugin_approved">تم اعتماد المصدر</string>
     <string name="plugin_approve_failed">تعذر الاعتماد</string>
     <!-- v9.3.1 (audit B14): the engine returns a typed reason for every
@@ -953,6 +965,17 @@
     <string name="cloud_sync_applying">Applying restore…</string>
     <string name="cloud_sync_applied">Restore applied successfully</string>
     <string name="cloud_sync_restore_failed">Restore failed</string>
+    <string name="cloud_sync_merge_failed_cloud_untouched">Merge failed — your cloud data was not changed. Check your connection and try again.</string>
+    <string name="cloud_sync_restore_snapshot_failed">Restore cancelled: a safety snapshot could not be saved, so nothing was changed.</string>
+    <string name="cloud_sync_restore_truncated_refused">This restore is unavailable because the cloud preview is incomplete. Merge remains available.</string>
+    <string name="cloud_sync_restore_confirm_title">Confirm restore</string>
+    <string name="cloud_sync_restore_strategy_label">Strategy: %s</string>
+    <string name="cloud_sync_restore_counts_annotations">Annotations: %s local / %s cloud</string>
+    <string name="cloud_sync_restore_counts_read_marks">Read marks: %s local / %s cloud</string>
+    <string name="cloud_sync_restore_confirm_overwrite">Items that exist only on this device will be deleted here, and the cloud library will replace your local library.</string>
+    <string name="cloud_sync_restore_confirm_keep_local">Items that exist only in the cloud will be deleted from the cloud; this device keeps its library.</string>
+    <string name="cloud_sync_restore_confirm_merge">Local and cloud items will be combined. Nothing is deleted.</string>
+    <string name="cloud_sync_restore_confirm_snapshot_note">A safety snapshot of this device'\''s library is saved before anything changes.</string>
     <string name="cloud_sync_saving_profile">Saving profile…</string>
     <string name="cloud_sync_profile_saved">Profile saved</string>
     <string name="cloud_sync_profile_failed">Profile save failed</string>
@@ -1064,6 +1087,8 @@
     <string name="download_notification_batch_partial_title">اكتمل تنزيل %1$s جزئياً</string>
     <string name="download_notification_batch_partial_body">%1$d فصلاً مكتمل، و%2$d فشل</string>
     <string name="download_retry_unavailable">تعذر إعادة المحاولة لأن بيانات الفصل غير مكتملة</string>
+    <!-- DB-12: corrupt/overflow rows skipped during backup import. -->
+    <string name="backup_imported_skipped">تم استيراد النسخة الاحتياطية مع تخطي %1$d عنصراً تالفاً</string>
 
     <!-- UI review fixes -->
     <string name="manhua">مانها</string>

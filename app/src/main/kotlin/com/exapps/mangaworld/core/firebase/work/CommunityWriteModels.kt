@@ -11,13 +11,14 @@ import java.security.MessageDigest
  * - a comment is stored under the write id, so a replay overwrites the same
  *   document instead of creating a second one;
  * - a review is stored under the author's uid (one review per user per
- *   manga), so a replay updates the same document.
+ *   manga), so a replay updates the same document;
+ * - a reply's write id IS the client `replyId` the replies endpoint treats
+ *   as create-if-absent (Wave-1D FE-21), so a replay is acked as a duplicate
+ *   instead of creating a second reply or a second replyCount increment.
  *
- * That is exactly why these two kinds can be queued and retried, while a
- * REPLY cannot: the dashboard assigns the reply id server-side, so a replay
- * would create a second reply (see the U-19 endpoint).
+ * That is what makes all three kinds safe to queue and retry.
  */
-enum class CommunityWriteKind { COMMENT, REVIEW }
+enum class CommunityWriteKind { COMMENT, REVIEW, REPLY }
 
 /**
  * One durable community write: the intent to publish, persisted BEFORE the
@@ -52,6 +53,24 @@ data class PendingCommunityWrite(
     /** Last failure, for diagnostics. Never user-facing text. */
     val lastError: String? = null
 )
+
+/**
+ * True when this row must be delivered as a reply (POST /api/community/replies
+ * with the row id as the client replyId), never as a top-level Firestore
+ * comment.
+ *
+ * Wave-2D: reply anchors are enqueued with kind [CommunityWriteKind.REPLY]
+ * and their target in the review-only fields (reviewTitle = parentId,
+ * reviewBody = reviewId). Wave-1D anchors were enqueued under COMMENT with
+ * the same field encoding — genuine top-level comment anchors always carry
+ * nulls there, and review writes carry them under REVIEW, so a COMMENT row
+ * with a non-null reviewTitle/reviewBody is unambiguously a legacy reply
+ * anchor. Recognising it here keeps a pre-upgrade pending row from being
+ * delivered as a top-level comment by the drainer.
+ */
+internal fun PendingCommunityWrite.isReplyAnchor(): Boolean =
+    kind == CommunityWriteKind.REPLY ||
+        (kind == CommunityWriteKind.COMMENT && (reviewTitle != null || reviewBody != null))
 
 /** A write that can never succeed as-is and is therefore never retried. */
 data class CommunityWriteFailure(

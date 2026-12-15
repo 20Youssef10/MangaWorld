@@ -243,8 +243,9 @@ class MangaDetailViewModel @Inject constructor(
 
     /** Check whether a manga directory with metadata.json exists on disk. */
     private suspend fun hasLocalData(mangaId: String): Boolean = withContext(ioDispatcher) {
-        val dir = File(downloadQueueManager.getMangaDirPath(mangaId))
-        dir.exists() && File(dir, "metadata.json").exists()
+        // DB-09: any existing root (canonical + legacy) carrying metadata counts.
+        downloadQueueManager.getMangaDirPaths(mangaId)
+            .any { dir -> File(dir, "metadata.json").exists() }
     }
 
     /**
@@ -257,15 +258,31 @@ class MangaDetailViewModel @Inject constructor(
             // Metadata read + recursive directory scans belong on IO (M-review).
             withContext(ioDispatcher) {
             try {
-                val mangaDirPath = downloadQueueManager.getMangaDirPath(currentMangaId)
-                val mangaDir = File(mangaDirPath)
-                if (!mangaDir.exists()) {
+                // DB-09: union over every existing manga root (canonical +
+                // legacy plain), widened with the title-based legacy root
+                // once metadata names the title — a canonical-only or
+                // legacy-only generation must both stay visible.
+                var mangaDirPaths = downloadQueueManager.getMangaDirPaths(currentMangaId)
+                if (mangaDirPaths.isEmpty()) {
                     _state.update { it.copy(isLoading = false, error = context.getString(R.string.local_folder_missing)) }
                     return@withContext
                 }
+                val firstMetadata = mangaDirPaths.asSequence()
+                    .map { path -> File(path, "metadata.json") }
+                    .firstOrNull { it.exists() }
+                val metadataTitle = firstMetadata?.let { meta ->
+                    runCatching { JSONObject(meta.readText()).optString("title", "") }
+                        .getOrDefault("")
+                }?.takeIf { it.isNotBlank() }
+                if (metadataTitle != null) {
+                    mangaDirPaths = (mangaDirPaths +
+                        downloadQueueManager.getMangaDirPaths(currentMangaId, metadataTitle))
+                        .distinct()
+                }
+                val mangaDir = File(mangaDirPaths.first())
 
-                // Read metadata.json
-                val metadataFile = File(mangaDir, "metadata.json")
+                // Read metadata.json (first root that carries one)
+                val metadataFile = firstMetadata ?: File(mangaDir, "metadata.json")
                 val json = if (metadataFile.exists()) {
                     JSONObject(metadataFile.readText())
                 } else JSONObject()
@@ -276,13 +293,17 @@ class MangaDetailViewModel @Inject constructor(
                 val genres = (0 until genresRaw.length()).map { genresRaw.getString(it) }
                 val totalChaptersFromJson = json.optInt("totalChapters", 0)
 
-                // Scan chapter directories
-                val chapterDirs = mangaDir.listFiles()
-                    ?.filter { it.isDirectory && File(it, ".completed").exists() }
-                    ?.sortedBy { dir ->
+                // Scan chapter directories across ALL roots (DB-09 union),
+                // de-duplicated by directory name (first root wins).
+                val chapterDirs = mangaDirPaths.flatMap { path ->
+                        File(path).listFiles()
+                            ?.filter { it.isDirectory && File(it, ".completed").exists() }
+                            .orEmpty()
+                    }
+                    .distinctBy { it.name }
+                    .sortedBy { dir ->
                         dir.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f
                     }
-                    ?: emptyList()
 
                 val chapters = chapterDirs.mapIndexed { index, dir ->
                     val chNumber = dir.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull()
@@ -302,7 +323,9 @@ class MangaDetailViewModel @Inject constructor(
                     )
                 }
 
-                val coverPath = File(mangaDir, "cover.jpg")
+                val coverPath = mangaDirPaths.asSequence()
+                    .map { path -> File(path, "cover.jpg") }
+                    .firstOrNull { it.exists() } ?: File(mangaDir, "cover.jpg")
                 val coverUrl = if (coverPath.exists()) coverPath.toURI().toString() else ""
 
                 val mangaDetail = MangaDetail(
@@ -623,7 +646,7 @@ class MangaDetailViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val result = withContext(ioDispatcher) {
-                    mangaRepo.getChapterPages(currentSlug, chapter.url, currentSource)
+                    mangaRepo.getChapterPages(chapter.url, currentSource)
                 }
                 val pages = result.getOrNull().orEmpty()
                 if (pages.isEmpty()) {
@@ -708,7 +731,7 @@ class MangaDetailViewModel @Inject constructor(
                 for (chapter in selected) {
                     ensureActive()
                     val result = withContext(ioDispatcher) {
-                        mangaRepo.getChapterPages(mangaSlug, chapter.url, source)
+                        mangaRepo.getChapterPages(chapter.url, source)
                     }
                     val chapterTitle = chapter.title
                         ?: context.getString(R.string.fmt_059, chapter.displayNumber)
