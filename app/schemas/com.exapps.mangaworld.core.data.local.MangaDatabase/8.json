@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 8,
-    "identityHash": "3f4b35153ac7650a4a7be60304c6bf5a",
+    "identityHash": "c21bbe7d4565ca4e0877299037593296",
     "entities": [
       {
         "tableName": "favorites",
@@ -137,7 +137,26 @@
             "mangaId"
           ]
         },
-        "indices": [],
+        "indices": [
+          {
+            "name": "index_reading_history_lastReadAt",
+            "unique": false,
+            "columnNames": [
+              "lastReadAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_reading_history_lastReadAt` ON `${TABLE_NAME}` (`lastReadAt`)"
+          },
+          {
+            "name": "index_reading_history_mangaId",
+            "unique": false,
+            "columnNames": [
+              "mangaId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_reading_history_mangaId` ON `${TABLE_NAME}` (`mangaId`)"
+          }
+        ],
         "foreignKeys": []
       },
       {
@@ -170,7 +189,26 @@
             "chapterNumber"
           ]
         },
-        "indices": [],
+        "indices": [
+          {
+            "name": "index_read_chapters_mangaId",
+            "unique": false,
+            "columnNames": [
+              "mangaId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_read_chapters_mangaId` ON `${TABLE_NAME}` (`mangaId`)"
+          },
+          {
+            "name": "index_read_chapters_readAt",
+            "unique": false,
+            "columnNames": [
+              "readAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_read_chapters_readAt` ON `${TABLE_NAME}` (`readAt`)"
+          }
+        ],
         "foreignKeys": []
       },
       {
@@ -215,7 +253,17 @@
             "chapterNumber"
           ]
         },
-        "indices": [],
+        "indices": [
+          {
+            "name": "index_reading_progress_mangaId",
+            "unique": false,
+            "columnNames": [
+              "mangaId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_reading_progress_mangaId` ON `${TABLE_NAME}` (`mangaId`)"
+          }
+        ],
         "foreignKeys": []
       },
       {
@@ -371,7 +419,26 @@
             "mangaId"
           ]
         },
-        "indices": [],
+        "indices": [
+          {
+            "name": "index_manga_cache_sourceId",
+            "unique": false,
+            "columnNames": [
+              "sourceId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_manga_cache_sourceId` ON `${TABLE_NAME}` (`sourceId`)"
+          },
+          {
+            "name": "index_manga_cache_cachedAt",
+            "unique": false,
+            "columnNames": [
+              "cachedAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_manga_cache_cachedAt` ON `${TABLE_NAME}` (`cachedAt`)"
+          }
+        ],
         "foreignKeys": []
       },
       {
@@ -481,7 +548,44 @@
             "id"
           ]
         },
-        "indices": [],
+        "indices": [
+          {
+            "name": "index_download_tasks_mangaId",
+            "unique": false,
+            "columnNames": [
+              "mangaId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_download_tasks_mangaId` ON `${TABLE_NAME}` (`mangaId`)"
+          },
+          {
+            "name": "index_download_tasks_chapterUrl",
+            "unique": false,
+            "columnNames": [
+              "chapterUrl"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_download_tasks_chapterUrl` ON `${TABLE_NAME}` (`chapterUrl`)"
+          },
+          {
+            "name": "index_download_tasks_status",
+            "unique": false,
+            "columnNames": [
+              "status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_download_tasks_status` ON `${TABLE_NAME}` (`status`)"
+          },
+          {
+            "name": "index_download_tasks_updatedAt",
+            "unique": false,
+            "columnNames": [
+              "updatedAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_download_tasks_updatedAt` ON `${TABLE_NAME}` (`updatedAt`)"
+          }
+        ],
         "foreignKeys": []
       },
       {
@@ -586,7 +690,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3f4b35153ac7650a4a7be60304c6bf5a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c21bbe7d4565ca4e0877299037593296')"
     ]
   }
 }

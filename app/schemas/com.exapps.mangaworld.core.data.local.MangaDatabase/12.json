@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 12,
-    "identityHash": "3f4b35153ac7650a4a7be60304c6bf5a",
+    "identityHash": "2002bfd029e0749c7c6cbff02c973b1a",
     "entities": [
       {
         "tableName": "favorites",
@@ -702,7 +702,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3f4b35153ac7650a4a7be60304c6bf5a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2002bfd029e0749c7c6cbff02c973b1a')"
     ]
   }
 }
