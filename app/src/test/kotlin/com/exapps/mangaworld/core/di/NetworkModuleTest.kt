@@ -88,20 +88,20 @@ class NetworkModuleTest {
         assertNull("first-party client must not carry the shared 50 MB cache", client.cache)
         assertTrue(
             "first-party client must carry no network interceptors (the U-23 gate lives there)",
-            client.networkInterceptors().isEmpty()
+            client.networkInterceptors.isEmpty()
         )
         assertTrue(
             "first-party client must exclude the scraper retry interceptor",
-            client.interceptors().none { it is FirebaseNetworkInterceptor }
+            client.interceptors.none { it is FirebaseNetworkInterceptor }
         )
         assertTrue(
             "Stellar decryption parity is kept on the first-party client",
-            client.interceptors().any { it is StellarDecryptInterceptor }
+            client.interceptors.any { it is StellarDecryptInterceptor }
         )
-        assertEquals(60_000, client.callTimeoutMillis())
-        assertEquals(30_000, client.connectTimeoutMillis())
-        assertEquals(30_000, client.readTimeoutMillis())
-        assertEquals(15_000, client.writeTimeoutMillis())
+        assertEquals(60_000, client.callTimeoutMillis)
+        assertEquals(30_000, client.connectTimeoutMillis)
+        assertEquals(30_000, client.readTimeoutMillis)
+        assertEquals(15_000, client.writeTimeoutMillis)
     }
 
     @Test

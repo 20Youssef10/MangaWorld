@@ -354,6 +354,16 @@ class DownloadEngineTest {
             publish()
         }
 
+        // DB-08: IGNORE-insert returns -1 when the row already exists.
+        override suspend fun insertIfAbsent(entity: DownloadedMangaEntity): Long {
+            val inserted = synchronized(lock) {
+                if (rows.containsKey(entity.mangaId)) false
+                else { rows[entity.mangaId] = entity; true }
+            }
+            if (inserted) publish()
+            return if (inserted) 1L else -1L
+        }
+
         // Daos.kt: targeted UPDATE downloadedChapters (never whole-entity).
         override suspend fun updateChapterCount(mangaId: String, count: Int, now: Long) {
             synchronized(lock) { rows[mangaId]?.let { rows[mangaId] = it.copy(downloadedChapters = count, lastUpdatedAt = now) } }
