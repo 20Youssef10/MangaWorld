@@ -346,7 +346,7 @@ class DetailReaderViewModelTest {
             vm.markChapterAsRead(testChapter(2f))
             advanceUntilIdle()
             coVerify { libraryRepo.markChapterRead("azora_test-slug", 2f) }
-            assertTrue(vm.state.value.readChapters.contains(2f))
+            assertTrue(vm.state.value.readChapters.contains(2000L))
         }
     }
 
