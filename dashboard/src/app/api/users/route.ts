@@ -3,6 +3,7 @@ import { getAdminAuth, getAdminDatabase, getAdminDb } from "@/lib/firebase-admin
 import { v2 as cloudinary } from "cloudinary";
 import { DASHBOARD_ROLES, indexDashboardRole, removeDashboardRoleIndex, requireRole, wouldStrandLastSuperAdmin, type DashboardRole } from "@/lib/auth";
 import { genericErrorResponse, logSecurityEvent, consumeRateLimit} from "@/lib/security";
+import { rejectAnonymousUser, verifyAppIdToken } from "@/lib/app-auth";
 import {
   isValidUsername,
   normalizeUsername,
@@ -302,12 +303,52 @@ export async function PATCH(request: NextRequest) {
   }
 }
 
+// Wave-2B (ACC-04/05): self-delete freshness window — the app must have
+// re-authenticated moments ago, so a stolen long-lived token alone cannot
+// purge an account. auth_time is seconds (Admin SDK decoded claims).
+const SELF_DELETE_MAX_TOKEN_AGE_SEC = 600;
+
 export async function DELETE(request: NextRequest) {
   try {
-    const admin = await requireRole("super-admin");
+    // Two authorised callers share the ONE purge below:
+    //  - admin path (unchanged): dashboard session, super-admin role.
+    //  - self path (Wave-2B): app user with a FRESH Firebase ID token
+    //    (verifyIdToken pattern from the app-facing routes, e.g.
+    //    community/vote) deleting ONLY their own uid. Anonymous tokens
+    //    are refused; a stale (auth_time older than the window) token is
+    //    refused before any purge step runs.
+    const hasBearer = /^Bearer\s+/i.test(request.headers.get("authorization") ?? "");
+    let actorUid: string;
+    let selfDelete = false;
+    if (hasBearer) {
+      const user = await verifyAppIdToken(request);
+      rejectAnonymousUser(user);
+      const authTime = user.auth_time;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        typeof authTime !== "number" ||
+        !Number.isFinite(authTime) ||
+        authTime > nowSec + 60 ||
+        nowSec - authTime > SELF_DELETE_MAX_TOKEN_AGE_SEC
+      ) {
+        return NextResponse.json({ error: "طلب مرفوض" }, { status: 403 });
+      }
+      const rl = await consumeRateLimit(`account-delete:${user.uid}`, 5, 60 * 1000);
+      if (!rl.allowed) {
+        return NextResponse.json({ error: "تم إرسال عدد كبير من المحاولات. حاول مرة أخرى لاحقاً." }, { status: 429 });
+      }
+      actorUid = user.uid;
+      selfDelete = true;
+    } else {
+      const admin = await requireRole("super-admin");
+      actorUid = admin.uid;
+    }
     const { uid } = await request.json();
     if (typeof uid !== "string" || uid.length < 1 || uid.length > 128) {
       return NextResponse.json({ error: "Missing uid" }, { status: 400 });
+    }
+    if (selfDelete && uid !== actorUid) {
+      return NextResponse.json({ error: "طلب مرفوض" }, { status: 403 });
     }
     if (await wouldStrandLastSuperAdmin(uid, "viewer", undefined)) {
       return NextResponse.json({ error: "لا يمكن حذف آخر مدير عام" }, { status: 400 });
@@ -463,7 +504,7 @@ export async function DELETE(request: NextRequest) {
     // Delete user doc
     await getAdminDb().collection("users").doc(uid).delete().catch(() => {});
 
-    await logSecurityEvent("admin_user_delete", { by: admin.uid, target: uid });
+    await logSecurityEvent(selfDelete ? "user_self_delete" : "admin_user_delete", { by: actorUid, target: uid });
 
     return NextResponse.json({ success: true });
   } catch (error: unknown) {

@@ -22,7 +22,9 @@ export async function GET() {
       getAdminDb().collection("publicProfiles").count().get(),
       getAdminDb().collection("moderationReports").where("status", "==", "open").count().get(),
       getAdminDb().collection("publicProfiles")
-        .where("updatedAt", ">=", Date.now() - 7 * 86400000)
+        // Sign-ups are counted by account creation, not profile edits
+        // (FE-13 residual: updatedAt counted edits as new users).
+        .where("createdAt", ">=", Date.now() - 7 * 86400000)
         .count().get(),
     ]);
 

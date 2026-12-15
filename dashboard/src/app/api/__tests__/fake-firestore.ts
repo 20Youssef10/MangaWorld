@@ -132,7 +132,7 @@ export function createFakeDb(): FakeDb {
     groupName?: string,
     parentNode?: Node,
   ): Node => {
-    const filters: Array<[string, unknown]> = [];
+    const filters: Array<[string, string, unknown]> = [];
     const node: Node = {
       __path: path,
       ...(kind === "doc" ? { id: lastSegment(path) } : {}),
@@ -155,7 +155,19 @@ export function createFakeDb(): FakeDb {
       let entries = [...source().entries()];
       if (filters.length > 0) {
         entries = entries.filter(([, data]) =>
-          filters.every(([field, value]) => data[field] === value),
+          filters.every(([field, op, value]) => {
+            const actual = data[field];
+            // Range operators (FE-13 recentSignUps windows) compare as
+            // numbers/strings; anything else keeps equality semantics.
+            switch (op) {
+              case "!=": return actual !== value;
+              case ">=": return (actual as number) >= (value as number);
+              case ">": return (actual as number) > (value as number);
+              case "<=": return (actual as number) <= (value as number);
+              case "<": return (actual as number) < (value as number);
+              default: return actual === value;
+            }
+          }),
         );
       }
       return entries.map(([id, data]) => ({ id, data }));
@@ -163,8 +175,8 @@ export function createFakeDb(): FakeDb {
 
     node.doc = (id: string) => createNode(`${path}/${id}`, "doc", undefined, node);
     node.collection = (name: string) => createNode(`${path}/${name}`, "collection", undefined, node);
-    node.where = (field: string, _op: string, value: unknown) => {
-      filters.push([field, value]);
+    node.where = (field: string, op: string, value: unknown) => {
+      filters.push([field, op, value]);
       return node;
     };
     node.orderBy = () => node;

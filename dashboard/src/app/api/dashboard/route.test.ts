@@ -58,6 +58,32 @@ describe("GET /api/dashboard", () => {
     expect(typeof body.services.crash).toBe("boolean");
   });
 
+  it("counts recent sign-ups by createdAt, not by profile edits", async () => {
+    const now = Date.now();
+    const day = 86400000;
+    // No setCount seed for publicProfiles in this test: counts must come
+    // from the seeded documents through the where() filters.
+    fake.put("publicProfiles", "new-user", {
+      createdAt: now - day,
+      updatedAt: now - 30 * day,
+    });
+    fake.put("publicProfiles", "edited-user", {
+      createdAt: now - 30 * day,
+      updatedAt: now,
+    });
+    fake.put("publicProfiles", "flag-only", { updatedAt: now });
+    fake.put("publicProfiles", "old-user", {
+      createdAt: now - 30 * day,
+      updatedAt: now - 30 * day,
+    });
+
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.recentSignUps).toBe(1);
+    expect(body.totalUsers).toBe(4);
+  });
+
   it("returns 429 when the admin-read quota is exhausted", async () => {
     vi.mocked(consumeRateLimit).mockResolvedValue({ allowed: false });
     const res = await GET();

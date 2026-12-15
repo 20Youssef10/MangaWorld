@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, PATCH, DELETE } from "./route";
 import { getAdminAuth, getAdminDatabase, getAdminDb } from "@/lib/firebase-admin";
 import { v2 as cloudinary } from "cloudinary";
-import { wouldStrandLastSuperAdmin } from "@/lib/auth";
+import { requireRole, wouldStrandLastSuperAdmin } from "@/lib/auth";
 import { consumeRateLimit, logSecurityEvent } from "@/lib/security";
 import { tryClaimUsername } from "@/lib/username";
 import {
@@ -90,6 +90,9 @@ function mockAuth(users: unknown[] = [AUTH_USER]) {
     setCustomUserClaims: vi.fn().mockResolvedValue(undefined),
     revokeRefreshTokens: vi.fn().mockResolvedValue(undefined),
     deleteUser: vi.fn().mockResolvedValue(undefined),
+    // Wave-2B self-delete: the REAL verifyAppIdToken (lib/app-auth) calls
+    // getAdminAuth().verifyIdToken — stubbed per-test with decoded claims.
+    verifyIdToken: vi.fn(),
   };
   vi.mocked(getAdminAuth).mockReturnValue(auth as never);
   return auth;
@@ -424,6 +427,63 @@ describe("DELETE /api/users", () => {
     expect((await DELETE(req({ uid: "uid-1" }))).status).toBe(401);
     mockRoleForbidden();
     expect((await DELETE(req({ uid: "uid-1" }))).status).toBe(403);
+  });
+
+  // ─── Wave-2B self-delete (fresh app ID token, own uid only) ─────────────
+
+  const bearerReq = (payload: unknown) =>
+    ({
+      json: async () => payload,
+      headers: new Headers({ authorization: "Bearer fresh-token" }),
+    }) as unknown as Parameters<typeof DELETE>[0];
+
+  const decoded = (uid: string, authAgeSec: number, provider = "password") => ({
+    uid,
+    auth_time: Math.floor(Date.now() / 1000) - authAgeSec,
+    firebase: { sign_in_provider: provider },
+  });
+
+  it("self-delete with a fresh token purges the token owner's account without the admin gate", async () => {
+    const auth = mockAuth();
+    auth.verifyIdToken.mockResolvedValue(decoded("uid-1", 60));
+    fake.put("users/uid-1/favorites", "f1", { mangaId: "m1" });
+
+    const res = await DELETE(bearerReq({ uid: "uid-1" }));
+    expect(res.status).toBe(200);
+    expect(auth.deleteUser).toHaveBeenCalledWith("uid-1");
+    expect(fake.read("users/uid-1/favorites", "f1")).toBeUndefined();
+    expect(vi.mocked(requireRole)).not.toHaveBeenCalled();
+    expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith("user_self_delete", {
+      by: "uid-1",
+      target: "uid-1",
+    });
+  });
+
+  it("self-delete rejects a stale token (auth_time outside the freshness window)", async () => {
+    const auth = mockAuth();
+    auth.verifyIdToken.mockResolvedValue(decoded("uid-1", 3600));
+
+    const res = await DELETE(bearerReq({ uid: "uid-1" }));
+    expect(res.status).toBe(403);
+    expect(auth.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("self-delete rejects a body uid that differs from the token uid", async () => {
+    const auth = mockAuth();
+    auth.verifyIdToken.mockResolvedValue(decoded("uid-1", 30));
+
+    const res = await DELETE(bearerReq({ uid: "uid-2" }));
+    expect(res.status).toBe(403);
+    expect(auth.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("self-delete rejects an anonymous token", async () => {
+    const auth = mockAuth();
+    auth.verifyIdToken.mockResolvedValue(decoded("uid-1", 30, "anonymous"));
+
+    const res = await DELETE(bearerReq({ uid: "uid-1" }));
+    expect(res.status).toBe(403);
+    expect(auth.deleteUser).not.toHaveBeenCalled();
   });
 
   // ─── FB-13: surfaces outside users/{uid} (audit §7 matrix) ───────────────
