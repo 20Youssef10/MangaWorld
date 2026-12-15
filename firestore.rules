@@ -1,15 +1,16 @@
 rules_version = '2';
 service cloud.firestore {
-  // ─── DOCUMENTED DECISION (U-30/U-31 audit): fail-open privacy defaults ───
-  // Legacy accounts predate publicProfiles, so a MISSING privacy flag reads as
-  // PUBLIC (publicFlag() defaults to true; publicProfiles read defaults
-  // isPublic to true; favorites/lists mirror the same). This is DELIBERATE,
-  // not accidental: the app itself defaults a missing flag to public, and
-  // fail-closed would render every legacy profile blank to other users.
-  // The compensating controls are signedIn() on all public reads (RA-1 — no
-  // unauthenticated enumeration) and explicit owner writes that always
-  // persist the flags. Revisit only with a plan to backfill/migrate legacy
-  // docs; do not silently flip to fail-closed.
+  // ─── DOCUMENTED DECISION (FB-01, owner D1 2026-12-15: backfill FIRST) ───
+  // Privacy flags are FAIL-CLOSED: a missing publicProfiles doc or a missing
+  // flag reads as PRIVATE (publicFlag() defaults to false; profile reads
+  // default isPublic to false). This reverses the retired U-30/U-31
+  // fail-open legacy default. Deploy order is load-bearing: legacy
+  // profile-less accounts are backfilled with explicit false flags by
+  // dashboard/scripts/backfill-public-profiles.mjs BEFORE this flip goes
+  // live, so no opted-in profile changes visibility and nobody is exposed
+  // by the gap. Owner access is unaffected. Signed-in sessions (anonymous
+  // included, RA-1) may still read profiles/libraries the owner explicitly
+  // made public; a profile-less user is denied to everyone except the owner.
   match /databases/{database}/documents {
     function signedIn() {
       return request.auth != null;
@@ -20,13 +21,13 @@ service cloud.firestore {
     }
 
     // Privacy-flag gate shared by lists/items/favorites public reads.
-    // Legacy accounts predate publicProfiles entirely — fail OPEN to the app
-    // default (public), mirroring the isPublic fail-open on profile reads.
-    // The exists() short-circuit matters: get() on a missing doc errors,
-    // which would deny every public read for profile-less users.
+    // FB-01 fail-closed: missing profile doc or missing flag means PRIVATE
+    // (backfill-first deploy — see the header decision). The exists()
+    // short-circuit matters: get() on a missing doc errors, so the missing
+    // case must resolve to false without evaluating get().
     function publicFlag(userId, flag) {
-      return !exists(/databases/$(database)/documents/publicProfiles/$(userId))
-        || get(/databases/$(database)/documents/publicProfiles/$(userId)).data.get(flag, true) == true;
+      return exists(/databases/$(database)/documents/publicProfiles/$(userId))
+        && get(/databases/$(database)/documents/publicProfiles/$(userId)).data.get(flag, false) == true;
     }
 
     function canWriteCommunity(authorUid) {
@@ -53,7 +54,15 @@ service cloud.firestore {
         && (!request.resource.data.keys().hasAny(['location']) || (request.resource.data.location is string && request.resource.data.location.size() <= 64))
         && (!request.resource.data.keys().hasAny(['avatarUrl']) || (request.resource.data.avatarUrl == null || (request.resource.data.avatarUrl is string && request.resource.data.avatarUrl.size() <= 2048)))
         && (!request.resource.data.keys().hasAny(['bannerUrl']) || (request.resource.data.bannerUrl == null || (request.resource.data.bannerUrl is string && request.resource.data.bannerUrl.size() <= 2048)))
-        && (!request.resource.data.keys().hasAny(['badgeLabel']) || (request.resource.data.badgeLabel is string && request.resource.data.badgeLabel in ['Beginner', 'Page Turner', 'Chapter Hunter', 'Manga Enthusiast', 'Shonen Specialist', 'Avid Reader', 'Pirate King']));
+        && (!request.resource.data.keys().hasAny(['badgeLabel']) || (request.resource.data.badgeLabel is string && request.resource.data.badgeLabel in ['Beginner', 'Page Turner', 'Chapter Hunter', 'Manga Enthusiast', 'Shonen Specialist', 'Avid Reader', 'Pirate King']))
+        // FB-07: birthday/createdAt/updatedAt are epoch-millis numbers in the
+        // app model (birthday nullable — null/absent clears it); reject
+        // strings/maps of any size here. Null is tolerated for the two
+        // timestamps so a legacy merge write that still carries a null
+        // field is not bricked; a present non-number still denies.
+        && (!request.resource.data.keys().hasAny(['birthday']) || (request.resource.data.birthday == null || request.resource.data.birthday is number))
+        && (!request.resource.data.keys().hasAny(['createdAt']) || (request.resource.data.createdAt == null || request.resource.data.createdAt is number))
+        && (!request.resource.data.keys().hasAny(['updatedAt']) || (request.resource.data.updatedAt == null || request.resource.data.updatedAt is number));
     }
 
     function hasInitialContentCounters() {
@@ -139,6 +148,37 @@ service cloud.firestore {
         );
     }
 
+    // FB-02 (create-time twin of authorSnapshotMatchesPublicProfile): a
+    // comment/review CREATE must carry the author's CURRENT public snapshot,
+    // never a client-invented one. Every field is read with .get(field,
+    // default) so a legacy profile missing avatarUrl/badgeLabel (or the
+    // FB-01 backfill doc, which carries only the false privacy flags)
+    // resolves to the app's own defaults instead of erroring, while a
+    // MISSING profile doc still fails closed via the exists() guard.
+    // authorName mirrors the app derivation (displayName.ifBlank {
+    // username }); authorBadge mirrors badgeLabel (default 'Beginner').
+    // A request that omits authorBadge resolves to 'Beginner' (pre-badge
+    // clients); an explicit spoofed badge never equals the profile's.
+    function createAuthorSnapshotMatchesPublicProfile() {
+      return exists(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid))
+        && request.resource.data.get('authorUsername', null)
+          == get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid)).data.get('username', '')
+        && request.resource.data.get('authorAvatarUrl', null)
+          == get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid)).data.get('avatarUrl', null)
+        && request.resource.data.get('authorBadge', 'Beginner')
+          == get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid)).data.get('badgeLabel', 'Beginner')
+        && (
+          request.resource.data.get('authorName', null)
+            == get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid)).data.get('displayName', '')
+          || (
+            (get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid)).data.get('displayName', '') == ''
+              || get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid)).data.get('displayName', '') == null)
+            && request.resource.data.get('authorName', null)
+              == get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.authorUid)).data.get('username', '')
+          )
+        );
+    }
+
     function isMangaCommentRoot(mangaId, rootId) {
       return rootId is string
         && exists(/databases/$(database)/documents/community_manga/$(mangaId)/comments/$(rootId))
@@ -205,7 +245,10 @@ service cloud.firestore {
         && request.resource.data.mentions.size() <= 10
         && request.resource.data.spoiler is bool
         && request.resource.data.isDeleted == false
-        && hasInitialContentCounters();
+        && hasInitialContentCounters()
+        // FB-02: forged author snapshots/badges are denied at create time,
+        // not just when a later edit happens to touch the snapshot keys.
+        && createAuthorSnapshotMatchesPublicProfile();
     }
 
     // U-19 TRANSITION — replies are created via POST /api/community/replies
@@ -270,7 +313,9 @@ service cloud.firestore {
         && request.resource.data.body is string
         && request.resource.data.body.size() <= 5000
         && request.resource.data.isDeleted == false
-        && hasInitialContentCounters();
+        && hasInitialContentCounters()
+        // FB-02: same create-time snapshot+badge equality as comments.
+        && createAuthorSnapshotMatchesPublicProfile();
     }
 
     // Latent priv-esc guard: role authority is the Auth custom claim, never a
@@ -299,16 +344,51 @@ service cloud.firestore {
         && (!request.resource.data.keys().hasAny(['totalReadingTimeMs']) || request.resource.data.totalReadingTimeMs is number)
         && (!request.resource.data.keys().hasAny(['totalMangaRead']) || request.resource.data.totalMangaRead is number);
     }
+    // FB-04: the `reader` preference doc previously accepted any owner
+    // keys/types. Mirror validUserSyncDoc: an allowlisted key set (exactly
+    // the keys FirebaseSyncManager.pushLocalSnapshot writes) with per-key
+    // types for whichever keys are present. Merge writes are judged on the
+    // post-merge doc, so a legacy extra key already on the doc denies the
+    // next push — the owner-delete clause below is the self-heal (delete
+    // the doc; the next push recreates it clean).
+    function validReaderPreferenceDoc() {
+      return request.resource.data.keys().hasOnly(['updatedAt', 'mode', 'brightness', 'pageSpacing', 'keepScreenOn', 'showPageNumber', 'autoWebtoonDetection', 'incognitoMode', 'smartPrefetchEnabled', 'hapticsEnabled', 'imageFilter', 'autoOpenNextChapter', 'showLiveReadersOverlay', 'showReactionOverlay', 'dualPageLandscape', 'webtoonAutoStitch', 'volumeButtonPageTurn', 'doubleTapZoom'])
+        && (!request.resource.data.keys().hasAny(['updatedAt']) || request.resource.data.updatedAt is number)
+        && (!request.resource.data.keys().hasAny(['mode']) || (request.resource.data.mode is string && request.resource.data.mode.size() <= 32))
+        && (!request.resource.data.keys().hasAny(['brightness']) || request.resource.data.brightness is number)
+        && (!request.resource.data.keys().hasAny(['pageSpacing']) || request.resource.data.pageSpacing is number)
+        && (!request.resource.data.keys().hasAny(['imageFilter']) || (request.resource.data.imageFilter is string && request.resource.data.imageFilter.size() <= 32))
+        && (!request.resource.data.keys().hasAny(['keepScreenOn']) || request.resource.data.keepScreenOn is bool)
+        && (!request.resource.data.keys().hasAny(['showPageNumber']) || request.resource.data.showPageNumber is bool)
+        && (!request.resource.data.keys().hasAny(['autoWebtoonDetection']) || request.resource.data.autoWebtoonDetection is bool)
+        && (!request.resource.data.keys().hasAny(['incognitoMode']) || request.resource.data.incognitoMode is bool)
+        && (!request.resource.data.keys().hasAny(['smartPrefetchEnabled']) || request.resource.data.smartPrefetchEnabled is bool)
+        && (!request.resource.data.keys().hasAny(['hapticsEnabled']) || request.resource.data.hapticsEnabled is bool)
+        && (!request.resource.data.keys().hasAny(['autoOpenNextChapter']) || request.resource.data.autoOpenNextChapter is bool)
+        && (!request.resource.data.keys().hasAny(['showLiveReadersOverlay']) || request.resource.data.showLiveReadersOverlay is bool)
+        && (!request.resource.data.keys().hasAny(['showReactionOverlay']) || request.resource.data.showReactionOverlay is bool)
+        && (!request.resource.data.keys().hasAny(['dualPageLandscape']) || request.resource.data.dualPageLandscape is bool)
+        && (!request.resource.data.keys().hasAny(['webtoonAutoStitch']) || request.resource.data.webtoonAutoStitch is bool)
+        && (!request.resource.data.keys().hasAny(['volumeButtonPageTurn']) || request.resource.data.volumeButtonPageTurn is bool)
+        && (!request.resource.data.keys().hasAny(['doubleTapZoom']) || request.resource.data.doubleTapZoom is bool);
+    }
+
     match /users/{userId} {
       allow read: if owner(userId);
       allow write: if owner(userId)
         && !(request.resource.data.keys().hasAny(['role', 'isAdmin', 'isModerator']))
         && validUserSyncDoc();
+      // FB-03: the write clause above dereferences request.resource.data,
+      // which a delete does not carry — owner root-doc deletion (account
+      // wipe) was therefore always denied. Grant delete separately; the
+      // write clause is unchanged.
+      allow delete: if owner(userId);
 
       match /favorites/{favId} {
         // Public library: reading-status rows are visible when the owner
         // opted into a public library. Pure favorites (no readingStatus)
-        // stay private. Missing showLibraryPublic defaults public (app default).
+        // stay private. Missing showLibraryPublic reads PRIVATE (FB-01
+        // fail-closed; legacy docs backfilled false before the flip).
         // RA-7: intent is the reading-status LIST, not favourites — no
         // isFavorite check by design, so a deselected favourite that keeps a
         // status still shows until status-cleared.
@@ -339,7 +419,20 @@ service cloud.firestore {
       // forged subcollections under preferences/achievements.
       match /preferences/{document} {
         allow read: if owner(userId);
-        allow write: if owner(userId) && document != 'achievements';
+        // FB-04: `reader` is shape-validated (validReaderPreferenceDoc);
+        // `reading_positions_*` chunks are KEY-COUNT bounded only — rules
+        // cannot iterate a dynamic-key map's values, so per-entry shape
+        // (map with mangaId/chapterNumber/pages/updatedAt) needs a server
+        // endpoint to enforce fully. The 1000-key bound is generous over
+        // the app's 200-per-push chunks because merge writes union keys
+        // across pushes (deleted positions linger until a chunk rewrite).
+        // Create/update are split from delete so the stale-chunk cleanup
+        // deletes and account wipes keep working (a delete carries no
+        // request.resource.data to validate).
+        allow create, update: if owner(userId) && document != 'achievements'
+          && (document != 'reader' || validReaderPreferenceDoc())
+          && (!document.matches('^reading_positions_[0-9]+$') || request.resource.data.keys().size() <= 1000);
+        allow delete: if owner(userId) && document != 'achievements';
       }
 
       // Legacy achievements sync doc: frozen read-only history. The app no
@@ -370,6 +463,13 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
+      // FB-10 (documented 2026-12-15; NO rule change in this wave): device
+      // docs carry the FULL FCM token in `token` and stay owner-readable.
+      // The dashboard push sender reads raw tokens server-side via the
+      // Admin SDK, so the token must not be hash-only here until the sender
+      // reads a server-only token store (client create/update, read:false)
+      // instead — that move needs app + dashboard changes, not a rules-only
+      // edit. Hash + metadata remain the owner-visible security-centre rows.
       match /devices/{document=**} {
         allow read, write: if owner(userId);
       }
@@ -412,9 +512,9 @@ service cloud.firestore {
       }
 
       match /lists/{listId} {
-        // Same legacy-default rule as publicProfiles above: a missing
-        // showListsPublic flag reads as public (app default). A list doc's
-        // OWN isPublic stays fail-closed — a missing flag there denies.
+        // Same FB-01 fail-closed rule as publicProfiles above: a missing
+        // showListsPublic flag reads as private (backfilled false). A list
+        // doc's OWN isPublic stays fail-closed — a missing flag there denies.
         // Signed-in only (RA-1, like favorites).
         allow read: if signedIn() && (owner(userId) || (
           publicFlag(userId, 'showListsPublic')
@@ -433,13 +533,14 @@ service cloud.firestore {
     }
 
     match /publicProfiles/{userId} {
-      // DA-profile: legacy docs predate the isPublic flag — fail OPEN for
-      // reads (the app itself defaults a missing flag to public) so old
-      // profiles don't render blank to other users. Writes always persist
-      // the flag explicitly via upsertProfile.
-      // Signed-in only (RA-1): anonymous-or-better sessions only; fully
-      // unauthenticated enumeration is denied.
-      allow read: if signedIn() && (owner(userId) || resource.data.get('isPublic', true) == true);
+      // FB-01 fail-closed: a missing isPublic flag reads PRIVATE (legacy
+      // docs were backfilled explicit false flags before this flip). The
+      // owner always reads their own doc. Writes persist the flag
+      // explicitly via upsertProfile.
+      // Signed-in only (RA-1): anonymous-or-better sessions only — an
+      // anonymous session may read a profile the owner made public, but
+      // fully unauthenticated enumeration is denied.
+      allow read: if signedIn() && (owner(userId) || resource.data.get('isPublic', false) == true);
       // Profiles are a named-user feature (parity with canWriteCommunity):
       // anonymous sessions must not create profile docs or flip privacy flags
       // they can never back with synced data (permanently-empty public page).
@@ -459,12 +560,20 @@ service cloud.firestore {
       // U-31: charset mirrors app UsernameRules (see validProfileStrings) —
       // the doc id IS the normalized handle, so this also blocks claims the
       // app would reject or that could squat reserved-looking names.
+      // FB-08: BOTH the doc id and the stored `username` field must carry
+      // that handle and satisfy the regex — previously the field was never
+      // validated on create or update. (Equality is literal: every current
+      // app path normalizes to lowercase before writing both sides.)
       allow create: if canWriteCommunity(request.resource.data.uid)
         && username.size() >= 3 && username.size() <= 20
-        && username.matches('^[a-zA-Z0-9][a-zA-Z0-9_]{1,18}[a-zA-Z0-9]$');
+        && username.matches('^[a-zA-Z0-9][a-zA-Z0-9_]{1,18}[a-zA-Z0-9]$')
+        && request.resource.data.username == username
+        && request.resource.data.username.matches('^[a-zA-Z0-9][a-zA-Z0-9_]{1,18}[a-zA-Z0-9]$');
       allow update: if canWriteCommunity(request.resource.data.uid)
         && resource.data.uid == request.auth.uid
-        && request.resource.data.uid == resource.data.uid;
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.username == username
+        && request.resource.data.username.matches('^[a-zA-Z0-9][a-zA-Z0-9_]{1,18}[a-zA-Z0-9]$');
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
@@ -481,6 +590,11 @@ service cloud.firestore {
     // ("No matching allow statements", emulator v1.22.0: the recursive
     // wildcard must lead the match), and a path-prefix condition cannot
     // inspect the wildcard (unbound variable). Leave broad + read-only.
+    // FB-06 (accepted, documented 2026-12-15): NEVER add a private
+    // collection named `comments` or `reviews` outside community_manga —
+    // the aliases below make any such collection world-readable. Review
+    // must reject new private comments|reviews collections; narrowing
+    // these matches was ruled out (it breaks collectionGroup, above).
     match /{path=**}/comments/{commentId} {
       allow read: if true;
     }
@@ -551,12 +665,19 @@ service cloud.firestore {
         // A-21: named users only — the old signedIn() check let anonymous
         // sessions write any username into presence lists (spoofing).
         // Client gates via requireNamedProfile; this is the server backstop.
-        allow write: if signedIn() && request.auth.uid == memberId
+        // FB-09: updatedAt must be a number (it was typed by nobody), and
+        // create/update are split from delete — the old single `write`
+        // dereferenced request.resource.data, so an owner could never
+        // remove their own presence member (setReaderPresence(false)).
+        allow create, update: if signedIn() && request.auth.uid == memberId
           && request.auth.token.firebase.sign_in_provider != 'anonymous'
           && request.resource.data.keys().hasOnly(['uid', 'username', 'updatedAt'])
           && request.resource.data.uid is string
           && request.resource.data.username is string
-          && request.resource.data.username.size() <= 64;
+          && request.resource.data.username.size() <= 64
+          && request.resource.data.updatedAt is number;
+        allow delete: if signedIn() && request.auth.uid == memberId
+          && request.auth.token.firebase.sign_in_provider != 'anonymous';
       }
 
       match /reactions/{reactionId} {

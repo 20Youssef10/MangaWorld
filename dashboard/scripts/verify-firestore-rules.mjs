@@ -85,15 +85,19 @@ async function main() {
     check("private library denies the visitor", true);
     await setDoc(doc(ownerDb, "publicProfiles", "owner-uid"), { showLibraryPublic: true }, { merge: true });
 
-    // 5. Legacy owner with NO publicProfiles doc: fail-open default.
+    // 5. Legacy owner with NO publicProfiles doc: FB-01 fail-CLOSED (owner
+    // decision D1 — backfill first, then flip). The profile-less library is
+    // denied to visitors; the owner keeps full access to their own rows.
     const legacy = testEnv.authenticatedContext("legacy-uid");
     const legacyDb = legacy.firestore();
     await setDoc(doc(legacyDb, "users", "legacy-uid", "favorites", "m9"), {
       mangaId: "m9", slug: "s", title: "T", coverUrl: "", sourceId: "azora",
       addedAt: 1, readChapters: 0, totalChapters: 0, readingStatus: "completed", isFavorite: true,
     });
-    const legacySnap = await assertSucceeds(getDocs(visitorQuery(visitorDb, "legacy-uid")));
-    check("legacy profile-less owner fails open", legacySnap.docs.length === 1 && legacySnap.docs[0].id === "m9");
+    await assertFails(getDocs(visitorQuery(visitorDb, "legacy-uid")));
+    check("legacy profile-less owner library is denied to visitors (FB-01 fail-closed)", true);
+    const legacyOwnSnap = await assertSucceeds(getDocs(visitorQuery(legacyDb, "legacy-uid")));
+    check("profile-less owner still reads own library (control)", legacyOwnSnap.docs.length === 1 && legacyOwnSnap.docs[0].id === "m9");
 
     // 6. Anonymous sessions cannot write profiles (PL-3 server backstop).
     const anon = testEnv.authenticatedContext("anon-uid", { firebase: { sign_in_provider: "anonymous" } });
@@ -259,6 +263,84 @@ async function main() {
       setDoc(doc(ownerDb, "users", "owner-uid", "readMarks", "m1|9.999", "forged", "x"), { forged: true })
     );
     check("forged subcollection under a readMark is denied (direct children only)", true);
+
+    // 10. FB-01 extras: profile-less denied to everyone except the owner;
+    // an anonymous session may still read a profile the owner made public
+    // (RA-1 retained — the flip only closes the missing-doc/missing-flag
+    // cohort, it does not darken opted-in public profiles).
+    await assertFails(getDoc(doc(visitorDb, "publicProfiles", "legacy-uid")));
+    check("visitor read of a profile-less user is denied (FB-01)", true);
+    await assertSucceeds(getDoc(doc(legacyDb, "publicProfiles", "legacy-uid")));
+    check("owner read of own missing profile doc succeeds (control)", true);
+    await assertSucceeds(getDoc(doc(anonDb, "publicProfiles", "owner-uid")));
+    check("anonymous session may read an explicitly public profile (control)", true);
+
+    // 11. FB-03: owner can delete the users/{uid} root doc (the write clause
+    // dereferences request.resource.data, so delete needs its own grant);
+    // a stranger still cannot.
+    await assertSucceeds(setDoc(doc(ownerDb, "users", "owner-uid"), { updatedAt: 123 }));
+    check("owner root-doc write succeeds (control)", true);
+    await assertFails(deleteDoc(doc(visitorDb, "users", "owner-uid")));
+    check("stranger root-doc delete is denied", true);
+    await assertSucceeds(deleteDoc(doc(ownerDb, "users", "owner-uid")));
+    check("owner root-doc delete succeeds (FB-03)", true);
+
+    // 12. FB-02: comment/review CREATE must carry the author's current
+    // public snapshot (+badge). Honest snapshots pass; forged name,
+    // username or badge are denied at create time.
+    await assertSucceeds(setDoc(doc(visitorDb, "publicProfiles", "visitor-uid"), {
+      username: "visitor", displayName: "Visitor", avatarUrl: null,
+      badgeLabel: "Beginner", isPublic: true,
+      showListsPublic: true, showActivityPublic: true, showLibraryPublic: true,
+    }));
+    check("visitor profile seed succeeds (control)", true);
+    const honestComment = {
+      id: "c-honest", mangaId: "m1", chapterUrl: null, slug: "s", sourceId: "azora",
+      parentId: null, threadRootId: null, reviewId: null, replyToUid: null, replyToUsername: null,
+      authorUid: "visitor-uid", authorName: "Visitor", authorUsername: "visitor",
+      authorAvatarUrl: null, authorBadge: "Beginner",
+      text: "hello", mentions: [], spoiler: false, isDeleted: false, editedAt: null,
+      reportedCount: 0, createdAt: 1, replyCount: 0, likes: 0, dislikes: 0,
+    };
+    const commentRef = (id) => doc(visitorDb, "community_manga", "m1", "comments", id);
+    await assertSucceeds(setDoc(commentRef("c-honest"), honestComment));
+    check("honest comment create succeeds (control)", true);
+    await assertFails(setDoc(commentRef("c-forged-name"), { ...honestComment, id: "c-forged-name", authorName: "Admin" }));
+    check("forged authorName comment create is denied (FB-02)", true);
+    await assertFails(setDoc(commentRef("c-forged-user"), { ...honestComment, id: "c-forged-user", authorUsername: "owner" }));
+    check("forged authorUsername comment create is denied (FB-02)", true);
+    await assertFails(setDoc(commentRef("c-forged-badge"), { ...honestComment, id: "c-forged-badge", authorBadge: "Admin" }));
+    check("forged authorBadge comment create is denied (FB-02)", true);
+
+    const honestReview = {
+      id: "visitor-uid", mangaId: "m1",
+      authorUid: "visitor-uid", authorName: "Visitor", authorUsername: "visitor",
+      authorAvatarUrl: null, authorBadge: "Beginner",
+      rating: 5, title: "Great", body: "Nice chapter",
+      createdAt: 1, updatedAt: 1, replyCount: 0, likes: 0, dislikes: 0, reportedCount: 0, isDeleted: false,
+    };
+    await assertSucceeds(setDoc(doc(visitorDb, "community_manga", "m1", "reviews", "visitor-uid"), honestReview));
+    check("honest review create succeeds (control)", true);
+    await assertFails(setDoc(
+      doc(visitorDb, "community_manga", "m2", "reviews", "visitor-uid"),
+      { ...honestReview, mangaId: "m2", authorBadge: "Admin" }
+    ));
+    check("forged authorBadge review create is denied (FB-02)", true);
+
+    // 13. FB-08: the usernames doc's `username` FIELD must equal the doc id
+    // and satisfy the regex on create AND update (previously unvalidated).
+    await assertSucceeds(setDoc(doc(visitorDb, "usernames", "visitorname"), {
+      uid: "visitor-uid", username: "visitorname", updatedAt: 1,
+    }));
+    check("honest username claim succeeds (control)", true);
+    await assertFails(setDoc(doc(visitorDb, "usernames", "othername"), {
+      uid: "visitor-uid", username: "visitorname", updatedAt: 1,
+    }));
+    check("username field != doc id create is denied (FB-08)", true);
+    await assertFails(setDoc(doc(visitorDb, "usernames", "visitorname"), {
+      uid: "visitor-uid", username: "bad name!", updatedAt: 2,
+    }));
+    check("username update to an invalid/mismatched field is denied (FB-08)", true);
 
     await testEnv.clearFirestore();
   } finally {
