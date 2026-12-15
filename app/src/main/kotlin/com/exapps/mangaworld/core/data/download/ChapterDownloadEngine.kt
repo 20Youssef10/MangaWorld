@@ -1,5 +1,7 @@
 package com.exapps.mangaworld.core.data.download
 
+import android.graphics.BitmapFactory
+import android.os.StatFs
 import com.exapps.mangaworld.core.data.readCappedBackupText
 import com.exapps.mangaworld.core.data.resolveCookieForUrl
 import com.exapps.mangaworld.core.util.suspendRunCatching
@@ -49,6 +51,59 @@ class ChapterDownloadEngine @Inject constructor(
 ) {
 
     /**
+     * NET-11 seam: available bytes on [File]'s volume. Default is StatFs on
+     * the target path (the downloads root's volume, not internal storage),
+     * falling back to [File.usableSpace] when StatFs is unavailable (the
+     * JVM stub in unit tests throws; an unmounted Android volume reports
+     * 0 from both, which fails safe into the floor check). Internal var so
+     * JVM tests can pin the floor without a device; Hilt construction is
+     * unaffected (no extra constructor binding).
+     */
+    internal var availableBytesProvider: (File) -> Long = { file ->
+        runCatching { StatFs(file.absolutePath).availableBytes }
+            .getOrElse { file.usableSpace }
+    }
+
+    /**
+     * NET-06 seam: header-bounds validity (width/height > 0 via a
+     * bounds-only decode — the `CloudinaryUploader`/`NotificationBitmapLoader`
+     * precedent). A decoder that cannot run at all (JVM stub) passes: the
+     * magic + size floor + Content-Length checks still apply, and a real
+     * decode reporting no dimensions fails. Residual, stated honestly:
+     * bounds-valid but mid-scan-truncated bodies (chunked, no declared
+     * length) still pass — the Content-Length equality is the truncation
+     * guard where the server declares one; full decode per page is
+     * disproportionate.
+     */
+    internal var pageBoundsValidator: (File) -> Boolean = { file ->
+        runCatching {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            options.outWidth > 0 && options.outHeight > 0
+        }.getOrDefault(true)
+    }
+
+    /**
+     * NET-06 single usability predicate for BOTH the download and resume
+     * paths (and completion recounts): size floor + image magic + bounds
+     * decode. Previously resume trusted any non-empty magic-valid file
+     * (16-byte sniff) and recounts counted any non-empty expected-index
+     * file, so a truncated/polyglot page could complete a chapter.
+     */
+    internal fun isUsablePageFile(file: File): Boolean =
+        file.isFile && file.length() >= MIN_PAGE_BYTES && file.hasImageMagic() && pageBoundsValidator(file)
+
+    /** NET-11: throws [InsufficientStorageException] below the reserve floor. */
+    private fun checkStorageFloor(dir: File) {
+        // StatFs/usableSpace need an EXISTING path: a not-yet-created page
+        // file reports failure/0, which would false-block every fresh
+        // download. Stat the nearest existing ancestor (the chapter dir,
+        // same volume) instead.
+        val existing = if (dir.exists()) dir else dir.parentFile ?: dir
+        if (availableBytesProvider(existing) < MIN_FREE_BYTES) throw InsufficientStorageException()
+    }
+
+    /**
      * Downloads every page of one chapter into [targetDir] and writes the
      * completion marker.
      *
@@ -67,6 +122,14 @@ class ChapterDownloadEngine @Inject constructor(
         prepareChapterDirForPages(pages, targetDir)
         var done = existingPageCount(targetDir, total)
         onProgress(done, total)
+        // NET-11 entry floor — only when pages still need writing, so a
+        // chapter already fully on disk (idempotent re-run) completes even
+        // on a nearly-full volume. Per-page/per-chunk checks in
+        // downloadPage cover the long-download tail. No UI warn-but-proceed
+        // seam reaches the engine (manual and auto downloads share this
+        // path), so the floor is a hard engine token for both — see the
+        // impl report; an auto-only pre-flight belongs in AutoDownloadWorker.
+        if (done < total) checkStorageFloor(targetDir)
 
         val targets = pages.mapIndexed { index, pageUrl -> pageUrl to File(targetDir, "${index + 1}.jpg") }
         targets.chunked(PARALLEL_DOWNLOADS).forEach { chunk ->
@@ -80,6 +143,11 @@ class ChapterDownloadEngine @Inject constructor(
                         try {
                             downloadPage(pageUrl, referer, outFile)
                         } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: InsufficientStorageException) {
+                            // NET-11: the storage token must survive the
+                            // per-page isolation below — a full disk stops
+                            // the chapter (and its siblings) with its cause.
                             throw e
                         } catch (_: Exception) {
                             false
@@ -132,11 +200,14 @@ class ChapterDownloadEngine @Inject constructor(
      *   non-empty file was already on disk (the resume path).
      */
     private suspend fun downloadPage(pageUrl: String, referer: String, outFile: File): Boolean {
-        // H-2: resume trusts only a non-empty file that still sniffs as an
-        // image (this engine only ever writes magic-validated pages). An
-        // invalid leftover is deleted and re-fetched below.
-        if (outFile.exists() && outFile.length() > 0L && outFile.hasImageMagic()) return false
+        // H-2 + NET-06: resume trusts only a usable page file (size floor +
+        // magic + bounds — this engine only ever writes validated pages).
+        // An invalid leftover is deleted and re-fetched below.
+        if (outFile.exists() && isUsablePageFile(outFile)) return false
         if (outFile.exists()) outFile.delete()
+        // NET-11 per-page floor: a multi-chapter run must stop before the
+        // next page starts filling the last of the reserve.
+        checkStorageFloor(outFile)
 
         val reqBuilder = Request.Builder()
             .url(pageUrl)
@@ -163,27 +234,45 @@ class ChapterDownloadEngine @Inject constructor(
         // stops streaming instead of writing into a torn-down directory.
         currentCoroutineContext()[kotlinx.coroutines.Job]
             ?.invokeOnCompletion { cause -> if (cause is CancellationException) runCatching { call.cancel() } }
-        call.execute().use { response ->
-            if (!response.isSuccessful) error("HTTP ${response.code} for $pageUrl")
-            val body = response.body ?: error("Empty body for $pageUrl")
-            // Per-file cap: a pathological response must not stream unbounded to disk.
-            var copied = 0L
-            body.byteStream().use { input ->
-                tempFile.outputStream().use { out ->
-                    val buf = ByteArray(32 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        copied += n
-                        if (copied > MAX_PAGE_BYTES) error("Page exceeds size cap for $pageUrl")
-                        out.write(buf, 0, n)
+        var copied = 0L
+        // Declared length (-1 when chunked/unknown): compared after the
+        // copy below (NET-06) — a cleanly-closed truncated body is the
+        // common server-failure shape the magic sniff cannot see.
+        var declaredLength = -1L
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) error("HTTP ${response.code} for $pageUrl")
+                val body = response.body ?: error("Empty body for $pageUrl")
+                declaredLength = body.contentLength()
+                // Per-file cap: a pathological response must not stream unbounded to disk.
+                body.byteStream().use { input ->
+                    tempFile.outputStream().use { out ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            copied += n
+                            if (copied > MAX_PAGE_BYTES) error("Page exceeds size cap for $pageUrl")
+                            // NET-11 per-chunk floor: stop streaming before
+                            // this page eats into the reserve.
+                            checkStorageFloor(outFile)
+                            out.write(buf, 0, n)
+                        }
                     }
                 }
             }
+        } catch (e: InsufficientStorageException) {
+            tempFile.delete()
+            throw e
+        }
+        if (declaredLength >= 0L && copied != declaredLength) {
+            tempFile.delete()
+            error("Truncated body for $pageUrl ($copied of $declaredLength bytes)")
         }
         // An HTTP-200 HTML challenge/block page must not complete as N.jpg:
-        // size floor + magic sniff engage the existing MAX_DOWNLOAD_ATTEMPTS retry.
-        if (tempFile.length() < MIN_PAGE_BYTES || !tempFile.hasImageMagic()) {
+        // the shared NET-06 usability predicate (size floor + magic +
+        // bounds) engages the existing MAX_DOWNLOAD_ATTEMPTS retry.
+        if (!isUsablePageFile(tempFile)) {
             tempFile.delete()
             error("Downloaded non-image body for $pageUrl")
         }
@@ -200,9 +289,11 @@ class ChapterDownloadEngine @Inject constructor(
         if (total <= 0) return 0
         var count = 0
         for (index in 1..total) {
+            // NET-06: recounts use the same usability predicate as the
+            // download/resume paths — a non-empty but unusable expected
+            // file (truncated/polyglot) no longer counts toward completion.
             val present = PAGE_EXTENSIONS.any { ext ->
-                val candidate = File(dir, "$index.$ext")
-                candidate.isFile && candidate.length() > 0L
+                isUsablePageFile(File(dir, "$index.$ext"))
             }
             if (present) count++
         }
@@ -297,6 +388,9 @@ class ChapterDownloadEngine @Inject constructor(
         private const val MAX_SIDECAR_BYTES = 4096L
         private const val MIN_PAGE_BYTES = 1024L
         private const val MAX_PAGE_BYTES = 50L * 1024L * 1024L
+
+        /** NET-11: free-space reserve floor (500 MB) on the downloads volume. */
+        internal const val MIN_FREE_BYTES = 500L * 1024L * 1024L
         private val PAGE_EXTENSIONS = setOf("jpg", "png", "webp")
         private val PAGE_FILE_REGEX = Regex("""\d+\.(jpg|png|webp)""")
 
@@ -340,6 +434,16 @@ internal fun String.encodeCookieForHeader(): String {
     }
     return sb.toString()
 }
+
+/**
+ * NET-11 stable token: thrown when the downloads volume falls below the
+ * reserve floor ([ChapterDownloadEngine.MIN_FREE_BYTES]). The worker maps
+ * engine failures to its generic stable `download_error` token today; this
+ * type keeps the storage-full cause distinguishable in logs/tests without
+ * persisting any localised string.
+ */
+internal class InsufficientStorageException :
+    IllegalStateException("insufficient_storage")
 
 /** Result of one [ChapterDownloadEngine.downloadChapterPages] run. */
 data class ChapterDownloadOutcome(

@@ -218,6 +218,15 @@ interface MangaCacheDao {
     @Query("DELETE FROM manga_cache WHERE cachedAt < :before")
     suspend fun evictOlderThan(before: Long)
 
+    /**
+     * DB-01 cap: keep only the [cap] newest rows by `cachedAt` (deterministic
+     * `mangaId` tie-break). Called piggyback from `ChapterCleanupWorker`
+     * alongside the TTL eviction — the table otherwise grows by one full
+     * detail snapshot (incl. `chaptersJson`) per opened manga, unbounded.
+     */
+    @Query("DELETE FROM manga_cache WHERE mangaId NOT IN (SELECT mangaId FROM manga_cache ORDER BY cachedAt DESC, mangaId ASC LIMIT :cap)")
+    suspend fun evictBeyondCap(cap: Int)
+
     @Query("SELECT * FROM manga_cache WHERE mangaId IN (:mangaIds)")
     suspend fun getByIds(mangaIds: List<String>): List<MangaCacheEntity>
 
@@ -498,6 +507,54 @@ interface DownloadedMangaDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: DownloadedMangaEntity)
+
+    /**
+     * DB-08 scan-path seam: insert-only-if-absent (IGNORE). The filesystem
+     * resync must never REPLACE a row that appeared (or was updated) after
+     * its start-of-scan snapshot — a whole-entity REPLACE from stale scan
+     * data would clobber concurrent counters/cover state. Wiring (the scan
+     * call site in `DownloadQueueManager`) is outside this change's file
+     * ownership; see the impl report.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entity: DownloadedMangaEntity): Long
+
+    /**
+     * DB-08 targeted metadata update for `persistMangaMetadata`: rewrites
+     * only the descriptive columns. Deliberately excludes
+     * `downloadedChapters`/`downloadedAt` (owned by the counter lane,
+     * `updateChapterCount`) and `localCoverPath` (owned solely by the cover
+     * lane, `updateCoverPath`) so a stale caller snapshot can never revert
+     * concurrently-written counters or cover state. Returns affected rows
+     * (0 = row absent — caller may fall back to [upsert]).
+     */
+    @Query("""
+        UPDATE downloaded_manga
+        SET slug = :slug,
+            title = :title,
+            coverUrl = :coverUrl,
+            sourceId = :sourceId,
+            totalChapters = :totalChapters,
+            genresJson = :genresJson,
+            statusStr = :statusStr,
+            typeStr = :typeStr,
+            description = :description,
+            lastUpdatedAt = :lastUpdatedAt
+        WHERE mangaId = :mangaId
+    """)
+    suspend fun updateMetadata(
+        mangaId: String,
+        slug: String,
+        title: String,
+        coverUrl: String,
+        sourceId: String,
+        totalChapters: Int,
+        genresJson: String,
+        statusStr: String,
+        typeStr: String,
+        description: String,
+        lastUpdatedAt: Long = System.currentTimeMillis()
+    ): Int
 
     @Query("UPDATE downloaded_manga SET downloadedChapters = :count, lastUpdatedAt = :now WHERE mangaId = :mangaId")
     suspend fun updateChapterCount(mangaId: String, count: Int, now: Long = System.currentTimeMillis())

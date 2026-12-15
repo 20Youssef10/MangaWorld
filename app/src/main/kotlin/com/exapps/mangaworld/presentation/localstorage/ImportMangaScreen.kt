@@ -31,6 +31,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
+import com.exapps.mangaworld.core.data.download.hasImageMagic
 import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -41,6 +42,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 
@@ -404,6 +407,9 @@ private suspend fun scanFolderForChapters(context: Context, folderUri: Uri): Lis
         }
 
         val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif")
+        // RAR stays LISTED so the user sees the chapter, but importManga
+        // rejects it explicitly (ZipInputStream cannot read RAR) instead
+        // of failing obscurely mid-extraction.
         val archiveExtensions = setOf("zip", "cbz", "rar")
 
         doc.listFiles().forEach { file ->
@@ -457,13 +463,41 @@ private suspend fun importManga(
             val mangaDir = File(downloadsDir, mangaId)
             mangaDir.mkdirs()
 
+            // DB-03 caps: user-picked covers/folders are copied through a
+            // counting stream (never an unbounded copyTo) — per-image and
+            // per-chapter bounds (the chapter bound mirrors the existing
+            // ZIP total cap). A breach deletes the partial file; magic is
+            // verified before anything counts as an image.
+            val maxImageBytes = 25L * 1024L * 1024L
+            val maxChapterBytes = 500L * 1024L * 1024L
+            fun copyBounded(input: InputStream, output: OutputStream, maxBytes: Long): Long {
+                val buf = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n == -1) break
+                    total += n
+                    if (total > maxBytes) return -1L
+                    output.write(buf, 0, n)
+                }
+                return total
+            }
+
             // Save cover image
             coverUri?.let { uri ->
                 val coverFile = File(mangaDir, "cover.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(coverFile).use { output ->
-                        input.copyTo(output)
+                try {
+                    val input = context.contentResolver.openInputStream(uri)
+                    if (input != null) {
+                        val copied = input.use { inp ->
+                            FileOutputStream(coverFile).use { out ->
+                                copyBounded(inp, out, maxImageBytes)
+                            }
+                        }
+                        if (copied < 0L || !coverFile.hasImageMagic()) coverFile.delete()
                     }
+                } catch (_: Exception) {
+                    coverFile.delete()
                 }
             }
 
@@ -479,9 +513,13 @@ private suspend fun importManga(
 
             var processedCount = 0
             var failedChapters = 0
+            // DB-15: only chapters whose `.completed` marker was actually
+            // written count as downloaded — never an assumed total.
+            var completedChapters = 0
+            var rarRejected = 0
 
             val archiveExtensions = setOf("zip", "cbz", "rar")
-            val imageExtensions = setOf("jpg", "jpeg", "png", "webp")
+            val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif")
 
             // Separate archives from image directories
             val archives = doc.listFiles().filter { file ->
@@ -516,19 +554,45 @@ private suspend fun importManga(
                 ))
 
                 // Zip-slip guard: entry names must stay inside chapterDir.
-                fun safeOutput(name: String?): File? {
+                // DB-03: duplicate names within one chapter (duplicate ZIP
+                // entries, or names that sanitise alike) are suffixed
+                // (`_2`, `_3`, …) instead of overwriting each other, and a
+                // null/blank name falls back to a caller-supplied UNIQUE
+                // indexed name (directory lane) — never one shared "page"
+                // file for every unnameable image. The ZIP lane passes no
+                // fallback and keeps its fail-the-chapter strictness.
+                val usedOutputNames = mutableSetOf<String>()
+                fun safeOutput(name: String?, fallback: String? = null): File? {
                     val clean = name?.substringAfterLast('/')
                         ?.replace("\\", "_")?.trim()
                         ?.take(80)
                         ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
-                        ?: return null
-                    val out = File(chapterDir, clean).canonicalFile
-                    return if (runCatching {
+                        ?: fallback ?: return null
+                    val dot = clean.lastIndexOf('.')
+                    val stem = if (dot > 0) clean.substring(0, dot) else clean
+                    val ext = if (dot > 0) clean.substring(dot) else ""
+                    var candidate = clean
+                    var suffix = 2
+                    while (candidate in usedOutputNames) {
+                        candidate = "${stem}_$suffix$ext"
+                        suffix++
+                    }
+                    val out = File(chapterDir, candidate).canonicalFile
+                    if (!runCatching {
                             out.canonicalPath.startsWith(chapterDir.canonicalPath + File.separator)
-                        }.getOrDefault(false)) out else null
+                        }.getOrDefault(false)) return null
+                    usedOutputNames += candidate
+                    return out
                 }
                 var chapterFailed = false
-                if (entry.isFile) {
+                if (entry.isFile && entry.name?.lowercase()?.endsWith(".rar") == true) {
+                    // DB-03 owner decision: RAR is REJECTED explicitly —
+                    // ZipInputStream cannot read it, so the chapter fails
+                    // here with a named reason (surfaced in the final
+                    // progress error) instead of a corrupt-zip failure.
+                    rarRejected++
+                    chapterFailed = true
+                } else if (entry.isFile) {
                     // Extract archive (ZIP format)
                     try {
                         val inputStream = context.contentResolver.openInputStream(entry.uri)
@@ -537,13 +601,13 @@ private suspend fun importManga(
                                 var entry2 = zip.nextEntry
                                 var extracted = 0
                                 // U-36 zip-bomb caps (per archive): total extracted
-                                // image bytes and total entries are bounded so a
-                                // hostile CBZ cannot fill the disk. On breach the
-                                // chapter fails (no .completed mark) and any
-                                // partial file is deleted.
-                                val maxZipBytes = 500L * 1024L * 1024L
+                                // image bytes (maxChapterBytes, composed per entry
+                                // with maxImageBytes in copyBounded above) and
+                                // total entries are bounded so a hostile CBZ
+                                // cannot fill the disk. On breach the chapter
+                                // fails (no .completed mark) and any partial
+                                // file is deleted.
                                 val maxZipEntries = 5000
-                                val copyBuffer = ByteArray(32 * 1024)
                                 var entriesSeen = 0
                                 var extractedBytes = 0L
                                 while (entry2 != null && !chapterFailed) {
@@ -561,24 +625,24 @@ private suspend fun importManga(
                                                 chapterFailed = true
                                             } else {
                                                 runCatching {
-                                                    var entryOverBudget = false
-                                                    FileOutputStream(outputFile).use { out ->
-                                                        while (true) {
-                                                            val read = zip.read(copyBuffer)
-                                                            if (read == -1) break
-                                                            extractedBytes += read
-                                                            if (extractedBytes > maxZipBytes) {
-                                                                entryOverBudget = true
-                                                                break
-                                                            }
-                                                            out.write(copyBuffer, 0, read)
-                                                        }
+                                                    // DB-03: per-entry cap (25 MB)
+                                                    // composed with the per-chapter
+                                                    // total (500 MB) — a single huge
+                                                    // entry can no longer hide under
+                                                    // the aggregate cap alone.
+                                                    val effectiveMax = minOf(
+                                                        maxImageBytes,
+                                                        maxChapterBytes - extractedBytes
+                                                    )
+                                                    val copied = FileOutputStream(outputFile).use { out ->
+                                                        copyBounded(zip, out, effectiveMax)
                                                     }
-                                                    if (entryOverBudget) {
+                                                    if (copied < 0L || !outputFile.hasImageMagic()) {
                                                         outputFile.delete()
                                                         chapterFailed = true
                                                     } else {
                                                         extracted++
+                                                        extractedBytes += copied
                                                     }
                                                 }.onFailure {
                                                     outputFile.delete()
@@ -591,8 +655,10 @@ private suspend fun importManga(
                                 }
                                 // .completed marks a READABLE chapter: no silent
                                 // success stamps on corrupt/empty extracts.
+                                // DB-15: count only real .completed chapters.
                                 if (!chapterFailed && extracted > 0) {
                                     File(chapterDir, ".completed").createNewFile()
+                                    completedChapters++
                                 } else {
                                     chapterFailed = true
                                 }
@@ -602,22 +668,91 @@ private suspend fun importManga(
                         }
                     } catch (_: Exception) { chapterFailed = true }
                 } else if (entry.isDirectory) {
-                    // Copy images from directory, preserving original names with sort prefix
+                    // Copy images from directory, preserving original names.
+                    // DB-03: bounded counting copies (per-image + per-chapter
+                    // caps), magic verified per file, a null stream is a
+                    // FAILURE (never a silent no-op later stamped
+                    // .completed), unnameable files get a unique indexed
+                    // fallback (`page_<n>`), and partials are deleted.
                     val images = entry.listFiles()
                         ?.filter { it.name?.substringAfterLast('.', "")?.lowercase() in imageExtensions }
                         ?.sortedBy { it.name } ?: emptyList()
                     if (images.isEmpty()) chapterFailed = true
-                    images.forEach { img ->
-                        val outputFile = safeOutput(img.name) ?: File(chapterDir, "page")
+                    var copiedImages = 0
+                    var chapterBytes = 0L
+                    images.forEachIndexed { imageIndex, img ->
+                        val outputFile = safeOutput(img.name, "page_${imageIndex + 1}")
+                        if (outputFile == null) {
+                            chapterFailed = true
+                            return@forEachIndexed
+                        }
                         try {
-                            context.contentResolver.openInputStream(img.uri)?.use { input ->
-                                FileOutputStream(outputFile).use { output -> input.copyTo(output) }
+                            val input = context.contentResolver.openInputStream(img.uri)
+                            if (input == null) {
+                                chapterFailed = true
+                            } else {
+                                val copied = input.use { inp ->
+                                    FileOutputStream(outputFile).use { out ->
+                                        copyBounded(
+                                            inp, out,
+                                            minOf(maxImageBytes, maxChapterBytes - chapterBytes)
+                                        )
+                                    }
+                                }
+                                if (copied < 0L || !outputFile.hasImageMagic()) {
+                                    outputFile.delete()
+                                    chapterFailed = true
+                                } else {
+                                    copiedImages++
+                                    chapterBytes += copied
+                                }
                             }
-                        } catch (_: Exception) { chapterFailed = true }
+                        } catch (_: Exception) {
+                            outputFile.delete()
+                            chapterFailed = true
+                        }
                     }
-                    if (!chapterFailed) File(chapterDir, ".completed").createNewFile()
+                    // DB-15: .completed only over actually-copied images,
+                    // and only such chapters count as downloaded.
+                    if (!chapterFailed && copiedImages > 0) {
+                        File(chapterDir, ".completed").createNewFile()
+                        completedChapters++
+                    } else {
+                        chapterFailed = true
+                    }
+                } else {
+                    // Neither file nor directory (vanished between scan and
+                    // import): failed, never silently counted.
+                    chapterFailed = true
                 }
                 if (chapterFailed) failedChapters++
+            }
+
+            // Failure reasons reach the user verbatim: the generic partial
+            // count plus the explicit RAR rejection when present.
+            val errorParts = mutableListOf<String>()
+            if (failedChapters > 0) {
+                errorParts += context.getString(R.string.import_partial_failed, failedChapters)
+            }
+            if (rarRejected > 0) {
+                errorParts += context.getString(R.string.import_rar_unsupported, rarRejected)
+            }
+            val importError = errorParts.joinToString("\n").takeIf { it.isNotBlank() }
+                ?: context.getString(R.string.unknown_error)
+
+            // DB-15: an import with ZERO real .completed chapters persists
+            // nothing — return null (the caller upserts only non-null
+            // entities) and remove the orphan directory so no phantom
+            // library row or stranded files survive.
+            if (completedChapters == 0) {
+                mangaDir.deleteRecursively()
+                onProgress(ImportProgress(
+                    totalChapters = chapters.size,
+                    processedChapters = chapters.size,
+                    isComplete = false,
+                    error = importError
+                ))
+                return@withContext null
             }
 
             // Create manga metadata JSON
@@ -635,16 +770,16 @@ private suspend fun importManga(
 
             // Partial success is reported, not swallowed: empty/corrupt
             // chapters lack .completed and the count reaches the user.
+            // isComplete is true only when every selected chapter landed.
             onProgress(ImportProgress(
                 totalChapters = chapters.size,
                 processedChapters = chapters.size,
-                isComplete = true,
-                error = if (failedChapters > 0) {
-                    context.getString(R.string.import_partial_failed, failedChapters)
-                } else null
+                isComplete = failedChapters == 0 && completedChapters == chapters.size,
+                error = errorParts.joinToString("\n").takeIf { it.isNotBlank() }
             ))
 
-            // Return entity so caller can persist it to Room database
+            // Return entity so caller can persist it to Room database.
+            // DB-15: downloadedChapters is the REAL .completed count.
             val coverPath = File(mangaDir, "cover.jpg")
             DownloadedMangaEntity(
                 mangaId = mangaId,
@@ -654,7 +789,7 @@ private suspend fun importManga(
                 localCoverPath = coverPath.absolutePath.takeIf { coverPath.exists() },
                 sourceId = "imported",
                 totalChapters = chapters.size,
-                downloadedChapters = chapters.size,
+                downloadedChapters = completedChapters,
                 genresJson = JSONArray(genres).toString(),
                 description = description
             )

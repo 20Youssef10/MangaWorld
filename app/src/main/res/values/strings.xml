@@ -963,6 +963,7 @@
     <string name="shortcut_continue_short">تابع %1$s</string>
     <string name="shortcut_continue_long">تابع القراءة: %1$s - %2$s</string>
     <string name="import_partial_failed">تعذر استيراد %1$d من الفصول</string>
+    <string name="import_rar_unsupported">تم رفض %1$d ملف RAR: صيغة RAR غير مدعومة في الاستيراد</string>
     <string name="fmt_073">خطأ: %s</string>
     <string name="fmt_074">عرض العناصر (%s)</string>
     <string name="fmt_075">فشل تحميل التوصيات: %s</string>

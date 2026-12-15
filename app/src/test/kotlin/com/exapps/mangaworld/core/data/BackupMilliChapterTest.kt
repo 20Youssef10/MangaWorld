@@ -154,6 +154,55 @@ class BackupMilliChapterTest {
     }
 
     @Test
+    fun progressAndHistoryCountsAreClamped() {
+        // DB-13: inverted/negative page and chapter counters from a crafted
+        // backup are clamped at parse instead of persisting verbatim.
+        val manager = newManager()
+        val inverted = with(manager) {
+            JSONObject()
+                .put("mangaId", "m")
+                .put("chapterNumber", 0.5)
+                .put("currentPage", 99)
+                .put("totalPages", 10)
+                .put("updatedAt", 9L)
+                .toProgressEntity()
+        }
+        assertEquals(10, inverted.totalPages)
+        assertEquals(10, inverted.currentPage)
+
+        val negative = with(manager) {
+            JSONObject()
+                .put("mangaId", "m")
+                .put("chapterNumber", 0.5)
+                .put("currentPage", -5)
+                .put("totalPages", -3)
+                .put("updatedAt", 9L)
+                .toProgressEntity()
+        }
+        assertEquals(0, negative.totalPages)
+        assertEquals(0, negative.currentPage)
+
+        val history = with(manager) {
+            JSONObject()
+                .put("mangaId", "m")
+                .put("slug", "s")
+                .put("title", "t")
+                .put("coverUrl", "")
+                .put("sourceId", "azora")
+                .put("lastChapterNumber", 2.5)
+                .put("lastChapterUrl", "ch2")
+                .put("lastReadAt", 11L)
+                .put("readChapters", 50)
+                .put("totalChapters", -1)
+                .put("durationMs", -7L)
+                .toHistoryEntity()
+        }
+        assertEquals(0, history.totalChapters)
+        assertEquals(0, history.readChapters)
+        assertEquals(0L, history.durationMs)
+    }
+
+    @Test
     fun milliFieldWinsForHistoryAndNegativeIsPreserved() {
         val manager = newManager()
         val history = with(manager) {

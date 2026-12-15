@@ -14,8 +14,8 @@ class DownloadStorageTest {
             val mangaDir = DownloadStorage.canonicalMangaDir(root, "manga")
             val chapterDir = DownloadStorage.canonicalChapterDir(root, "manga", "https://source.example/chapters/..")
 
-            // M-4: fallback stem + hash of the original segment ("..").
-            assertEquals("chapter_5ec1f7e700f37c3d", chapterDir.name)
+            // NET-05: fallback stem + hash of the FULL normalised URL.
+            assertEquals("chapter_432d38af93cf3d63", chapterDir.name)
             assertTrue(chapterDir.toPath().startsWith(mangaDir.toPath()))
             assertTrue(DownloadStorage.isChapterDirectory(root, "manga", chapterDir))
         } finally {
@@ -38,15 +38,24 @@ class DownloadStorageTest {
 
     @Test
     fun chapterKeySanitizationTable() {
-        // Reserved chars collapse, queries strip, blanks fall back — and the
-        // M-4 suffix pins the FULL original segment (SHA-256 prefix), so
-        // "12" is stable while "a:b" no longer collides with "a_b".
-        assertEquals("12_6b51d431df5d7f14", DownloadStorage.chapterKey("https://source.example/manga/slug/12/"))
-        assertEquals("12_6b51d431df5d7f14", DownloadStorage.chapterKey("https://source.example/manga/slug/12?utm=x"))
-        assertEquals("a_b_6783a31eabf68ccc", DownloadStorage.chapterKey("https://source.example/a:b"))
-        assertEquals("a_b_648fa9b31bc7ff7e", DownloadStorage.chapterKey("https://source.example/a_b"))
-        assertEquals("chapter_5ec1f7e700f37c3d", DownloadStorage.chapterKey("https://source.example/chapters/.."))
+        // Reserved chars collapse into the stem, queries strip, blanks fall
+        // back — and (NET-05) the M-4 suffix now pins the FULL normalised
+        // URL (scheme+host+path, query/fragment/trailing slash stripped),
+        // so "12" under different parents no longer shares a directory.
+        // The segment remains only the readable stem.
+        assertEquals("12_3d6a5f657490420a", DownloadStorage.chapterKey("https://source.example/manga/slug/12/"))
+        assertEquals("12_3d6a5f657490420a", DownloadStorage.chapterKey("https://source.example/manga/slug/12?utm=x"))
+        assertEquals("a_b_e407689fae907435", DownloadStorage.chapterKey("https://source.example/a:b"))
+        assertEquals("a_b_78d369e4d1ee1d9d", DownloadStorage.chapterKey("https://source.example/a_b"))
+        assertEquals("chapter_432d38af93cf3d63", DownloadStorage.chapterKey("https://source.example/chapters/.."))
         assertEquals("chapter_e3b0c44298fc1c14", DownloadStorage.chapterKey(""))
+        // NET-05 collision pair: same final segment, different parent paths.
+        assertTrue(
+            DownloadStorage.chapterKey("https://source.example/a/1/") !=
+                DownloadStorage.chapterKey("https://source.example/b/1/")
+        )
+        // The previous segment-hashed key is unchanged (permanent legacy tier).
+        assertEquals("12_6b51d431df5d7f14", DownloadStorage.segmentHashedChapterKey("https://source.example/manga/slug/12/"))
     }
 
     @Test
@@ -107,6 +116,35 @@ class DownloadStorageTest {
             assertTrue(canonical.exists())
             assertTrue(File(canonical, "1.jpg").exists())
             assertTrue(!legacyChapter.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun segmentHashedChapterDirIsResolvedAndAdopted() {
+        val root = temporaryDirectory()
+        try {
+            // NET-05 previous tier: segment-hashed dir under the canonical
+            // manga root, as minted by pre-normalisation builds.
+            val url = "https://source.example/solo/12"
+            val segmentChapter = File(
+                DownloadStorage.canonicalMangaDir(root, "azora_solo"),
+                DownloadStorage.segmentHashedChapterKey(url)
+            )
+            segmentChapter.mkdirs()
+            File(segmentChapter, "1.jpg").writeText("x")
+            File(segmentChapter, ".completed").writeText("ok")
+
+            // Dual-read resolves it until adoption renames it canonical.
+            val resolved = DownloadStorage.resolveExistingChapterDir(root, "azora_solo", url, null)
+            assertEquals(segmentChapter.canonicalPath, resolved.canonicalPath)
+
+            DownloadStorage.migrateLegacyChapterDirectoryIfNeeded(root, "azora_solo", url, null)
+            val canonical = DownloadStorage.canonicalChapterDir(root, "azora_solo", url)
+            assertTrue(canonical.exists())
+            assertTrue(File(canonical, "1.jpg").exists())
+            assertTrue(!segmentChapter.exists())
         } finally {
             root.deleteRecursively()
         }
@@ -239,6 +277,13 @@ class DownloadStorageTest {
 
             val canonical = DownloadStorage.canonicalChapterDir(root, "azora_solo", url)
                 .apply { mkdirs(); File(this, "1.jpg").writeText("x") }
+            // NET-05: the previous segment-hashed tier (under the canonical
+            // manga root) is enumerated permanently, so chapter deletion
+            // removes it too and dual-read cannot resurrect the chapter.
+            val segmentUnderCanonical = File(
+                DownloadStorage.canonicalMangaDir(root, "azora_solo"),
+                DownloadStorage.segmentHashedChapterKey(url)
+            ).apply { mkdirs() }
             val plainUnderCanonical = File(
                 DownloadStorage.canonicalMangaDir(root, "azora_solo"), "12"
             ).apply { mkdirs() }
@@ -249,6 +294,7 @@ class DownloadStorageTest {
             assertEquals(
                 setOf(
                     canonical.canonicalPath,
+                    segmentUnderCanonical.canonicalPath,
                     plainUnderCanonical.canonicalPath,
                     plainUnderPlain.canonicalPath,
                     plainUnderTitle.canonicalPath

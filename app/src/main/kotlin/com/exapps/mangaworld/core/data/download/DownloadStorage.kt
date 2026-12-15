@@ -32,14 +32,14 @@ internal object DownloadStorage {
      * identically, so resume/adoption are stable. Safe to widen now:
      * the 8-digit form shipped in no release (Round-1 train uncommitted).
      */
-    private fun canonicalSafeName(name: String, fallback: String): String {
+    private fun canonicalSafeName(name: String, fallback: String, hashInput: String = name): String {
         val base = sanitised(name)
             .take(60)
             .takeUnless { it == "." || it == ".." }
             .orEmpty()
             .ifBlank { fallback }
         val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(name.toByteArray(Charsets.UTF_8))
+            .digest(hashInput.toByteArray(Charsets.UTF_8))
         val suffix = digest.joinToString("") { "%02x".format(it) }.take(16)
         return "${base}_$suffix"
     }
@@ -47,8 +47,30 @@ internal object DownloadStorage {
     private fun chapterSegment(chapterUrl: String): String =
         chapterUrl.substringBefore("?").substringBefore("#").trimEnd('/').substringAfterLast("/")
 
-    /** Canonical (injective) chapter directory key. */
+    /**
+     * NET-05 normalised identity for the canonical chapter key: the FULL
+     * URL (scheme + host + path) with query/fragment stripped and trailing
+     * slashes trimmed. Query stripping intentionally preserves the pinned
+     * equivalence `/12/` ≡ `/12?utm=x` (tracking parameters must not fork
+     * a chapter's directory); the residual — chapter identity carried only
+     * in the query (`…/read?chapter=12`) — still collides, as it did
+     * before. The segment remains the human-readable stem only.
+     */
+    private fun normalisedChapterUrl(chapterUrl: String): String =
+        chapterUrl.substringBefore("#").substringBefore("?").trim().trimEnd('/')
+
+    /** Canonical (injective) chapter directory key — hashes the full normalised URL. */
     fun chapterKey(chapterUrl: String): String =
+        canonicalSafeName(chapterSegment(chapterUrl), "chapter", hashInput = normalisedChapterUrl(chapterUrl))
+
+    /**
+     * Previous canonical chapter key (segment-only hash) — PERMANENT legacy
+     * dual-read tier. Directories minted by older builds under this key
+     * keep resolving, adopting (rename-on-enqueue) and deleting through
+     * every lane below; this tier is never dropped (see the deletion
+     * warning on [existingChapterDirectories]).
+     */
+    fun segmentHashedChapterKey(chapterUrl: String): String =
         canonicalSafeName(chapterSegment(chapterUrl), "chapter")
 
     /** Pre-M-4 chapter key — legacy directories and display fallbacks only. */
@@ -101,13 +123,42 @@ internal object DownloadStorage {
         val canonical = canonicalChapterDir(downloadsRoot, mangaId, chapterUrl)
         if (canonical.exists()) return canonical
         val legacyKey = legacyChapterKey(chapterUrl)
+        // NET-05: the previous segment-hashed tier sits under the canonical
+        // manga root (its only historical construction site) and outranks
+        // the pre-M-4 plain key; both stay readable permanently.
+        val segmentKey = segmentHashedChapterKey(chapterUrl)
         val candidates = listOfNotNull(
+            File(canonicalMangaDir(downloadsRoot, mangaId), segmentKey).canonicalFile,
             File(canonicalMangaDir(downloadsRoot, mangaId), legacyKey).canonicalFile,
             File(legacyCanonicalMangaDir(downloadsRoot, mangaId), legacyKey).canonicalFile,
             legacyMangaDir(downloadsRoot, mangaTitle)
                 ?.let { File(it, legacyKey).canonicalFile }
         )
         return candidates.firstOrNull { it.exists() } ?: canonical
+    }
+
+    /**
+     * DB-09 union enumeration: EVERY existing manga root for one manga —
+     * canonical hashed, plain mangaId (pre-M-4), and title-based legacy —
+     * de-duplicated by canonical path. Single-root readers
+     * (`resolveExistingMangaDir` consumers listing chapters) hide chapters
+     * when the canonical dir exists beside legacy chapters (rename failure
+     * or title change); enumerating listings over this union (as the
+     * chapter counter already does) keeps both generations visible.
+     */
+    fun existingMangaDirectories(
+        downloadsRoot: File,
+        mangaId: String,
+        mangaTitle: String? = null
+    ): List<File> {
+        val candidates = listOfNotNull(
+            canonicalMangaDir(downloadsRoot, mangaId),
+            legacyCanonicalMangaDir(downloadsRoot, mangaId),
+            legacyMangaDir(downloadsRoot, mangaTitle)
+        )
+        return candidates
+            .filter { it.exists() }
+            .distinctBy { it.canonicalPath }
     }
 
     /**
@@ -120,6 +171,11 @@ internal object DownloadStorage {
      * a surviving legacy copy on the next read. Candidates are built
      * only under known manga roots (each canonicalised + descent-checked
      * by construction), de-duplicated by canonical path.
+     *
+     * NET-05: the previous segment-hashed tier (under the canonical manga
+     * root) is enumerated here too — PERMANENTLY. Deleting only the new
+     * canonical dir would resurrect the chapter through this tier's
+     * dual-read on the very next resolve.
      */
     fun existingChapterDirectories(
         downloadsRoot: File,
@@ -128,8 +184,10 @@ internal object DownloadStorage {
         mangaTitle: String? = null
     ): List<File> {
         val legacyKey = legacyChapterKey(chapterUrl)
+        val segmentKey = segmentHashedChapterKey(chapterUrl)
         val candidates = listOfNotNull(
             canonicalChapterDir(downloadsRoot, mangaId, chapterUrl),
+            File(canonicalMangaDir(downloadsRoot, mangaId), segmentKey).canonicalFile,
             File(canonicalMangaDir(downloadsRoot, mangaId), legacyKey).canonicalFile,
             File(legacyCanonicalMangaDir(downloadsRoot, mangaId), legacyKey).canonicalFile,
             legacyMangaDir(downloadsRoot, mangaTitle)
@@ -181,7 +239,11 @@ internal object DownloadStorage {
         val canonical = canonicalChapterDir(downloadsRoot, mangaId, chapterUrl)
         if (canonical.exists()) return
         val legacyKey = legacyChapterKey(chapterUrl)
+        // NET-05: adopt the previous segment-hashed tier first — it is the
+        // most recent legacy layout and the one live installs actually hold.
+        val segmentKey = segmentHashedChapterKey(chapterUrl)
         val candidates = listOfNotNull(
+            File(canonicalMangaDir(downloadsRoot, mangaId), segmentKey).canonicalFile,
             File(canonicalMangaDir(downloadsRoot, mangaId), legacyKey).canonicalFile,
             File(legacyCanonicalMangaDir(downloadsRoot, mangaId), legacyKey).canonicalFile,
             legacyMangaDir(downloadsRoot, mangaTitle)
@@ -194,11 +256,24 @@ internal object DownloadStorage {
         }
     }
 
-    fun isChapterDirectory(downloadsRoot: File, mangaId: String, directory: File): Boolean =
+    /**
+     * DB-10 (wired, not dead): true when [directory] is a strict descendant
+     * of any manga root for [mangaId] — canonical hashed, plain mangaId,
+     * or the title-based legacy root (needs [mangaTitle]; omitting it
+     * false-negatives title-root chapters, the pre-fix behaviour).
+     */
+    fun isChapterDirectory(
+        downloadsRoot: File,
+        mangaId: String,
+        directory: File,
+        mangaTitle: String? = null
+    ): Boolean =
         runCatching {
             val dir = directory.canonicalFile
+            val titleRoot = legacyMangaDir(downloadsRoot, mangaTitle)
             isDescendant(canonicalMangaDir(downloadsRoot, mangaId), dir) ||
-                isDescendant(legacyCanonicalMangaDir(downloadsRoot, mangaId), dir)
+                isDescendant(legacyCanonicalMangaDir(downloadsRoot, mangaId), dir) ||
+                (titleRoot != null && isDescendant(titleRoot, dir))
         }.getOrDefault(false)
 
     fun isMangaDirectory(downloadsRoot: File, directory: File): Boolean =

@@ -86,7 +86,15 @@ class LocalBackupManager @Inject constructor(
             val collections: Int = 0,
             val bookmarks: Int = 0,
             /** Plugin refs re-registered as AVAILABLE (payloads re-sync, never restored). */
-            val plugins: Int = 0
+            val plugins: Int = 0,
+            /**
+             * DB-12: rows dropped during import — malformed rows that failed
+             * parsing (plus rows beyond the per-array caps), NOT rows
+             * intentionally suppressed by sync tombstones. Partial success
+             * must be visible to the caller ("restored N, skipped M"),
+             * never reported as a clean success.
+             */
+            val skipped: Int = 0
         ) : ImportResult
         object Corrupt : ImportResult
         object TooLarge : ImportResult
@@ -242,10 +250,25 @@ class LocalBackupManager @Inject constructor(
      * must report failure instead of success.
      *
      * BK-3: the document is staged to a temp file first and only then streamed
-     * to [uri] (whose open truncates it). A failure mid-copy deletes the
-     * partial target instead of leaving a truncated backup behind.
+     * to [uri] (whose open truncates it).
+     *
+     * DB-06: a NON-EMPTY existing target is refused BEFORE the output
+     * stream is opened (opening would truncate the user's file), using the
+     * same provider-SIZE pre-query as the import path. On any failure the
+     * target is left in place — never deleted: deleting a partial write is
+     * only safe for a document this call provably created empty, and the
+     * pre-existing sole caller uses CreateDocument (a fresh placeholder,
+     * whose partial the user can simply discard).
      */
     suspend fun exportTo(uri: Uri): Boolean {
+        val existingSize = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L } ?: -1L
+        }.getOrDefault(-1L)
+        if (existingSize > 0L) {
+            runCatching { Log.w(TAG, "Backup export refused: target already has $existingSize bytes") }
+            return false
+        }
         val root = buildExportJson()
         val text = root.toString(2)
         val tmp = runCatching {
@@ -253,14 +276,16 @@ class LocalBackupManager @Inject constructor(
                 .apply { writeText(text); deleteOnExit() }
         }.getOrNull() ?: return false
         try {
-            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-                it.write(text)
-                it.flush()
-            } ?: return false
+            // Stream the staged temp file (not the in-memory text): the
+            // bytes on disk are exactly the bytes that were staged.
+            val out = context.contentResolver.openOutputStream(uri) ?: return false
+            tmp.inputStream().use { input ->
+                out.use { output -> input.copyTo(output) }
+            }
             return true
         } catch (e: Exception) {
-            Log.w(TAG, "Backup export failed — removing partial file: ${e.message}")
-            runCatching { context.contentResolver.delete(uri, null, null) }
+            // DB-06: never delete the target — see the KDoc above.
+            Log.w(TAG, "Backup export failed — target left in place: ${e.message}")
             return false
         } finally {
             tmp.delete()
@@ -311,36 +336,65 @@ class LocalBackupManager @Inject constructor(
         var favCount = 0
         var histCount = 0
         var readCount = 0
+        // DB-12: malformed rows (parse failures) and rows beyond the
+        // per-array caps are DROPPED but counted, so a partial restore is
+        // reported as such instead of a clean success. Tombstone-suppressed
+        // rows are intentional deletions, not drops — never counted here.
+        var skippedCount = 0
         database.withTransaction {
-            root.optJSONArray("favorites")?.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
-                runCatching { row.toFavoriteEntity() }.getOrNull()?.let { entity ->
-                    if (!isTombstoned("favorites", entity.mangaId, entity.addedAt, restoreTombstones)) {
+            root.optJSONArray("favorites")?.let { arr ->
+                if (arr.length() > MAX_ROWS_PER_ARRAY) skippedCount += arr.length() - MAX_ROWS_PER_ARRAY
+                arr.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
+                    val entity = runCatching { row.toFavoriteEntity() }.getOrNull()
+                    if (entity == null) {
+                        skippedCount++
+                    } else if (!isTombstoned("favorites", entity.mangaId, entity.addedAt, restoreTombstones)) {
                         mergeFavorite(entity); favCount++
                     }
                 }
             }
-            root.optJSONArray("history")?.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
-                runCatching { row.toHistoryEntity() }.getOrNull()?.let { entity ->
-                    if (!isTombstoned("readingHistory", entity.mangaId, entity.lastReadAt, restoreTombstones)) {
+            root.optJSONArray("history")?.let { arr ->
+                if (arr.length() > MAX_ROWS_PER_ARRAY) skippedCount += arr.length() - MAX_ROWS_PER_ARRAY
+                arr.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
+                    val entity = runCatching { row.toHistoryEntity() }.getOrNull()
+                    if (entity == null) {
+                        skippedCount++
+                    } else if (!isTombstoned("readingHistory", entity.mangaId, entity.lastReadAt, restoreTombstones)) {
                         mergeHistory(entity); histCount++
                     }
                 }
             }
             // markRead uses OnConflictStrategy.IGNORE — a natural union of read chapters.
-            root.optJSONArray("readChapters")?.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
-                runCatching { row.toReadChapterEntity() }.getOrNull()?.let { entity ->
-                    val docId = FirebaseSyncMerge.readMarkDocIdMilli(entity.mangaId, entity.chapterNumberMilli)
-                    if (!isTombstoned("readMarks", docId, entity.readAt, restoreTombstones)) {
-                        readChapterDao.markRead(entity); readCount++
+            root.optJSONArray("readChapters")?.let { arr ->
+                if (arr.length() > MAX_ROWS_PER_ARRAY) skippedCount += arr.length() - MAX_ROWS_PER_ARRAY
+                arr.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
+                    val entity = runCatching { row.toReadChapterEntity() }.getOrNull()
+                    if (entity == null) {
+                        skippedCount++
+                    } else {
+                        val docId = FirebaseSyncMerge.readMarkDocIdMilli(entity.mangaId, entity.chapterNumberMilli)
+                        if (!isTombstoned("readMarks", docId, entity.readAt, restoreTombstones)) {
+                            readChapterDao.markRead(entity); readCount++
+                        }
                     }
                 }
             }
-            root.optJSONArray("progress")?.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
-                runCatching { row.toProgressEntity() }.getOrNull()?.let { mergeProgress(it) }
+            root.optJSONArray("progress")?.let { arr ->
+                if (arr.length() > MAX_ROWS_PER_ARRAY) skippedCount += arr.length() - MAX_ROWS_PER_ARRAY
+                arr.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
+                    val entity = runCatching { row.toProgressEntity() }.getOrNull()
+                    if (entity == null) skippedCount++ else mergeProgress(entity)
+                }
             }
-            root.optJSONArray("annotations")?.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
-                runCatching { row.toAnnotationEntity() }.getOrNull()?.let { entity ->
-                    if (!isAnnotationTombstoned(entity, restoreTombstones)) mergeAnnotation(entity)
+            root.optJSONArray("annotations")?.let { arr ->
+                if (arr.length() > MAX_ROWS_PER_ARRAY) skippedCount += arr.length() - MAX_ROWS_PER_ARRAY
+                arr.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
+                    val entity = runCatching { row.toAnnotationEntity() }.getOrNull()
+                    if (entity == null) {
+                        skippedCount++
+                    } else if (!isAnnotationTombstoned(entity, restoreTombstones)) {
+                        mergeAnnotation(entity)
+                    }
                 }
             }
         }
@@ -352,9 +406,11 @@ class LocalBackupManager @Inject constructor(
         // the Room transaction (they live in DataStore/SharedPreferences).
         var collectionCount = 0
         root.optJSONArray("collections")?.let { arr ->
+            if (arr.length() > MAX_ROWS_PER_ARRAY) skippedCount += arr.length() - MAX_ROWS_PER_ARRAY
             val parsed = mutableListOf<MangaCollection>()
             arr.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
-                runCatching { row.toMangaCollection() }.getOrNull()?.let { parsed.add(it) }
+                val collection = runCatching { row.toMangaCollection() }.getOrNull()
+                if (collection == null) skippedCount++ else parsed.add(collection)
             }
             if (parsed.isNotEmpty()) {
                 suspendRunCatching { collectionManager.restoreCollections(parsed) }
@@ -364,13 +420,23 @@ class LocalBackupManager @Inject constructor(
         }
         var bookmarkCount = 0
         root.optJSONArray("bookmarks")?.let { arr ->
+            if (arr.length() > MAX_ROWS_PER_ARRAY) skippedCount += arr.length() - MAX_ROWS_PER_ARRAY
             val parsed = mutableMapOf<String, List<Bookmark>>()
             arr.forEachObjects(MAX_ROWS_PER_ARRAY) { entry ->
                 val mangaId = entry.optString("mangaId").take(MAX_ID_LENGTH)
-                if (mangaId.isBlank()) return@forEachObjects
+                if (mangaId.isBlank()) {
+                    skippedCount++
+                    return@forEachObjects
+                }
                 val items = mutableListOf<Bookmark>()
-                entry.optJSONArray("items")?.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
-                    runCatching { row.toBookmark(mangaId) }.getOrNull()?.let { items.add(it) }
+                entry.optJSONArray("items")?.let { itemsArr ->
+                    if (itemsArr.length() > MAX_ROWS_PER_ARRAY) {
+                        skippedCount += itemsArr.length() - MAX_ROWS_PER_ARRAY
+                    }
+                    itemsArr.forEachObjects(MAX_ROWS_PER_ARRAY) { row ->
+                        val bookmark = runCatching { row.toBookmark(mangaId) }.getOrNull()
+                        if (bookmark == null) skippedCount++ else items.add(bookmark)
+                    }
                 }
                 if (items.isNotEmpty()) parsed[mangaId] = items
             }
@@ -409,8 +475,13 @@ class LocalBackupManager @Inject constructor(
         var pluginCount = 0
         root.optJSONArray("pluginRefs")?.let { arr ->
             val total = minOf(arr.length(), MAX_PLUGIN_REFS)
+            if (arr.length() > MAX_PLUGIN_REFS) skippedCount += arr.length() - MAX_PLUGIN_REFS
             for (i in 0 until total) {
-                val ref = runCatching { arr.getJSONObject(i).toPluginRef() }.getOrNull() ?: continue
+                val ref = runCatching { arr.getJSONObject(i).toPluginRef() }.getOrNull()
+                if (ref == null) {
+                    skippedCount++
+                    continue
+                }
                 suspendRunCatching {
                     // P handoff (H-1): create-if-absent inside
                     // PluginStore.mutateRecord's payloadLock, so the
@@ -435,7 +506,10 @@ class LocalBackupManager @Inject constructor(
                         }
                     }
                     if (created) pluginCount++
-                }.onFailure { runCatching { Log.w(TAG, "Plugin ref restore skipped: ${it.message}") } }
+                }.onFailure {
+                    skippedCount++
+                    runCatching { Log.w(TAG, "Plugin ref restore skipped: ${it.message}") }
+                }
             }
         }
         // D12: restored refs are payload-less AVAILABLE markers — nudge the
@@ -443,7 +517,15 @@ class LocalBackupManager @Inject constructor(
         if (pluginCount > 0) {
             suspendRunCatching { pluginSyncScheduler.requestNow() }
         }
-        return ImportResult.Success(favCount, histCount, readCount, collectionCount, bookmarkCount, pluginCount)
+        return ImportResult.Success(
+            favorites = favCount,
+            history = histCount,
+            readChapters = readCount,
+            collections = collectionCount,
+            bookmarks = bookmarkCount,
+            plugins = pluginCount,
+            skipped = skippedCount
+        )
     }
 
     private suspend fun mergeFavorite(backup: FavoriteEntity) {
@@ -634,21 +716,43 @@ class LocalBackupManager @Inject constructor(
         else -> null
     }
 
-    private fun JSONObject.toFavoriteEntity() = FavoriteEntity(
-        mangaId = reqId("mangaId"),
-        slug = capped("slug", MAX_TEXT_SHORT).ifBlank { reqId("mangaId") },
-        title = capped("title", MAX_TEXT_TITLE).ifBlank { reqId("mangaId") },
-        coverUrl = capped("coverUrl", MAX_URL_LENGTH),
-        sourceId = capped("sourceId", MAX_TEXT_SHORT),
-        addedAt = getLong("addedAt"),
-        readChapters = optInt("readChapters"),
-        totalChapters = optInt("totalChapters"),
-        readingStatus = optString("readingStatus").take(MAX_TEXT_SHORT).takeIf { it.isNotBlank() },
-        isFavorite = optBoolean("isFavorite", true)
-    )
-    internal fun JSONObject.toHistoryEntity() = ReadingHistoryEntity(reqId("mangaId"), capped("slug", MAX_TEXT_SHORT), capped("title", MAX_TEXT_TITLE), capped("coverUrl", MAX_URL_LENGTH), capped("sourceId", MAX_TEXT_SHORT), milliChapter("lastChapterNumber", "lastChapterNumberMilli"), capped("lastChapterUrl", MAX_URL_LENGTH), getLong("lastReadAt"), optInt("readChapters"), optInt("totalChapters"), optLong("durationMs"))
+    // DB-13: chapter/page counters are clamped at parse (mirrors the
+    // settings parsers above) — negative or inverted values from a crafted
+    // backup must not persist and ride the sync payload. No DB CHECK (that
+    // would force a Room version bump for negligible gain over the clamp).
+    private fun JSONObject.toFavoriteEntity(): FavoriteEntity {
+        val total = optInt("totalChapters").coerceAtLeast(0)
+        return FavoriteEntity(
+            mangaId = reqId("mangaId"),
+            slug = capped("slug", MAX_TEXT_SHORT).ifBlank { reqId("mangaId") },
+            title = capped("title", MAX_TEXT_TITLE).ifBlank { reqId("mangaId") },
+            coverUrl = capped("coverUrl", MAX_URL_LENGTH),
+            sourceId = capped("sourceId", MAX_TEXT_SHORT),
+            addedAt = getLong("addedAt"),
+            readChapters = optInt("readChapters").coerceIn(0, total),
+            totalChapters = total,
+            readingStatus = optString("readingStatus").take(MAX_TEXT_SHORT).takeIf { it.isNotBlank() },
+            isFavorite = optBoolean("isFavorite", true)
+        )
+    }
+    internal fun JSONObject.toHistoryEntity(): ReadingHistoryEntity {
+        val total = optInt("totalChapters").coerceAtLeast(0)
+        return ReadingHistoryEntity(
+            reqId("mangaId"), capped("slug", MAX_TEXT_SHORT), capped("title", MAX_TEXT_TITLE),
+            capped("coverUrl", MAX_URL_LENGTH), capped("sourceId", MAX_TEXT_SHORT),
+            milliChapter("lastChapterNumber", "lastChapterNumberMilli"),
+            capped("lastChapterUrl", MAX_URL_LENGTH), getLong("lastReadAt"),
+            optInt("readChapters").coerceIn(0, total), total, optLong("durationMs").coerceAtLeast(0L)
+        )
+    }
     internal fun JSONObject.toReadChapterEntity() = ReadChapterEntity(reqId("mangaId"), milliChapter("chapterNumber", "chapterNumberMilli"), getLong("readAt"))
-    internal fun JSONObject.toProgressEntity() = ReadingProgressEntity(reqId("mangaId"), milliChapter("chapterNumber", "chapterNumberMilli"), optInt("currentPage"), optInt("totalPages"), getLong("updatedAt"))
+    internal fun JSONObject.toProgressEntity(): ReadingProgressEntity {
+        val total = optInt("totalPages").coerceAtLeast(0)
+        return ReadingProgressEntity(
+            reqId("mangaId"), milliChapter("chapterNumber", "chapterNumberMilli"),
+            optInt("currentPage").coerceIn(0, total), total, getLong("updatedAt")
+        )
+    }
     private fun JSONObject.toAnnotationEntity() = ReaderAnnotationEntity(reqId("mangaId"), capped("chapterUrl", MAX_URL_LENGTH), getInt("pageIndex"), capped("note", MAX_NOTE_LENGTH), optBoolean("isBookmarked"), getLong("updatedAt"))
 
     /**

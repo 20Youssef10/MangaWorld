@@ -10,7 +10,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -79,6 +81,9 @@ class ChapterDownloadEngineTest {
         every { settingsRepository.getCookies(any()) } returns flowOf(null)
 
         engine = ChapterDownloadEngine(client, settingsRepository)
+        // NET-11: pin the storage seam so the suite is hermetic on any
+        // runner disk; the floor test overrides it to 0 explicitly.
+        engine.availableBytesProvider = { Long.MAX_VALUE }
     }
 
     @Test
@@ -342,5 +347,61 @@ class ChapterDownloadEngineTest {
         assertTrue(seen.isNotEmpty())
         assertEquals(0 to 2, seen.first())
         assertEquals(2 to 2, seen.last())
+    }
+
+    @Test
+    fun `storage floor blocks downloads with the stable token and writes nothing`() = runBlocking {
+        // NET-11: below the 500 MB reserve the engine fails with its typed
+        // token before any page is fetched or written.
+        engine.availableBytesProvider = { 0L }
+        val pages = listOf("https://cdn.x.com/p1.jpg")
+        responses[pages[0]] = 200 to pageBytes
+
+        try {
+            engine.downloadChapterPages(pages, referer = "", targetDir = targetDir)
+            fail("a below-floor volume must fail the chapter")
+        } catch (expected: InsufficientStorageException) {
+            assertEquals("insufficient_storage", expected.message)
+        }
+        assertTrue(requestedUrls.isEmpty())
+        assertFalse(File(targetDir, "1.jpg").exists())
+        assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
+    }
+
+    @Test
+    fun `a body shorter than its declared length never completes`() = runBlocking {
+        // NET-06: a cleanly-closed truncated body (declared Content-Length
+        // past the actual bytes) is rejected even though magic+size pass.
+        val lyingBody = object : ResponseBody() {
+            override fun contentType() = "image/jpeg".toMediaType()
+            override fun contentLength() = pageBytes.size + 5000L
+            override fun source(): Buffer = Buffer().write(pageBytes)
+        }
+        val lyingClient = OkHttpClient.Builder().addInterceptor(
+            Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(lyingBody)
+                    .build()
+            }
+        ).build()
+        val settingsRepository = mockk<SettingsRepository>(relaxed = true)
+        every { settingsRepository.getCookies(any()) } returns flowOf(null)
+        val strictEngine = ChapterDownloadEngine(lyingClient, settingsRepository)
+        strictEngine.availableBytesProvider = { Long.MAX_VALUE }
+
+        try {
+            strictEngine.downloadChapterPages(
+                listOf("https://cdn.x.com/p1.jpg"), referer = "", targetDir = targetDir
+            )
+            fail("a truncated body must fail the chapter")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download (truncation rejected per page)
+        }
+        assertFalse(File(targetDir, "1.jpg").exists())
+        assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
     }
 }
