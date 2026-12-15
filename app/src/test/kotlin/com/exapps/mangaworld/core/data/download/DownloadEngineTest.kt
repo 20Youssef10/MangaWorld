@@ -364,6 +364,27 @@ class DownloadEngineTest {
             return if (inserted) 1L else -1L
         }
 
+        // DB-08: targeted descriptive-column UPDATE; counters/cover untouched.
+        override suspend fun updateMetadata(
+            mangaId: String, slug: String, title: String, coverUrl: String,
+            sourceId: String, totalChapters: Int, genresJson: String,
+            statusStr: String, typeStr: String, description: String,
+            lastUpdatedAt: Long
+        ): Int {
+            val updated = synchronized(lock) {
+                val existing = rows[mangaId] ?: return@synchronized false
+                rows[mangaId] = existing.copy(
+                    slug = slug, title = title, coverUrl = coverUrl, sourceId = sourceId,
+                    totalChapters = totalChapters, genresJson = genresJson,
+                    statusStr = statusStr, typeStr = typeStr, description = description,
+                    lastUpdatedAt = lastUpdatedAt
+                )
+                true
+            }
+            if (updated) publish()
+            return if (updated) 1 else 0
+        }
+
         // Daos.kt: targeted UPDATE downloadedChapters (never whole-entity).
         override suspend fun updateChapterCount(mangaId: String, count: Int, now: Long) {
             synchronized(lock) { rows[mangaId]?.let { rows[mangaId] = it.copy(downloadedChapters = count, lastUpdatedAt = now) } }
