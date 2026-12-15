@@ -30,10 +30,10 @@ class NotificationBitmapLoader @Inject constructor(
     @FirstPartyClient private val okHttpClient: OkHttpClient
 ) {
     suspend fun load(imageUrl: String?): Bitmap? {
-        if (!isAllowedNotificationImageUrl(imageUrl)) return null
+        val url = imageUrl?.takeIf { isAllowedNotificationImageUrl(it) } ?: return null
         return withContext(Dispatchers.IO) {
             runCatching {
-                val request = Request.Builder().url(imageUrl).build()
+                val request = Request.Builder().url(url).build()
                 okHttpClient.newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val declared = resp.body?.contentLength() ?: -1L

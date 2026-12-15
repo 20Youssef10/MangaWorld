@@ -143,7 +143,7 @@ class WasmRunner internal constructor(
         }
         deferred.invokeOnCompletion { cause ->
             if (abandoned.get()) {
-                logger(
+                logger.log(
                     "warn", logTag,
                     "wedged guest finished after abandon token=$token " +
                         "cause=${cause?.javaClass?.simpleName ?: "none"}"
@@ -190,7 +190,7 @@ class WasmRunner internal constructor(
                 } catch (_: Exception) {
                     // Telemetry must never mask the original cancellation.
                 }
-                logger(
+                logger.log(
                     "warn", logTag,
                     "wedged guest abandoned token=$token entry=$entryName " +
                         "timeoutMs=$timeoutMs cleanupMs=$cleanupMs"
