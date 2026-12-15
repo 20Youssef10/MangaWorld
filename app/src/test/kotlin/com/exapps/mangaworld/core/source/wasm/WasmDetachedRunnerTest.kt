@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -137,9 +138,13 @@ class WasmDetachedRunnerTest {
                 runner.invoke(WasmContract.ENTRY_BROWSE, """{"mode":"slow","call":"b"}""", 15_000)
             }
             // Wait until the innocent call is actually inside the guest.
+            // delay(), not Thread.sleep: runBlocking is single-threaded, so a
+            // blocking poll starves the innocent async coroutine's first
+            // segment (it can never dispatch to the guest pool) and the
+            // guest never starts.
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
             while (engine.started.isEmpty() && System.nanoTime() < deadline) {
-                Thread.sleep(10)
+                delay(10)
             }
             assertEquals(1, engine.started.size)
 

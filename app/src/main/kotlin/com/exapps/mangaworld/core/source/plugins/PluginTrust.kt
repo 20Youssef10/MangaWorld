@@ -398,7 +398,11 @@ object PluginTrust {
                 ?.takeIf { REVOCATION_KEY_ID_REGEX.matches(it) }
                 ?: return malformed("bad revokedKeyIds entry")
             if (kid in revoked) return malformed("duplicate revokedKeyIds entry")
-            if (kid in controlKeys) return malformed("cannot revoke a control key")
+            // Capability separation, not raw map membership (same defence as
+            // isControlSigner): a manifest key mis-filed in [controlKeys]
+            // (e.g. official-1 in a union map) must stay revocable — that is
+            // the primary revocation target.
+            if (isControlSigner(kid, controlKeys)) return malformed("cannot revoke a control key")
             revoked += kid
         }
         val successor = root.get("successor")
@@ -413,7 +417,9 @@ object PluginTrust {
             ?.takeIf { REVOCATION_KEY_ID_REGEX.matches(it) }
             ?: return malformed("bad successor keyId")
         if (successorId in revoked) return malformed("successor is itself revoked")
-        if (successorId in controlKeys) return malformed("successor must not be a control key")
+        if (isControlSigner(successorId, controlKeys)) {
+            return malformed("successor must not be a control key")
+        }
         val successorPubB64 = successor.get("publicKeyB64")?.takeIf { it.isTextual }?.asText()
             ?: return malformed("missing successor publicKeyB64")
         val successorPub = try {

@@ -108,7 +108,7 @@ class SourcesSyncActionsTest {
     fun checkForUpdatesRunsInlineSweepAndNotices() = runTest(dispatcher) {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.sync(any(), any(), any(), any(), any(), any(), any())
+            engine.sync(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.SyncResult(
             outcomes = mapOf("manonga" to PluginSyncEngine.EntryOutcome.Updated(false))
         )
@@ -141,7 +141,7 @@ class SourcesSyncActionsTest {
     fun checkForUpdatesFailureNotices() = runTest(dispatcher) {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.sync(any(), any(), any(), any(), any(), any(), any())
+            engine.sync(any(), any(), any(), any(), any(), any(), any(), any(), any())
         } throws RuntimeException("boom")
         val viewModel = vm(engine = engine)
         advanceUntilIdle()
@@ -162,7 +162,7 @@ class SourcesSyncActionsTest {
         // the row with nothing registered behind it.
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Approved
         val settings: SettingsRepository = mockk<SettingsRepository>(relaxed = true).apply {
             every { getAppSettings() } returns
@@ -182,7 +182,7 @@ class SourcesSyncActionsTest {
         viewModel.toggleSource("gated", true)
         advanceUntilIdle()
         val idSlot = slot<String>()
-        coVerify { engine.approveHeld(capture(idSlot), any(), any(), any(), any(), any()) }
+        coVerify { engine.approveHeld(capture(idSlot), any(), any(), any(), any(), any(), any(), any()) }
         assertEquals("gated", idSlot.captured)
         // The settings flip lives inside the real approveHeld (mocked here);
         // the VM's job is routing + notice. The flip itself is covered by
@@ -195,7 +195,7 @@ class SourcesSyncActionsTest {
     fun toggleOnApproveFailureSnapsBack() = runTest(dispatcher) {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Failed("smoke failed")
         val settings: SettingsRepository = mockk<SettingsRepository>(relaxed = true).apply {
             every { getAppSettings() } returns
@@ -253,7 +253,7 @@ class SourcesSyncActionsTest {
     fun toggleOnApprovedPushesSnapshotToCloud() = runTest(dispatcher) {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Approved
         val syncManager: FirebaseSyncManager = mockk(relaxed = true)
         val held = PluginIndexRecord(
@@ -276,7 +276,7 @@ class SourcesSyncActionsTest {
     fun toggleOnApprovalFailureDoesNotPushSnapshot() = runTest(dispatcher) {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Failed("smoke failed")
         val syncManager: FirebaseSyncManager = mockk(relaxed = true)
         val held = PluginIndexRecord(
@@ -301,7 +301,7 @@ class SourcesSyncActionsTest {
     fun approveSuccessPushesSnapshotToCloud() = runTest(dispatcher) {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Approved
         val syncManager: FirebaseSyncManager = mockk(relaxed = true)
         val viewModel = vm(engine = engine, firebaseSyncManager = syncManager)
@@ -315,7 +315,7 @@ class SourcesSyncActionsTest {
     fun approveFailureDoesNotPushSnapshot() = runTest(dispatcher) {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Failed("smoke failed")
         val syncManager: FirebaseSyncManager = mockk(relaxed = true)
         val viewModel = vm(engine = engine, firebaseSyncManager = syncManager)

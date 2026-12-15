@@ -215,6 +215,8 @@ class SourcesViewModel @Inject constructor(
                     trustedKeys = trustKeys.current(),
                     host = PluginTrust.productionCapabilities(BuildConfig.VERSION_NAME),
                     killSwitchJson = remoteConfig.pluginKillSwitchJson(),
+                    signedKillSwitchJson = remoteConfig.pluginKillSwitchSignedJson(),
+                    keyRevocationJson = remoteConfig.pluginKeyRevocationSignedJson(),
                     postSmoke = PostSmoke.Network()
                 )
             }.getOrElse {
@@ -297,6 +299,8 @@ class SourcesViewModel @Inject constructor(
                     trustedKeys = trustKeys.current(),
                     host = PluginTrust.productionCapabilities(BuildConfig.VERSION_NAME),
                     killSwitchJson = remoteConfig.pluginKillSwitchJson(),
+                    signedKillSwitchJson = remoteConfig.pluginKillSwitchSignedJson(),
+                    keyRevocationJson = remoteConfig.pluginKeyRevocationSignedJson(),
                     baseDir = File(appContext.filesDir, "plugins")
                 )
                 log("sweep returned ${result.outcomes.size} outcomes")

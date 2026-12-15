@@ -114,7 +114,7 @@ class PluginToggleReconcilerTest {
     fun heldEnableRunsApproval() = runTest {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Approved
         val settings: SettingsRepository = mockk(relaxed = true)
         val index = FakeIndex(mutableMapOf("gated" to held()))
@@ -122,14 +122,14 @@ class PluginToggleReconcilerTest {
             .setEnabled("gated", true)
         assertTrue(outcome is PluginToggleReconciler.ToggleOutcome.Approved)
         // Routed to approval (which owns the settings flip), not a bare flip.
-        coVerify { engine.approveHeld(any(), any(), any(), any(), any(), any()) }
+        coVerify { engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun failedApprovalLeavesSettingsOff() = runTest {
         val engine: PluginSyncEngine = mockk()
         coEvery {
-            engine.approveHeld(any(), any(), any(), any(), any(), any())
+            engine.approveHeld(any(), any(), any(), any(), any(), any(), any(), any())
         } returns PluginSyncEngine.ApproveOutcome.Failed("smoke failed")
         val settings: SettingsRepository = mockk(relaxed = true)
         val index = FakeIndex(mutableMapOf("gated" to held()))
