@@ -297,6 +297,42 @@ class DownloadOrphanSweepTest {
     }
 
     @Test
+    fun sweepHoistsDownloadedSnapshotButRechecksTaskStatusesPerTarget() = runBlocking {
+        // CODE-F7 F-6: downloaded ids are read once before the loop; the
+        // task-status race protection stays per-target fresh (initial
+        // classification + one recheck per target). Pins both halves so a
+        // future "optimise" that hoists task statuses too fails loudly.
+        val root = temporaryDirectory()
+        try {
+            val first = File(root, "azora_old_hash").also { writeMetadata(it, "azora_old", "azora") }
+            val second = File(root, "azora_old2_hash").also { writeMetadata(it, "azora_old2", "azora") }
+            var downloadedCalls = 0
+            var taskCalls = 0
+            val mangaDao = mockk<DownloadedMangaDao>()
+            coEvery { mangaDao.getAll() } coAnswers {
+                downloadedCalls++
+                listOf(downloadedRow("olympus_other", "olympus"))
+            }
+            val taskDao = mockk<DownloadTaskDao>()
+            coEvery { taskDao.getAllTaskStatuses() } coAnswers {
+                taskCalls++
+                emptyList<DownloadTaskStatusRow>()
+            }
+            val sweeper = DownloadOrphanSweeper(taskDao, mangaDao)
+
+            val result = sweeper.sweep(root)
+
+            assertEquals(2, result.deleted)
+            assertFalse(first.exists())
+            assertFalse(second.exists())
+            assertEquals(1, downloadedCalls)
+            assertEquals(3, taskCalls)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun sweepWithNullOrMissingRootReturnsZero() = runBlocking {
         val root = temporaryDirectory()
         try {

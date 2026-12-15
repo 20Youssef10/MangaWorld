@@ -172,6 +172,99 @@ class BackupMilliChapterTest {
         assertEquals(-1500L, history.lastChapterNumberMilli)
     }
 
+    // CODE-F7 F-3: a malformed-typed milli must fall back to the legacy
+    // numeric field, never drop an otherwise-valid row or silently truncate.
+    // The legacy values below deliberately disagree with the milli spellings
+    // so the asserted milli can only have come from the fallback path.
+
+    @Test
+    fun malformedStringMilliFallsBackToLegacyNumber() {
+        val manager = newManager()
+        val entity = with(manager) {
+            JSONObject()
+                .put("mangaId", "m")
+                .put("chapterNumber", 10.5)
+                .put("chapterNumberMilli", "9999")
+                .put("readAt", 5L)
+                .toReadChapterEntity()
+        }
+        assertEquals(10500L, entity.chapterNumberMilli)
+    }
+
+    @Test
+    fun malformedBooleanMilliFallsBackToLegacyNumber() {
+        val manager = newManager()
+        val entity = with(manager) {
+            JSONObject()
+                .put("mangaId", "m")
+                .put("chapterNumber", 0.5)
+                .put("chapterNumberMilli", true)
+                .put("readAt", 5L)
+                .toReadChapterEntity()
+        }
+        assertEquals(500L, entity.chapterNumberMilli)
+    }
+
+    @Test
+    fun fractionalMilliFallsBackInsteadOfTruncating() {
+        val manager = newManager()
+        val entity = with(manager) {
+            JSONObject()
+                .put("mangaId", "m")
+                .put("chapterNumber", 10.51)
+                .put("chapterNumberMilli", 10500.9)
+                .put("readAt", 5L)
+                .toReadChapterEntity()
+        }
+        // Legacy-derived 10510, never the truncated 10500 of the milli field.
+        assertEquals(10510L, entity.chapterNumberMilli)
+    }
+
+    @Test
+    fun malformedMilliWithoutLegacyNumberThrowsSoRowDrops() {
+        val manager = newManager()
+        val byString = runCatching {
+            with(manager) {
+                JSONObject()
+                    .put("mangaId", "m")
+                    .put("chapterNumberMilli", "10500")
+                    .put("readAt", 5L)
+                    .toReadChapterEntity()
+            }
+        }
+        assertTrue(byString.isFailure)
+        val byFraction = runCatching {
+            with(manager) {
+                JSONObject()
+                    .put("mangaId", "m")
+                    .put("chapterNumberMilli", 10500.9)
+                    .put("readAt", 5L)
+                    .toReadChapterEntity()
+            }
+        }
+        assertTrue(byFraction.isFailure)
+    }
+
+    @Test
+    fun outOfRangeIntegralMilliStillHardDropsEvenWithLegacyNumber() {
+        // Verifier guidance kept: the codec-range require stays a hard drop
+        // for a well-typed integral milli; only malformed-typed/fractional
+        // values fall back. Pins the distinction so a future refactor that
+        // widens the fallback to range failures fails loudly here.
+        val manager = newManager()
+        val result = runCatching {
+            with(manager) {
+                JSONObject()
+                    .put("mangaId", "m")
+                    .put("chapterNumber", 10.5)
+                    .put("chapterNumberMilli", 9_000_000_000_000_001L)
+                    .put("readAt", 5L)
+                    .toReadChapterEntity()
+            }
+        }
+        assertTrue(result.isFailure)
+    }
+
     @Test
     fun outOfRangeNumberWithoutMilliThrowsSoRowDrops() {
         val manager = newManager()

@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.firebase
 
+import com.exapps.mangaworld.core.data.local.SyncTombstone
 import com.exapps.mangaworld.core.data.local.entity.ReaderAnnotationEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadingHistoryEntity
 import org.junit.Assert.assertEquals
@@ -209,12 +210,48 @@ class FirebaseSyncMergeTest {
             10000L to 10f,
             10100L to 10.1f,
             10125L to 10.125f,
-            1234500L to 1234.5f
+            1234500L to 1234.5f,
+            // CODE-F7 F-1/F-4 boundary band above 2^24 milli (chapter
+            // 16777.216): 16777219L rendered 16777.220703125f under the old
+            // Long->Float-then-divide form and diverged from the frozen id.
+            16777219L to 16777.21875f,
+            16777500L to 16777.5f,
+            // Date-shaped (reader-fallback misparse class): all three
+            // diverged under the old form (20240000f -> "2.0239998E7").
+            20240000000L to 20240000f,
+            20240086000L to 20240086f,
+            20240170000L to 20240170f
         )
         cases.forEach { (milli, chapter) ->
             org.junit.Assert.assertEquals(
                 FirebaseSyncMerge.readMarkDocId("m", chapter),
                 FirebaseSyncMerge.readMarkDocIdMilli("m", milli)
+            )
+        }
+    }
+
+    // CODE-F7 F-4: the doc-id boundary invariant for the date-shaped
+    // chapter. Expected is built via the legacy Float rendering expression
+    // (the pre-F7 code path, pinned above), not a hand-typed string.
+    // 20240101f is not representable in binary32 and snaps to 20240100f, so
+    // the milli that actually arrives is 20240100000 and the legacy id is
+    // the rendering of the snapped Float — both spellings must agree.
+    @org.junit.Test
+    fun readMarkDocIdMilli_dateShapedChapterMatchesLegacyRendering() {
+        val legacyChapter = 20240101f
+        val milli = com.exapps.mangaworld.domain.model.ChapterNumberMilli.fromFloat(legacyChapter)!!
+        org.junit.Assert.assertEquals(20240100000L, milli)
+        org.junit.Assert.assertEquals(
+            FirebaseSyncMerge.readMarkDocId("m", legacyChapter),
+            FirebaseSyncMerge.readMarkDocIdMilli("m", milli)
+        )
+        // The three representable date-shaped neighbours that diverged
+        // under the pre-F-1-fix rendering, same legacy-expression check.
+        for (chapter in listOf(20240000f, 20240086f, 20240170f)) {
+            val m = com.exapps.mangaworld.domain.model.ChapterNumberMilli.fromFloat(chapter)!!
+            org.junit.Assert.assertEquals(
+                FirebaseSyncMerge.readMarkDocId("m", chapter),
+                FirebaseSyncMerge.readMarkDocIdMilli("m", m)
             )
         }
     }
@@ -226,6 +263,88 @@ class FirebaseSyncMergeTest {
             10100L,
             com.exapps.mangaworld.domain.model.ChapterNumberMilli.fromFloat(parsed.second)
         )
+    }
+
+    // ─── CODE-F7 F-2: divergent-id sweep + equivalence tombstones ──────────
+    //
+    // Post-F-1 the only divergent class is >3dp labels: a pre-v18 doc for
+    // chapter 10.1234 was written under "m|10.1234" with field 10.1234,
+    // which parses to milli 10123 and renders canonically as "m|10.123".
+
+    @org.junit.Test
+    fun readMarkSweep_localDivergentDocDeletesListedIdOnly() {
+        val computed = FirebaseSyncMerge.readMarkDocIdMilli("m", 10123L)
+        org.junit.Assert.assertEquals("m|10.123", computed)
+        val decision = readMarkSweepDecision(
+            listedDocId = "m|10.1234",
+            computedDocId = computed,
+            localMarkIds = setOf(computed)
+        )
+        org.junit.Assert.assertEquals(listOf("m|10.1234"), decision.deletionIds)
+        org.junit.Assert.assertNull(decision.tombstoneKey)
+    }
+
+    @org.junit.Test
+    fun readMarkSweep_nonLocalDivergentDocDeletesBothIdsAndTombstonesCanonical() {
+        val computed = FirebaseSyncMerge.readMarkDocIdMilli("m", 10123L)
+        val decision = readMarkSweepDecision(
+            listedDocId = "m|10.1234",
+            computedDocId = computed,
+            localMarkIds = emptySet()
+        )
+        org.junit.Assert.assertEquals(listOf(computed, "m|10.1234"), decision.deletionIds)
+        org.junit.Assert.assertEquals(computed, decision.tombstoneKey)
+    }
+
+    @org.junit.Test
+    fun readMarkSweep_canonicalDocKeepsPriorBehaviour() {
+        val computed = FirebaseSyncMerge.readMarkDocIdMilli("m", 10123L)
+        val kept = readMarkSweepDecision(computed, computed, setOf(computed))
+        org.junit.Assert.assertTrue(kept.deletionIds.isEmpty())
+        org.junit.Assert.assertNull(kept.tombstoneKey)
+        val swept = readMarkSweepDecision(computed, computed, emptySet())
+        org.junit.Assert.assertEquals(listOf(computed), swept.deletionIds)
+        org.junit.Assert.assertEquals(computed, swept.tombstoneKey)
+    }
+
+    @org.junit.Test
+    fun readMarkTombstone_legacyRenderingSuppressesByMilliEquivalence() {
+        val computed = FirebaseSyncMerge.readMarkDocIdMilli("m", 10123L)
+        val tombstones = FirebaseSyncMerge.newestTombstones(
+            listOf(SyncTombstone("readMarks", "m|10.1234", deletedAt = 200L))
+        )
+        org.junit.Assert.assertTrue(isReadMarkTombstoned(computed, updatedAt = 100L, tombstones))
+        // Same-pull shape: the production filters drop the parsed remote
+        // mark before applyTombstones + reinsert, so nothing resurrects.
+        val remoteMarks = listOf(computed to 100L)
+        val survivors = remoteMarks.filterNot { (id, readAt) -> isReadMarkTombstoned(id, readAt, tombstones) }
+        org.junit.Assert.assertTrue(survivors.isEmpty())
+    }
+
+    @org.junit.Test
+    fun readMarkTombstone_equivalenceRespectsTimeMangaAndMilli() {
+        val computed = FirebaseSyncMerge.readMarkDocIdMilli("m", 10123L)
+        // Exact-string tombstone still suppresses (prior behaviour).
+        val exact = FirebaseSyncMerge.newestTombstones(
+            listOf(SyncTombstone("readMarks", computed, deletedAt = 200L))
+        )
+        org.junit.Assert.assertTrue(isReadMarkTombstoned(computed, 100L, exact))
+        // Older legacy tombstone does not suppress a newer mark.
+        val older = FirebaseSyncMerge.newestTombstones(
+            listOf(SyncTombstone("readMarks", "m|10.1234", deletedAt = 50L))
+        )
+        org.junit.Assert.assertFalse(isReadMarkTombstoned(computed, 100L, older))
+        // Different milli or different manga does not suppress.
+        val otherMilli = FirebaseSyncMerge.newestTombstones(
+            listOf(SyncTombstone("readMarks", "m|10.124", deletedAt = 200L))
+        )
+        org.junit.Assert.assertFalse(isReadMarkTombstoned(computed, 100L, otherMilli))
+        val otherManga = FirebaseSyncMerge.newestTombstones(
+            listOf(SyncTombstone("readMarks", "x|10.1234", deletedAt = 200L))
+        )
+        org.junit.Assert.assertFalse(isReadMarkTombstoned(computed, 100L, otherManga))
+        // Malformed computed id never matches by equivalence.
+        org.junit.Assert.assertFalse(isReadMarkTombstoned("garbage", 100L, exact))
     }
 
     @org.junit.Test

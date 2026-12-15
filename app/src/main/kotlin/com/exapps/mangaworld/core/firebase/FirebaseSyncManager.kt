@@ -334,7 +334,7 @@ class FirebaseSyncManager @Inject constructor(
             // FS-7: read marks ride along (union — read is monotonic; unmarks
             // arrive as tombstones and are filtered here).
             val parsedReadMarks = readMarks.mapNotNull { parseReadMark(it) }
-                .filterNot { (id, _, readAt) -> isTombstoned("readMarks", id, readAt, tombstones) }
+                .filterNot { (id, _, readAt) -> isReadMarkTombstoned(id, readAt, tombstones) }
             // U-11: one Room transaction for the whole multi-table apply — a
             // crash mid-apply must not leave torn state the next push uploads.
             database.withTransaction {
@@ -444,6 +444,22 @@ class FirebaseSyncManager @Inject constructor(
                         // without tombstoning (the new-keyed twin is the truth).
                         if (collection == "readerAnnotations" && key in localIds && doc.id != key) {
                             staleCloud += collection to doc.id
+                        } else if (collection == "readMarks") {
+                            // CODE-F7 F-2: readMarks parse to a computed milli id
+                            // that can differ from the listed legacy rendering
+                            // for the same chapter (e.g. >3dp labels). Decide on
+                            // the listed doc id so the divergent doc is actually
+                            // deleted instead of only the computed id (which may
+                            // not exist in the cloud) — see readMarkSweepDecision.
+                            val decision = readMarkSweepDecision(
+                                listedDocId = doc.id,
+                                computedDocId = key,
+                                localMarkIds = localIds
+                            )
+                            decision.deletionIds.forEach { staleCloud += collection to it }
+                            decision.tombstoneKey?.let { tombstoneKey ->
+                                suspendRunCatching { prefs.markSyncTombstone(collection, tombstoneKey, now) }
+                            }
                         } else if (key !in localIds) {
                             staleCloud += collection to key
                             suspendRunCatching { prefs.markSyncTombstone(collection, key, now) }
@@ -456,7 +472,10 @@ class FirebaseSyncManager @Inject constructor(
             sweep("readerAnnotations", localAnnoIds)
             sweep("readMarks", localMarkIds)
             if (staleCloud.isNotEmpty()) {
-                commitChunkedDeletes(staleCloud.map { (collection, id) -> userRef.collection(collection).document(id) })
+                // distinct: a divergent readMark deletion lists both the
+                // canonical key and the listed id, so the canonical key can
+                // appear twice when its own canonical doc is also swept.
+                commitChunkedDeletes(staleCloud.distinct().map { (collection, id) -> userRef.collection(collection).document(id) })
             }
             // Positions are fully rewritten from local (+ stale chunks removed).
             suspendRunCatching { positionSyncManager.pushLocalPositions() }
@@ -560,7 +579,7 @@ class FirebaseSyncManager @Inject constructor(
             val localMarkIds = readChapterDao.getAll()
                 .associate { FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli) to it.readAt }
             val mergedReadMarks = remoteReadMarks
-                .filterNot { (id, _, readAt) -> isTombstoned("readMarks", id, readAt, tombstones) }
+                .filterNot { (id, _, readAt) -> isReadMarkTombstoned(id, readAt, tombstones) }
             // U-11: single transaction (reads above feed the computation; the
             // writes below are atomic).
             database.withTransaction {
@@ -843,6 +862,79 @@ class FirebaseSyncManager @Inject constructor(
     private companion object {
         /** FS-12: UI-toggle pushes closer than this are coalesced (force bypasses). */
         const val PUSH_DEBOUNCE_MS = 60_000L
+    }
+}
+
+/**
+ * CODE-F7 F-2: one readMarks KEEP_LOCAL sweep decision for one listed
+ * cloud doc. [computedDocId] is the milli-canonical id parsed from the
+ * doc fields; [listedDocId] is the doc's actual id in the collection,
+ * which can be a legacy rendering of the same chapter (e.g. "m|10.1234"
+ * for milli 10123, whose canonical rendering is "m|10.123").
+ *
+ * - Equivalence class local: keep the canonical truth; collect only the
+ *   divergent listed duplicate for deletion, with no new tombstone (the
+ *   annotation-dup precedent — the canonical doc/push is the truth).
+ * - Equivalence class not local: delete the canonical key (prior
+ *   behaviour) AND the listed id when divergent, so the legacy doc is
+ *   actually removed, and tombstone the canonical key.
+ *
+ * Pure (no Firestore/Android) so the sweep logic is JVM-testable; the
+ * caller supplies the already-listed docs, so this adds no new query.
+ */
+internal data class ReadMarkSweepDecision(
+    val deletionIds: List<String>,
+    val tombstoneKey: String?
+)
+
+internal fun readMarkSweepDecision(
+    listedDocId: String,
+    computedDocId: String,
+    localMarkIds: Set<String>
+): ReadMarkSweepDecision {
+    return if (computedDocId in localMarkIds) {
+        ReadMarkSweepDecision(
+            deletionIds = if (listedDocId != computedDocId) listOf(listedDocId) else emptyList(),
+            tombstoneKey = null
+        )
+    } else {
+        ReadMarkSweepDecision(
+            deletionIds = if (listedDocId != computedDocId) {
+                listOf(computedDocId, listedDocId)
+            } else {
+                listOf(computedDocId)
+            },
+            tombstoneKey = computedDocId
+        )
+    }
+}
+
+/**
+ * CODE-F7 F-2: readMarks tombstone test by milli equivalence, not raw
+ * string. A tombstone stored under any rendering of the same
+ * (mangaId, chapter milli) — legacy Float rendering such as "m|10.1234"
+ * or the current milli rendering "m|10.123" — suppresses the mark at or
+ * before its deletion time. This closes the same-pull resurrection
+ * path: the pull/merge filters run before `applyTombstones` + reinsert,
+ * so an equivalence-tombstoned remote mark is excluded from the
+ * transaction instead of being deleted and re-inserted by it. The
+ * exact-string check runs first, preserving prior behaviour for every
+ * non-divergent pair. Pure and JVM-testable.
+ */
+internal fun isReadMarkTombstoned(
+    computedDocId: String,
+    updatedAt: Long,
+    tombstones: Map<String, SyncTombstone>
+): Boolean {
+    if (FirebaseSyncMerge.isTombstoned("readMarks", computedDocId, updatedAt, tombstones)) return true
+    val (mangaId, chapter) = FirebaseSyncMerge.parseReadMarkDocId(computedDocId) ?: return false
+    val milli = ChapterNumberMilli.fromFloat(chapter) ?: return false
+    return tombstones.values.any { tombstone ->
+        tombstone.collection == "readMarks" &&
+            tombstone.deletedAt >= updatedAt &&
+            FirebaseSyncMerge.parseReadMarkDocId(tombstone.documentId)?.let { (tombMangaId, tombChapter) ->
+                tombMangaId == mangaId && ChapterNumberMilli.fromFloat(tombChapter) == milli
+            } == true
     }
 }
 

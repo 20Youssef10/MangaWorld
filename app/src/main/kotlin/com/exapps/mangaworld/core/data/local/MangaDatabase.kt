@@ -188,11 +188,14 @@ abstract class MangaDatabase : RoomDatabase() {
                 // precision collapse via GROUP BY: read_chapters keeps MAX(readAt);
                 // reading_progress keeps the row with MAX(updatedAt) (SQLite bare-column
                 // rule: with exactly one MAX aggregate, bare columns come from the
-                // attaining row). Rows beyond +/-9e12 (incl. +/-Infinity) are dropped by
-                // the ABS guard — misparse artefacts, not chapters; the same guard is
-                // applied to reading_history in this train. Neither PK table nor
-                // reading_history has FKs in any schema version, so DROP is safe; Room
-                // runs this in a transaction.
+                // attaining row). PK-table rows beyond +/-9e12 (incl. +/-Infinity) are
+                // dropped by the ABS guard — misparse artefacts, not chapters, and
+                // the row IS the progress. reading_history instead preserves the
+                // row via CASE ... ELSE 0 (DB-F7 round-3): a beyond-guard garbage
+                // chapter must not lose the unrelated history fields, and 0 matches
+                // the tolerant missing-field default in history sync pull. Neither
+                // PK table nor reading_history has FKs in any schema version, so
+                // DROP is safe; Room runs this in a transaction.
                 db.execSQL("CREATE TABLE IF NOT EXISTS read_chapters_new (mangaId TEXT NOT NULL, chapterNumberMilli INTEGER NOT NULL, readAt INTEGER NOT NULL, PRIMARY KEY(mangaId, chapterNumberMilli))")
                 db.execSQL("INSERT INTO read_chapters_new (mangaId, chapterNumberMilli, readAt) SELECT mangaId, CAST(ROUND(chapterNumber*1000) AS INTEGER), MAX(readAt) FROM read_chapters WHERE ABS(chapterNumber) <= 9000000000000.0 GROUP BY mangaId, CAST(ROUND(chapterNumber*1000) AS INTEGER)")
                 db.execSQL("DROP TABLE read_chapters")
@@ -207,7 +210,7 @@ abstract class MangaDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_progress_mangaId ON reading_progress(mangaId)")
 
                 db.execSQL("CREATE TABLE IF NOT EXISTS reading_history_new (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, lastChapterNumberMilli INTEGER NOT NULL, lastChapterUrl TEXT NOT NULL, lastReadAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, durationMs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(mangaId))")
-                db.execSQL("INSERT INTO reading_history_new (mangaId, slug, title, coverUrl, sourceId, lastChapterNumberMilli, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) SELECT mangaId, slug, title, coverUrl, sourceId, CAST(ROUND(lastChapterNumber*1000) AS INTEGER), lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs FROM reading_history WHERE ABS(lastChapterNumber) <= 9000000000000.0")
+                db.execSQL("INSERT INTO reading_history_new (mangaId, slug, title, coverUrl, sourceId, lastChapterNumberMilli, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) SELECT mangaId, slug, title, coverUrl, sourceId, CASE WHEN ABS(lastChapterNumber) <= 9000000000000.0 THEN CAST(ROUND(lastChapterNumber*1000) AS INTEGER) ELSE 0 END, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs FROM reading_history")
                 db.execSQL("DROP TABLE reading_history")
                 db.execSQL("ALTER TABLE reading_history_new RENAME TO reading_history")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_lastReadAt ON reading_history(lastReadAt)")

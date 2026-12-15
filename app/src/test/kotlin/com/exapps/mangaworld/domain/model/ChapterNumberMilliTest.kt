@@ -113,4 +113,72 @@ class ChapterNumberMilliTest {
             )
         }
     }
+
+    // CODE-F7 F-1/F-4: milli / 1000f converted the Long to Float first, which
+    // is lossy above 2^24 milli (chapter 16777.216). The Double-division form
+    // must reproduce the Float a reachable milli came from. Expected values
+    // below are the correctly rounded binary32 of milli/1000 (probe-checked);
+    // each labelled case diverged under the old Long->Float-then-divide form.
+    @Test
+    fun toFloat_boundaryAroundTwoPow24Milli() {
+        val cases = listOf(
+            16777215L to 16777.21484375f,   // 2^24 - 1: exact under both forms
+            16777216L to 16777.216796875f,  // 2^24
+            16777217L to 16777.216796875f,  // same Float: spacing is 2 milli here
+            16777219L to 16777.21875f,      // old form gave 16777.220703125f
+            16777501L to 16777.501953125f   // old form gave 16777.5f
+        )
+        cases.forEach { (milli, expected) ->
+            assertEquals(
+                "toFloat($milli)",
+                expected.toBits(),
+                ChapterNumberMilli.toFloat(milli).toBits()
+            )
+        }
+        // Below/at the spacing boundary the landing milli round-trips exactly;
+        // 16777219 is the first milli above 2^24 whose old rendering drifted.
+        assertMilli(16777215L, ChapterNumberMilli.fromFloat(ChapterNumberMilli.toFloat(16777215L)))
+        assertMilli(16777219L, ChapterNumberMilli.fromFloat(ChapterNumberMilli.toFloat(16777219L)))
+    }
+
+    @Test
+    fun toFloat_dateShapedFloatsRoundTripThroughMilli() {
+        // Date-shaped integers are the reader-fallback misparse class. The
+        // first three diverged under the old form (e.g. 20240000f rendered
+        // back as 20239998f); 20240101f itself is not representable in
+        // binary32 and snaps to 20240100f before conversion, so the identity
+        // is pinned against the snapped value that actually arrives.
+        val floats = listOf(20240000f, 20240086f, 20240170f, 20240101f, -20240000f)
+        floats.forEach { f ->
+            val milli = ChapterNumberMilli.fromFloat(f)!!
+            assertEquals(
+                "dateShaped roundTrip($f via $milli)",
+                f.toBits(),
+                ChapterNumberMilli.toFloat(milli).toBits()
+            )
+        }
+        assertMilli(20240100000L, ChapterNumberMilli.fromFloat(20240101f))
+    }
+
+    @Test
+    fun sampledRange_floatToMilliToFloatIdentityAboveTwoPow24() {
+        // The wire-freeze invariant itself, sampled past 2^24 milli: every
+        // Float produced from a milli must render back to itself after a
+        // Float -> milli -> toFloat round trip (the landing milli may differ
+        // from the seed milli above the spacing boundary; the Float must not).
+        for (m in 0..20_000_000 step 137) {
+            val f = ChapterNumberMilli.toFloat(m.toLong())
+            assertTrue(
+                "floatIdentity($m)",
+                ChapterNumberMilli.toFloat(ChapterNumberMilli.fromFloat(f)!!).toBits() == f.toBits()
+            )
+        }
+        for (m in -20_000_000..0 step 137) {
+            val f = ChapterNumberMilli.toFloat(m.toLong())
+            assertTrue(
+                "floatIdentity($m)",
+                ChapterNumberMilli.toFloat(ChapterNumberMilli.fromFloat(f)!!).toBits() == f.toBits()
+            )
+        }
+    }
 }

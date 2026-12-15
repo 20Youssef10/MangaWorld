@@ -123,9 +123,15 @@ data class OrphanSweepResult(val scanned: Int, val deleted: Int)
  * `recoverOrphanTasks()` and ahead of
  * `firebaseStartupCoordinator.initialize()`, so the status snapshot
  * read here is post-recovery truth. Each directory is re-classified
- * against FRESH DB reads immediately before its delete (a worker or
- * enqueue that landed mid-sweep wins over the stale classification);
- * deletion itself goes through the descent-guarded
+ * immediately before its delete against a FRESH task-status read plus
+ * a re-parsed sidecar (a worker or enqueue that landed mid-sweep wins
+ * over the stale classification); the `downloaded_manga` id set is
+ * hoisted to one snapshot taken before the loop (CODE-F7 F-6) because
+ * every concurrent writer that can attach a downloaded row during
+ * this boot window writes/keeps a non-cancelled task row first (the
+ * enqueue ordering: task upsert precedes the downloaded-row upsert),
+ * so the fresh task recheck still closes that race. Deletion itself
+ * goes through the descent-guarded
  * `DownloadStorage.deleteMangaDirectories`. Failures propagate to the
  * call site's `suspendRunCatching` — the sweep never crashes boot.
  */
@@ -147,22 +153,28 @@ class DownloadOrphanSweeper @Inject constructor(
         }
         if (directories.isEmpty()) return@withContext OrphanSweepResult(scanned = 0, deleted = 0)
 
+        // F-6: one downloaded-ids snapshot for the whole sweep (both the
+        // initial classification and every recheck). Task statuses are NOT
+        // hoisted: they are re-read fresh per target below.
+        val downloadedSnapshot = downloadedIds()
         val targets = DownloadOrphanClassifier.orphanDirectories(
             candidates = directories.map { candidateOf(it) },
-            downloadedMangaIds = downloadedIds(),
+            downloadedMangaIds = downloadedSnapshot,
             taskStatusesByMangaId = taskStatuses()
         )
         var deleted = 0
         targets.forEach { directoryName ->
             val dir = directories.firstOrNull { it.name == directoryName } ?: return@forEach
-            // Re-check against fresh reads right before deleting: a
-            // download enqueued (row written before its worker, by
-            // construction) or a worker-claimed task landing during
-            // the sweep must keep its directory. The re-parse also
-            // catches a directory replaced since enumeration.
+            // Re-check right before deleting: a download enqueued (task row
+            // written before its worker and before its downloaded row, by
+            // construction) or a worker-claimed task landing during the
+            // sweep must keep its directory, so the task-status read stays
+            // fresh per target even though downloaded ids are hoisted. The
+            // sidecar re-parse also catches a directory replaced since
+            // enumeration.
             val stillOrphan = DownloadOrphanClassifier.orphanDirectories(
                 candidates = listOf(candidateOf(dir)),
-                downloadedMangaIds = downloadedIds(),
+                downloadedMangaIds = downloadedSnapshot,
                 taskStatusesByMangaId = taskStatuses()
             ).contains(directoryName)
             if (!stillOrphan) return@forEach

@@ -91,6 +91,69 @@ class MigrationDeviceTest {
         db.close()
     }
 
+    // DB-F7 F-1 (round 3): strict hops against the committed 17.json/18.json
+    // assets (genuine KSP exports, present at HEAD). These pin column types,
+    // NOT NULL, dflt_value and PK composition via Room TableInfo validation —
+    // the hand-built tests below assert names/values only. Hand-built tests
+    // are kept: they cover fixture cohorts (ALTER-appended column order,
+    // DEFAULT-0 readAt, beyond-guard rows) a schema-asset DB cannot express.
+
+    @Test
+    fun migrate16to17_strictValidationAgainstCommitted17() {
+        helper.createDatabase("mig16strict", 16).apply {
+            execSQL("INSERT INTO favorites (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters, readingStatus, isFavorite) VALUES ('m16s','s16s','T16S','https://example.com/a.jpg','hijala',10,2,9,'reading',1)")
+            execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('m16s','s16s','T16S','https://example.com/a.jpg','hijala',2.5,'https://example.com/ch2',11,2,9,42)")
+            execSQL("INSERT INTO download_tasks (id, mangaId, mangaTitle, chapterUrl, chapterTitle, sourceId, mangaSlug, batchId, wifiOnly, targetDir, referer, pagesJson, status, progress, totalPages, downloadedPages, retries, failureNotified, errorMessage, createdAt, updatedAt) VALUES ('t16s','m16s','T16S','https://example.com/ch1','Ch 1','hijala','s16s',NULL,1,'/tmp/t16s','', '[]','queued',0.0,12,3,0,0,NULL,10,11)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig16strict", 17, true, MangaDatabase.MIGRATION_16_17)
+        db.query("SELECT readingStatus, isFavorite FROM favorites WHERE mangaId = 'm16s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals("reading", cur.getString(0))
+            assertEquals(1, cur.getInt(1))
+        }
+        db.query("SELECT durationMs FROM reading_history WHERE mangaId = 'm16s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(42, cur.getInt(0))
+        }
+        db.query("SELECT wifiOnly, failureNotified FROM download_tasks WHERE id = 't16s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(1, cur.getInt(0))
+            assertEquals(0, cur.getInt(1))
+        }
+        db.close()
+    }
+
+    @Test
+    fun migrate17to18_strictValidationAgainstCommitted18() {
+        helper.createDatabase("mig17strict", 17).apply {
+            execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m17s',2.5,7)")
+            execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m17s',2.5,3,9,8)")
+            execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('m17s','s17s','T17S','https://example.com/a.jpg','hijala',2.5,'https://example.com/ch2',11,2,9,42)")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate("mig17strict", 18, true, MangaDatabase.MIGRATION_17_18)
+        db.query("SELECT chapterNumberMilli, readAt FROM read_chapters WHERE mangaId = 'm17s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(2500L, cur.getLong(0))
+            assertEquals(7L, cur.getLong(1))
+        }
+        db.query("SELECT chapterNumberMilli, currentPage, totalPages FROM reading_progress WHERE mangaId = 'm17s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(2500L, cur.getLong(0))
+            assertEquals(3, cur.getInt(1))
+            assertEquals(9, cur.getInt(2))
+        }
+        // Shape-only change under DB-F7 F-2 (row-preserving CASE): strict
+        // validation against 18.json is unaffected by the SELECT expression.
+        db.query("SELECT lastChapterNumberMilli, durationMs FROM reading_history WHERE mangaId = 'm17s'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(2500L, cur.getLong(0))
+            assertEquals(42L, cur.getLong(1))
+        }
+        db.close()
+    }
+
     @Test
     fun migration8to9_indexGuardDoesNotCrashOnPreBatchSchema() {
         // Direct guard check: a v8 database predates batchId/download_batches,
@@ -191,9 +254,9 @@ class MigrationDeviceTest {
     }
 
     /**
-     * U-08 completion: run the FULL 8→16 chain step-by-step. Room's
+     * U-08 completion: run the FULL 8→18 chain step-by-step. Room's
      * `runMigrationsAndValidate` compares the resulting schema against the
-     * committed 16.json, but migrations 10_11→13_14 `ADD COLUMN ... DEFAULT`
+     * committed 18.json, but migrations 10_11→13_14 `ADD COLUMN ... DEFAULT`
      * which SQLite records as `dflt_value` while the Room export carries no
      * `defaultValue` (Room-canonical catch — `@ColumnInfo(defaultValue=...)`
      * is absent codebase-wide).
@@ -218,18 +281,17 @@ class MigrationDeviceTest {
      * 49389878135.
      */
     @Test
-    fun migrate8to16_fullChainSurvivesSeedData() {
-        // Stepwise migration over the committed 8..16 JSONs. `validateDropped`
-        // is false for the ALTER steps because SQLite persists the migration's
-        // DEFAULT clause (`dflt_value`) which Room's exported schema does not
-        // carry (see KDoc): strict comparison would fail on the export format,
-        // not on real drift — so behaviour (rows + tables) is asserted instead.
-        // Pinned at 16 by design: this test validates against committed
-        // JSON assets. 17.json has since been committed verbatim from CI
-        // transition run 49412124002's room-schemas artifact, so extending
-        // the final hop to 17 here is now possible (optional follow-up);
-        // the 16→17 hop remains covered instead by the hand-built
-        // migration16to17_* test below, which needs no 17.json asset.
+    fun migrate8to18_fullChainSurvivesSeedData() {
+        // Stepwise migration over the committed 8..18 JSONs. `validateDropped`
+        // is false for the intermediate ALTER steps because SQLite persists
+        // the migration's DEFAULT clause (`dflt_value`) and the intermediate
+        // assets 8..13/15 are hand-derived (fidelity limit documented in the
+        // KDoc above): strict intermediate comparison would test fixture
+        // fidelity, not migration correctness. The final hop validates
+        // strictly against genuine 18.json — by then the 16_17/17_18
+        // recreations have converged every ALTER-default and column-order
+        // cohort onto the exported shape (DB-F7 round-3 F-1 unpinning; the
+        // chain previously terminated strict at 16).
         helper.createDatabase("mig8", 8).apply {
             execSQL("INSERT INTO favorites (mangaId, slug, title, coverUrl, sourceId, addedAt, readChapters, totalChapters) VALUES ('m3','s3','T3','https://example.com/c.jpg','hijala',3,0,0)")
             execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters) VALUES ('m3','s3','T3','https://example.com/c.jpg','hijala',2.5,'https://example.com/ch2',4,1,9)")
@@ -243,7 +305,9 @@ class MigrationDeviceTest {
             11 to MangaDatabase.MIGRATION_11_12,
             12 to MangaDatabase.MIGRATION_12_13,
             13 to MangaDatabase.MIGRATION_13_14,
-            14 to MangaDatabase.MIGRATION_14_15
+            14 to MangaDatabase.MIGRATION_14_15,
+            15 to MangaDatabase.MIGRATION_15_16,
+            16 to MangaDatabase.MIGRATION_16_17
         )
         for ((from, mig) in steps) {
             // MigrationTestHelper: the DB file is NAMED by the database name,
@@ -252,7 +316,7 @@ class MigrationDeviceTest {
             // ALTER-with-DEFAULT steps (SQLite dflt_value vs Room export).
             helper.runMigrationsAndValidate("mig8", from + 1, false, mig).close()
         }
-        val out = helper.runMigrationsAndValidate("mig8", 16, true, MangaDatabase.MIGRATION_15_16)
+        val out = helper.runMigrationsAndValidate("mig8", 18, true, MangaDatabase.MIGRATION_17_18)
         out.query("SELECT COUNT(*) FROM favorites").use { cur ->
             cur.moveToFirst()
             assertEquals(1, cur.getInt(0))
@@ -264,6 +328,15 @@ class MigrationDeviceTest {
         out.query("SELECT COUNT(*) FROM read_chapters").use { cur ->
             cur.moveToFirst()
             assertEquals(1, cur.getInt(0))
+        }
+        // F7 conversion survived the whole sequential chain in one database.
+        out.query("SELECT chapterNumberMilli FROM read_chapters WHERE mangaId = 'm3'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(2500L, cur.getLong(0))
+        }
+        out.query("SELECT lastChapterNumberMilli FROM reading_history WHERE mangaId = 'm3'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(2500L, cur.getLong(0))
         }
         out.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('download_batches','home_cache','plugin_index')").use { cur ->
             val tables = mutableListOf<String>()
@@ -415,12 +488,28 @@ class MigrationDeviceTest {
         db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', -1.5, 13)")
         db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('m', 20240101.0, 14)")
         db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 10.5, 3, 20, 100)")
-        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 10.500000953674316, 9, 20, 200)")
+        // Differing totalPages (20 vs 10) on the collapse pair: the survivor
+        // assertion below can then distinguish a whole newest row from a
+        // per-column-MAX Franken-row (DB-F7 F-3.4).
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 10.500000953674316, 9, 10, 200)")
         db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 2.5, 1, 9, 5)")
         db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 7.5, 1, 9, 50)")
         db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('m', 7.500000953674316, 2, 9, 50)")
         db17.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('m','s','T','https://example.com/a.jpg','hijala',2.5,'https://example.com/ch2',11,2,9,42)")
         db17.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('m2','s2','T2','https://example.com/b.jpg','hijala',10.100000381469727,'https://example.com/ch10',12,3,9,7)")
+        // DB-F7 F-2/F-3.3 cohorts. -0.0: SQLite treats -0.0 == +0.0 for the
+        // source PK, so +0.0 and -0.0 cannot coexist for one manga (the +0.0
+        // row for 'm' above is the separate-manga case); the positive
+        // collapsing neighbour 0.0004 rounds to milli 0 as well, so the pair
+        // must collapse to one milli-0 row, newest timestamp wins.
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('mzero', -0.0, 30)")
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber, readAt) VALUES ('mzero', 0.0004, 31)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('mzero', -0.0, 1, 9, 30)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('mzero', 0.0004, 2, 8, 31)")
+        // Beyond-guard history (|x| = 2e13 > 9e12): row must survive with
+        // milli 0 and every other column intact (CASE ... ELSE 0), unlike
+        // the PK tables where the row is dropped.
+        db17.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('mfar','sfar','TFar','https://example.com/far.jpg','hijala',20000000000000.0,'https://example.com/chfar',13,4,9,99)")
         MangaDatabase.MIGRATION_17_18.migrate(db17)
 
         // Converted milli values; the 10.5 collapse pair keeps MAX(readAt).
@@ -434,12 +523,29 @@ class MigrationDeviceTest {
             )
             assertEquals(6, rows.size)
         }
-        // Progress collapse keeps the MAX(updatedAt) row's page; the equal-
-        // timestamp tie pair collapses to exactly one row (page unspecified).
+        // -0.0 cohort: both neighbours collapse to a single milli-0 row.
+        db17.query("SELECT chapterNumberMilli, readAt FROM read_chapters WHERE mangaId = 'mzero'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(0L, cur.getLong(0))
+            assertEquals(31L, cur.getLong(1))
+            assertEquals(false, cur.moveToNext())
+        }
+        db17.query("SELECT chapterNumberMilli, currentPage, totalPages, updatedAt FROM reading_progress WHERE mangaId = 'mzero'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(0L, cur.getLong(0))
+            assertEquals(2, cur.getInt(1))
+            assertEquals(8, cur.getInt(2))
+            assertEquals(31L, cur.getLong(3))
+            assertEquals(false, cur.moveToNext())
+        }
+        // Progress collapse keeps the whole MAX(updatedAt) row (page 9 with
+        // ITS totalPages 10 — a per-column MAX would Franken-row totalPages
+        // 20 from the older row); the equal-timestamp tie pair collapses to
+        // exactly one row (page unspecified).
         db17.query("SELECT currentPage, totalPages, updatedAt FROM reading_progress WHERE mangaId = 'm' AND chapterNumberMilli = 10500").use { cur ->
             assertEquals(true, cur.moveToFirst())
             assertEquals(9, cur.getInt(0))
-            assertEquals(20, cur.getInt(1))
+            assertEquals(10, cur.getInt(1))
             assertEquals(200L, cur.getLong(2))
             assertEquals(false, cur.moveToNext())
         }
@@ -462,6 +568,18 @@ class MigrationDeviceTest {
         db17.query("SELECT lastChapterNumberMilli FROM reading_history WHERE mangaId = 'm2'").use { cur ->
             assertEquals(true, cur.moveToFirst())
             assertEquals(10100L, cur.getLong(0))
+        }
+        // Beyond-guard history row preserved with milli 0, other columns intact.
+        db17.query("SELECT lastChapterNumberMilli, title, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs FROM reading_history WHERE mangaId = 'mfar'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(0L, cur.getLong(0))
+            assertEquals("TFar", cur.getString(1))
+            assertEquals("https://example.com/chfar", cur.getString(2))
+            assertEquals(13L, cur.getLong(3))
+            assertEquals(4, cur.getInt(4))
+            assertEquals(9, cur.getInt(5))
+            assertEquals(99L, cur.getLong(6))
+            assertEquals(false, cur.moveToNext())
         }
         // Exact v18 column lists.
         fun columnsOf(table: String): List<String> {
@@ -492,6 +610,58 @@ class MigrationDeviceTest {
         }
         db17.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('read_chapters_new','reading_progress_new','reading_history_new')").use { cur ->
             assertFalse("recreation scratch tables must not survive the migration", cur.moveToFirst())
+        }
+        db17.close()
+        helper17.close()
+    }
+
+    @Test
+    fun migration17to18_readAtDefaultZeroCohortSurvives() {
+        // DB-F7 F-3.1/F-5: the migrated-origin v17 cohort. Devices that took
+        // MIGRATION_8_9's stale-column recreation branch carry
+        // read_chapters.readAt DEFAULT 0 physically through v17 (the entity
+        // declares no default, converging only in this migration). A row
+        // inserted omitting readAt therefore holds 0; the migration copies
+        // readAt by explicit column list into the no-default v18 table and
+        // must preserve it. Kept as its own hand-built DB so the main
+        // fixture above stays byte-faithful to committed 17.json.
+        context.deleteDatabase("mig17to18dflt")
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val cfg = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name("mig17to18dflt").callback(
+                object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(17) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE read_chapters (mangaId TEXT NOT NULL, chapterNumber REAL NOT NULL, readAt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(mangaId, chapterNumber))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_read_chapters_mangaId ON read_chapters(mangaId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_read_chapters_readAt ON read_chapters(readAt)")
+                        db.execSQL("CREATE TABLE reading_progress (mangaId TEXT NOT NULL, chapterNumber REAL NOT NULL, currentPage INTEGER NOT NULL, totalPages INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(mangaId, chapterNumber))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_progress_mangaId ON reading_progress(mangaId)")
+                        db.execSQL("CREATE TABLE reading_history (mangaId TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, coverUrl TEXT NOT NULL, sourceId TEXT NOT NULL, lastChapterNumber REAL NOT NULL, lastChapterUrl TEXT NOT NULL, lastReadAt INTEGER NOT NULL, readChapters INTEGER NOT NULL, totalChapters INTEGER NOT NULL, durationMs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(mangaId))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_lastReadAt ON reading_history(lastReadAt)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_reading_history_mangaId ON reading_history(mangaId)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, old: Int, new: Int) = Unit
+                }
+            ).build()
+        val helper17 = factory.create(cfg)
+        val db17 = helper17.writableDatabase
+        // readAt omitted on purpose: the DEFAULT 0 cohort.
+        db17.execSQL("INSERT INTO read_chapters (mangaId, chapterNumber) VALUES ('mdef', 3.5)")
+        db17.execSQL("INSERT INTO reading_progress (mangaId, chapterNumber, currentPage, totalPages, updatedAt) VALUES ('mdef', 3.5, 1, 9, 5)")
+        db17.execSQL("INSERT INTO reading_history (mangaId, slug, title, coverUrl, sourceId, lastChapterNumber, lastChapterUrl, lastReadAt, readChapters, totalChapters, durationMs) VALUES ('mdef','sdef','TDef','https://example.com/d.jpg','hijala',2.5,'https://example.com/ch2',11,2,9,42)")
+        MangaDatabase.MIGRATION_17_18.migrate(db17)
+        db17.query("SELECT chapterNumberMilli, readAt FROM read_chapters WHERE mangaId = 'mdef'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(3500L, cur.getLong(0))
+            assertEquals(0L, cur.getLong(1))
+        }
+        db17.query("SELECT chapterNumberMilli FROM reading_progress WHERE mangaId = 'mdef'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(3500L, cur.getLong(0))
+        }
+        db17.query("SELECT lastChapterNumberMilli FROM reading_history WHERE mangaId = 'mdef'").use { cur ->
+            assertEquals(true, cur.moveToFirst())
+            assertEquals(2500L, cur.getLong(0))
         }
         db17.close()
         helper17.close()

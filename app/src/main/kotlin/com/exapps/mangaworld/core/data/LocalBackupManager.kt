@@ -592,21 +592,46 @@ class LocalBackupManager @Inject constructor(
     }
 
     /**
-     * F7 backup precedence: an additive milli field wins when present
-     * (range-checked against the codec bound); otherwise the legacy numeric
-     * field is converted through the codec. Any violation throws, which the
-     * per-row runCatching at the import sites turns into a dropped row —
-     * the same contract finiteChapter had. Internal for unit tests.
+     * F7 backup precedence: an additive milli field wins when present AND
+     * well-typed (range-checked against the codec bound); otherwise the
+     * legacy numeric field is converted through the codec. A malformed-typed
+     * milli (JSON string/boolean/object/array, or a non-integral JSON number
+     * such as 10500.9) falls back to the legacy number instead of dropping
+     * the row or silently truncating the milli value — with no usable legacy
+     * field the fallback itself throws and the per-row runCatching drops
+     * only that row. An integral milli outside the codec range stays a hard
+     * drop (require below), matching the pre-F7 out-of-range contract.
+     * Internal for unit tests.
      */
     internal fun JSONObject.milliChapter(numberKey: String, milliKey: String): Long {
         if (has(milliKey) && !isNull(milliKey)) {
-            val milli = getLong(milliKey)
-            require(milli in -MAX_CHAPTER_MILLI..MAX_CHAPTER_MILLI) { "chapter milli out of range" }
-            return milli
+            val milli = integralMilliOrNull(milliKey)
+            if (milli != null) {
+                require(milli in -MAX_CHAPTER_MILLI..MAX_CHAPTER_MILLI) { "chapter milli out of range" }
+                return milli
+            }
+            // Malformed milli type/value: fall through to the legacy number.
         }
         val chapter = finiteChapter(numberKey)
         return ChapterNumberMilli.fromFloat(chapter)
             ?: throw IllegalArgumentException("chapter out of range")
+    }
+
+    /**
+     * The milli field as a Long only when it is a JSON number with an
+     * integral value. Strings (even numeric ones org.json would parse),
+     * booleans, objects and arrays are malformed-typed here; fractional
+     * numbers are malformed rather than truncated toward zero.
+     */
+    private fun JSONObject.integralMilliOrNull(milliKey: String): Long? = when (val raw = get(milliKey)) {
+        is Long -> raw
+        is Int -> raw.toLong()
+        is Double -> if (raw.isFinite() && raw == kotlin.math.floor(raw)) raw.toLong() else null
+        is Float -> {
+            val d = raw.toDouble()
+            if (d.isFinite() && d == kotlin.math.floor(d)) d.toLong() else null
+        }
+        else -> null
     }
 
     private fun JSONObject.toFavoriteEntity() = FavoriteEntity(

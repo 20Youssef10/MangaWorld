@@ -44,11 +44,13 @@ class ReadingStatsStore @Inject constructor(
          * materialise a huge map that is only filtered afterwards.
          *
          * Arithmetic: a legitimate entry is a quoted 10-char ISO key, a
-         * colon, value digits and a comma — `"2026-09-10":86400000,` is 22
-         * chars (the reading-time Long worst case at a full day per date);
-         * allowing ≤32 chars/entry for wider Int values and formatting
-         * slack, the 3665-entry ceiling needs ≈3665×32 ≈ 117k chars.
-         * 128 KiB (131072) is the round cap above that (≈35 chars/entry).
+         * colon, value digits and a comma. The widest legitimate entry is a
+         * Long.MAX daily-ms value: `"2026-09-10":9223372036854775807,` is
+         * 12+1+19+1 = 33 chars (Int entries are ≤25 chars: 12+1+10+1, plus a
+         * sign for negative values the merge clamps away). At 33 chars/entry
+         * the 3665-entry ceiling needs 3665×33 = 120,945 chars (≈121k, plus
+         * braces) < 128 KiB. 128 KiB (131072) is the round cap above that
+         * (≈35 chars/entry), leaving ~10k chars of slack.
          * App-written blobs are compact (see [mapToJson]) and boot pruning
          * normally keeps ~60 days, so legitimate input sits far below it.
          */
