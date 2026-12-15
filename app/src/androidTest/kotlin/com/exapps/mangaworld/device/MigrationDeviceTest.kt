@@ -377,8 +377,8 @@ class MigrationDeviceTest {
         // MIGRATION_17_18 directly and asserts converted milli values, the
         // newest-wins duplicate collapse, the reading_history conversion,
         // and PK/index presence, rather than relying on MigrationTestHelper
-        // strict validation against 18.json (pending at the transition
-        // commit; it arrives verbatim from the CI room-schemas artifact).
+        // strict validation against 18.json (committed verbatim from CI
+        // transition run 49431345500's room-schemas artifact).
         // Hand-create the v17 tables exactly as committed 17.json's createSql
         // does (chapterNumber REAL / lastChapterNumber REAL), seed rows,
         // run MIGRATION_17_18 directly, and assert.

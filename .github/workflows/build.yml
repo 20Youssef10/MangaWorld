@@ -373,6 +373,12 @@ jobs:
       # step failed red by design while the always() upload published it
       # for verbatim commit. 17.json has since been committed verbatim
       # from that run's room-schemas artifact.
+      # v18 transition: the same cycle repeated in run 49431345500 —
+      # 18.json did not exist in the checkout yet, rm -f was a no-op, KSP
+      # created it, and the drift step failed red by design (untracked
+      # 18.json) while the always() upload published it for verbatim
+      # commit. 18.json has since been committed verbatim from that run's
+      # room-schemas artifact.
       - name: Generate Room Schemas
         run: |
           set -euo pipefail
