@@ -69,6 +69,7 @@ class AppPreferences @Inject constructor(
         val KEY_PENDING_SWITCH_FROM_UID = stringPreferencesKey("pending_switch_from_uid")
         val KEY_PENDING_SWITCH_TO_UID = stringPreferencesKey("pending_switch_to_uid")
         val KEY_PENDING_SWITCH_REQUESTED_AT = longPreferencesKey("pending_switch_requested_at_ms")
+        val KEY_PENDING_GATE_UID = stringPreferencesKey("pending_gate_uid")
 
         val KEY_READER_MODE = stringPreferencesKey("reader_mode")
         val KEY_BRIGHTNESS = floatPreferencesKey("brightness")
@@ -98,13 +99,19 @@ class AppPreferences @Inject constructor(
     }
 
     /**
-     * Uniform corruption policy (M-11): a corrupt/unreadable DataStore file
-     * degrades to empty preferences (and therefore to the documented
-     * defaults below) instead of throwing into every collector. Logged
-     * through the same `android.util.Log` sink this file already uses for
-     * corrupt tombstone blobs (see [decodeSyncTombstones]).
+     * Uniform corruption policy (M-11), with the ACC-11 fail-closed carve-out:
+     * a corrupt/unreadable DataStore file degrades to empty preferences (and
+     * therefore to the documented defaults below) instead of throwing into
+     * every collector — EXCEPT the biometric lock, which must never fail
+     * open. On corruption the emitted sentinel carries
+     * [KEY_BIOMETRIC_LOCK] = true, so a damaged store locks the app (the
+     * device credential unlocks it; a healthy store that never enabled the
+     * lock still reads false). Logged through the same `android.util.Log`
+     * sink this file already uses for corrupt tombstone blobs (see
+     * [decodeSyncTombstones]).
      */
-    private val safeData: Flow<Preferences> = dataStore.data.catchCorruptionToEmpty("AppPreferences")
+    private val safeData: Flow<Preferences> =
+        dataStore.data.catchCorruptionToBiometricLocked("AppPreferences")
 
     val appSettings: Flow<AppSettings> = safeData
         .map { prefs ->
@@ -356,6 +363,22 @@ class AppPreferences @Inject constructor(
         )
     }
 
+    /**
+     * ACC-01 push-suppression mirror: the uid whose account-switch gate is
+     * still pending (set by FirebaseStartupCoordinator's collector from
+     * its StateFlow). FirebaseSyncManager refuses push/merge for any OTHER
+     * uid while this is present, covering worker/voluntary lanes that run
+     * before the interactive gate completes. Null = no gate pending.
+     */
+    val pendingGateUid: Flow<String?> = safeData.map { it[KEY_PENDING_GATE_UID] }
+
+    suspend fun setPendingGateUid(uid: String?) {
+        dataStore.edit { prefs ->
+            if (uid.isNullOrBlank()) prefs.remove(KEY_PENDING_GATE_UID)
+            else prefs[KEY_PENDING_GATE_UID] = uid
+        }
+    }
+
     /** E-5: drop the pending-switch marker (answered, or switch completed). */
     suspend fun clearPendingAccountSwitchConfirmation() {
         dataStore.edit { prefs ->
@@ -383,15 +406,20 @@ class AppPreferences @Inject constructor(
      *
      * Deliberately preserved (device-local, never reset here):
      * `KEY_BIOMETRIC_LOCK` and `KEY_SHOW_LIBRARY_PUBLIC`. Removing the
-     * biometric key would materialise its fail-open flow default (lock
-     * off) for the incoming account. `KEY_SECURE_READER` is NOT
+     * biometric key would materialise its flow default (lock off on a
+     * healthy store) for the incoming account. `KEY_SECURE_READER` is NOT
      * preserved (Round-3 C L-2): unlike biometric it is a synced
      * user-doc field, and the reset runs before first merge, so the
      * new account's doc restores it before any push. Also preserved
      * by omission: onboarding, download/notification toggles sync never
      * carries, tap actions, `reading_list_status`, `favorite_genres`,
-     * `last_source_id`, `cookie_*` session cookies and `notif_source_*`
-     * toggles (all device-local state, see the remove list).
+     * `last_source_id` and `notif_source_*` toggles (all device-local
+     * state, see the remove list).
+     *
+     * ACC-06: every `cookie_*` key IS removed (it was previously
+     * preserved by omission). Site session cookies — including any
+     * logged-in source session in plaintext DataStore — belong to the
+     * outgoing account and must not survive into the next one.
      *
      * There is no stored fingerprint key to clear: the push fingerprint
      * (`FirebaseSyncManager.lastLocalFingerprint`) is in-memory only and
@@ -575,6 +603,28 @@ internal fun Flow<Preferences>.catchCorruptionToEmpty(tag: String): Flow<Prefere
         }
     }
 
+/**
+ * ACC-11 fail-closed variant: identical to [catchCorruptionToEmpty] except
+ * the emitted sentinel enables the biometric lock. A corrupt store must
+ * never silently disable a security control (the empty-preferences default
+ * for `biometric_lock` is false, which unlocked the app on corruption and
+ * kept it unlocked until backgrounding). Trade-off, chosen by the verifier
+ * as the smallest fix: a never-enabled user whose store corrupts is locked
+ * once and unlocks via the device credential. A healthy store is untouched
+ * (absent key still means never-enabled = false).
+ */
+internal fun Flow<Preferences>.catchCorruptionToBiometricLocked(tag: String): Flow<Preferences> =
+    catch { cause ->
+        if (cause is IOException) {
+            runCatching {
+                android.util.Log.w(tag, "DataStore read failed, emitting biometric-locked sentinel: ${cause.message}")
+            }
+            emit(preferencesOf(AppPreferences.KEY_BIOMETRIC_LOCK to true))
+        } else {
+            throw cause
+        }
+    }
+
 // ─── M-1 account-switch reset key list ───────────────────────────────────────
 // Top-level on MutablePreferences so the exact removed/preserved key sets are
 // unit-testable on the JVM (the DataStore wrapper itself is not).
@@ -586,6 +636,9 @@ internal fun Flow<Preferences>.catchCorruptionToEmpty(tag: String): Flow<Prefere
  * device-local keys deliberately preserved by omission here.
  */
 internal fun MutablePreferences.removeAccountScopedSettings() {
+    // ACC-06: site session cookies (cookie_*) are per-account bearer state;
+    // none may survive a switch/sign-out reset into the next account.
+    asMap().keys.filter { it.name.startsWith("cookie_") }.forEach { remove(it) }
     // Sync watermarks + per-account sync state.
     remove(AppPreferences.KEY_SETTINGS_APPLIED_AT)
     remove(AppPreferences.KEY_SETTINGS_READER_APPLIED_AT)

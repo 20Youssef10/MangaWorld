@@ -395,6 +395,32 @@ class BackupMergeLogicTest {
         assertTrue(stats.parseDailyStats("[]", "[]").isEmpty())
     }
 
+    // ACC-08: the pure reset key list removes totals, streaks, last-read
+    // date and both daily blobs — every flow then reads its zero default,
+    // so nothing of the outgoing account can display or push onwards.
+    @Test
+    fun removeReadingStats_clearsTotalsStreaksAndDailyMaps() {
+        val prefs = androidx.datastore.preferences.core.preferencesOf(
+            ReadingStatsStore.totalReadingTimeKey to 123_456L,
+            ReadingStatsStore.dailyPagesKey to """{"2026-09-10":7}""",
+            ReadingStatsStore.dailyTimeKey to """{"2026-09-10":5000}""",
+            ReadingStatsStore.lastReadDateKey to "2026-09-10",
+            ReadingStatsStore.currentStreakKey to 4,
+            ReadingStatsStore.longestStreakKey to 9,
+            ReadingStatsStore.totalMangaReadKey to 42
+        ).toMutablePreferences()
+
+        prefs.removeReadingStats()
+
+        assertNull(prefs[ReadingStatsStore.totalReadingTimeKey])
+        assertNull(prefs[ReadingStatsStore.dailyPagesKey])
+        assertNull(prefs[ReadingStatsStore.dailyTimeKey])
+        assertNull(prefs[ReadingStatsStore.lastReadDateKey])
+        assertNull(prefs[ReadingStatsStore.currentStreakKey])
+        assertNull(prefs[ReadingStatsStore.longestStreakKey])
+        assertNull(prefs[ReadingStatsStore.totalMangaReadKey])
+    }
+
     @Test
     fun mergeLastReadDate_picksLaterDate() {
         assertEquals("2026-09-12", stats.mergeLastReadDate("2026-09-10", "2026-09-12"))

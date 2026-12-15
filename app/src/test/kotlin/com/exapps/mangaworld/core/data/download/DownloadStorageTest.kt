@@ -311,6 +311,62 @@ class DownloadStorageTest {
         }
     }
 
+    // DB-07: additive ownerUid sidecar stamp — enriches an existing
+    // sidecar preserving other fields; unknown/missing reads as null and
+    // is never a "mismatch" (positive identification only).
+    @Test
+    fun ownerUidStampPreservesSidecarFieldsAndMismatchIsPositiveOnly() {
+        val root = temporaryDirectory()
+        try {
+            val mangaDir = File(root, "manga_a").apply { mkdirs() }
+            // No sidecar: no stamp lands, nothing is created.
+            assertEquals(null, DownloadStorage.readOwnerUid(mangaDir))
+            assertTrue(!DownloadStorage.stampOwnerUid(mangaDir, "uA"))
+            assertTrue(!File(mangaDir, "metadata.json").exists())
+
+            File(mangaDir, "metadata.json").writeText(
+                """{"mangaId":"azora_solo","source":"azora","title":"Solo"}"""
+            )
+            assertTrue(DownloadStorage.stampOwnerUid(mangaDir, "uA"))
+            assertEquals("uA", DownloadStorage.readOwnerUid(mangaDir))
+            val stamped = org.json.JSONObject(File(mangaDir, "metadata.json").readText())
+            assertEquals("azora_solo", stamped.getString("mangaId"))
+            assertEquals("Solo", stamped.getString("title"))
+
+            assertTrue(DownloadStorage.ownerUidMismatch(mangaDir, "uB"))
+            assertTrue(!DownloadStorage.ownerUidMismatch(mangaDir, "uA"))
+            assertTrue(!DownloadStorage.ownerUidMismatch(mangaDir, null))
+            assertTrue(!DownloadStorage.ownerUidMismatch(mangaDir, ""))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // DB-07: the pending-delete store round-trips the additive third
+    // (ownerUid) column, and legacy two-column lines still read (null).
+    @Test
+    fun pendingDeleteOwnerColumnRoundTripsAndLegacyLinesRead() {
+        val root = temporaryDirectory()
+        try {
+            val store = File(root, "pending.txt")
+            DownloadStorage.recordPendingDeletes(
+                store, root,
+                listOf(DownloadStorage.PendingDeleteEntry(100L, "manga_a", "uA"))
+            )
+            val read = DownloadStorage.readPendingDeletes(store, root)
+            assertEquals(1, read.size)
+            assertEquals("uA", read.single().ownerUid)
+
+            // Legacy two-column line hand-written into the store.
+            store.writeText("50\tmanga_b\n")
+            val legacy = DownloadStorage.readPendingDeletes(store, root)
+            assertEquals(listOf("manga_b"), legacy.map { it.directoryName })
+            assertEquals(null, legacy.single().ownerUid)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun temporaryDirectory(): File = File(
         System.getProperty("java.io.tmpdir"),
         "mangaworld-download-test-${System.nanoTime()}"

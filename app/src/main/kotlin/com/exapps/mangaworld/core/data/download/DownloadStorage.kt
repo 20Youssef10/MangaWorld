@@ -347,6 +347,82 @@ internal object DownloadStorage {
     private fun isDescendant(parent: File, child: File): Boolean =
         child.toPath().startsWith(parent.toPath()) && child != parent
 
+    // ─── DB-07 ownerUid sidecar stamp (additive) ──────────────────────────
+    //
+    // Downloaded manga directories are keyed by mangaId-derived names only,
+    // so dual-read resolution cannot tell WHICH account downloaded the
+    // pages in a directory. The additive `ownerUid` field in the existing
+    // `metadata.json` sidecar stamps the downloading account: readers
+    // (the pending-delete lane in particular) skip a directory whose stamp
+    // does not match the account the deletion was captured for — a
+    // re-download under the new account restamps it, and deleting it
+    // would destroy the new account's pages.
+    //
+    // Reach within this file: [stampOwnerUid] only ENRICHES an existing,
+    // parseable sidecar (temp+rename, every other field preserved); it
+    // never creates one, so an unstamped legacy directory reads as unknown
+    // (null) and existing guards apply unchanged. The persist-path call
+    // sites that write the sidecar (`DownloadQueueManager` download path,
+    // the import flow) are outside this file's Wave-2A slice — they adopt
+    // [stampOwnerUid] when they next touch metadata; until then the read
+    // side is inert for unstamped directories by design.
+
+    const val METADATA_FILE_NAME = "metadata.json"
+    const val OWNER_UID_KEY = "ownerUid"
+
+    /** Bounded sidecar parse (length pre-check, mirror of the sweep cap). */
+    private fun readMetadataJson(mangaDir: File): org.json.JSONObject? {
+        val metadataFile = File(mangaDir, METADATA_FILE_NAME)
+        if (!metadataFile.isFile || metadataFile.length() > MAX_METADATA_BYTES) return null
+        return runCatching {
+            org.json.JSONObject(metadataFile.readText())
+        }.getOrNull()
+    }
+
+    /** The stamped downloading account, or null (absent/malformed/oversized sidecar). */
+    fun readOwnerUid(mangaDir: File): String? =
+        readMetadataJson(mangaDir)?.optString(OWNER_UID_KEY, "")?.takeIf { it.isNotBlank() }
+
+    /**
+     * True only on POSITIVE mismatch: a stamp exists, [expectedOwnerUid]
+     * is known, and the two differ. Unknown on either side is never a
+     * mismatch — callers fall back to their existing guards.
+     */
+    fun ownerUidMismatch(mangaDir: File, expectedOwnerUid: String?): Boolean {
+        if (expectedOwnerUid.isNullOrBlank()) return false
+        val stamped = readOwnerUid(mangaDir) ?: return false
+        return stamped != expectedOwnerUid
+    }
+
+    /**
+     * Stamp [ownerUid] into an existing sidecar, preserving every other
+     * field (temp sibling + rename, like the pending-delete store).
+     * Returns false — writing nothing — when the sidecar is absent,
+     * malformed, oversized, or the stamp cannot land.
+     */
+    fun stampOwnerUid(mangaDir: File, ownerUid: String): Boolean {
+        if (ownerUid.isBlank()) return false
+        val metadataFile = File(mangaDir, METADATA_FILE_NAME)
+        val json = readMetadataJson(mangaDir) ?: return false
+        json.put(OWNER_UID_KEY, ownerUid)
+        return runCatching {
+            val tmp = File(metadataFile.parentFile, "$METADATA_FILE_NAME.tmp")
+            tmp.writeText(json.toString(2))
+            if (tmp.renameTo(metadataFile)) {
+                true
+            } else {
+                metadataFile.writeText(json.toString(2))
+                tmp.delete()
+                true
+            }
+        }.getOrElse {
+            runCatching {
+                android.util.Log.w("DownloadStorage", "ownerUid stamp failed (name hash ${mangaDir.name.hashCode()})")
+            }
+            false
+        }
+    }
+
     // ─── Pending-delete store (account-switch file cleanup) ───────────────
     //
     // The account-switch wipe commits its DB transaction BEFORE deleting
@@ -366,8 +442,17 @@ internal object DownloadStorage {
     // sync skips listed directories so they cannot resurrect rows this
     // session. See DownloadOrphanSweep.kt for the consumption guard.
 
-    /** One directory awaiting deletion, with its coordinator capture time. */
-    data class PendingDeleteEntry(val capturedAtMillis: Long, val directoryName: String)
+    /**
+     * One directory awaiting deletion, with its coordinator capture time.
+     * [ownerUid] (DB-07, additive, nullable) is the account the directory
+     * was captured FOR — its sidecar stamp when present, else the outgoing
+     * uid the coordinator captured under; null on legacy two-column lines.
+     */
+    data class PendingDeleteEntry(
+        val capturedAtMillis: Long,
+        val directoryName: String,
+        val ownerUid: String? = null
+    )
 
     const val PENDING_DELETE_FILE_NAME = "download-pending-deletes.txt"
 
@@ -381,10 +466,12 @@ internal object DownloadStorage {
      * failed write is logged count-only and the caller's delete attempts
      * still proceed (the metadata-inference boot lane remains as cover).
      *
-     * File format: one `<epochMillis>\t<directoryName>` line per entry.
-     * Directory names here are single segments minted by this object
-     * (control characters stripped at sanitisation), so the tab
-     * separator cannot appear inside a name minted by the coordinator.
+     * File format: one `<epochMillis>\t<directoryName>` line per entry,
+     * plus an additive third `<ownerUid>` column (DB-07) when known —
+     * two-column legacy lines still read with a null owner. Directory
+     * names here are single segments minted by this object (control
+     * characters stripped at sanitisation), so the tab separator cannot
+     * appear inside a name minted by the coordinator.
      */
     fun recordPendingDeletes(storeFile: File, downloadsRoot: File, entries: List<PendingDeleteEntry>) {
         try {
@@ -425,9 +512,17 @@ internal object DownloadStorage {
                 val separator = line.indexOf('\t')
                 if (separator <= 0) return@forEach
                 val capturedAt = line.substring(0, separator).toLongOrNull() ?: return@forEach
-                val directoryName = line.substring(separator + 1).trim()
+                val rest = line.substring(separator + 1)
+                val nameEnd = rest.indexOf('\t')
+                val directoryName = (if (nameEnd >= 0) rest.substring(0, nameEnd) else rest).trim()
+                // DB-07 additive third column; absent on legacy lines.
+                val ownerUid = if (nameEnd >= 0) {
+                    rest.substring(nameEnd + 1).trim().takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 if (!isValidPendingName(root, directoryName)) return@forEach
-                byName.putIfAbsent(directoryName, PendingDeleteEntry(capturedAt, directoryName))
+                byName.putIfAbsent(directoryName, PendingDeleteEntry(capturedAt, directoryName, ownerUid))
             }
             return byName.values.toList()
         } catch (t: Throwable) {
@@ -478,7 +573,13 @@ internal object DownloadStorage {
         }
         // Temp sibling + rename: a crash mid-write keeps the previous
         // store intact instead of truncating the only copy.
-        val text = entries.joinToString("\n") { "${it.capturedAtMillis}\t${it.directoryName}" } + "\n"
+        val text = entries.joinToString("\n") { entry ->
+            if (entry.ownerUid.isNullOrBlank()) {
+                "${entry.capturedAtMillis}\t${entry.directoryName}"
+            } else {
+                "${entry.capturedAtMillis}\t${entry.directoryName}\t${entry.ownerUid}"
+            }
+        } + "\n"
         var written = false
         runCatching {
             storeFile.parentFile?.mkdirs()
@@ -509,6 +610,9 @@ internal object DownloadStorage {
     }
 
     private const val MAX_PENDING_DELETE_BYTES = 256L * 1024L
+
+    /** DB-07 sidecar cap — mirrors DownloadOrphanSweeper.MAX_METADATA_BYTES. */
+    private const val MAX_METADATA_BYTES = 1L * 1024L * 1024L
 }
 
 /**

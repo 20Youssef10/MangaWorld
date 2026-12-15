@@ -26,15 +26,18 @@ class ReadingStatsStore @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     private val dataStore = context.readingStatsDataStore
-    private val totalReadingTimeKey = longPreferencesKey("total_reading_time_ms")
-    private val dailyPagesKey = stringPreferencesKey("daily_pages")
-    private val dailyTimeKey = stringPreferencesKey("daily_time_ms")
-    private val lastReadDateKey = stringPreferencesKey("last_read_date")
-    private val currentStreakKey = intPreferencesKey("current_streak")
-    private val longestStreakKey = intPreferencesKey("longest_streak")
-    private val totalMangaReadKey = intPreferencesKey("total_manga_read")
 
-    private companion object {
+    companion object {
+        // Internal (not private) so the pure reset helper below can name the
+        // exact key set on the JVM (ACC-08) — the DataStore itself has no
+        // JVM harness, same seam as AppPreferences.removeAccountScopedSettings.
+        internal val totalReadingTimeKey = longPreferencesKey("total_reading_time_ms")
+        internal val dailyPagesKey = stringPreferencesKey("daily_pages")
+        internal val dailyTimeKey = stringPreferencesKey("daily_time_ms")
+        internal val lastReadDateKey = stringPreferencesKey("last_read_date")
+        internal val currentStreakKey = intPreferencesKey("current_streak")
+        internal val longestStreakKey = intPreferencesKey("longest_streak")
+        internal val totalMangaReadKey = intPreferencesKey("total_manga_read")
         /** ~10 years of daily entries; boot pruning normally keeps 60 days. */
         const val MAX_DAILY_STATS_ENTRIES = 3665
 
@@ -209,6 +212,20 @@ class ReadingStatsStore @Inject constructor(
                 prefs[dailyTimeKey] = pruned.second
             }
         }
+    }
+
+    /**
+     * ACC-08: drop every account-scoped stat — totals, streaks and both
+     * daily maps. Removing the keys restores the flow defaults (0 / empty),
+     * so the outgoing account's totals can neither display under the next
+     * account nor be pushed into its cloud doc (`FirebaseSyncManager` reads
+     * the totals on every push). Called from the account-switch wipe and
+     * the sign-out store reset in `FirebaseStartupCoordinator`, next to
+     * `AppPreferences.resetAccountScopedSettings()` — pruneOldStats alone
+     * left the totals behind as accepted residue.
+     */
+    suspend fun resetAccountStats() {
+        dataStore.edit { prefs -> prefs.removeReadingStats() }
     }
 
     /** Full stats snapshot for local backup export. */
@@ -431,6 +448,22 @@ class ReadingStatsStore @Inject constructor(
         map.forEach { (k, v) -> obj.put(k, v) }
         return obj.toString()
     }
+}
+
+/**
+ * ACC-08 pure key list for [ReadingStatsStore.resetAccountStats] — removes
+ * totals, streaks, last-read date and both daily blobs so every flow reads
+ * its zero/empty default afterwards. Top-level so the exact removed set is
+ * unit-testable on a bare [MutablePreferences] (the DataStore wrapper is not).
+ */
+internal fun MutablePreferences.removeReadingStats() {
+    remove(ReadingStatsStore.totalReadingTimeKey)
+    remove(ReadingStatsStore.dailyPagesKey)
+    remove(ReadingStatsStore.dailyTimeKey)
+    remove(ReadingStatsStore.lastReadDateKey)
+    remove(ReadingStatsStore.currentStreakKey)
+    remove(ReadingStatsStore.longestStreakKey)
+    remove(ReadingStatsStore.totalMangaReadKey)
 }
 
 data class DailyStat(

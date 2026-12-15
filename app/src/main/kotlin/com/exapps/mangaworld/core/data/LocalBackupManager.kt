@@ -142,18 +142,34 @@ class LocalBackupManager @Inject constructor(
      * Retention: prunes files older than 7 days by the epoch embedded in the
      * filename and caps the directory at [MAX_ACCOUNT_SWITCH_SNAPSHOTS].
      */
-    suspend fun exportAccountSwitchSnapshot(now: Long = System.currentTimeMillis()): File? {
-        val dir = snapshotDir()
+    suspend fun exportAccountSwitchSnapshot(now: Long = System.currentTimeMillis()): File? =
+        exportSnapshotTo(snapshotDir(), "account_switch", SNAPSHOT_RETENTION_MS, MAX_ACCOUNT_SWITCH_SNAPSHOTS, now)
+
+    /** Directory holding pre-restore safety snapshots (SYNC-15, U2). */
+    fun restoreSnapshotDir(): File = File(context.filesDir, RESTORE_SNAPSHOT_DIR_NAME)
+
+    /**
+     * SYNC-15/U2: dedicated pre-restore snapshot with its own retention
+     * budget (last [MAX_RESTORE_SNAPSHOTS] within 30 days, `restore_` prefix
+     * in its own directory) so restore snapshots never evict account-switch
+     * snapshots or vice versa. Same metadata JSON as [exportTo].
+     */
+    suspend fun exportRestoreSnapshot(now: Long = System.currentTimeMillis()): File? =
+        exportSnapshotTo(restoreSnapshotDir(), "restore", RESTORE_SNAPSHOT_RETENTION_MS, MAX_RESTORE_SNAPSHOTS, now)
+
+    private suspend fun exportSnapshotTo(
+        dir: File, prefix: String, retentionMs: Long, cap: Int, now: Long
+    ): File? {
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
-            runCatching { Log.w(TAG, "Account-switch snapshot dir unavailable: ${dir.path}") }
+            runCatching { Log.w(TAG, "Snapshot dir unavailable: ${dir.path}") }
             return null
         }
         val text = buildExportJson().toString(2)
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }.format(Date(now))
-        val target = File(dir, "account_switch_${stamp}_$now.json")
-        val tmp = File(dir, "account_switch_$now.tmp")
+        val target = File(dir, "${prefix}_${stamp}_$now.json")
+        val tmp = File(dir, "${prefix}_$now.tmp")
         fun tryWrite(): File? {
             return try {
                 tmp.writeText(text)
@@ -165,7 +181,7 @@ class LocalBackupManager @Inject constructor(
                         return null
                     }
                 }
-                pruneAccountSwitchSnapshots(dir, now)
+                pruneSnapshots(dir, prefix, retentionMs, cap, now)
                 target
             } catch (e: Exception) {
                 runCatching { Log.w(TAG, "Account-switch snapshot failed: ${e.message}") }
@@ -176,17 +192,17 @@ class LocalBackupManager @Inject constructor(
         return tryWrite()
     }
 
-    private fun pruneAccountSwitchSnapshots(dir: File, now: Long) {
-        val cutoff = now - SNAPSHOT_RETENTION_MS
+    private fun pruneSnapshots(dir: File, prefix: String, retentionMs: Long, cap: Int, now: Long) {
+        val cutoff = now - retentionMs
         val files = (dir.listFiles() ?: return)
-            .filter { it.name.startsWith("account_switch_") && it.name.endsWith(".json") }
+            .filter { it.name.startsWith("${prefix}_") && it.name.endsWith(".json") }
             .mapNotNull { f -> f.name.removeSuffix(".json").substringAfterLast("_").toLongOrNull()?.let { it to f } }
             .sortedByDescending { it.first }
         val keep = mutableListOf<File>()
         for ((epoch, file) in files) {
             if (epoch < cutoff) {
                 file.delete()
-            } else if (keep.size < MAX_ACCOUNT_SWITCH_SNAPSHOTS) {
+            } else if (keep.size < cap) {
                 keep.add(file)
             } else {
                 file.delete()
@@ -946,6 +962,11 @@ class LocalBackupManager @Inject constructor(
         const val SNAPSHOT_DIR_NAME = "account_switch_snapshots"
         const val SNAPSHOT_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L
         const val MAX_ACCOUNT_SWITCH_SNAPSHOTS = 10
+
+        /** SYNC-15/U2: restore-snapshot directory + retention (30 days, last 3). */
+        const val RESTORE_SNAPSHOT_DIR_NAME = "restore_snapshots"
+        const val RESTORE_SNAPSHOT_RETENTION_MS = 30L * 24L * 60L * 60L * 1000L
+        const val MAX_RESTORE_SNAPSHOTS = 3
     }
 }
 

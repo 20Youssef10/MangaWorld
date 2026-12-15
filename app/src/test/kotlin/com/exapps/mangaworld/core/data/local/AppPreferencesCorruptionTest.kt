@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -27,6 +29,31 @@ class AppPreferencesCorruptionTest {
                 .first()
         }
         assertTrue(result.asMap().isEmpty())
+    }
+
+    // ACC-11 (INVERTED): corruption must FAIL CLOSED for the biometric
+    // lock — the AppPreferences operator emits the locked sentinel, never
+    // the empty-preferences default (which read as lock-disabled).
+    @Test
+    fun ioFailureEmitsBiometricLockedSentinelForAppPreferences() {
+        val result = runBlocking {
+            flow<Preferences> { throw IOException("corrupt file") }
+                .catchCorruptionToBiometricLocked("test")
+                .first()
+        }
+        assertEquals(true, result[AppPreferences.KEY_BIOMETRIC_LOCK])
+    }
+
+    @Test
+    fun healthyAbsentBiometricKeyStaysAbsentSoNeverEnabledReadsFalse() {
+        val result = runBlocking {
+            flow<Preferences> { emit(emptyPreferences()) }
+                .catchCorruptionToBiometricLocked("test")
+                .first()
+        }
+        // Distinguish corruption from never-set: a healthy store without
+        // the key stays absent, and AppSettings maps absent -> false.
+        assertNull(result[AppPreferences.KEY_BIOMETRIC_LOCK])
     }
 
     @Test

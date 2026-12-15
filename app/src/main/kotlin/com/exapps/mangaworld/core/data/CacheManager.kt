@@ -12,7 +12,11 @@ import javax.inject.Singleton
 
 @Singleton
 class CacheManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    // NET-08: the shared client owns the on-disk HTTP cache (Modules.kt
+    // `http_cache`, 50 MB). Injected so clearHttpCache() can evict through
+    // the live Cache object instead of deleting files under it.
+    private val okHttpClient: okhttp3.OkHttpClient
 ) {
     private val coilDir: File = File(context.cacheDir, "coil_image_cache")
 
@@ -23,6 +27,18 @@ class CacheManager @Inject constructor(
     suspend fun clearImageCache() = withContext(Dispatchers.IO) {
         suspendRunCatching { context.imageLoader.diskCache?.clear() }
         if (coilDir.exists()) coilDir.deleteRecursively()
+    }
+
+    /**
+     * NET-08: evict the shared OkHttp HTTP cache. Cached responses are
+     * keyed by URL and can outlive the account that fetched them, so the
+     * account-switch wipe calls this in its post-commit envelope.
+     * `evictAll()` goes through the live `Cache` object (never a raw
+     * recursive delete under an open journal); a client built without a
+     * cache is a no-op.
+     */
+    suspend fun clearHttpCache() = withContext(Dispatchers.IO) {
+        suspendRunCatching { okHttpClient.cache?.evictAll() }
     }
 
     private fun dirSize(dir: File): Long {

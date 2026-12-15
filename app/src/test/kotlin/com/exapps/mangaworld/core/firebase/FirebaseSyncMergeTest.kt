@@ -515,6 +515,17 @@ class FirebaseSyncMergeTest {
         org.junit.Assert.assertEquals(2, index.size)
     }
 
+    // ─── ACC-01: pending-gate push/merge suppression ─────────────────────
+
+    @org.junit.Test
+    fun gateBlocks_otherUidWhilePending_neverSameOrUngated() {
+        org.junit.Assert.assertTrue(FirebaseSyncMerge.gateBlocks("uidA", "uidB"))
+        org.junit.Assert.assertFalse(FirebaseSyncMerge.gateBlocks("uidA", "uidA"))
+        org.junit.Assert.assertFalse(FirebaseSyncMerge.gateBlocks(null, "uidB"))
+        org.junit.Assert.assertFalse(FirebaseSyncMerge.gateBlocks("", "uidB"))
+        org.junit.Assert.assertFalse(FirebaseSyncMerge.gateBlocks("  ", "uidB"))
+    }
+
     @org.junit.Test
     fun readMarkIndex_keysByMangaAndMilli() {
         val mark = com.exapps.mangaworld.core.data.local.entity.ReadChapterEntity("m1", 12500L, 900L)

@@ -116,7 +116,22 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
+                // ACC-13: capture the pre-signup identity. signUpWithEmail
+                // links onto an anonymous session; on collision it falls
+                // back to signing into the EXISTING account (uid changes).
+                val preSignupUid = sessionManager.currentUserId()
+                val preSignupAnonymous = sessionManager.currentUser()?.isAnonymous == true
                 val uid = sessionManager.signUpWithEmail(normalizedEmail, password, displayName.trim(), normalizedUsername)
+                if (uid != null && preSignupAnonymous && preSignupUid != null && uid != preSignupUid) {
+                    // Collision fallback: the typed displayName/username
+                    // belong to a signup that never happened — upserting
+                    // them would overwrite the existing account's profile.
+                    // Skip the write entirely (the account's own profile
+                    // stands); the session is valid, so report signed-in.
+                    suspendRunCatching { securityRepository.recordSignIn("password") }
+                    _uiState.update { it.copy(isLoading = false, isSignedIn = true, password = "") }
+                    return@launch
+                }
                 if (uid != null) {
                     // Create the Firestore profile with the username. A-3: a
                     // username collision must surface (the account already

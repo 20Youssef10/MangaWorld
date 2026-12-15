@@ -2,11 +2,14 @@ package com.exapps.mangaworld.core.firebase
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.exapps.mangaworld.core.data.CacheManager
 import com.exapps.mangaworld.core.data.ReadingGoalsStore
 import com.exapps.mangaworld.core.data.BookmarkManager
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.LocalBackupManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
+import com.exapps.mangaworld.core.data.SuggestionsManager
+import com.exapps.mangaworld.core.firebase.work.CommunityWriteOutbox
 import com.exapps.mangaworld.core.data.download.DownloadStorage
 import com.exapps.mangaworld.core.data.local.AppPreferences
 import com.exapps.mangaworld.core.data.local.PendingAccountSwitchConfirmation
@@ -65,7 +68,10 @@ class FirebaseStartupCoordinatorTest {
         val downloadTaskDao: DownloadTaskDao,
         val database: MangaDatabase,
         val externalFilesDir: File,
-        val internalFilesDir: File
+        val internalFilesDir: File,
+        val suggestionsManager: SuggestionsManager,
+        val communityWriteOutbox: CommunityWriteOutbox,
+        val cacheManager: CacheManager
     )
 
     private fun newHarness(
@@ -129,6 +135,10 @@ class FirebaseStartupCoordinatorTest {
         val database = mockk<MangaDatabase>(relaxed = true)
         every { database.transactionExecutor } returns java.util.concurrent.Executor { it.run() }
 
+        val suggestionsManager = mockk<SuggestionsManager>(relaxed = true)
+        val communityWriteOutbox = mockk<CommunityWriteOutbox>(relaxed = true)
+        coEvery { communityWriteOutbox.pending() } returns emptyList()
+        val cacheManager = mockk<CacheManager>(relaxed = true)
         val coordinator = FirebaseStartupCoordinator(
             context = context,
             remoteConfigManager = mockk(relaxed = true),
@@ -151,13 +161,17 @@ class FirebaseStartupCoordinatorTest {
             readingStatsStore = readingStatsStore,
             readingGoalsStore = goalsStore,
             collectionManager = collectionManager,
-            bookmarkManager = bookmarkManager
+            bookmarkManager = bookmarkManager,
+            suggestionsManager = suggestionsManager,
+            communityWriteOutbox = communityWriteOutbox,
+            cacheManager = cacheManager
         )
         return Harness(
             coordinator, favoriteDao, historyDao, annotationDao,
             readChapterDao, progressDao, syncManager, sessionManager, editor, prefsStore,
             backupManager, readingStatsStore, collectionManager, bookmarkManager, goalsStore,
-            prefs, downloadTaskDao, database, externalParent, internalParent
+            prefs, downloadTaskDao, database, externalParent, internalParent,
+            suggestionsManager, communityWriteOutbox, cacheManager
         )
     }
 
@@ -213,6 +227,86 @@ class FirebaseStartupCoordinatorTest {
         h.coordinator.initialize()
         advanceUntilIdle()
         coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+        // ACC-01: the named identity is RETAINED (never advanced to the
+        // guest uid — that overwrite permanently disabled the gate), and
+        // the gate parks on the retained uid.
+        verify(exactly = 0) { h.editor.putString("last_sync_uid", "anonY") }
+        assertEquals("uA", h.coordinator.pendingGateUid.value)
+    }
+
+    // ─── ACC-01/D3: in-session authState transitions ───────────────────────
+
+    // Different named uid arriving mid-session goes through the SAME gate
+    // (snapshot -> wipe -> merge) before any merge/push for the new uid.
+    @Test
+    fun authStateDifferentNamedUid_invokesGateBeforeMerge() = runTest(StandardTestDispatcher()) {
+        val h = newHarness(
+            lastUid = "uA", lastNamed = true, currentUid = "uB",
+            currentAnonymous = false, libraryHasData = true
+        )
+        var gateInvoked = false
+        h.coordinator.onAccountSwitchRequiresConfirmation = { gateInvoked = true; true }
+        h.coordinator.handleAuthTransition(uid = "uB", anonymous = false)
+        advanceUntilIdle()
+        assertTrue(gateInvoked)
+        coVerifyOrder {
+            h.backupManager.exportAccountSwitchSnapshot(any())
+            h.favoriteDao.clearAll()
+            h.syncManager.mergeRemoteSnapshot()
+        }
+        assertEquals(null, h.coordinator.pendingGateUid.value)
+    }
+
+    // Sign-out to null: account-scoped resets run, pushes stay suppressed
+    // (no merge/push after the transition), and the Room library is
+    // retained-frozen — no table is wiped until the next named arrival.
+    @Test
+    fun authStateSignOut_resetsStoresSuppressesPushAndRetainsRoom() = runTest(StandardTestDispatcher()) {
+        val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uA", currentAnonymous = false)
+        // Boot identity gates + merges once.
+        h.coordinator.handleAuthTransition(uid = "uA", anonymous = false)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { h.syncManager.mergeRemoteSnapshot() }
+
+        h.coordinator.handleAuthTransition(uid = null, anonymous = true)
+        advanceUntilIdle()
+
+        coVerify { h.prefs.resetAccountScopedSettings() }
+        coVerify { h.readingStatsStore.resetAccountStats() }
+        coVerify { h.syncManager.resetAccountScopedState() }
+        coVerify { h.cacheManager.clearHttpCache() }
+        verify { h.suggestionsManager.clear() }
+        // Retained-frozen: no Room wipe, and no merge/push after sign-out.
+        coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+        coVerify(exactly = 1) { h.syncManager.mergeRemoteSnapshot() }
+        coVerify(exactly = 1) { h.syncManager.pushLocalSnapshot(force = true) }
+        assertEquals("uA", h.coordinator.pendingGateUid.value)
+    }
+
+    // Same-account re-login after sign-out merges normally — the retained
+    // identity makes it a non-switch, so no gate, no snapshot, no wipe.
+    @Test
+    fun authStateSameAccountRelogin_mergesWithoutWipe() = runTest(StandardTestDispatcher()) {
+        val h = newHarness(
+            lastUid = "uA", lastNamed = true, currentUid = "uA",
+            currentAnonymous = false, libraryHasData = true
+        )
+        var gateInvoked = false
+        h.coordinator.onAccountSwitchRequiresConfirmation = { gateInvoked = true; true }
+
+        h.coordinator.handleAuthTransition(uid = "uA", anonymous = false)
+        advanceUntilIdle()
+        h.coordinator.handleAuthTransition(uid = null, anonymous = true)
+        advanceUntilIdle()
+        h.coordinator.handleAuthTransition(uid = "uA", anonymous = false)
+        advanceUntilIdle()
+
+        assertFalse(gateInvoked)
+        coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
+        coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+        // Boot merge + re-login merge.
+        coVerify(exactly = 2) { h.syncManager.mergeRemoteSnapshot() }
+        assertEquals(null, h.coordinator.pendingGateUid.value)
     }
 
     // U-09: a failed wipe must NOT advance the identity flag (otherwise the
@@ -244,7 +338,7 @@ class FirebaseStartupCoordinatorTest {
             h.favoriteDao.clearAll()
             h.syncManager.mergeRemoteSnapshot()
         }
-        coVerify { h.readingStatsStore.pruneOldStats(0) }
+        coVerify { h.readingStatsStore.resetAccountStats() }
     }
 
     @Test
@@ -254,6 +348,9 @@ class FirebaseStartupCoordinatorTest {
                 lastUid = "uA", lastNamed = true, currentUid = "uB",
                 currentAnonymous = false, libraryHasData = true
             )
+            // ACC-09: a non-empty library now DEFERS without a UI host, so
+            // the wipe tests arm the gate (confirm) explicitly.
+            h.coordinator.onAccountSwitchRequiresConfirmation = { true }
             h.coordinator.initialize()
             advanceUntilIdle()
             coVerifyOrder {
@@ -262,7 +359,7 @@ class FirebaseStartupCoordinatorTest {
                 h.syncManager.mergeRemoteSnapshot()
             }
             verify { h.editor.putString("last_sync_uid", "uB") }
-            coVerify { h.readingStatsStore.pruneOldStats(0) }
+            coVerify { h.readingStatsStore.resetAccountStats() }
         }
 
     @Test
@@ -286,6 +383,7 @@ class FirebaseStartupCoordinatorTest {
             lastUid = "uA", lastNamed = true, currentUid = "uB",
             currentAnonymous = false, libraryHasData = true, snapshotFile = null
         )
+        h.coordinator.onAccountSwitchRequiresConfirmation = { true }
         h.coordinator.initialize()
         advanceUntilIdle()
         coVerify(exactly = 0) { h.favoriteDao.clearAll() }
@@ -310,6 +408,7 @@ class FirebaseStartupCoordinatorTest {
                 }
             assertTrue(mangaDir.exists())
 
+            h.coordinator.onAccountSwitchRequiresConfirmation = { true }
             h.coordinator.initialize()
             advanceUntilIdle()
 
@@ -458,12 +557,13 @@ class FirebaseStartupCoordinatorTest {
             assertEquals(null, h.coordinator.pendingAccountSwitchConfirmation.value)
         }
 
-    // E-5 headless semantics preserved: with no UI host armed, initialize
-    // still completes via the null fallback (it never waits on a replayed
-    // prompt), and the stale marker is cleared at wipe completion rather
-    // than replayed pointlessly on a later launch.
+    // ACC-09 headless semantics (INVERTED from the old null fallback): with
+    // no UI host armed, initialize DEFERS — no snapshot, no wipe, no
+    // merge/push, flags unchanged — and the persisted marker survives for
+    // interactive replay (replayPendingAccountSwitchIfAny) instead of
+    // being spent by an unanswered headless wipe.
     @Test
-    fun pendingSwitchMarker_headlessFallbackWipesAndClearsStaleMarker() =
+    fun pendingSwitchMarker_headlessDefersWipeAndKeepsMarkerForReplay() =
         runTest(StandardTestDispatcher()) {
             val fake = PendingSwitchPrefsFake().apply {
                 stored = PendingAccountSwitchConfirmation("uA", "uB", 123_000L)
@@ -478,11 +578,53 @@ class FirebaseStartupCoordinatorTest {
             advanceUntilIdle()
 
             assertTrue(init.isCompleted)
+            coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
+            coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+            coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
+            coVerify(exactly = 0) { h.syncManager.pushLocalSnapshot(force = true) }
+            verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
+            // Marker retained (original timestamp) for the interactive
+            // replay; nothing dialog-shaped was published headless.
+            assertEquals(123_000L, fake.stored?.requestedAtMs)
+            assertEquals(null, h.coordinator.pendingAccountSwitchConfirmation.value)
+            assertEquals("uB", h.coordinator.pendingGateUid.value)
+        }
+
+    // ACC-09 replay: once a UI host arms the gate, the persisted marker
+    // re-drives the SAME transition to the prompt (published deferred),
+    // and confirming completes snapshot+wipe+merge, clearing the marker.
+    @Test
+    fun pendingSwitchMarker_replayAfterHeadlessDeferralCompletesWipeOnConfirm() =
+        runTest(StandardTestDispatcher()) {
+            val fake = PendingSwitchPrefsFake()
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB",
+                currentAnonymous = false, libraryHasData = true,
+                appPreferences = fake.prefs
+            )
+            // Headless first: defers with the marker persisted.
+            h.coordinator.initialize()
+            advanceUntilIdle()
+            assertEquals("uA", fake.stored?.fromUid)
+            assertEquals("uB", fake.stored?.toUid)
+            coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+
+            // Interactive start: host arms the gate, replay re-drives.
+            h.coordinator.onAccountSwitchRequiresConfirmation = {
+                h.coordinator.awaitAccountSwitchConfirmation()
+            }
+            val replay = async { h.coordinator.replayPendingAccountSwitchIfAny() }
+            advanceUntilIdle()
+            assertNotNull(h.coordinator.pendingAccountSwitchConfirmation.value)
+
+            h.coordinator.resolveAccountSwitchConfirmation(true)
+            advanceUntilIdle()
+            assertTrue(replay.isCompleted)
             coVerify { h.backupManager.exportAccountSwitchSnapshot(any()) }
             coVerify { h.favoriteDao.clearAll() }
-            verify { h.editor.putString("last_sync_uid", "uB") }
+            coVerify { h.syncManager.mergeRemoteSnapshot() }
             assertEquals(null, fake.stored)
-            assertEquals(null, h.coordinator.pendingAccountSwitchConfirmation.value)
+            assertEquals(null, h.coordinator.pendingGateUid.value)
         }
 
     // E-5 persistence: a marker naming a different uid pair is never
@@ -570,6 +712,7 @@ class FirebaseStartupCoordinatorTest {
             try {
                 every { DownloadStorage.pendingDeleteStoreFile(any()) } returns File("pending.txt")
                 every { DownloadStorage.mangaDirectories(any()) } returns listOf(mangaDir)
+                every { DownloadStorage.readOwnerUid(any()) } returns null
                 every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } answers {
                     sequence += "record"
                     recorded = thirdArg<List<DownloadStorage.PendingDeleteEntry>>()
@@ -613,6 +756,7 @@ class FirebaseStartupCoordinatorTest {
             try {
                 every { DownloadStorage.pendingDeleteStoreFile(any()) } returns File("pending.txt")
                 every { DownloadStorage.mangaDirectories(any()) } returns listOf(mangaDir)
+                every { DownloadStorage.readOwnerUid(any()) } returns null
                 every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } returns Unit
                 every { DownloadStorage.clearPendingDeletes(any(), any(), any()) } answers {
                     cleared += thirdArg<Collection<String>>()

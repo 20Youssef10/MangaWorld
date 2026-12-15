@@ -7,6 +7,7 @@ import com.exapps.mangaworld.core.data.local.dao.ReadChapterDao
 import com.exapps.mangaworld.core.data.local.dao.ReadingHistoryDao
 import com.exapps.mangaworld.core.firebase.CloudinaryUploader
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
+import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.CommunityProfile
 import com.exapps.mangaworld.domain.model.CustomUserList
@@ -15,10 +16,14 @@ import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.domain.repository.ProfilePrivacyFlag
 import com.exapps.mangaworld.domain.repository.SecurityRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
+import com.exapps.mangaworld.presentation.profile.DeleteReauthMethod
 import com.exapps.mangaworld.presentation.profile.ProfileSettingsViewModel
+import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GetTokenResult
+import com.google.firebase.auth.UserInfo
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -30,7 +35,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import io.mockk.verifyOrder
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
@@ -46,6 +51,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import okhttp3.Call
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
 import org.junit.Test
 
 /**
@@ -66,6 +76,9 @@ class PhaseTwoSettingsTest {
     private val historyDao = mockk<ReadingHistoryDao>(relaxed = true)
     private val readChapterDao = mockk<ReadChapterDao>(relaxed = true)
     private val cloudinaryUploader = mockk<CloudinaryUploader>(relaxed = true)
+    private val coordinator = mockk<FirebaseStartupCoordinator>(relaxed = true)
+    private val okHttpClient = mockk<OkHttpClient>(relaxed = true)
+    private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     private val auth = mockk<FirebaseAuth>(relaxed = true)
     private val firestore = mockk<FirebaseFirestore>(relaxed = true)
     private val context = mockk<Context>(relaxed = true)
@@ -91,10 +104,14 @@ class PhaseTwoSettingsTest {
         coEvery { favoriteDao.getFavoritesList() } returns emptyList()
         coEvery { historyDao.getAll() } returns emptyList()
         coEvery { readChapterDao.getTotalReadCount() } returns 0
-        // Delete-account wipe chain (A-9): every collection reads back one
-        // empty page so wipeUserData completes instead of suspending on mock
-        // Tasks. Shared mock — stubbed here so results never depend on order.
+        // Legacy Firestore wipe-chain stubs (pre-Wave-2B): retained harmlessly
+        // for the counts/profile chains below; deletion no longer wipes
+        // client-side (server purge owns cloud deletion).
         every { context.getString(R.string.settings_delete_account_reauth) } returns "E-reauth"
+        every { context.getString(R.string.settings_delete_reauth_failed) } returns "E-reauth-failed"
+        every { context.getString(R.string.settings_delete_server_failed) } returns "E-server-failed"
+        every { context.getString(R.string.settings_delete_reauth_password_required) } returns "E-pw-required"
+        coEvery { coordinator.wipeLocalAccountDataAfterDeletion() } returns true
         every { context.getString(R.string.str_215) } returns "E-net"
         every { context.getString(R.string.settings_security_action_failed) } returns "E-action-failed"
         every { context.getString(R.string.auth_error_password_weak) } returns "E-weak"
@@ -126,6 +143,9 @@ class PhaseTwoSettingsTest {
         historyDao = historyDao,
         readChapterDao = readChapterDao,
         cloudinaryUploader = cloudinaryUploader,
+        startupCoordinator = coordinator,
+        okHttpClient = okHttpClient,
+        ioDispatcher = ioDispatcher,
         auth = auth,
         firestore = firestore,
         context = context
@@ -279,176 +299,122 @@ class PhaseTwoSettingsTest {
         }
     }
 
+    // ─── Wave-2B deletion: re-auth -> server purge -> local wipe ────────
+
+    private fun stubDeleteUser(reauthOk: Boolean, serverCode: Int): FirebaseUser {
+        val user = mockk<FirebaseUser>(relaxed = true)
+        every { auth.currentUser } returns user
+        every { user.uid } returns "u1"
+        every { user.email } returns "user@example.com"
+        if (reauthOk) {
+            every { user.reauthenticate(any()) } returns
+                com.google.android.gms.tasks.Tasks.forResult(mockk<AuthResult>(relaxed = true))
+        } else {
+            every { user.reauthenticate(any()) } returns
+                com.google.android.gms.tasks.Tasks.forException(RuntimeException("wrong password"))
+        }
+        val tokenResult = mockk<GetTokenResult>(relaxed = true)
+        every { tokenResult.token } returns "fresh-token"
+        every { user.getIdToken(true) } returns com.google.android.gms.tasks.Tasks.forResult(tokenResult)
+        val call = mockk<Call>(relaxed = true)
+        every { call.execute() } returns Response.Builder()
+            .request(Request.Builder().url("https://mangaworld-admin.vercel.app/api/users").build())
+            .protocol(Protocol.HTTP_1_1)
+            .code(serverCode)
+            .message("status $serverCode")
+            .build()
+        every { okHttpClient.newCall(any()) } returns call
+        return user
+    }
+
     @Test
-    fun deleteAccount_recentLoginRequired_keepsSessionAndReports() {
+    fun deleteWithPassword_reauthFailure_wipesNothingAndSkipsServer() {
         val dispatcher = newDispatcher()
         runTest(dispatcher) {
             Dispatchers.setMain(dispatcher)
+            ioDispatcher = dispatcher
             stubBase()
-            val user = mockk<FirebaseUser>(relaxed = true)
-            every { auth.currentUser } returns user
-            every { user.delete() } returns com.google.android.gms.tasks.Tasks.forException(
-                mockk<FirebaseAuthRecentLoginRequiredException>()
-            )
+            stubDeleteUser(reauthOk = false, serverCode = 200)
             val vm = createVm()
             advanceUntilIdle()
             var deleted = false
-            vm.deleteAccount(onDeleted = { deleted = true })
+            vm.deleteAccountWithPassword("wrong-password", onDeleted = { deleted = true })
             advanceUntilIdle()
             assertFalse(deleted)
-            // A-9: stale auth reports re-login (not a generic/network error).
-            assertEquals("E-reauth", vm.saveError.value)
+            assertEquals("E-reauth-failed", vm.saveError.value)
+            verify(exactly = 0) { okHttpClient.newCall(any()) }
+            coVerify(exactly = 0) { coordinator.wipeLocalAccountDataAfterDeletion() }
             coVerify(exactly = 0) { sessionManager.signOut() }
         }
     }
 
     @Test
-    fun deleteAccount_networkFailure_reportsConnectivityNotReauth() {
+    fun deleteWithPassword_serverFailure_wipesNothingLocally() {
         val dispatcher = newDispatcher()
         runTest(dispatcher) {
             Dispatchers.setMain(dispatcher)
+            ioDispatcher = dispatcher
             stubBase()
-            val user = mockk<FirebaseUser>(relaxed = true)
-            every { auth.currentUser } returns user
-            every { user.uid } returns "u1"
-            every { user.delete() } returns com.google.android.gms.tasks.Tasks.forException(
-                mockk<com.google.firebase.FirebaseNetworkException>()
-            )
+            stubDeleteUser(reauthOk = true, serverCode = 500)
             val vm = createVm()
             advanceUntilIdle()
             var deleted = false
-            vm.deleteAccount(onDeleted = { deleted = true })
+            vm.deleteAccountWithPassword("correct-password", onDeleted = { deleted = true })
             advanceUntilIdle()
             assertFalse(deleted)
-            // A-9: a network failure must never masquerade as a re-login demand.
-            assertEquals("E-net", vm.saveError.value)
+            assertEquals("E-server-failed", vm.saveError.value)
+            // ACC-05 ordering: NO local wipe before server success.
+            coVerify(exactly = 0) { coordinator.wipeLocalAccountDataAfterDeletion() }
             coVerify(exactly = 0) { sessionManager.signOut() }
         }
     }
 
     @Test
-    fun deleteAccount_success_wipesFullScopeSignsOutAndCallbacks() {
+    fun deleteWithPassword_success_reauthThenServerThenWipeThenSignOut() {
         val dispatcher = newDispatcher()
         runTest(dispatcher) {
             Dispatchers.setMain(dispatcher)
+            ioDispatcher = dispatcher
             stubBase()
-            val user = mockk<FirebaseUser>(relaxed = true)
-            every { auth.currentUser } returns user
-            every { user.uid } returns "u1"
-            every { user.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
-            val docRef = mockk<DocumentReference>(relaxed = true)
-            val colRef = mockk<CollectionReference>()
-            every { firestore.collection(any()) } returns colRef
-            every { colRef.document(any()) } returns docRef
-            every { docRef.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
-            // A-9 wipe chain on this test's own doc mocks (empty pages).
-            val wipeCol = mockk<CollectionReference>(relaxed = true)
-            val wipeQuery = mockk<Query>(relaxed = true)
-            val emptySnap = mockk<QuerySnapshot>()
-            every { emptySnap.isEmpty } returns true
-            every { docRef.collection(any()) } returns wipeCol
-            every { wipeCol.whereEqualTo(any<String>(), any()) } returns wipeQuery
-            every { wipeCol.limit(any()) } returns wipeQuery
-            every { wipeQuery.limit(any()) } returns wipeQuery
-            every { wipeQuery.get() } returns com.google.android.gms.tasks.Tasks.forResult(emptySnap)
+            val user = stubDeleteUser(reauthOk = true, serverCode = 200)
             val vm = createVm()
             advanceUntilIdle()
             var deleted = false
-            vm.deleteAccount(onDeleted = { deleted = true })
+            vm.deleteAccountWithPassword("correct-password", onDeleted = { deleted = true })
             advanceUntilIdle()
             assertTrue(deleted)
+            assertNull(vm.saveError.value)
+            io.mockk.coVerifyOrder {
+                user.reauthenticate(any())
+                coordinator.wipeLocalAccountDataAfterDeletion()
+            }
+            coVerify { coordinator.wipeLocalAccountDataAfterDeletion() }
             coVerify { sessionManager.signOut() }
-            coVerify { docRef.delete() }
-            // A-9: the whole users/{uid} subtree is wiped, not just identity.
-            verify { docRef.collection("favorites") }
-            verify { docRef.collection("readingHistory") }
-            verify { docRef.collection("loginLogs") }
-            verify { docRef.collection("sessions") }
-            verify { docRef.collection("syncTombstones") }
-            // 2026-12-15 parity pass: readMarks (FS-7) and the server-owned
-            // achievements tree join the wipe scope (dashboard DELETE parity).
-            verify { docRef.collection("readMarks") }
-            verify { docRef.collection("achievements") }
-            verify { docRef.collection("achievementEvents") }
-            verify { docRef.collection("achievementMetrics") }
-            verify { firestore.collection("user_achievements") }
         }
     }
 
     @Test
-    fun deleteAccount_listsItemsPurgedBeforeListDocs() {
+    fun deleteReauthMethod_routesByLinkedProviders() {
         val dispatcher = newDispatcher()
         runTest(dispatcher) {
             Dispatchers.setMain(dispatcher)
             stubBase()
             val user = mockk<FirebaseUser>(relaxed = true)
             every { auth.currentUser } returns user
-            every { user.uid } returns "u1"
-            every { user.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
-
-            // Root chain (mirrors the success test's own mocks).
-            val docRef = mockk<DocumentReference>(relaxed = true)
-            val topCol = mockk<CollectionReference>(relaxed = true)
-            every { firestore.collection(any()) } returns topCol
-            every { topCol.document(any()) } returns docRef
-            every { docRef.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
-
-            // Every subcollection reads one empty page, except "lists":
-            // one list doc holding one item (size 1 < page size, so each
-            // loop exits after its first page).
-            val emptyCol = mockk<CollectionReference>(relaxed = true)
-            val emptyQuery = mockk<Query>(relaxed = true)
-            val emptySnap = mockk<QuerySnapshot>()
-            every { emptySnap.isEmpty } returns true
-            every { emptyCol.limit(any()) } returns emptyQuery
-            every { emptyCol.whereEqualTo(any<String>(), any()) } returns emptyQuery
-            every { emptyQuery.limit(any()) } returns emptyQuery
-            every { emptyQuery.get() } returns com.google.android.gms.tasks.Tasks.forResult(emptySnap)
-
-            val itemRef = mockk<DocumentReference>(relaxed = true)
-            every { itemRef.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
-            val itemSnapDoc = mockk<DocumentSnapshot>(relaxed = true)
-            every { itemSnapDoc.reference } returns itemRef
-            val itemsSnap = mockk<QuerySnapshot>()
-            every { itemsSnap.isEmpty } returns false
-            every { itemsSnap.size() } returns 1
-            every { itemsSnap.documents } returns listOf(itemSnapDoc)
-            val itemsQuery = mockk<Query>(relaxed = true)
-            every { itemsQuery.get() } returns com.google.android.gms.tasks.Tasks.forResult(itemsSnap)
-            val itemsCol = mockk<CollectionReference>(relaxed = true)
-            every { itemsCol.limit(any()) } returns itemsQuery
-
-            val listRef = mockk<DocumentReference>(relaxed = true)
-            every { listRef.collection("items") } returns itemsCol
-            every { listRef.delete() } returns com.google.android.gms.tasks.Tasks.forResult(null)
-            val listSnapDoc = mockk<DocumentSnapshot>(relaxed = true)
-            every { listSnapDoc.reference } returns listRef
-            val listsSnap = mockk<QuerySnapshot>()
-            every { listsSnap.isEmpty } returns false
-            every { listsSnap.size() } returns 1
-            every { listsSnap.documents } returns listOf(listSnapDoc)
-            val listsQuery = mockk<Query>(relaxed = true)
-            every { listsQuery.get() } returns com.google.android.gms.tasks.Tasks.forResult(listsSnap)
-            val listsCol = mockk<CollectionReference>(relaxed = true)
-            every { listsCol.limit(any()) } returns listsQuery
-
-            every { docRef.collection(any()) } answers {
-                if (firstArg<String>() == "lists") listsCol else emptyCol
-            }
-
+            fun info(providerId: String): UserInfo =
+                mockk<UserInfo>(relaxed = true).also { every { it.providerId } returns providerId }
             val vm = createVm()
             advanceUntilIdle()
-            var deleted = false
-            vm.deleteAccount(onDeleted = { deleted = true })
-            advanceUntilIdle()
-
-            assertTrue(deleted)
-            // Firestore doc deletes do not cascade: the nested item must be
-            // deleted BEFORE its parent list doc.
-            verifyOrder {
-                itemRef.delete()
-                listRef.delete()
-            }
+            every { user.providerData } returns listOf(info("password"), info("google.com"))
+            assertEquals(DeleteReauthMethod.PASSWORD, vm.deleteReauthMethod())
+            every { user.providerData } returns listOf(info("google.com"))
+            assertEquals(DeleteReauthMethod.GOOGLE, vm.deleteReauthMethod())
+            every { user.providerData } returns listOf(info("facebook.com"))
+            assertEquals(DeleteReauthMethod.FACEBOOK, vm.deleteReauthMethod())
+            every { user.providerData } returns emptyList()
+            assertEquals(DeleteReauthMethod.UNSUPPORTED, vm.deleteReauthMethod())
+            vm.reportDeleteReauthUnsupported()
+            assertEquals("E-pw-required", vm.saveError.value)
         }
     }
 

@@ -9,6 +9,17 @@ import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.google.firebase.firestore.DocumentSnapshot
 
 internal object FirebaseSyncMerge {
+    /**
+     * ACC-01 gate suppression (pure seam): while an account-switch gate is
+     * pending for [gateUid] (persisted mirror in AppPreferences), merge/push
+     * lanes for any OTHER uid must refuse — the frozen previous account's
+     * Room rows would otherwise merge into/push over the new account's
+     * cloud tree before the interactive gate completes. Same-uid re-login
+     * is never blocked (its merge is the normal path).
+     */
+    fun gateBlocks(gateUid: String?, uid: String): Boolean =
+        !gateUid.isNullOrBlank() && gateUid != uid
+
     // Local entries win ties so an equal clock value cannot roll a device back.
     // (Holds because maxBy returns the FIRST maximal element and local is
     // concatenated first — the groups below preserve that order.)

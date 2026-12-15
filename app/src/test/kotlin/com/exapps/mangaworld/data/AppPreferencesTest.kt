@@ -51,7 +51,10 @@ class AppPreferencesTest {
             AppPreferences.KEY_SETTINGS_APPLIED_AT to 123L,
             AppPreferences.KEY_SETTINGS_READER_APPLIED_AT to 456L,
             AppPreferences.KEY_LAST_POSITIONS_PUSH to 789L,
-            AppPreferences.KEY_SYNC_TOMBSTONES to "[]"
+            AppPreferences.KEY_SYNC_TOMBSTONES to "[]",
+            // ACC-06: site session cookies are per-account bearer state.
+            AppPreferences.cookieKey("example.com") to "session-cookie",
+            AppPreferences.cookieKey("cdn.example.net") to "cf-clearance"
         ).toMutablePreferences()
 
         prefs.removeAccountScopedSettings()
@@ -74,6 +77,8 @@ class AppPreferencesTest {
         assertNull(prefs[AppPreferences.KEY_SETTINGS_READER_APPLIED_AT])
         assertNull(prefs[AppPreferences.KEY_LAST_POSITIONS_PUSH])
         assertNull(prefs[AppPreferences.KEY_SYNC_TOMBSTONES])
+        assertNull(prefs[AppPreferences.cookieKey("example.com")])
+        assertNull(prefs[AppPreferences.cookieKey("cdn.example.net")])
     }
 
     @Test
@@ -88,8 +93,9 @@ class AppPreferencesTest {
             AppPreferences.KEY_FAVORITE_GENRES to "action",
             AppPreferences.KEY_READING_LIST_STATUS to "reading",
             AppPreferences.KEY_LAST_SOURCE_ID to "asq3",
-            AppPreferences.KEY_TAP_LEFT_ACTION to "NEXT_PAGE",
-            AppPreferences.cookieKey("example.com") to "session-cookie"
+            AppPreferences.KEY_TAP_LEFT_ACTION to "NEXT_PAGE"
+            // NOTE: cookie_* keys are NOT preserved any more (ACC-06) —
+            // their removal is asserted in the synced-keys test above.
         ).toMutablePreferences()
 
         prefs.removeAccountScopedSettings()
@@ -104,7 +110,6 @@ class AppPreferencesTest {
         assertEquals("reading", prefs[AppPreferences.KEY_READING_LIST_STATUS])
         assertEquals("asq3", prefs[AppPreferences.KEY_LAST_SOURCE_ID])
         assertEquals("NEXT_PAGE", prefs[AppPreferences.KEY_TAP_LEFT_ACTION])
-        assertEquals("session-cookie", prefs[AppPreferences.cookieKey("example.com")])
     }
 
     @Test

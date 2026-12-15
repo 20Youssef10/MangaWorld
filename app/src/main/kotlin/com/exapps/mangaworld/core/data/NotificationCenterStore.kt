@@ -30,4 +30,15 @@ object NotificationCenterStore {
         prefs.edit().putString(KEY_NOTIFICATIONS, arr.toString()).apply()
         result
     }
+
+    /**
+     * ACC-07: empty the ring buffer through the same mutex lane as every
+     * other mutation, so an account-switch wipe / sign-out reset cannot race
+     * a worker appending the previous account's notifications back in.
+     */
+    suspend fun clear(context: Context) {
+        update(context) { arr ->
+            while (arr.length() > 0) arr.remove(0)
+        }
+    }
 }

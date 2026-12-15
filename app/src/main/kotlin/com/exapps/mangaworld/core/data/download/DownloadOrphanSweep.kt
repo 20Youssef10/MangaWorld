@@ -229,6 +229,10 @@ class DownloadOrphanSweeper @Inject constructor(
      *
      * Per entry, in order:
      * - directory gone → clear the entry (its intent is fulfilled);
+     * - directory's sidecar `ownerUid` stamp positively mismatches the
+     *   entry's captured owner (DB-07) → clear the entry WITHOUT
+     *   deleting: the directory was restamped by a re-download under a
+     *   different account, so it is that account's live content;
      * - directory's sidecar mangaId is referenced by a
      *   `downloaded_manga` row OR a non-`cancelled` task → clear the
      *   entry WITHOUT deleting: the new account re-downloaded that
@@ -272,6 +276,14 @@ class DownloadOrphanSweeper @Inject constructor(
             // unresolved rather than being cleared or deleted.
             val canonicalDir = runCatching { dir.canonicalFile }.getOrNull()
             if (canonicalDir == null || !DownloadStorage.isMangaDirectory(downloadsRoot, canonicalDir)) {
+                return@forEach
+            }
+            // DB-07 owner guard: a positive sidecar-stamp mismatch against
+            // the captured owner means a re-download restamped this
+            // directory for another account — keep the files, de-list.
+            // Unknown stamps (legacy/unwritten) fall through unchanged.
+            if (DownloadStorage.ownerUidMismatch(canonicalDir, entry.ownerUid)) {
+                resolved += entry.directoryName
                 return@forEach
             }
             val mangaId = candidateOf(canonicalDir).mangaId

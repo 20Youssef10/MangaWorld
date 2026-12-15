@@ -109,6 +109,9 @@ class FirebaseSyncManager @Inject constructor(
     suspend fun pushLocalSnapshot(force: Boolean = false) = syncMutex.withLock {
         if (!force && System.currentTimeMillis() - lastPushMs < PUSH_DEBOUNCE_MS) return@withLock
         val uid = namedUid() ?: return@withLock
+        // ACC-01: a pending account gate for another uid freezes sync lanes
+        // (worker/voluntary pushes included) until the gate passes.
+        if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) return@withLock
         val favorites = favoriteDao.getAllLibraryEntries()
         val history = historyDao.getAll()
         val annotations = readerAnnotationDao.getAll()
@@ -711,6 +714,10 @@ class FirebaseSyncManager @Inject constructor(
      */
     suspend fun mergeRemoteSnapshot() = syncMutex.withLock {
         val uid = namedUid() ?: return@withLock
+        // ACC-01: same pending-gate freeze as pushLocalSnapshot — merging
+        // the new uid's cloud into the frozen previous Room would entangle
+        // both libraries before the snapshot/wipe gate runs.
+        if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) return@withLock
         firebaseTelemetry.traceDatabaseSync(operation = "merge") {
             val userRef = firestore.collection("users").document(uid)
             val favFetch = fetchAllCollection(userRef.collection("favorites"))

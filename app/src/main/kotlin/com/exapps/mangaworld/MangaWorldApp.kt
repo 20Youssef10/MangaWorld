@@ -1,6 +1,7 @@
 package com.exapps.mangaworld
 
 import com.exapps.mangaworld.R
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -32,7 +33,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -43,7 +43,6 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
     @Inject lateinit var workerFactory: HiltWorkerFactory
     @Inject lateinit var widgetRefreshScheduler: WidgetRefreshScheduler
     @Inject lateinit var appShortcutManager: AppShortcutManager
-    @Inject lateinit var okHttpClient: OkHttpClient
     @Inject lateinit var stellarDecryptInterceptor: com.exapps.mangaworld.core.data.remote.scraper.StellarDecryptInterceptor
     @Inject lateinit var firebaseStartupCoordinator: FirebaseStartupCoordinator
     @Inject lateinit var downloadQueueManager: com.exapps.mangaworld.core.data.download.DownloadQueueManager
@@ -54,7 +53,10 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
     @Inject lateinit var bundledPluginLoader: com.exapps.mangaworld.core.source.plugins.BundledPluginLoader
     @Inject lateinit var sourceUiMapper: com.exapps.mangaworld.core.source.plugins.SourceUiMapper
 
-    internal val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // IO: every long-lived lane here (plugin bootstrap, download recovery,
+    // orphan sweep, Firebase startup, the ACC-01 authState collector) is
+    // Room/DataStore/file work — Default starved them behind CPU pools.
+    internal val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -148,6 +150,29 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
         com.facebook.FacebookSdk.sdkInitialize(this)
         initializeAppCheck()
         createNotificationChannels()
+        // ACC-01/D3: drive the account-switch gate from live auth changes
+        // for the whole process (the cold-start initialize() below covers
+        // only the boot identity). Serialized inside the coordinator
+        // against initialize(), so a sign-in can never merge/push ahead
+        // of its gate; sign-out parks the gate on the retained named uid.
+        applicationScope.launch { firebaseStartupCoordinator.collectAuthState() }
+        // ACC-09: a headless-deferred switch (marker persisted, no UI host)
+        // replays on the next interactive start. Activity.onCreate arms
+        // the confirmation gate synchronously before onStart, so by the
+        // first start the replay can publish through the same pending
+        // flow MainActivity renders; the coordinator no-ops when no
+        // marker is pending.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) {}
+            override fun onActivityStarted(activity: Activity) {
+                applicationScope.launch { firebaseStartupCoordinator.replayPendingAccountSwitchIfAny() }
+            }
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
         // Record app start time for inactivity reminder suppression
         getSharedPreferences("notification_prefs", MODE_PRIVATE)
             .edit().putLong("app_start_time", System.currentTimeMillis()).apply()
@@ -329,6 +354,5 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
         const val DOWNLOAD_CHANNEL_ID = "download_channel"
         const val COMPLETE_CHANNEL_ID = "complete_channel"
         const val CLOUD_CHANNEL_ID = "cloud_channel"
-        private const val DEFAULT_IMAGE_CACHE_MB = 250
     }
 }
