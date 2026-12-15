@@ -12,6 +12,8 @@ import com.exapps.mangaworld.core.source.plugins.PluginStatus
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
 import com.exapps.mangaworld.core.source.plugins.rowStateFor
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -62,13 +64,19 @@ class PluginLifecycleDeviceTest {
      * instrumented runners), the worker upgrades bundled pilots to the
      * published v2 within ~1s of boot, and the bootstrap assertions below
      * then depend on whichever side of that race they landed. Seeding the
-     * timestamp to "now" makes this suite hermetically the bundled-pilot
-     * scenario it claims to test.
+     * timestamp to "now" stops any *later* staleness check from re-firing.
      *
      * Product impact is NONE — the boot-sync is the feature (12h-stale
      * upgrade path) and it works as designed; only the *test* was standing
      * in the race. Setting it unblocks Stage-0's `ZZMigrationDeviceTest`
      * from needing its ZZ ordering for this reason.
+     *
+     * LIMIT (found 2026-12-15, CI run 49527351227): seeding in `@Before`
+     * cannot recall work the app already enqueued in `onCreate` — the
+     * boot worker starts ~1s after process start, inevitably before the
+     * first `@Before` of any test class. The in-flight sweep is handled
+     * by the quiescence wait in [waitForBoot] instead; do not "fix" a
+     * recurrence by assuming this seed made the suite hermetic.
      */
     @Before
     fun markSyncFresh() {
@@ -83,6 +91,41 @@ class PluginLifecycleDeviceTest {
         withTimeout(BOOT_TIMEOUT_MS) {
             while (index.getAll().isEmpty()) {
                 kotlinx.coroutines.delay(200)
+            }
+        }
+        // Bootstrap COMPLETION, not just first write: bootstrap() returns
+        // only after the floor, resume and missed-record lanes finish, and
+        // the resume lanes register any INSTALLED record a concurrent boot
+        // sweep has already persisted. (manonga has no floor asset and is
+        // not in BuiltinSourceIds.LEGACY_ALL, so on a fresh install the
+        // sweep lane below — not this one — is normally what first
+        // persists it; this lane is what closes the record if the sweep
+        // beat the assertion to it.)
+        loader.bootstrap()
+        // Boot-sweep quiescence, on the app's own flows: the sync worker
+        // enqueued at app start installs manonga (the only non-legacy id
+        // in the live index) through the designed INSTALLED-but-
+        // unregistered transient — persistVerified writes INSTALLED, a
+        // network smoke runs, then register + status flip. A snapshot
+        // inside that window (CI run 49527351227, API 26: persisted
+        // 03:49:13.328, asserted 03:49:14.013) is a test artefact, not
+        // the 9.2.3 wedge. Subscribe BEFORE each snapshot so no committed
+        // write's wake-up is lost, then suspend on the next write — no
+        // polling sleeps. A genuinely wedged record (stuck INSTALLED with
+        // no runner, no further writes) never clears this loop and fails
+        // on timeout, so the invariant asserted by
+        // noEnabledSourceIsMissingItsRunner is preserved, not relaxed.
+        withTimeout(BOOT_TIMEOUT_MS) {
+            while (true) {
+                val nextChange = async { index.changes.first() }
+                val orphans = index.getAll()
+                    .filter { it.status == PluginStatus.ENABLED || it.status == PluginStatus.INSTALLED }
+                    .filter { registry.pluginFor(it.id) == null }
+                if (orphans.isEmpty()) {
+                    nextChange.cancel()
+                    break
+                }
+                nextChange.await()
             }
         }
     }
