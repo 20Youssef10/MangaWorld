@@ -308,10 +308,10 @@ class PhaseTwoSettingsTest {
         every { user.email } returns "user@example.com"
         if (reauthOk) {
             every { user.reauthenticate(any()) } returns
-                com.google.android.gms.tasks.Tasks.forResult(mockk<AuthResult>(relaxed = true))
+                com.google.android.gms.tasks.Tasks.forResult<Void>(null)
         } else {
             every { user.reauthenticate(any()) } returns
-                com.google.android.gms.tasks.Tasks.forException(RuntimeException("wrong password"))
+                com.google.android.gms.tasks.Tasks.forException<Void>(RuntimeException("wrong password"))
         }
         val tokenResult = mockk<GetTokenResult>(relaxed = true)
         every { tokenResult.token } returns "fresh-token"
