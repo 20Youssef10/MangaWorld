@@ -3,10 +3,12 @@ package com.exapps.mangaworld.core.firebase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.exapps.mangaworld.core.di.FirstPartyClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.URI
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -22,10 +24,13 @@ import javax.inject.Singleton
  */
 @Singleton
 class NotificationBitmapLoader @Inject constructor(
-    private val okHttpClient: OkHttpClient
+    // MW-NET-13: push images (e.g. res.cloudinary.com) are not plugin
+    // hosts — the ungated first-party client, with the URL self-check in
+    // load() supplying the hygiene the shared gate used to provide.
+    @FirstPartyClient private val okHttpClient: OkHttpClient
 ) {
     suspend fun load(imageUrl: String?): Bitmap? {
-        if (imageUrl.isNullOrBlank() || imageUrl.startsWith("data:")) return null
+        if (!isAllowedNotificationImageUrl(imageUrl)) return null
         return withContext(Dispatchers.IO) {
             runCatching {
                 val request = Request.Builder().url(imageUrl).build()
@@ -77,4 +82,21 @@ class NotificationBitmapLoader @Inject constructor(
         /** Big-picture decode target (longest edge) — notifications never render larger. */
         const val TARGET_DIMENSION = 1024
     }
+}
+
+/**
+ * MW-NET-13 pure seam: gate-like hygiene for the image URL, applied
+ * locally now that the loader rides the ungated first-party client.
+ * https only (which also rejects `data:`), no userinfo, no explicit
+ * non-443 port, and a usable host. Internal for unit tests.
+ */
+internal fun isAllowedNotificationImageUrl(imageUrl: String?): Boolean {
+    if (imageUrl.isNullOrBlank()) return false
+    val uri = runCatching { URI(imageUrl) }.getOrNull() ?: return false
+    // Non-null receiver: a relative URI has a null scheme.
+    if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+    if (!uri.userInfo.isNullOrEmpty()) return false
+    if (uri.port != -1 && uri.port != 443) return false
+    val host = uri.host
+    return !host.isNullOrBlank()
 }

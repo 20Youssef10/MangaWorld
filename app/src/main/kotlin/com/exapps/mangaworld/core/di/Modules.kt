@@ -58,6 +58,19 @@ annotation class IoDispatcher
 annotation class DefaultDispatcher
 
 /**
+ * Qualifier for the dedicated first-party (dashboard) OkHttpClient
+ * (MW-NET-01/13): hard-coded app origins such as the mangaworld-admin
+ * dashboard and Cloudinary push images. This client deliberately has
+ * NO scraper host gate and NO scraper retry interceptor — the shared
+ * client keeps the U-23 gate exactly as it was. Never hand this client
+ * to scraper/download/plugin-runner code or to Coil: choosing it must
+ * stay a compile-visible decision at the injection site.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class FirstPartyClient
+
+/**
  * Process-lifetime scope for singletons that must keep observing state
  * independently of any screen (v9.2.3: `SourceUiMapper` re-reads the plugin
  * index on every write, so rows are never stale for whichever consumer asks).
@@ -173,6 +186,41 @@ object NetworkModule {
             .build()
     }
 
+    /**
+     * MW-NET-01: dedicated client for first-party dashboard traffic
+     * (Cloudinary upload/delete, achievement events, session revoke,
+     * notification push images). Mirrors the shared client's timeouts
+     * and DEBUG logging, plus the host-scoped Stellar decryption
+     * interceptor for parity — but carries no host gate, no
+     * `FirebaseNetworkInterceptor` (a scraper retry/telemetry
+     * interceptor; first-party POSTs must not retry at the application
+     * layer, see MW-NET-02), and no HTTP `Cache` (POST-dominated, and
+     * OkHttp forbids a second `Cache` on the same directory).
+     *
+     * Arbitrary-URL consumers on this client must self-check
+     * https/userinfo/port (see `NotificationBitmapLoader`); dashboard
+     * callers use hard-coded https origins only.
+     */
+    @Provides
+    @Singleton
+    @FirstPartyClient
+    fun provideFirstPartyClient(stellarDecryptInterceptor: StellarDecryptInterceptor): OkHttpClient {
+        val logging = HttpLoggingInterceptor().apply {
+            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+                    else HttpLoggingInterceptor.Level.NONE
+        }
+
+        return OkHttpClient.Builder()
+            .callTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .addInterceptor(logging)
+            .addInterceptor(stellarDecryptInterceptor)
+            .build()
+    }
+
     @Provides
     @Singleton
     fun provideImageLoader(@ApplicationContext ctx: Context): ImageLoader =
@@ -218,9 +266,10 @@ object DatabaseModule {
         // unrecoverable without the historical DDL, and the cohort that skipped
         // every update since is negligible. No fallbackToDestructiveMigration on
         // upgrade — a missing migration must crash loudly, never wipe silently.
+        // No fallbackToDestructiveMigrationOnDowngrade either (DB-02): a
+        // downgrade must fail loudly rather than silently destroy the library.
         Room.databaseBuilder(ctx, MangaDatabase::class.java, "mangaworld.db")
             .addMigrations(MangaDatabase.MIGRATION_8_9, MangaDatabase.MIGRATION_9_10, MangaDatabase.MIGRATION_10_11, MangaDatabase.MIGRATION_11_12, MangaDatabase.MIGRATION_12_13, MangaDatabase.MIGRATION_13_14, MangaDatabase.MIGRATION_14_15, MangaDatabase.MIGRATION_15_16, MangaDatabase.MIGRATION_16_17, MangaDatabase.MIGRATION_17_18)
-            .fallbackToDestructiveMigrationOnDowngrade()
             .build()
 
     @Provides

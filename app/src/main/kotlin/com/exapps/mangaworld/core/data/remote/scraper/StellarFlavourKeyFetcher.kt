@@ -1,6 +1,7 @@
 package com.exapps.mangaworld.core.data.remote.scraper
 
 import com.exapps.mangaworld.core.data.resolveCookieForUrl
+import com.exapps.mangaworld.core.source.plugins.CappedBytes
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -124,8 +125,14 @@ open class StellarFlavourKeyFetcher(
             // abort the blocking call, not merely discard its result.
             currentCoroutineContext()[kotlinx.coroutines.Job]
                 ?.invokeOnCompletion { cause -> if (cause is CancellationException) runCatching { call.cancel() } }
-            val body = call.execute().use { it.body?.string().orEmpty() }
-            Jsoup.parse(body, effectiveUrl)
+            // MW-NET-04: bounded read — an unbounded .string() here let a
+            // broken/looping origin drive heap growth (OOM is an Error the
+            // caller cannot swallow). Over-cap throws CappedBytes.TooLarge,
+            // which lands in the caller's swallow-and-invoke-keyless path.
+            val bodyBytes = call.execute().use { resp ->
+                resp.body?.let { CappedBytes.read(it.byteStream(), MAX_HTML_BYTES) } ?: ByteArray(0)
+            }
+            Jsoup.parse(bodyBytes.toString(Charsets.UTF_8), effectiveUrl)
         }
 
     /**
@@ -169,7 +176,12 @@ open class StellarFlavourKeyFetcher(
         // call; the CancellationException itself still propagates.
         currentCoroutineContext()[kotlinx.coroutines.Job]
             ?.invokeOnCompletion { cause -> if (cause is CancellationException) runCatching { call.cancel() } }
-        val body = call.execute().use { it.body?.string().orEmpty() }
+        // MW-NET-04: the key JSON carries a 16-byte base64 key; 64 KB is
+        // generous headroom. Bounded read as above.
+        val bodyBytes = call.execute().use { resp ->
+            resp.body?.let { CappedBytes.read(it.byteStream(), MAX_KEY_BYTES) } ?: ByteArray(0)
+        }
+        val body = bodyBytes.toString(Charsets.UTF_8)
         val json = runCatching { JSONObject(body) }.getOrNull()
             ?: error("stellar: key endpoint returned non-JSON")
         if (!json.optBoolean("success", false)) error("stellar: key endpoint refused")
@@ -189,4 +201,12 @@ open class StellarFlavourKeyFetcher(
         java.net.URI(u.protocol, u.userInfo, u.host, u.port, u.path, u.query, u.ref)
             .toASCIIString()
     }.getOrDefault(this)
+
+    companion object {
+        /** MW-NET-04: chapter-document HTML cap (nonce extraction only). */
+        const val MAX_HTML_BYTES = 5L * 1024L * 1024L
+
+        /** MW-NET-04: key-JSON cap (a 16-byte base64 key needs almost nothing). */
+        const val MAX_KEY_BYTES = 64L * 1024L
+    }
 }

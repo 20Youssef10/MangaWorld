@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
+import com.exapps.mangaworld.core.di.FirstPartyClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,7 +32,9 @@ private const val TAG = "CloudinaryUploader"
 class CloudinaryUploader @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessionManager: FirebaseSessionManager,
-    private val okHttpClient: OkHttpClient
+    // MW-NET-01: dashboard origin — the ungated first-party client, never
+    // the shared scraper-gated client (which rejects this host).
+    @FirstPartyClient private val okHttpClient: OkHttpClient
 ) {
     companion object {
         internal const val DASHBOARD_BASE_URL = "https://mangaworld-admin.vercel.app"

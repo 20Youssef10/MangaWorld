@@ -60,6 +60,13 @@ class FirebaseNetworkInterceptor @Inject constructor(
         }
         trace.start()
 
+        // MW-NET-02: only idempotent methods may retry. A non-idempotent
+        // POST (flavour-key fetch on this client; first-party POSTs no
+        // longer ride it at all) must never be re-issued blindly — e.g.
+        // a Cloudinary upload retry after a timeout-after-processing
+        // would duplicate the asset.
+        val idempotent = isIdempotentMethod(request.method)
+
         try {
             var lastException: IOException? = null
             // U-18: bounded exponential backoff + Retry-After; cancellation
@@ -69,7 +76,7 @@ class FirebaseNetworkInterceptor @Inject constructor(
                     val response = tunedChain.proceed(request)
                     trace.putAttribute("response_code", response.code.toString())
                     // Honor Retry-After on 429/503 when we will retry.
-                    if ((response.code == 429 || response.code == 503) && attempt < RETRY_COUNT) {
+                    if (idempotent && (response.code == 429 || response.code == 503) && attempt < RETRY_COUNT) {
                         val retryAfterMs = parseRetryAfter(response)
                         response.close()
                         lastException = IOException("HTTP ${response.code} (retrying)")
@@ -84,8 +91,9 @@ class FirebaseNetworkInterceptor @Inject constructor(
                 } catch (exception: IOException) {
                     // OkHttp surfaces coroutine cancellation as InterruptedIOException
                     // (handled above). Any other IOException is retryable unless the
-                    // thread was interrupted.
-                    if (Thread.currentThread().isInterrupted) throw exception
+                    // thread was interrupted — and, per MW-NET-02, only for
+                    // idempotent methods.
+                    if (Thread.currentThread().isInterrupted || !idempotent) throw exception
                     lastException = exception
                     trace.incrementMetric("retry_count", 1)
                     if (attempt == RETRY_COUNT) throw exception
@@ -123,3 +131,11 @@ class FirebaseNetworkInterceptor @Inject constructor(
         }
     }
 }
+
+/**
+ * MW-NET-02 pure seam: only GET/HEAD may be retried by
+ * [FirebaseNetworkInterceptor]. Extracted because `intercept()` touches
+ * FirebasePerformance (Android-backed) and cannot run on the JVM.
+ */
+internal fun isIdempotentMethod(method: String): Boolean =
+    method.equals("GET", ignoreCase = true) || method.equals("HEAD", ignoreCase = true)

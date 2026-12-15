@@ -2,22 +2,30 @@ package com.exapps.mangaworld.scrapers
 
 import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
+import com.exapps.mangaworld.core.source.plugins.CappedBytes
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -135,6 +143,87 @@ class StellarFlavourKeyFetcherTest {
 
         assertFalse(stored)
         assertTrue("no nonce inputs must mean no network call", seen.isEmpty())
+    }
+
+    /** Counting source: generates bytes on the fly, never materialises [total]. */
+    private class GeneratingSource(private val total: Long) : Source {
+        var produced: Long = 0
+            private set
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (produced >= total) return -1L
+            val count = minOf(byteCount, total - produced, 8192L).toInt()
+            sink.write(ByteArray(count) { 'a'.code.toByte() })
+            produced += count
+            return count.toLong()
+        }
+
+        override fun close() {}
+
+        override fun timeout(): Timeout = Timeout.NONE
+    }
+
+    private fun generatingBody(source: GeneratingSource, mediaType: String): ResponseBody =
+        object : ResponseBody() {
+            override fun contentType(): MediaType = mediaType.toMediaType()
+            override fun contentLength(): Long = -1L
+            override fun source(): BufferedSource = source.buffer()
+        }
+
+    @Test
+    fun capsAreFiveMegabytesHtmlAndSixtyFourKilobytesKeyJson() {
+        assertEquals(5L * 1024L * 1024L, StellarFlavourKeyFetcher.MAX_HTML_BYTES)
+        assertEquals(64L * 1024L, StellarFlavourKeyFetcher.MAX_KEY_BYTES)
+    }
+
+    @Test
+    fun oversizedChapterDocumentThrowsAtCapWithoutDrainingStream() = runBlocking {
+        val source = GeneratingSource(StellarFlavourKeyFetcher.MAX_HTML_BYTES + 1024L * 1024L)
+        val client = OkHttpClient.Builder()
+            .followRedirects(false)
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("stub")
+                    .body(generatingBody(source, "text/html"))
+                    .build()
+            }
+            .build()
+        val fetcher = StellarFlavourKeyFetcher(baseUrl, stubSettings("cf_clearance=test-cookie"))
+
+        try {
+            fetcher.fetchChapterDocument(client, chapterUrl)
+            fail("oversized chapter document must throw CappedBytes.TooLarge")
+        } catch (e: CappedBytes.TooLarge) {
+            // Expected: the capped read stops at the cap.
+        }
+
+        assertTrue("read must pass the cap before refusing", source.produced > StellarFlavourKeyFetcher.MAX_HTML_BYTES)
+        assertTrue(
+            "reads must stop at the cap, not drain the body",
+            source.produced <= StellarFlavourKeyFetcher.MAX_HTML_BYTES + 64L * 1024L
+        )
+    }
+
+    @Test
+    fun oversizedKeyJsonIsRefusedAtCap() = runBlocking {
+        val doc = Jsoup.parse(flavourHtml, baseUrl)
+        val client = stubClient {
+            200 to ByteArray((StellarFlavourKeyFetcher.MAX_KEY_BYTES + 1024L).toInt()) { 'a'.code.toByte() }
+        }
+        val store = StellarKeyStore()
+        val fetcher = StellarFlavourKeyFetcher(baseUrl, stubSettings("cf_clearance=test-cookie"))
+
+        try {
+            fetcher.fetchKeyIntoStore(client, store, chapterUrl, doc)
+            fail("oversized key JSON must throw CappedBytes.TooLarge")
+        } catch (e: CappedBytes.TooLarge) {
+            // Expected: refused at the cap, nothing stored.
+        }
+
+        assertTrue(store.get(chapterUrl) == null)
     }
 
     @Test

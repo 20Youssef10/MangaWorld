@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.data.remote.scraper
 
+import com.exapps.mangaworld.core.source.plugins.CappedBytes
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Response
@@ -19,7 +20,9 @@ import javax.inject.Singleton
  * Scope discipline: matches `.bin` on the Stellar CDN host ONLY; every other request
  * passes through untouched (same cost as any other interceptor). Missing keys,
  * failed auth tags, or non-2xx responses pass the original bytes through — Coil then
- * shows its normal error placeholder. Nothing here can crash image loading.
+ * shows its normal error placeholder. Oversized bodies (MW-NET-03) are the one
+ * exception: refused with a synthetic 502 after a bounded read, never buffered
+ * whole. Nothing here can crash image loading.
  *
  * Must be registered on every OkHttp client Coil may use (shared + image clients).
  */
@@ -38,12 +41,29 @@ class StellarDecryptInterceptor @Inject constructor(
         // ChapterPage headers always carry Referer: <chapterUrl> for this source.
         val key = request.header("Referer")?.let { keys.get(it) } ?: return response
         if (!response.isSuccessful) return response
+        // MW-NET-03: bounded read. A declared-oversized body is refused
+        // before a single byte is consumed; a chunked (undeclared) body
+        // is read through CappedBytes, which throws the moment the cap
+        // passes. Overflow returns a synthetic 502 — never the untouched
+        // response (that would push an unbounded body into Coil's
+        // decoder) and never the fail-open branch below (its premise is
+        // intact cipher bytes; a partially-read body has none).
+        val body = response.body ?: return response
+        if (body.contentLength() > MAX_BIN_BYTES) {
+            return syntheticTooLarge(response)
+        }
         // Consumed exactly once: both branches below rebuild a fresh body, because a
         // re-read of the drained original throws (this bit the fail-open path once).
         val contentType = response.header("Content-Type")?.let {
             runCatching { it.toMediaTypeOrNull() }.getOrNull()
         }
-        val bin = runCatching { response.body?.bytes() }.getOrNull() ?: return response
+        val bin = try {
+            CappedBytes.read(body.byteStream(), MAX_BIN_BYTES)
+        } catch (_: CappedBytes.TooLarge) {
+            return syntheticTooLarge(response)
+        } catch (_: Exception) {
+            null
+        } ?: return response
         val plain = try {
             StellarCrypto.decrypt(bin, key)
         } catch (_: Exception) {
@@ -66,8 +86,30 @@ class StellarDecryptInterceptor @Inject constructor(
         }
     }
 
+    /** Synthetic oversized response: close the original body, return an empty 502. */
+    private fun syntheticTooLarge(response: Response): Response {
+        val synthetic = response.newBuilder()
+            .code(502)
+            .message("Bad Gateway")
+            .removeHeader("Content-Length")
+            .removeHeader("Content-Encoding")
+            .removeHeader("Transfer-Encoding")
+            .body(ByteArray(0).toResponseBody(null))
+            .build()
+        runCatching { response.body?.close() }
+        return synthetic
+    }
+
     companion object {
         const val CDN_HOST = "cdn-stellarsaber.com"
+
+        /**
+         * MW-NET-03 cap, aligned with the download engine's per-page cap
+         * (`MAX_PAGE_BYTES`, 50 MB) so legitimate hi-res pages are never
+         * rejected; peak memory is then ~2x the cap transiently
+         * (ciphertext + plaintext).
+         */
+        const val MAX_BIN_BYTES = 50L * 1024L * 1024L
     }
 }
 

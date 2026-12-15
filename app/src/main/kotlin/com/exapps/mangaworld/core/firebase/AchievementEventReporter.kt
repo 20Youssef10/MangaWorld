@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.firebase
 
+import com.exapps.mangaworld.core.di.FirstPartyClient
 import com.exapps.mangaworld.core.di.IoDispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -35,7 +36,8 @@ import javax.inject.Singleton
 @Singleton
 class AchievementEventReporter @Inject constructor(
     private val sessionManager: FirebaseSessionManager,
-    private val okHttpClient: OkHttpClient,
+    // MW-NET-01: dashboard origin — the ungated first-party client.
+    @FirstPartyClient private val okHttpClient: OkHttpClient,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
     /** Test seam: replaces the HTTP poster (event wire name, count, eventId). */

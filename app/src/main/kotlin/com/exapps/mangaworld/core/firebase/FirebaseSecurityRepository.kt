@@ -4,6 +4,7 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import android.content.Context
 import android.os.Build
 import com.exapps.mangaworld.BuildConfig
+import com.exapps.mangaworld.core.di.FirstPartyClient
 import com.exapps.mangaworld.core.firebase.CloudinaryUploader.Companion.DASHBOARD_BASE_URL
 import com.exapps.mangaworld.domain.model.DeviceEntry
 import com.exapps.mangaworld.domain.model.LoginLogEntry
@@ -48,7 +49,10 @@ class FirebaseSecurityRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessionManager: FirebaseSessionManager,
     private val auth: FirebaseAuth,
-    private val okHttpClient: OkHttpClient
+    // MW-NET-01: dashboard origin — the ungated first-party client. (On
+    // the shared gated client the revoke POST was rejected post-boot, so
+    // neither the server revocation nor the local sign-out below ran.)
+    @FirstPartyClient private val okHttpClient: OkHttpClient
 ) : SecurityRepository {
 
     private val firestore = FirebaseFirestore.getInstance()

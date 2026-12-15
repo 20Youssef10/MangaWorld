@@ -6,11 +6,18 @@ import com.exapps.mangaworld.core.data.remote.scraper.sniffImageMime
 import io.mockk.every
 import io.mockk.mockk
 import okhttp3.Interceptor
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -110,6 +117,72 @@ class StellarDecryptInterceptorTest {
         val store = StellarKeyStore().also { it.put(chapter, key) }
         val out = StellarDecryptInterceptor(store).intercept(chainReturning(responseFor(req, bin), req))
         assertArrayEquals(bin, out.body!!.bytes())
+    }
+
+    /** Counting source: generates bytes on the fly, never materialises [total]. */
+    private class GeneratingSource(private val total: Long) : Source {
+        var produced: Long = 0
+            private set
+
+        override fun read(sink: Buffer, byteCount: Long): Long {
+            if (produced >= total) return -1L
+            val count = minOf(byteCount, total - produced, 8192L).toInt()
+            sink.write(ByteArray(count) { 0xFF.toByte() })
+            produced += count
+            return count.toLong()
+        }
+
+        override fun close() {}
+
+        override fun timeout(): Timeout = Timeout.NONE
+    }
+
+    private fun generatingBody(source: GeneratingSource, declaredLength: Long): ResponseBody =
+        object : ResponseBody() {
+            override fun contentType(): MediaType = "application/octet-stream".toMediaType()
+            override fun contentLength(): Long = declaredLength
+            override fun source(): BufferedSource = source.buffer()
+        }
+
+    @Test
+    fun oversizedDeclaredBinReturnsSynthetic502WithoutReadingBody() {
+        val declared = StellarDecryptInterceptor.MAX_BIN_BYTES + 1
+        val source = GeneratingSource(declared)
+        val req = request()
+        val resp = Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(generatingBody(source, declared))
+            .build()
+        val store = StellarKeyStore().also { it.put(chapter, key) }
+        val out = StellarDecryptInterceptor(store).intercept(chainReturning(resp, req))
+        assertEquals(502, out.code)
+        assertEquals(0L, source.produced)
+        assertEquals(0, out.body!!.bytes().size)
+    }
+
+    @Test
+    fun oversizedChunkedBinReturnsSynthetic502AtCap() {
+        val source = GeneratingSource(StellarDecryptInterceptor.MAX_BIN_BYTES + 1024L * 1024L)
+        val req = request()
+        val resp = Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(generatingBody(source, -1L))
+            .build()
+        val store = StellarKeyStore().also { it.put(chapter, key) }
+        val out = StellarDecryptInterceptor(store).intercept(chainReturning(resp, req))
+        assertEquals(502, out.code)
+        assertTrue("read must pass the cap before refusing", source.produced > StellarDecryptInterceptor.MAX_BIN_BYTES)
+        assertTrue(
+            "reads must stop at the cap, not drain the body",
+            source.produced <= StellarDecryptInterceptor.MAX_BIN_BYTES + 64L * 1024L
+        )
+        assertEquals(0, out.body!!.bytes().size)
     }
 
     @Test
