@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 import { getAdminDb } from "@/lib/firebase-admin";
-import { allowAppMutation } from "@/lib/app-rate-limit";
+import { allowAppMutation, allowAppMutationWeighted } from "@/lib/app-rate-limit";
 import { req, mockAppAuthed, mockAppAnon, mockAppUnauthorized } from "@/app/api/__tests__/route-harness";
 import { createFakeDb } from "@/app/api/__tests__/fake-firestore";
 
@@ -18,6 +18,7 @@ vi.mock("@/lib/app-auth", () => ({
 }));
 vi.mock("@/lib/app-rate-limit", () => ({
   allowAppMutation: vi.fn(),
+  allowAppMutationWeighted: vi.fn(),
 }));
 vi.mock("@/lib/firebase-admin", () => ({
   getAdminDb: vi.fn(),
@@ -63,6 +64,7 @@ beforeEach(() => {
   vi.mocked(getAdminDb).mockReturnValue(fake.db as never);
   mockAppAuthed();
   vi.mocked(allowAppMutation).mockResolvedValue(true);
+  vi.mocked(allowAppMutationWeighted).mockResolvedValue(true);
 });
 
 describe("POST /api/achievements/events", () => {
@@ -161,5 +163,47 @@ describe("POST /api/achievements/events", () => {
   it("rate-limits with 429", async () => {
     vi.mocked(allowAppMutation).mockResolvedValue(false);
     expect((await POST(req({ event: "PAGE_READ" }))).status).toBe(429);
+  });
+
+  // SEC-03 Phase 1: eventId is mandatory — without it a replay double-counts.
+  it("rejects events without a valid eventId with 400 and writes nothing", async () => {
+    seedDefinition("bookworm", "TOTAL_PAGES", 100);
+    expect((await POST(req({ event: "PAGE_READ", count: 10 }))).status).toBe(400);
+    expect((await POST(req({ event: "PAGE_READ", count: 10, eventId: "short" }))).status).toBe(400);
+    expect((await POST(req({ event: "CHAPTER_READ" }))).status).toBe(400);
+    expect(metricsDoc()).toBeUndefined();
+  });
+
+  // SEC-03 Phase 1: PAGE_READ is charged by its claimed count (weighted),
+  // CHAPTER_READ by 1 — against minute and day ceilings.
+  it("charges weighted budgets by count for PAGE_READ", async () => {
+    seedDefinition("bookworm", "TOTAL_PAGES", 1000);
+    const res = await POST(req({ event: "PAGE_READ", count: 37, eventId: "evt-weight-1" }));
+    expect(res.status).toBe(200);
+    const calls = vi.mocked(allowAppMutationWeighted).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0]).toContain("achievement-event-min:");
+    expect(calls[0][1]).toBe(37);
+    expect(calls[1][0]).toContain("achievement-pages-day:");
+    expect(calls[1][1]).toBe(37);
+  });
+
+  // SEC-03 Phase 1: a weighted cap hit returns 429, writes no metrics, and
+  // leaves an audit trail.
+  it("caps at the weighted ceiling with 429, no metrics write, and an audit event", async () => {
+    seedDefinition("bookworm", "TOTAL_PAGES", 100);
+    vi.mocked(allowAppMutationWeighted)
+      .mockResolvedValueOnce(true) // per-minute budget passes
+      .mockResolvedValueOnce(false); // per-day budget exhausted
+
+    const res = await POST(req({ event: "PAGE_READ", count: 100, eventId: "evt-capped-1" }));
+    expect(res.status).toBe(429);
+    expect(metricsDoc()).toBeUndefined();
+    const audit = fake.writesFor("adminSecurityLog");
+    expect(audit).toHaveLength(1);
+    expect(audit[0].data).toMatchObject({
+      event: "achievement_cap_hit",
+      detail: { uid: "uid-1", event: "PAGE_READ", count: 100, dayOk: false },
+    });
   });
 });

@@ -27,6 +27,8 @@ export default function AnalyticsPage() {
     recentSignUps?: number; roleDistribution?: Record<string, number>;
   }
   interface SummaryEngagement {
+    // FE-13: profile updates per day (primary name); dailyActive is the legacy alias.
+    profileUpdatesPerDay?: { date: string; users: number }[];
     dailyActive?: { date: string; count: number }[];
     sourceUsage?: { source: string; count: number }[];
     avgReadingTime?: number; retentionRate?: number; avgPagesPerSession?: number;
@@ -49,11 +51,11 @@ export default function AnalyticsPage() {
   }, [period]);
 
   // API shape: { overview: {totalUsers, openReports, totalLists, recentSignUps, roleDistribution},
-  //              engagement: {dailyActive, sourceUsage, avgReadingTime, retentionRate, avgPagesPerSession} }
+  //              engagement: {profileUpdatesPerDay, sourceUsage, avgReadingTime, retentionRate, avgPagesPerSession} }
   const overview   = data?.overview   ?? {};
   const engagement = data?.engagement ?? {};
 
-  const dailyData   = engagement.dailyActive   ?? [];
+  const dailyData   = engagement.profileUpdatesPerDay   ?? [];
   const sourceData  = engagement.sourceUsage   ?? [];
 
   const roleDistribution = overview.roleDistribution
@@ -116,13 +118,13 @@ export default function AnalyticsPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Daily Active */}
+        {/* FE-13: profile updates per day (was mislabelled daily-active users) */}
         <div className="rounded-[var(--radius-lg)] border overflow-hidden" style={{ background:"var(--card)", borderColor:"var(--border)" }}>
           <div className="px-5 py-4 border-b flex items-center gap-2.5" style={{ borderColor:"var(--border)" }}>
             <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background:"var(--accent)" }}>
               <Users size={16} style={{ color:"var(--primary)" }} />
             </div>
-            <h3 className="font-semibold text-sm">المستخدمون النشطون يومياً</h3>
+            <h3 className="font-semibold text-sm">تعديلات الملفات الشخصية يومياً</h3>
           </div>
           <div className="p-5">
             {loading ? <Skeleton className="h-[200px] w-full" /> :

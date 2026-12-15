@@ -249,15 +249,16 @@ function memKey(bucket: string, key: string) {
 }
 const memoryFallback = new Map<string, { count: number; resetAt: number }>();
 
-function memoryLimit(bucket: string, key: string, limit: number, windowMs: number): boolean {
+function memoryLimit(bucket: string, key: string, limit: number, windowMs: number, amount = 1): boolean {
   const now = Date.now();
   const current = memoryFallback.get(memKey(bucket, key));
   if (!current || current.resetAt <= now) {
-    memoryFallback.set(memKey(bucket, key), { count: 1, resetAt: now + windowMs });
+    if (amount > limit) return false;
+    memoryFallback.set(memKey(bucket, key), { count: amount, resetAt: now + windowMs });
     return true;
   }
-  if (current.count >= limit) return false;
-  current.count += 1;
+  if (current.count + amount > limit) return false;
+  current.count += amount;
   return true;
 }
 
@@ -270,8 +271,13 @@ export async function consumeRateLimit(
   bucket: string,
   key: string,
   limit: number,
-  windowMs: number
+  windowMs: number,
+  amount = 1
 ): Promise<LimitResult> {
+  // SEC-03 (Phase 1): count-weighted budgets charge the claimed event count
+  // (PAGE_READ) instead of one unit per request. Amount is sanitised here so
+  // every caller gets the same floor; `amount = 1` preserves prior behaviour.
+  const charge = Number.isFinite(amount) ? Math.max(1, Math.floor(amount)) : 1;
   const docId = `${bucket}_${key}`.replace(/[^a-zA-Z0-9_\-]/g, "_").slice(0, 200);
   const now = Date.now();
   try {
@@ -280,16 +286,17 @@ export async function consumeRateLimit(
       const snap = await tx.get(ref);
       const data = snap.data();
       if (!data || typeof data.resetAt !== "number" || data.resetAt <= now) {
-        tx.set(ref, { count: 1, resetAt: now + windowMs });
+        if (charge > limit) return false;
+        tx.set(ref, { count: charge, resetAt: now + windowMs });
         return true;
       }
-      if ((data.count as number) >= limit) return false;
-      tx.update(ref, { count: (data.count as number) + 1 });
+      if ((data.count as number) + charge > limit) return false;
+      tx.update(ref, { count: (data.count as number) + charge });
       return true;
     });
     return { allowed };
   } catch {
-    return { allowed: memoryLimit(bucket, key, limit, windowMs) };
+    return { allowed: memoryLimit(bucket, key, limit, windowMs, charge) };
   }
 }
 

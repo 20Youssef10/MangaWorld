@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clearMfaGrantCookie, DASHBOARD_ROLES, type DashboardRole } from "@/lib/auth";
+import { clearMfaGrantCookie, DASHBOARD_ROLES, indexDashboardRole, type DashboardRole } from "@/lib/auth";
 import { getAdminAuth } from "@/lib/firebase-admin";
-import { consumeRateLimit, logSecurityEvent } from "@/lib/security";
+import { consumeRateLimit, isSameOriginRequest, logSecurityEvent } from "@/lib/security";
 import { ensureDashboardProfile } from "@/lib/username";
 
 export const dynamic = 'force-dynamic';
@@ -16,6 +16,12 @@ function clientIp(request: NextRequest): string {
 
 export async function POST(request: NextRequest) {
   try {
+    // SEC-02: same-origin CSRF parity with POST /api/auth/login — this route
+    // mints the same session cookie, so a cross-site POST must never reach
+    // token verification (login-CSRF).
+    if (!isSameOriginRequest(request.headers)) {
+      return NextResponse.json({ error: "طلب مرفوض" }, { status: 403 });
+    }
     // Public token-exchange endpoint: throttle like the sibling auth routes.
     const ipAttempt = await consumeRateLimit("auth-google-ip", clientIp(request), 30, 15 * 60 * 1000);
     if (!ipAttempt.allowed) {
@@ -88,6 +94,8 @@ export async function POST(request: NextRequest) {
     ) {
       const user = await adminAuth.getUser(decoded.uid);
       await adminAuth.setCustomUserClaims(decoded.uid, { ...user.customClaims, role: "super-admin" });
+      // FE-16: keep the persisted role index in step with the claim change.
+      await indexDashboardRole(decoded.uid, "super-admin");
       await logSecurityEvent("super_admin_auto_promotion", { uid: decoded.uid, email: decoded.email });
       return NextResponse.json({ refreshRequired: true });
     }

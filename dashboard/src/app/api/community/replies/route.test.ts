@@ -51,6 +51,9 @@ function fakeDb(opts: {
   reviewDoc?: Record<string, unknown> | undefined;
   profileDoc?: Record<string, unknown> | undefined;
   devicesDocs?: Array<{ token: string }>;
+  // FE-21: a pre-existing reply doc under a client replyId (retry replay).
+  existingReplyDoc?: Record<string, unknown> | undefined;
+  existingReplyId?: string;
 }) {
   const txOps: TxOp[] = [];
 
@@ -142,6 +145,9 @@ function fakeDb(opts: {
     runTransaction: async (fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         get: async (r: Ref) => {
+          if (opts.existingReplyId && r.path.endsWith(`/${opts.existingReplyId}`)) {
+            return snapshot(opts.existingReplyDoc);
+          }
           if (r.path.endsWith("/comments/root1") || r.path.endsWith("/comments/root-comment")) {
             return snapshot(opts.parentDoc);
           }
@@ -373,5 +379,119 @@ describe("POST /api/community/replies", () => {
     const updateOp = txOps.find((op) => op.kind === "update");
     expect(updateOp).toBeDefined();
     expect((updateOp!.data as { replyCount: unknown }).replyCount).toEqual({ __increment: 1 });
+  });
+
+  // ─── FE-21: client replyId create-if-absent ──────────────────────────────
+
+  const REPLY_UUID = "11111111-2222-4333-8444-555555555555";
+
+  it("uses a valid client replyId as the doc id", async () => {
+    const { db, txOps } = fakeDb({ parentDoc: ROOT_COMMENT, profileDoc: PROFILE });
+    vi.mocked(getAdminDb).mockReturnValue(db as never);
+    vi.mocked(getAdminMessaging).mockReturnValue({
+      sendEachForMulticast: vi.fn().mockResolvedValue({ successCount: 0 }),
+    } as never);
+
+    const res = await POST(req({ mangaId: "m1", text: "hi", parentId: "root1", replyId: REPLY_UUID }));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { id: string }).id).toBe(REPLY_UUID);
+    const setOp = txOps.find((op) => op.kind === "set")!;
+    expect(setOp.ref.path).toContain(REPLY_UUID);
+    expect(setOp.data.id).toBe(REPLY_UUID);
+  });
+
+  it("acknowledges a replayed replyId as a duplicate with no second increment or fan-out", async () => {
+    const existing = {
+      id: REPLY_UUID,
+      mangaId: "m1",
+      parentId: "root1",
+      authorUid: "uid-1",
+      createdAt: 4242,
+    };
+    const { db, txOps } = fakeDb({
+      parentDoc: ROOT_COMMENT,
+      profileDoc: PROFILE,
+      existingReplyDoc: existing,
+      existingReplyId: REPLY_UUID,
+    });
+    vi.mocked(getAdminDb).mockReturnValue(db as never);
+    const messaging = { sendEachForMulticast: vi.fn().mockResolvedValue({ successCount: 0 }) };
+    vi.mocked(getAdminMessaging).mockReturnValue(messaging as never);
+
+    const res = await POST(req({ mangaId: "m1", text: "hi", parentId: "root1", replyId: REPLY_UUID }));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { id: string; createdAt: number; duplicate?: boolean };
+    expect(body.id).toBe(REPLY_UUID);
+    expect(body.duplicate).toBe(true);
+    expect(body.createdAt).toBe(4242);
+    // No set (no second doc) and no update (no second replyCount increment).
+    expect(txOps).toHaveLength(0);
+    expect(messaging.sendEachForMulticast).not.toHaveBeenCalled();
+  });
+
+  it("refuses a replyId already owned by another author or target", async () => {
+    const { db, txOps } = fakeDb({
+      parentDoc: ROOT_COMMENT,
+      profileDoc: PROFILE,
+      existingReplyDoc: { id: REPLY_UUID, mangaId: "m1", parentId: "root1", authorUid: "someone-else", createdAt: 1 },
+      existingReplyId: REPLY_UUID,
+    });
+    vi.mocked(getAdminDb).mockReturnValue(db as never);
+
+    const res = await POST(req({ mangaId: "m1", text: "hi", parentId: "root1", replyId: REPLY_UUID }));
+    expect(res.status).toBe(400);
+    expect(txOps).toHaveLength(0);
+  });
+
+  it("rejects a malformed client replyId with 400 before writing", async () => {
+    const { db, txOps } = fakeDb({ parentDoc: ROOT_COMMENT, profileDoc: PROFILE });
+    vi.mocked(getAdminDb).mockReturnValue(db as never);
+    const res = await POST(req({ mangaId: "m1", text: "hi", parentId: "root1", replyId: "not-a-uuid" }));
+    expect(res.status).toBe(400);
+    expect(txOps).toHaveLength(0);
+  });
+
+  // ─── SEC-01: server-derived author snapshot ──────────────────────────────
+
+  it("ignores spoofed client author fields when the profile is gappy", async () => {
+    const { db, txOps } = fakeDb({ parentDoc: ROOT_COMMENT, profileDoc: undefined });
+    vi.mocked(getAdminDb).mockReturnValue(db as never);
+    vi.mocked(getAdminMessaging).mockReturnValue({
+      sendEachForMulticast: vi.fn().mockResolvedValue({ successCount: 0 }),
+    } as never);
+
+    const res = await POST(req({
+      mangaId: "m1",
+      text: "hi",
+      parentId: "root1",
+      authorName: "Admin",
+      authorUsername: "admin",
+      authorAvatarUrl: "https://evil.example/avatar.png",
+      authorBadge: "Pirate King",
+    }));
+    expect(res.status).toBe(200);
+    const reply = txOps.find((op) => op.kind === "set")!.data;
+    expect(reply.authorName).toBe("User");
+    expect(reply.authorUsername).toBe("");
+    expect(reply.authorAvatarUrl).toBeNull();
+    expect(reply.authorBadge).toBe("Beginner");
+  });
+
+  it("drops a non-allowlisted profile badge to Beginner", async () => {
+    const { db, txOps } = fakeDb({
+      parentDoc: ROOT_COMMENT,
+      profileDoc: { ...PROFILE, badgeLabel: "Super Admin" },
+    });
+    vi.mocked(getAdminDb).mockReturnValue(db as never);
+    vi.mocked(getAdminMessaging).mockReturnValue({
+      sendEachForMulticast: vi.fn().mockResolvedValue({ successCount: 0 }),
+    } as never);
+
+    const res = await POST(req({ mangaId: "m1", text: "hi", parentId: "root1", authorBadge: "Pirate King" }));
+    expect(res.status).toBe(200);
+    const reply = txOps.find((op) => op.kind === "set")!.data;
+    expect(reply.authorBadge).toBe("Beginner");
+    // Profile values still win for the allowlisted-in-profile fields.
+    expect(reply.authorName).toBe("Reply Author");
   });
 });

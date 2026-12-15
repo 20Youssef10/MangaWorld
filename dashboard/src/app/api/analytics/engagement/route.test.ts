@@ -5,8 +5,8 @@ import { consumeRateLimit } from "@/lib/security";
 import { reqUrl, mockRoleOk, mockRoleUnauthorized, mockRoleForbidden } from "@/app/api/__tests__/route-harness";
 import { createFakeDb } from "@/app/api/__tests__/fake-firestore";
 
-// U-32 rung 4 — /api/analytics/engagement (the daily-active / top-manga
-// / reading-hour distribution read-out).
+// U-32 rung 4 — /api/analytics/engagement (the profile-updates / top-manga
+// / most-recent-activity-hour read-out — FE-13/FE-17 labels).
 //
 // Pinned contracts:
 //  - moderator gate (401/403) and the per-admin quota-burn guard (429)
@@ -61,7 +61,9 @@ describe("GET /api/analytics/engagement", () => {
     const res = await GET(reqUrl("http://localhost/api/analytics/engagement?days=3"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.dailyActive).toHaveLength(3);
+    // FE-13: renamed series; dailyActive kept as a one-deploy alias.
+    expect(body.profileUpdatesPerDay).toHaveLength(3);
+    expect(body.dailyActive).toEqual(body.profileUpdatesPerDay);
     expect(body.topManga[0]).toEqual({ name: "Popular", reads: 5 });
     const pctSum = body.readingDistribution.reduce((s: number, d: { pct: number }) => s + d.pct, 0);
     expect(pctSum).toBe(100);
@@ -71,11 +73,11 @@ describe("GET /api/analytics/engagement", () => {
 
   it("clamps the days window to [1, 31]", async () => {
     const huge = await GET(reqUrl("http://localhost/api/analytics/engagement?days=9999"));
-    expect((await huge.json()).dailyActive).toHaveLength(31);
+    expect((await huge.json()).profileUpdatesPerDay).toHaveLength(31);
 
     // A non-numeric (or zero) window falls back to the 7-day default.
     const zero = await GET(reqUrl("http://localhost/api/analytics/engagement?days=0"));
-    expect((await zero.json()).dailyActive).toHaveLength(7);
+    expect((await zero.json()).profileUpdatesPerDay).toHaveLength(7);
   });
 
   it("returns 429 when the admin-read quota is exhausted", async () => {

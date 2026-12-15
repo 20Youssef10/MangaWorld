@@ -121,7 +121,7 @@ export default function LoginPage() {
         if (!data || !data.minSupportedVersion) return;
         setNotice({
           minSupportedVersion: data.minSupportedVersion,
-          releaseUrl: data.releaseUrl ?? "https://github.com/shinzero-code-test/MangaWorldApp/releases/latest",
+          releaseUrl: data.releaseUrl ?? "https://github.com/20Youssef10/MangaWorld/releases/latest",
         });
       })
       .catch(() => {

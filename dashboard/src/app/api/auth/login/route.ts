@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { clearMfaGrantCookie, deleteCurrentMfaGrant } from "@/lib/auth";
+import { clearMfaGrantCookie, DASHBOARD_ROLES, deleteCurrentMfaGrant, type DashboardRole } from "@/lib/auth";
 import { getAdminAuth } from "@/lib/firebase-admin";
 import { consumeRateLimit, isSameOriginRequest, logSecurityEvent } from "@/lib/security";
 import { ensureDashboardProfile } from "@/lib/username";
@@ -65,9 +65,10 @@ export async function POST(request: NextRequest) {
     const { idToken } = await signInRes.json();
     const decoded = await getAdminAuth().verifyIdToken(idToken, true);
 
-    // Block viewers from accessing the dashboard
+    // Block viewers (and unknown role strings — FE-15, mirroring the google
+    // route's normalisation) from minting a dashboard session.
     const userRole = decoded.role;
-    if (!userRole || userRole === "viewer") {
+    if (typeof userRole !== "string" || !DASHBOARD_ROLES.includes(userRole as DashboardRole) || userRole === "viewer") {
       return NextResponse.json(
         { error: "ليس لديك صلاحية الوصول إلى لوحة التحكم. هذه اللوحة مخصصة للمشرفين والمديرين فقط." },
         { status: 403 }

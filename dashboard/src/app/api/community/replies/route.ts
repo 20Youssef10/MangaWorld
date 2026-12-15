@@ -24,7 +24,23 @@ const MAX_SOURCE_LENGTH = 128;
 const MAX_AUTHOR_NAME_LENGTH = 128;
 const MAX_USERNAME_LENGTH = 64;
 const MAX_URL_LENGTH = 2_048;
-const MAX_BADGE_LENGTH = 64;
+
+// FE-21: optional client-generated reply id (UUID). When present it is the
+// doc id and the transaction is create-if-absent, so a retry after a lost
+// response replays safely instead of duplicating the reply + replyCount.
+const REPLY_ID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+// SEC-01: the seven badge tiers the profile rules allowlist
+// (firestore.rules validProfileStrings) — anything else falls back server-side.
+const BADGE_ALLOWLIST = new Set([
+  "Beginner",
+  "Page Turner",
+  "Chapter Hunter",
+  "Manga Enthusiast",
+  "Shonen Specialist",
+  "Avid Reader",
+  "Pirate King",
+]);
 
 export async function POST(request: NextRequest) {
   try {
@@ -46,6 +62,7 @@ export async function POST(request: NextRequest) {
     const sourceId = normalizeBoundedString(payload.sourceId, MAX_SOURCE_LENGTH);
     const parentId = normalizeTargetId(payload.parentId);
     const reviewId = normalizeTargetId(payload.reviewId);
+    const clientReplyId = normalizeReplyId(payload.replyId);
     const spoiler = payload.spoiler === true;
 
     if (
@@ -55,6 +72,7 @@ export async function POST(request: NextRequest) {
       sourceId === "invalid" ||
       parentId === "invalid" ||
       reviewId === "invalid" ||
+      clientReplyId === "invalid" ||
       !text ||
       text.length > MAX_TEXT_LENGTH ||
       (parentId === null) === (reviewId === null)
@@ -72,15 +90,15 @@ export async function POST(request: NextRequest) {
     const comments = commentCollection(db, mangaId, chapterUrl);
     const mentions = extractMentions(text);
 
-    // Author snapshot is derived server-side from the verified identity's
-    // public profile — client-provided author fields are fallback-only for
-    // legacy accounts without a profile doc (same name fallback the app
-    // uses: displayName, then username, then generic).
+    // SEC-01: author snapshot is derived server-side from the verified
+    // identity's public profile ONLY — client-supplied author fields are
+    // ignored entirely (they were identity-spoofing fallbacks for gappy
+    // profiles).
     const profileSnap = await db.collection("publicProfiles").doc(user.uid).get();
     const profile = profileSnap.data();
-    const author = resolveAuthorSnapshot(profile, payload);
+    const author = resolveAuthorSnapshot(profile);
 
-    const replyId = randomUUID();
+    const replyId = clientReplyId ?? randomUUID();
     const now = Date.now();
 
     // Atomic commit: reply doc + root bump together. Notification docs and
@@ -90,6 +108,29 @@ export async function POST(request: NextRequest) {
       let rootRef: DocumentReference;
       let rootAuthorUid: string | null = null;
       let rootAuthorUsername: string | null = null;
+
+      // FE-21 create-if-absent: a retry carrying the same client replyId
+      // finds the doc already committed and acknowledges it WITHOUT a second
+      // replyCount increment (fan-out is skipped for duplicates below). A
+      // doc under this id belonging to another author/target is a conflict,
+      // never an acknowledgement. Read first — Firestore rejects reads
+      // after writes inside a transaction.
+      const replyRef = comments.doc(replyId);
+      const existingReply = await transaction.get(replyRef);
+      if (existingReply.exists) {
+        const existingData = existingReply.data() ?? {};
+        const sameAuthor = existingData.authorUid === user.uid;
+        const sameTarget = parentId
+          ? existingData.parentId === parentId && existingData.mangaId === mangaId
+          : existingData.reviewId === reviewId &&
+            (existingData.mangaId === undefined || existingData.mangaId === mangaId);
+        if (!sameAuthor || !sameTarget) throw new ReplyIdConflictError();
+        return {
+          duplicate: true,
+          rootAuthorUid: null,
+          createdAt: typeof existingData.createdAt === "number" ? existingData.createdAt : now,
+        };
+      }
 
       if (parentId) {
         rootRef = comments.doc(parentId);
@@ -127,7 +168,7 @@ export async function POST(request: NextRequest) {
       const replyToUid = mentions.length > 0 ? null : rootAuthorUid;
       const replyToUsername = mentions.length > 0 ? null : rootAuthorUsername;
 
-      transaction.set(comments.doc(replyId), {
+      transaction.set(replyRef, {
         id: replyId,
         mangaId,
         chapterUrl,
@@ -156,13 +197,14 @@ export async function POST(request: NextRequest) {
       });
       transaction.update(rootRef, { replyCount: FieldValue.increment(1) });
 
-      return { rootAuthorUid };
+      return { duplicate: false, rootAuthorUid, createdAt: now };
     });
 
     // Best-effort fan-out (REPLY + MENTION). Mirrors push-reply recipients
     // so new-path replies notify exactly like old-path ones; failures here
-    // must never fail the already-committed reply.
-    try {
+    // must never fail the already-committed reply. Duplicates (FE-21) skip
+    // fan-out entirely — the first attempt already notified.
+    if (!committed.duplicate) try {
       await fanOutReplyNotifications({
         db,
         mangaId,
@@ -180,8 +222,16 @@ export async function POST(request: NextRequest) {
       /* notify failure must never fail the reply */
     }
 
-    return NextResponse.json({ success: true, id: replyId, createdAt: now });
+    return NextResponse.json({
+      success: true,
+      id: replyId,
+      createdAt: committed.createdAt,
+      ...(committed.duplicate ? { duplicate: true } : {}),
+    });
   } catch (error) {
+    if (error instanceof ReplyIdConflictError) {
+      return NextResponse.json({ error: "طلب رد غير صالح" }, { status: 400 });
+    }
     if (error instanceof ParentNotFoundError) {
       return NextResponse.json({ error: "المحتوى غير موجود" }, { status: 404 });
     }
@@ -195,6 +245,7 @@ export async function POST(request: NextRequest) {
 
 class ParentNotFoundError extends Error {}
 class InvalidParentError extends Error {}
+class ReplyIdConflictError extends Error {}
 
 function commentCollection(db: Firestore, mangaId: string, chapterUrl: string | null) {
   const manga = db.collection("community_manga").doc(mangaId);
@@ -302,34 +353,39 @@ function extractMentions(text: string): string[] {
   return mentions;
 }
 
+/**
+ * SEC-01: the snapshot derives from the server-side profile ONLY. Every
+ * fallback is a server constant — a client-supplied authorName/username/
+ * avatar/badge can no longer be stored for a gappy profile (identity
+ * spoofing), and the badge must be one of the allowlisted tiers.
+ */
 function resolveAuthorSnapshot(
-  profile: Record<string, unknown> | undefined,
-  payload: Record<string, unknown>
+  profile: Record<string, unknown> | undefined
 ): {
   authorName: string;
   authorUsername: string;
   authorAvatarUrl: string | null;
   authorBadge: string;
 } {
-  const displayName = typeof profile?.displayName === "string" ? profile.displayName : "";
-  const username = typeof profile?.username === "string" ? profile.username : "";
-  const avatarUrl = typeof profile?.avatarUrl === "string" ? profile.avatarUrl : null;
-  const badgeLabel = typeof profile?.badgeLabel === "string" ? profile.badgeLabel : "";
-
-  // Profile-backed values win; payload fields are fallback-only for legacy
-  // accounts without a profile doc. Bounded so a malformed client can't
-  // smuggle oversized snapshot strings into the thread.
-  const fallbackName = boundedTrimmed(payload.authorName, MAX_AUTHOR_NAME_LENGTH);
-  const fallbackUsername = boundedTrimmed(payload.authorUsername, MAX_USERNAME_LENGTH);
-  const fallbackAvatar = boundedTrimmed(payload.authorAvatarUrl, MAX_URL_LENGTH);
-  const fallbackBadge = boundedTrimmed(payload.authorBadge, MAX_BADGE_LENGTH);
+  const displayName = boundedTrimmed(profile?.displayName, MAX_AUTHOR_NAME_LENGTH);
+  const username = boundedTrimmed(profile?.username, MAX_USERNAME_LENGTH);
+  const avatarUrl =
+    typeof profile?.avatarUrl === "string" ? profile.avatarUrl.trim().slice(0, MAX_URL_LENGTH) : "";
+  const badgeLabel = typeof profile?.badgeLabel === "string" ? profile.badgeLabel.trim() : "";
 
   return {
-    authorName: displayName.trim() || username.trim() || fallbackName || "User",
-    authorUsername: username.trim() || fallbackUsername || "",
-    authorAvatarUrl: avatarUrl ?? fallbackAvatar,
-    authorBadge: badgeLabel.trim() || fallbackBadge || "Beginner",
+    authorName: displayName || username || "User",
+    authorUsername: username || "",
+    authorAvatarUrl: avatarUrl || null,
+    authorBadge: BADGE_ALLOWLIST.has(badgeLabel) ? badgeLabel : "Beginner",
   };
+}
+
+/** Optional client reply id (FE-21): missing/null -> null, UUID -> itself. */
+function normalizeReplyId(value: unknown): string | null | "invalid" {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !REPLY_ID_RE.test(value)) return "invalid";
+  return value;
 }
 
 function boundedTrimmed(value: unknown, max: number): string {

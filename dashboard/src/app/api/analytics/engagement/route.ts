@@ -22,8 +22,9 @@ export async function GET(request: NextRequest) {
     const days = Math.min(31, Math.max(1, parseInt(searchParams.get("days") || "7", 10) || 7));
     const db = getAdminDb();
 
-    // Daily active users (from publicProfiles.updatedAt)
-    const dailyActive = [];
+    // FE-13: profile updates per day (publicProfiles.updatedAt) — never
+    // daily-active users; true DAU needs GA4, which this route does not query.
+    const profileUpdatesPerDay = [];
     for (let i = days - 1; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
@@ -33,12 +34,12 @@ export async function GET(request: NextRequest) {
       try {
         const snap = await db.collection("publicProfiles")
           .where("updatedAt", ">=", start).where("updatedAt", "<", end).count().get();
-        dailyActive.push({
+        profileUpdatesPerDay.push({
           date: d.toLocaleDateString("ar-EG", { weekday: "short" }),
           users: snap.data().count,
         });
       } catch {
-        dailyActive.push({
+        profileUpdatesPerDay.push({
           date: d.toLocaleDateString("ar-EG", { weekday: "short" }),
           users: 0,
         });
@@ -64,10 +65,13 @@ export async function GET(request: NextRequest) {
       // Collection may not exist
     }
 
-    // Reading time distribution — derived from the SERVER-verified reading
-    // evidence (the cloud reading positions), NOT from the client-written
-    // `user_achievements.lastUpdated`: the owner can write that document, so
-    // a forged timestamp used to move the distribution buckets.
+    // FE-17: users by hour of MOST RECENT activity — one `lastActivityAt`
+    // per user from the SERVER-verified reading evidence (the cloud reading
+    // positions), NOT a reading-time distribution and NOT from the
+    // client-written `user_achievements.lastUpdated` (forgeable). The field
+    // name `readingDistribution` is kept for compatibility; the UI labels
+    // it by what it actually is. A true distribution would need per-entry
+    // timestamps retained by loadUserReadingStats (deferred).
     const readingDistribution = [
       { time: "6 صباحاً - 12 ظهراً", pct: 0 },
       { time: "12 ظهراً - 6 مساءً", pct: 0 },
@@ -95,7 +99,9 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
-      dailyActive,
+      profileUpdatesPerDay,
+      // FE-13: legacy alias kept for one deploy (see summary route).
+      dailyActive: profileUpdatesPerDay,
       topManga,
       readingDistribution,
     });

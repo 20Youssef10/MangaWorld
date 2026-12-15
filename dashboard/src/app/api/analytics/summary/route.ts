@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
     }
     const { searchParams } = new URL(request.url);
     // Honored period: 7d/30d/90d drive both the sign-up window and the
-    // daily-active series length below.
+    // profile-updates series length below.
     const periodDays = searchParams.get("period") === "90d" ? 90
       : searchParams.get("period") === "30d" ? 30 : 7;
 
@@ -29,13 +29,16 @@ export async function GET(request: NextRequest) {
 
     const roleCounts = await getDashboardRoleCounts();
 
-    // Get recent sign-ups (period window)
+    // Recent sign-ups (period window) — FE-13: counted by profile
+    // `createdAt`, NOT `updatedAt` (which counts profile edits).
     const weekAgo = Date.now() - periodDays * 24 * 60 * 60 * 1000;
     const recentProfiles = await getAdminDb().collection("publicProfiles")
-      .where("updatedAt", ">=", weekAgo).count().get();
+      .where("createdAt", ">=", weekAgo).count().get();
 
-    // Real daily active users from Firestore
-    const dailyActive = [];
+    // FE-13: profile updates per day (publicProfiles.updatedAt) — this was
+    // mislabelled "daily active users"; it counts profile edits, not active
+    // readers. True DAU needs GA4, which this route does not query.
+    const profileUpdatesPerDay = [];
     for (let i = periodDays - 1; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
@@ -45,9 +48,9 @@ export async function GET(request: NextRequest) {
       try {
         const snap = await getAdminDb().collection("publicProfiles")
           .where("updatedAt", ">=", start).where("updatedAt", "<", end).count().get();
-        dailyActive.push({ date: d.toLocaleDateString('ar-EG', { weekday: 'short' }), users: snap.data().count });
+        profileUpdatesPerDay.push({ date: d.toLocaleDateString('ar-EG', { weekday: 'short' }), users: snap.data().count });
       } catch {
-        dailyActive.push({ date: d.toLocaleDateString('ar-EG', { weekday: 'short' }), users: 0 });
+        profileUpdatesPerDay.push({ date: d.toLocaleDateString('ar-EG', { weekday: 'short' }), users: 0 });
       }
     }
 
@@ -78,7 +81,10 @@ export async function GET(request: NextRequest) {
         roleDistribution: roleCounts,
       },
       engagement: {
-        dailyActive,
+        profileUpdatesPerDay,
+        // FE-13: legacy alias kept for one deploy so mixed API/UI versions
+        // keep rendering; the series is profile updates, not daily actives.
+        dailyActive: profileUpdatesPerDay,
         sourceUsage,
         avgReadingTime: 0,
         retentionRate: 0,

@@ -56,11 +56,120 @@ export async function wouldStrandLastSuperAdmin(
 let roleCountsCache: { counts: Record<DashboardRole, number>; at: number } | null = null;
 const ROLE_COUNTS_TTL_MS = 5 * 60 * 1000;
 
+/** FE-16: a reconciled `adminRoles` index may serve non-fresh counts for 24h. */
+const ROLE_INDEX_TTL_MS = 24 * 60 * 60 * 1000;
+const ROLE_INDEX_LIMIT = 1000;
+const ROLE_INDEX_META_ID = "_meta";
+
+/** Drops the in-memory counts so the next read re-derives them (FE-16). */
+export function invalidateDashboardRoleCounts(): void {
+  roleCountsCache = null;
+}
+
+/**
+ * FE-16: persisted `adminRoles/{uid}` index, maintained at every claim-set
+ * site (both user PATCH routes, Google auto-promotion). Best-effort by
+ * design: the Auth scan remains the reconciler/fallback, so an index write
+ * failure must never fail a role change that already committed in Auth.
+ * Also invalidates the in-memory counts cache.
+ */
+export async function indexDashboardRole(uid: string, role: DashboardRole): Promise<void> {
+  invalidateDashboardRoleCounts();
+  try {
+    await getAdminDb()
+      .collection("adminRoles")
+      .doc(uid)
+      .set({ role, updatedAt: Date.now() }, { merge: true });
+  } catch {
+    /* best-effort — the scan reconciles */
+  }
+}
+
+/** FE-16: drops a deleted user's index row (best-effort, see above). */
+export async function removeDashboardRoleIndex(uid: string): Promise<void> {
+  invalidateDashboardRoleCounts();
+  try {
+    await getAdminDb().collection("adminRoles").doc(uid).delete();
+  } catch {
+    /* best-effort — the scan reconciles */
+  }
+}
+
+/**
+ * FE-16: counts from the persisted index, or null when the index cannot be
+ * trusted yet (empty, capped, or never reconciled within the TTL) — the
+ * caller then falls back to the Auth scan. The `_meta` doc carries the last
+ * reconciler timestamp; claim-set writes alone do not set it, so a
+ * claim-only index (viewer undercounted) never passes this gate.
+ */
+async function loadIndexedRoleCounts(): Promise<Record<DashboardRole, number> | null> {
+  try {
+    const snap = await getAdminDb()
+      .collection("adminRoles")
+      .limit(ROLE_INDEX_LIMIT + 1)
+      .get();
+    if (snap.empty || snap.size > ROLE_INDEX_LIMIT) return null;
+    let reconciledAt = 0;
+    const counts: Record<DashboardRole, number> = { viewer: 0, moderator: 0, "super-admin": 0 };
+    for (const doc of snap.docs) {
+      if (doc.id === ROLE_INDEX_META_ID) {
+        const at = doc.data()?.reconciledAt;
+        reconciledAt = typeof at === "number" ? at : 0;
+        continue;
+      }
+      const role = doc.data()?.role;
+      counts[isDashboardRole(role) ? role : "viewer"] += 1;
+    }
+    if (reconciledAt <= 0 || Date.now() - reconciledAt > ROLE_INDEX_TTL_MS) return null;
+    return counts;
+  } catch {
+    return null;
+  }
+}
+
+/** FE-16 reconciler: persist the scanned roles + the `_meta` timestamp. */
+async function backfillRoleIndex(pairs: Array<[string, DashboardRole]>): Promise<void> {
+  try {
+    const db = getAdminDb();
+    const keep = new Set(pairs.map(([uid]) => uid));
+    // Drop index rows for users the scan no longer sees (console deletions).
+    const existing = await db.collection("adminRoles").limit(ROLE_INDEX_LIMIT + 1).get();
+    const stale = existing.docs.filter((doc) => doc.id !== ROLE_INDEX_META_ID && !keep.has(doc.id));
+    for (let i = 0; i < pairs.length || i < stale.length; i += 500) {
+      const batch = db.batch();
+      for (const [uid, role] of pairs.slice(i, i + 500)) {
+        batch.set(
+          db.collection("adminRoles").doc(uid),
+          { role, updatedAt: Date.now() },
+          { merge: true }
+        );
+      }
+      for (const doc of stale.slice(i, i + 500)) {
+        batch.delete(doc.ref);
+      }
+      if (i < pairs.length || i < stale.length) await batch.commit();
+    }
+    await db.collection("adminRoles").doc(ROLE_INDEX_META_ID).set({ reconciledAt: Date.now() });
+  } catch {
+    /* best-effort — counts were already derived from the scan */
+  }
+}
+
 export async function getDashboardRoleCounts(fresh = false): Promise<Record<DashboardRole, number>> {
   if (!fresh && roleCountsCache && Date.now() - roleCountsCache.at < ROLE_COUNTS_TTL_MS) {
     return roleCountsCache.counts;
   }
+  // FE-16: non-fresh reads prefer the persisted index (survives cold starts);
+  // fresh reads (the super-admin strand guard) always scan Auth below.
+  if (!fresh) {
+    const indexed = await loadIndexedRoleCounts();
+    if (indexed) {
+      roleCountsCache = { counts: indexed, at: Date.now() };
+      return indexed;
+    }
+  }
   const counts: Record<DashboardRole, number> = { viewer: 0, moderator: 0, "super-admin": 0 };
+  const pairs: Array<[string, DashboardRole]> = [];
   let pageToken: string | undefined;
   do {
     const page = await getAdminAuth().listUsers(1000, pageToken);
@@ -69,10 +178,13 @@ export async function getDashboardRoleCounts(fresh = false): Promise<Record<Dash
       // viewer counts on dashboard KPIs (they have no providers).
       if ((user.providerData?.length ?? 0) === 0) return;
       const role = user.customClaims?.role;
-      counts[isDashboardRole(role) ? role : "viewer"] += 1;
+      const effective = isDashboardRole(role) ? role : "viewer";
+      counts[effective] += 1;
+      pairs.push([user.uid, effective]);
     });
     pageToken = page.pageToken;
   } while (pageToken);
+  await backfillRoleIndex(pairs);
   roleCountsCache = { counts, at: Date.now() };
   return counts;
 }

@@ -10,7 +10,7 @@ import { createFakeDb } from "@/app/api/__tests__/fake-firestore";
 //
 // Pinned contracts:
 //  - moderator gate (401/403) and the per-admin quota-burn guard (429)
-//  - the period window is CLAMPED (7d/30d/90d) — the daily-active series
+//  - the period window is CLAMPED (7d/30d/90d) — the profile-updates series
 //    costs one count query per day, so an unbounded window is a DoS
 //  - the overview counts come from Firestore and the role distribution
 //    from the Auth fleet
@@ -51,15 +51,18 @@ describe("GET /api/analytics/summary", () => {
     expect(body.overview.openReports).toBe(3);
     expect(body.overview.totalLists).toBe(6);
     expect(body.overview.roleDistribution).toEqual({ viewer: 1, moderator: 2, "super-admin": 1 });
-    expect(body.engagement.dailyActive).toHaveLength(7);
+    // FE-13: the series is profile updates per day, not daily-active users;
+    // `dailyActive` remains as a deprecated one-deploy alias of the same data.
+    expect(body.engagement.profileUpdatesPerDay).toHaveLength(7);
+    expect(body.engagement.dailyActive).toEqual(body.engagement.profileUpdatesPerDay);
   });
 
   it("clamps the period to the supported windows", async () => {
     const ninety = await GET(reqUrl("http://localhost/api/analytics/summary?period=90d"));
-    expect((await ninety.json()).engagement.dailyActive).toHaveLength(90);
+    expect((await ninety.json()).engagement.profileUpdatesPerDay).toHaveLength(90);
 
     const unknown = await GET(reqUrl("http://localhost/api/analytics/summary?period=9999d"));
-    expect((await unknown.json()).engagement.dailyActive).toHaveLength(7);
+    expect((await unknown.json()).engagement.profileUpdatesPerDay).toHaveLength(7);
   });
 
   it("returns 429 when the admin-read quota is exhausted", async () => {

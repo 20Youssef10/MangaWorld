@@ -3,12 +3,14 @@ import { getAuth,       type Auth }       from "firebase-admin/auth";
 import { getFirestore,  type Firestore }  from "firebase-admin/firestore";
 import { getStorage,    type Storage }    from "firebase-admin/storage";
 import { getMessaging,  type Messaging }  from "firebase-admin/messaging";
+import { getDatabase,   type Database }   from "firebase-admin/database";
 import { getRemoteConfig, type RemoteConfig } from "firebase-admin/remote-config";
 
 let _auth:      Auth      | undefined;
 let _db:        Firestore | undefined;
 let _storage:   Storage   | undefined;
 let _messaging: Messaging | undefined;
+let _database:  Database  | undefined;
 let _remoteConfig: RemoteConfig | undefined;
 
 function parsedServiceAccount(): { projectId: string; clientEmail: string; privateKey: string } {
@@ -66,6 +68,12 @@ export function getAdminMessaging(): Messaging {
 }
 export function getAdminRemoteConfig(): RemoteConfig {
   return (_remoteConfig ??= getRemoteConfig(getApp()));
+}
+export function getAdminDatabase(): Database {
+  // RTDB (chat) — used by the account-deletion purge sweep. Resolution of
+  // the default database URL from the service-account project is the SDK's;
+  // callers that sweep must treat failures as best-effort.
+  return (_database ??= getDatabase(getApp()));
 }
 
 /**

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
-import { DASHBOARD_ROLES, requireRole, wouldStrandLastSuperAdmin } from "@/lib/auth";
+import { getAdminAuth, getAdminDatabase, getAdminDb } from "@/lib/firebase-admin";
+import { v2 as cloudinary } from "cloudinary";
+import { DASHBOARD_ROLES, indexDashboardRole, removeDashboardRoleIndex, requireRole, wouldStrandLastSuperAdmin, type DashboardRole } from "@/lib/auth";
 import { genericErrorResponse, logSecurityEvent, consumeRateLimit} from "@/lib/security";
 import {
   isValidUsername,
@@ -8,6 +9,14 @@ import {
   releaseUsernameIfOwned,
   tryClaimUsername,
 } from "@/lib/username";
+
+// FB-13 purge: destroy this user's Cloudinary objects (docs are below).
+// Config mirrors api/cloudinary/app-upload (env-sourced, never literals).
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
 
 export const dynamic = 'force-dynamic';
 
@@ -154,78 +163,136 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     const admin = await requireRole("super-admin");
-    const { uid, role, username, bio, disabled } = await request.json();
+    const payload = await request.json().catch(() => null);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return NextResponse.json({ error: "طلب غير صالح" }, { status: 400 });
+    }
+    const { uid, role, username, bio, disabled } = payload as Record<string, unknown>;
 
     if (typeof uid !== "string" || uid.length < 1 || uid.length > 128) {
       return NextResponse.json({ error: "معرف المستخدم غير صالح" }, { status: 400 });
     }
-
-    const updates: Record<string, unknown> = { updatedAt: Date.now() };
     if (uid === admin.uid && (role !== undefined || disabled === true)) {
       return NextResponse.json({ error: "لا يمكنك تغيير دورك أو تعطيل حسابك بنفسك" }, { status: 400 });
     }
-    if (role !== undefined) {
-      if (typeof role !== "string" || !DASHBOARD_ROLES.includes(role as (typeof DASHBOARD_ROLES)[number])) {
-        return NextResponse.json({ error: "الدور غير صالح" }, { status: 400 });
-      }
-      if (await wouldStrandLastSuperAdmin(uid, role, undefined)) {
-        return NextResponse.json({ error: "لا يمكن إزالة آخر مدير عام" }, { status: 400 });
-      }
-      const authUser = await getAdminAuth().getUser(uid);
-      await getAdminAuth().setCustomUserClaims(uid, { ...authUser.customClaims, role });
-      await getAdminAuth().revokeRefreshTokens(uid);
-      await logSecurityEvent("role_change", { by: admin.uid, target: uid, role });
+
+    // FE-14 phase 1 — validate EVERYTHING (including both strand checks)
+    // before any write or username claim. Previously the role was applied
+    // first, so a later 409/invalid-bio returned with the role already
+    // changed (and vice versa for the profile update).
+    if (role !== undefined && (typeof role !== "string" || !DASHBOARD_ROLES.includes(role as DashboardRole))) {
+      return NextResponse.json({ error: "الدور غير صالح" }, { status: 400 });
     }
+    let nextUsername: string | null = null;
     if (username !== undefined) {
       // D-4: same UsernameRules + claim enforcement as the [uid] route.
-      if (!isValidUsername(username.trim())) {
+      // Length-capped before trim so a huge string is never copied whole.
+      if (typeof username !== "string" || username.length > 128 || !isValidUsername(username.trim())) {
         return NextResponse.json({ error: "اسم المستخدم غير صالح" }, { status: 400 });
       }
-      const nextUsername = username.trim();
-      const profileSnap = await getAdminDb().collection("publicProfiles").doc(uid).get();
-      const prevUsername =
-        typeof profileSnap.data()?.username === "string"
-          ? (profileSnap.data()?.username as string)
-          : "";
-      if (normalizeUsername(prevUsername) !== normalizeUsername(nextUsername)) {
-        const claimed = await tryClaimUsername(uid, nextUsername);
-        if (!claimed) {
-          return NextResponse.json({ error: "اسم المستخدم مستخدم بالفعل" }, { status: 409 });
+      nextUsername = username.trim();
+    }
+    if (bio !== undefined && (typeof bio !== "string" || bio.length > 1000)) {
+      return NextResponse.json({ error: "النبذة غير صالحة" }, { status: 400 });
+    }
+    if (disabled !== undefined && typeof disabled !== "boolean") {
+      return NextResponse.json({ error: "حالة التعطيل غير صالحة" }, { status: 400 });
+    }
+    if (role !== undefined && (await wouldStrandLastSuperAdmin(uid, role, undefined))) {
+      return NextResponse.json({ error: "لا يمكن إزالة آخر مدير عام" }, { status: 400 });
+    }
+    if (disabled === true && (await wouldStrandLastSuperAdmin(uid, undefined, true))) {
+      return NextResponse.json({ error: "لا يمكن تعطيل آخر مدير عام" }, { status: 400 });
+    }
+
+    // Prior state for compensation (reads only — still no writes).
+    const profileSnap = await getAdminDb().collection("publicProfiles").doc(uid).get();
+    const prevUsername =
+      typeof profileSnap.data()?.username === "string"
+        ? (profileSnap.data()?.username as string)
+        : "";
+    const needsAuth = role !== undefined || disabled !== undefined;
+    const prevAuth: any = needsAuth ? await getAdminAuth().getUser(uid) : null;
+
+    // FE-14 phase 2 — claim the new username; a 409 here still leaves Auth
+    // and profile untouched. The old claim is released in phase 5.
+    const usernameChanged =
+      nextUsername !== null && normalizeUsername(prevUsername) !== normalizeUsername(nextUsername);
+    let claimedNewUsername = false;
+    if (usernameChanged) {
+      const claimed = await tryClaimUsername(uid, nextUsername as string);
+      if (!claimed) {
+        return NextResponse.json({ error: "اسم المستخدم مستخدم بالفعل" }, { status: 409 });
+      }
+      claimedNewUsername = true;
+    }
+
+    // FE-14 phase 3 — Auth mutations before the profile update, with
+    // best-effort compensation. Revocation failures are caught so the
+    // audit events in phase 5 are always reached on the success path.
+    let appliedRole = false;
+    let appliedDisabled = false;
+    const compensate = async () => {
+      if (appliedRole) {
+        await getAdminAuth().setCustomUserClaims(uid, prevAuth.customClaims ?? {}).catch(() => {});
+        if (typeof prevAuth.customClaims?.role === "string") {
+          await indexDashboardRole(uid, prevAuth.customClaims.role as DashboardRole);
         }
-        await releaseUsernameIfOwned(uid, prevUsername);
-        await logSecurityEvent("admin_username_change", {
-          by: admin.uid,
-          target: uid,
-          from: prevUsername || null,
-          to: nextUsername,
-        });
       }
-      updates.username = nextUsername;
-    }
-    if (bio !== undefined) {
-      if (typeof bio !== "string" || bio.length > 1000) {
-        return NextResponse.json({ error: "النبذة غير صالحة" }, { status: 400 });
+      if (appliedDisabled) {
+        await getAdminAuth().updateUser(uid, { disabled: prevAuth.disabled === true }).catch(() => {});
       }
-      updates.bio = bio;
-    }
-
-    await getAdminDb().collection("publicProfiles").doc(uid).update(updates);
-
-    if (disabled !== undefined) {
-      if (typeof disabled !== "boolean") {
-        return NextResponse.json({ error: "حالة التعطيل غير صالحة" }, { status: 400 });
+      if (claimedNewUsername && nextUsername) {
+        await releaseUsernameIfOwned(uid, nextUsername);
       }
-      if (disabled === true && (await wouldStrandLastSuperAdmin(uid, undefined, true))) {
-        return NextResponse.json({ error: "لا يمكن تعطيل آخر مدير عام" }, { status: 400 });
-      }
-      await getAdminAuth().updateUser(uid, { disabled });
-      if (disabled === true) {
-        // A disabled account must not keep usable sessions.
+    };
+    try {
+      if (role !== undefined) {
+        await getAdminAuth().setCustomUserClaims(uid, { ...prevAuth.customClaims, role });
+        appliedRole = true;
+        // FE-16: keep the persisted role index in step with the claim change.
+        await indexDashboardRole(uid, role as DashboardRole);
         await getAdminAuth().revokeRefreshTokens(uid).catch(() => {});
       }
       if (disabled !== undefined) {
-        await logSecurityEvent("account_disable_toggle", { by: admin.uid, target: uid, disabled });
+        await getAdminAuth().updateUser(uid, { disabled: disabled as boolean });
+        appliedDisabled = true;
+        if (disabled === true) {
+          // A disabled account must not keep usable sessions.
+          await getAdminAuth().revokeRefreshTokens(uid).catch(() => {});
+        }
       }
+    } catch (error) {
+      await compensate();
+      throw error;
+    }
+
+    // FE-14 phase 4 — profile update; on failure, roll Auth + claim back.
+    const updates: Record<string, unknown> = { updatedAt: Date.now() };
+    if (nextUsername !== null) updates.username = nextUsername;
+    if (bio !== undefined) updates.bio = bio;
+    try {
+      await getAdminDb().collection("publicProfiles").doc(uid).update(updates);
+    } catch (error) {
+      await compensate();
+      throw error;
+    }
+
+    // FE-14 phase 5 — release the old claim + audit every applied mutation.
+    if (usernameChanged) {
+      await releaseUsernameIfOwned(uid, prevUsername);
+      await logSecurityEvent("admin_username_change", {
+        by: admin.uid,
+        target: uid,
+        from: prevUsername || null,
+        to: nextUsername,
+      });
+    }
+    if (appliedRole) {
+      await logSecurityEvent("role_change", { by: admin.uid, target: uid, role });
+    }
+    if (appliedDisabled) {
+      await logSecurityEvent("account_disable_toggle", { by: admin.uid, target: uid, disabled });
     }
 
     return NextResponse.json({ success: true });
@@ -256,6 +323,20 @@ export async function DELETE(request: NextRequest) {
       if (typeof raw === "string" && raw) claimedUsername = raw;
     } catch {
       /* best-effort */
+    }
+
+    // FB-13: capture the email BEFORE deleting Auth — it is the doc id of
+    // email_registry/{email}, and after deleteUser the address is
+    // unrecoverable (historical registry rows would be unfindable by uid).
+    let capturedEmail: string | null = null;
+    try {
+      const authUser = await getAdminAuth().getUser(uid);
+      const rawEmail = (authUser as { email?: unknown }).email;
+      if (typeof rawEmail === "string" && rawEmail.trim()) {
+        capturedEmail = rawEmail.trim().toLowerCase();
+      }
+    } catch {
+      /* best-effort — a missing Auth row must not block the purge */
     }
 
     // Delete user from Auth
@@ -327,6 +408,33 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
+    // FB-13 purge completeness (audit §7 matrix): every remaining surface
+    // outside users/{uid}. Firestore sweeps here deliberately share the
+    // subcollection loop's abort-on-failure behaviour (generic 500, no
+    // audit event) — a half-purged account must never report success.
+    const db = getAdminDb();
+    // relationships: own subtree + reverse edges on both sides.
+    await purgeRelationships(db, uid);
+    // Own comments/reviews: unanchored deleted, anchored anonymised.
+    await purgeAuthoredContent(db, uid);
+    // Reader reactions authored by this user.
+    await purgeCollectionGroupWhere(db, "reactions", "authorUid", uid);
+    // Presence members (doc id AND uid field are the user).
+    await purgeCollectionGroupWhere(db, "members", "uid", uid);
+    // Moderation reports filed by, or naming, this user.
+    await purgeCollectionWhere(db, "moderationReports", "reporterUid", uid);
+    await purgeCollectionWhere(db, "moderationReports", "reportedUid", uid);
+    // cloudinaryAssets tracking docs + the objects they point at.
+    await purgeCloudinaryAssets(db, uid);
+    // email_registry/{email} (captured above, before Auth deletion).
+    if (capturedEmail) {
+      await db.collection("email_registry").doc(capturedEmail).delete().catch(() => {});
+    }
+    // RTDB chat history (best-effort inside — may be unconfigured).
+    await purgeRtdbChatMessages(uid);
+    // FE-16: persisted dashboard-role index row.
+    await removeDashboardRoleIndex(uid);
+
     // 2FA/OTP rows are keyed by uid outside users/ — remove them too.
     await getAdminDb().collection("admin2fa").doc(uid).delete().catch(() => {});
     await getAdminDb().collection("adminOtpAttempts").doc(uid).delete().catch(() => {});
@@ -361,5 +469,187 @@ export async function DELETE(request: NextRequest) {
   } catch (error: unknown) {
     const { body, status } = genericErrorResponse(error);
     return NextResponse.json(body, { status });
+  }
+}
+
+// ─── FB-13 purge helpers ────────────────────────────────────────────────────
+// Every sweep re-queries after each committed batch until empty, so a
+// collection larger than one page purges to completion (same discipline as
+// the users/{uid} subcollection loop above). `db` is typed loosely because
+// the Admin SDK surface used here is enumerated per helper.
+
+async function purgeCollectionGroupWhere(db: any, group: string, field: string, uid: string): Promise<void> {
+  for (;;) {
+    const snap = await db.collectionGroup(group).where(field, "==", uid).limit(500).get();
+    if (!snap.docs || snap.docs.length === 0) break;
+    const batch = db.batch();
+    snap.docs.forEach((doc: any) => batch.delete(doc.ref));
+    await batch.commit();
+  }
+}
+
+async function purgeCollectionWhere(db: any, collection: string, field: string, uid: string): Promise<void> {
+  for (;;) {
+    const snap = await db.collection(collection).where(field, "==", uid).limit(500).get();
+    if (!snap.docs || snap.docs.length === 0) break;
+    const batch = db.batch();
+    snap.docs.forEach((doc: any) => batch.delete(doc.ref));
+    await batch.commit();
+  }
+}
+
+/**
+ * relationships both directions: the user's own following/followers lists
+ * name the OTHER users whose subtrees hold the reverse edge
+ * (relationships/{other}/followers/{uid} resp. .../following/{uid}).
+ * Enumerate own lists first, delete reverse edges, then own docs; finish
+ * with collectionGroup sweeps for reverse edges whose own-side row is
+ * already gone (an earlier purge died mid-way).
+ */
+async function purgeRelationships(db: any, uid: string): Promise<void> {
+  const rel = (other: string) => db.collection("relationships").doc(other);
+  const sides = [
+    { side: "following", reverseSide: "followers" },
+    { side: "followers", reverseSide: "following" },
+  ] as const;
+  for (const { side, reverseSide } of sides) {
+    for (;;) {
+      const snap = await rel(uid).collection(side).limit(500).get();
+      if (!snap.docs || snap.docs.length === 0) break;
+      const batch = db.batch();
+      for (const doc of snap.docs) {
+        batch.delete(rel(doc.id).collection(reverseSide).doc(uid));
+        batch.delete(doc.ref);
+      }
+      await batch.commit();
+    }
+  }
+  for (const { side } of sides) {
+    await purgeCollectionGroupWhere(db, side, "uid", uid);
+  }
+}
+
+/**
+ * Own comments/reviews: unanchored docs are deleted outright; anchored
+ * roots (replyCount > 0) are retained as thread anchors with content
+ * blanked and the author snapshot anonymised (authorUid cleared, generic
+ * name, no avatar/username, Beginner badge) so the deleted identity does
+ * not persist in other users' threads. Deleted replies do NOT decrement
+ * root replyCounts — over-retention fails safe (the root stays
+ * soft-delete-only) whereas a decrement could orphan live replies.
+ */
+async function purgeAuthoredContent(db: any, uid: string): Promise<void> {
+  const now = Date.now();
+  for (const group of ["comments", "reviews"] as const) {
+    for (;;) {
+      const snap = await db.collectionGroup(group).where("authorUid", "==", uid).limit(500).get();
+      if (!snap.docs || snap.docs.length === 0) break;
+      const batch = db.batch();
+      for (const doc of snap.docs) {
+        const data = doc.data() ?? {};
+        const replyCount = typeof data.replyCount === "number" ? data.replyCount : 0;
+        const isRoot =
+          !(typeof data.parentId === "string" && data.parentId) &&
+          !(typeof data.reviewId === "string" && data.reviewId);
+        if (isRoot && replyCount > 0) {
+          const anonymised: Record<string, unknown> = {
+            authorUid: "",
+            authorName: "مجهول",
+            authorUsername: "",
+            authorAvatarUrl: null,
+            authorBadge: "Beginner",
+            isDeleted: true,
+            mentions: [],
+          };
+          if (group === "comments") {
+            anonymised.text = "";
+            anonymised.editedAt = now;
+          } else {
+            anonymised.title = "";
+            anonymised.body = "";
+            anonymised.updatedAt = now;
+          }
+          batch.update(doc.ref, anonymised);
+        } else {
+          batch.delete(doc.ref);
+        }
+      }
+      await batch.commit();
+    }
+  }
+}
+
+/**
+ * cloudinaryAssets docs (where uid == the deleted user) plus the objects
+ * themselves. Only publicIds under the user's own `app/{uid}/` folder are
+ * destroyed — a tracking doc must never widen the blast radius — and the
+ * doc is deleted regardless of the destroy outcome so the sweep always
+ * makes progress.
+ */
+async function purgeCloudinaryAssets(db: any, uid: string): Promise<void> {
+  const prefix = `app/${uid}/`;
+  for (;;) {
+    const snap = await db.collection("cloudinaryAssets").where("uid", "==", uid).limit(500).get();
+    if (!snap.docs || snap.docs.length === 0) break;
+    const batch = db.batch();
+    for (const doc of snap.docs) {
+      const publicId = doc.data()?.publicId;
+      if (
+        typeof publicId === "string" &&
+        publicId.length >= prefix.length &&
+        publicId.length <= 512 &&
+        publicId.startsWith(prefix)
+      ) {
+        try {
+          await cloudinary.uploader.destroy(publicId);
+        } catch {
+          /* object destruction is best-effort; the tracking doc still goes */
+        }
+      }
+      batch.delete(doc.ref);
+    }
+    await batch.commit();
+  }
+}
+
+const MAX_RTDB_ROOMS = 500;
+const MAX_RTDB_MESSAGES_PER_ROOM = 500;
+
+/** RTDB child keys cannot contain `. $ # [ ] /` — anything else is refused. */
+function isRtdbKeySegment(value: string): boolean {
+  return value.length >= 1 && value.length <= 256 && !/[.$#\[\]/]/.test(value);
+}
+
+/**
+ * RTDB chat sweep (FB-13): RTDB has no secondary index, so enumerate the
+ * room set (bounded), then query each room's messages by authorUid and
+ * remove the hits (bounded per room). Best-effort as a whole — an
+ * unconfigured RTDB must not fail an otherwise complete purge.
+ */
+async function purgeRtdbChatMessages(uid: string): Promise<void> {
+  try {
+    const rtdb = getAdminDatabase();
+    const roomsSnap = await rtdb.ref("chatRooms").limitToFirst(MAX_RTDB_ROOMS + 1).get();
+    const rooms = (roomsSnap.val() ?? {}) as Record<string, unknown>;
+    for (const roomId of Object.keys(rooms).slice(0, MAX_RTDB_ROOMS)) {
+      if (!isRtdbKeySegment(roomId)) continue;
+      const messagesRef = rtdb.ref("chatRooms").child(roomId).child("messages");
+      const snap = await messagesRef
+        .orderByChild("authorUid")
+        .equalTo(uid)
+        .limitToFirst(MAX_RTDB_MESSAGES_PER_ROOM)
+        .get();
+      const messages = (snap.val() ?? {}) as Record<string, unknown>;
+      for (const messageId of Object.keys(messages)) {
+        if (!isRtdbKeySegment(messageId)) continue;
+        try {
+          await messagesRef.child(messageId).remove();
+        } catch {
+          /* per-message isolation: one bad node must not stop the sweep */
+        }
+      }
+    }
+  } catch {
+    /* best-effort — RTDB may be unconfigured in this environment */
   }
 }

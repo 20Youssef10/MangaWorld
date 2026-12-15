@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, PATCH, DELETE } from "./route";
-import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
+import { getAdminAuth, getAdminDatabase, getAdminDb } from "@/lib/firebase-admin";
+import { v2 as cloudinary } from "cloudinary";
 import { wouldStrandLastSuperAdmin } from "@/lib/auth";
 import { consumeRateLimit, logSecurityEvent } from "@/lib/security";
 import { tryClaimUsername } from "@/lib/username";
@@ -32,7 +33,15 @@ vi.mock("@/lib/auth", async (importOriginal) => {
 });
 vi.mock("@/lib/firebase-admin", () => ({
   getAdminAuth: vi.fn(),
+  getAdminDatabase: vi.fn(),
   getAdminDb: vi.fn(),
+}));
+// FB-13 purge destroys the deleted user's Cloudinary objects — fake the SDK.
+vi.mock("cloudinary", () => ({
+  v2: {
+    config: vi.fn(),
+    uploader: { destroy: vi.fn().mockResolvedValue({ result: "ok" }) },
+  },
 }));
 vi.mock("@/lib/security", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/security")>();
@@ -88,10 +97,36 @@ function mockAuth(users: unknown[] = [AUTH_USER]) {
 
 let fake = createFakeDb();
 
+/** Minimal RTDB double for the FB-13 chat sweep: rooms -> messages -> {authorUid}. */
+function fakeRtdb(rooms: Record<string, Record<string, { authorUid: string; text: string }>>) {
+  const makeRef = (parts: string[], filterUid?: string): any => ({
+    child: (name: string) => makeRef([...parts, name], filterUid),
+    limitToFirst: (_n: number) => makeRef(parts, filterUid),
+    orderByChild: (_field: string) => makeRef(parts, filterUid),
+    equalTo: (value: string) => makeRef(parts, value),
+    get: async () => {
+      if (parts.join("/") === "chatRooms") return { val: () => rooms };
+      const room = rooms[parts[1]] ?? {};
+      const matching: Record<string, unknown> = {};
+      for (const [mid, message] of Object.entries(room)) {
+        if (!filterUid || message.authorUid === filterUid) matching[mid] = message;
+      }
+      return { val: () => (Object.keys(matching).length > 0 ? matching : null) };
+    },
+    remove: async () => {
+      const room = rooms[parts[1]];
+      if (room) delete room[parts[3]];
+    },
+  });
+  return { ref: (path: string) => makeRef(path.split("/")) };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   fake = createFakeDb();
   vi.mocked(getAdminDb).mockReturnValue(fake.db as never);
+  vi.mocked(getAdminDatabase).mockReturnValue(fakeRtdb({}) as never);
+  vi.mocked(cloudinary.uploader.destroy).mockResolvedValue({ result: "ok" } as never);
   mockRoleOk();
   vi.mocked(wouldStrandLastSuperAdmin).mockResolvedValue(false);
   vi.mocked(tryClaimUsername).mockResolvedValue(true);
@@ -226,6 +261,52 @@ describe("PATCH /api/users", () => {
     mockRoleMfaRequired();
     expect((await PATCH(req({ uid: "uid-1", role: "viewer" }))).status).toBe(403);
   });
+
+  // ─── FE-14: validate-all-first (role previously applied before checks) ──
+
+  it("applies no role change when a later field fails validation", async () => {
+    const auth = mockAuth();
+    fake.put("publicProfiles", "uid-1", { username: "oldname", bio: "hello" });
+    const res = await PATCH(req({ uid: "uid-1", role: "super-admin", bio: "x".repeat(1001) }));
+    expect(res.status).toBe(400);
+    expect(auth.setCustomUserClaims).not.toHaveBeenCalled();
+    expect(fake.read("publicProfiles", "uid-1")).toMatchObject({ username: "oldname", bio: "hello" });
+    expect(fake.writesFor("publicProfiles")).toHaveLength(0);
+  });
+
+  it("does not change the role when the username claim conflicts (409)", async () => {
+    const auth = mockAuth();
+    fake.put("publicProfiles", "uid-1", { username: "oldname" });
+    vi.mocked(tryClaimUsername).mockResolvedValue(false);
+    const res = await PATCH(req({ uid: "uid-1", role: "super-admin", username: "taken" }));
+    expect(res.status).toBe(409);
+    expect(auth.setCustomUserClaims).not.toHaveBeenCalled();
+  });
+
+  it("leaves the profile unchanged when the claims write rejects", async () => {
+    const auth = mockAuth();
+    fake.put("publicProfiles", "uid-1", { username: "oldname", bio: "hello" });
+    auth.setCustomUserClaims.mockRejectedValue(new Error("claims down hunter2"));
+    const res = await PATCH(req({ uid: "uid-1", role: "moderator", bio: "changed" }));
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(await res.json())).not.toContain("hunter2");
+    expect(fake.read("publicProfiles", "uid-1")).toMatchObject({ username: "oldname", bio: "hello" });
+    expect(fake.writesFor("publicProfiles")).toHaveLength(0);
+  });
+
+  it("still audits a role change when token revocation rejects, and indexes the role", async () => {
+    const auth = mockAuth();
+    auth.revokeRefreshTokens.mockRejectedValue(new Error("revoke hiccup"));
+    const res = await PATCH(req({ uid: "uid-1", role: "super-admin" }));
+    expect(res.status).toBe(200);
+    expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith("role_change", {
+      by: "admin-1",
+      target: "uid-1",
+      role: "super-admin",
+    });
+    // FE-16: persisted index follows the claim change.
+    expect(fake.read("adminRoles", "uid-1")?.role).toBe("super-admin");
+  });
 });
 
 describe("DELETE /api/users", () => {
@@ -343,5 +424,141 @@ describe("DELETE /api/users", () => {
     expect((await DELETE(req({ uid: "uid-1" }))).status).toBe(401);
     mockRoleForbidden();
     expect((await DELETE(req({ uid: "uid-1" }))).status).toBe(403);
+  });
+
+  // ─── FB-13: surfaces outside users/{uid} (audit §7 matrix) ───────────────
+
+  it("purges relationships both ways, anonymises anchored content, and sweeps presence/reports/Cloudinary/email_registry/RTDB", async () => {
+    const auth = mockAuth();
+    const rooms = {
+      room1: {
+        m1: { authorUid: "uid-1", text: "mine" },
+        m2: { authorUid: "other-1", text: "theirs" },
+      },
+      room2: {
+        m3: { authorUid: "uid-1", text: "mine too" },
+      },
+    };
+    vi.mocked(getAdminDatabase).mockReturnValue(fakeRtdb(rooms) as never);
+
+    // relationships: own lists + reverse edges under the other users.
+    fake.put("relationships/uid-1/following", "other-a", { uid: "other-a", username: "a" });
+    fake.put("relationships/other-a/followers", "uid-1", { uid: "uid-1", username: "oldname" });
+    fake.put("relationships/uid-1/followers", "other-b", { uid: "other-b", username: "b" });
+    fake.put("relationships/other-b/following", "uid-1", { uid: "uid-1", username: "oldname" });
+    fake.putGroupAt("followers", "uid-1", { uid: "uid-1" }, "relationships/other-a/followers/uid-1");
+    fake.putGroupAt("following", "uid-1", { uid: "uid-1" }, "relationships/other-b/following/uid-1");
+
+    // Anchored root (kept, anonymised) vs unanchored reply (deleted).
+    const anchoredComment = {
+      authorUid: "uid-1", authorName: "Old Name", authorUsername: "oldname",
+      authorAvatarUrl: "https://cdn.example/old.png", authorBadge: "Avid Reader",
+      text: "hello", parentId: null, reviewId: null, replyCount: 2, isDeleted: false,
+    };
+    fake.put("community_manga/m1/comments", "c-anchor", { ...anchoredComment });
+    fake.putGroupAt("comments", "c-anchor", { ...anchoredComment }, "community_manga/m1/comments/c-anchor");
+    const ownReply = { authorUid: "uid-1", parentId: "c-other", replyCount: 0, text: "reply" };
+    fake.put("community_manga/m1/comments", "c-reply", { ...ownReply });
+    fake.putGroupAt("comments", "c-reply", { ...ownReply }, "community_manga/m1/comments/c-reply");
+    const foreignComment = { authorUid: "other-1", parentId: null, replyCount: 1, text: "not mine" };
+    fake.put("community_manga/m1/comments", "c-other", { ...foreignComment });
+    fake.putGroupAt("comments", "c-other", { ...foreignComment }, "community_manga/m1/comments/c-other");
+
+    // Anchored review (anonymised) vs unanchored review (deleted).
+    const anchoredReview = {
+      authorUid: "uid-1", authorName: "Old Name", title: "Great", body: "body", replyCount: 1,
+    };
+    fake.put("community_manga/m1/reviews", "rev-anchor", { ...anchoredReview });
+    fake.putGroupAt("reviews", "rev-anchor", { ...anchoredReview }, "community_manga/m1/reviews/rev-anchor");
+    const freeReview = { authorUid: "uid-1", title: "Meh", body: "body", replyCount: 0 };
+    fake.put("community_manga/m1/reviews", "rev-free", { ...freeReview });
+    fake.putGroupAt("reviews", "rev-free", { ...freeReview }, "community_manga/m1/reviews/rev-free");
+
+    // Presence: own member + reaction go, other users' stay.
+    fake.put("community_presence/thread-1/members", "uid-1", { uid: "uid-1", username: "oldname", updatedAt: 1 });
+    fake.putGroupAt("members", "uid-1", { uid: "uid-1", username: "oldname" }, "community_presence/thread-1/members/uid-1");
+    fake.put("community_presence/thread-1/members", "other-1", { uid: "other-1", username: "other", updatedAt: 1 });
+    fake.put("community_presence/thread-1/reactions", "r1", { authorUid: "uid-1", emoji: "🔥" });
+    fake.putGroupAt("reactions", "r1", { authorUid: "uid-1", emoji: "🔥" }, "community_presence/thread-1/reactions/r1");
+    fake.put("community_presence/thread-1/reactions", "r2", { authorUid: "other-1", emoji: "👍" });
+    fake.putGroupAt("reactions", "r2", { authorUid: "other-1", emoji: "👍" }, "community_presence/thread-1/reactions/r2");
+
+    // Moderation reports in both roles; a foreign report survives.
+    fake.put("moderationReports", "rep-by", { reporterUid: "uid-1", reportedUid: "other-1", status: "open" });
+    fake.put("moderationReports", "rep-about", { reporterUid: "other-1", reportedUid: "uid-1", status: "open" });
+    fake.put("moderationReports", "rep-other", { reporterUid: "other-1", reportedUid: "other-2", status: "open" });
+
+    // Cloudinary: own-folder object destroyed + doc deleted; out-of-folder
+    // publicId doc deleted WITHOUT a destroy; other users' assets survive.
+    fake.put("cloudinaryAssets", "a1", { uid: "uid-1", publicId: "app/uid-1/avatars/x1", url: "https://cdn.example/x1" });
+    fake.put("cloudinaryAssets", "a2", { uid: "uid-1", publicId: "avatars/shared", url: "https://cdn.example/shared" });
+    fake.put("cloudinaryAssets", "a3", { uid: "other-1", publicId: "app/other-1/avatars/z", url: "https://cdn.example/z" });
+
+    // email_registry is keyed by the Auth email captured BEFORE deleteUser.
+    fake.put("email_registry", "user@example.com", { uid: "uid-1" });
+    // FE-16 index row.
+    fake.put("adminRoles", "uid-1", { role: "moderator" });
+
+    const res = await DELETE(req({ uid: "uid-1" }));
+    expect(res.status).toBe(200);
+    expect(auth.deleteUser).toHaveBeenCalledWith("uid-1");
+    // Captured before Auth deletion (getUser precedes deleteUser).
+    expect(auth.getUser.mock.invocationCallOrder[0]).toBeLessThan(auth.deleteUser.mock.invocationCallOrder[0]);
+
+    // relationships: own subtree AND both reverse edges gone.
+    expect(fake.read("relationships/uid-1/following", "other-a")).toBeUndefined();
+    expect(fake.read("relationships/other-a/followers", "uid-1")).toBeUndefined();
+    expect(fake.read("relationships/uid-1/followers", "other-b")).toBeUndefined();
+    expect(fake.read("relationships/other-b/following", "uid-1")).toBeUndefined();
+
+    // Anchored comment retained but anonymised + blanked; own reply and
+    // unanchored review deleted; foreign content untouched.
+    const anchored = fake.read("community_manga/m1/comments", "c-anchor");
+    expect(anchored).toMatchObject({
+      authorUid: "",
+      authorUsername: "",
+      authorAvatarUrl: null,
+      authorBadge: "Beginner",
+      text: "",
+      isDeleted: true,
+    });
+    expect(anchored?.authorName).not.toBe("Old Name");
+    expect(fake.read("community_manga/m1/comments", "c-reply")).toBeUndefined();
+    expect(fake.read("community_manga/m1/comments", "c-other")).toMatchObject({ authorUid: "other-1", text: "not mine" });
+    expect(fake.read("community_manga/m1/reviews", "rev-anchor")).toMatchObject({
+      authorUid: "",
+      authorBadge: "Beginner",
+      title: "",
+      body: "",
+      isDeleted: true,
+    });
+    expect(fake.read("community_manga/m1/reviews", "rev-free")).toBeUndefined();
+
+    // Presence reactions/members.
+    expect(fake.read("community_presence/thread-1/reactions", "r1")).toBeUndefined();
+    expect(fake.read("community_presence/thread-1/reactions", "r2")).toBeDefined();
+    expect(fake.read("community_presence/thread-1/members", "uid-1")).toBeUndefined();
+    expect(fake.read("community_presence/thread-1/members", "other-1")).toBeDefined();
+
+    // Moderation reports.
+    expect(fake.read("moderationReports", "rep-by")).toBeUndefined();
+    expect(fake.read("moderationReports", "rep-about")).toBeUndefined();
+    expect(fake.read("moderationReports", "rep-other")).toBeDefined();
+
+    // Cloudinary docs + objects (only own-folder publicIds destroyed).
+    expect(fake.read("cloudinaryAssets", "a1")).toBeUndefined();
+    expect(fake.read("cloudinaryAssets", "a2")).toBeUndefined();
+    expect(fake.read("cloudinaryAssets", "a3")).toBeDefined();
+    expect(vi.mocked(cloudinary.uploader.destroy)).toHaveBeenCalledWith("app/uid-1/avatars/x1");
+    expect(vi.mocked(cloudinary.uploader.destroy)).not.toHaveBeenCalledWith("avatars/shared");
+
+    // email_registry + FE-16 index row.
+    expect(fake.read("email_registry", "user@example.com")).toBeUndefined();
+    expect(fake.read("adminRoles", "uid-1")).toBeUndefined();
+
+    // RTDB chat: own messages swept from every room, others' remain.
+    expect(rooms.room1.m1).toBeUndefined();
+    expect(rooms.room1.m2.text).toBe("theirs");
+    expect(rooms.room2.m3).toBeUndefined();
   });
 });

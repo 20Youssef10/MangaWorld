@@ -79,6 +79,28 @@ export function createFakeDb(): FakeDb {
     return store;
   };
 
+  /**
+   * FB-13 purge suites drive re-query-until-empty loops over collectionGroup
+   * results. Real Firestore group queries are views over the documents, so
+   * a delete/anonymise immediately stops matching — but this fake's group
+   * store is a seeded copy that would keep matching forever (infinite loop).
+   * Sync putGroupAt-style entries (keyed by full path / __refPath) after
+   * every doc mutation so the fake converges like the real backend.
+   * putGroup entries (keyed by bare doc id, no refPath) are untouched.
+   */
+  const syncGroupEntries = (fullPath: string) => {
+    const docId = lastSegment(fullPath);
+    const parentPath = fullPath.slice(0, fullPath.length - docId.length - 1);
+    const current = paths.get(parentPath)?.get(docId);
+    for (const store of groups.values()) {
+      for (const [key, data] of [...store.entries()]) {
+        if (key !== fullPath && data.__refPath !== fullPath) continue;
+        if (current === undefined) store.delete(key);
+        else store.set(key, { ...current, __refPath: fullPath });
+      }
+    }
+  };
+
   const snapshotOf = (id: string, data: FakeData | undefined, ref?: Node) => ({
     id,
     exists: data !== undefined,
@@ -185,22 +207,26 @@ export function createFakeDb(): FakeDb {
       const store = storeFor(parentPath);
       const existing = store.get(docId) ?? {};
       store.set(docId, options?.merge ? { ...existing, ...data } : { ...data });
+      if (kind === "doc") syncGroupEntries(path);
       return snapshotOf(docId, store.get(docId));
     };
     node.update = async (data: FakeData) => {
       writes.push({ op: "update", path: parentPath, docId, data });
       const store = storeFor(parentPath);
       store.set(docId, { ...(store.get(docId) ?? {}), ...data });
+      if (kind === "doc") syncGroupEntries(path);
       return snapshotOf(docId, store.get(docId));
     };
     node.delete = async () => {
       writes.push({ op: "delete", path: parentPath, docId });
       storeFor(parentPath).delete(docId);
+      if (kind === "doc") syncGroupEntries(path);
     };
     node.add = async (data: FakeData) => {
       const id = `gen-${writes.length + 1}`;
       writes.push({ op: "add", path: parentPath, docId: id, data });
       storeFor(parentPath).set(id, { ...data });
+      syncGroupEntries(`${parentPath}/${id}`);
       return snapshotOf(id, storeFor(parentPath).get(id));
     };
 
@@ -218,9 +244,11 @@ export function createFakeDb(): FakeDb {
     const ops: Array<{ op: FakeWrite["op"]; ref: Node; data?: FakeData; merge?: boolean }> = [];
     const apply = (op: (typeof ops)[number]) => {
       const { path, docId } = resolveDoc(op.ref);
+      const fullPath = path ? `${path}/${docId}` : docId;
       if (op.op === "delete") {
         writes.push({ op: "delete", path, docId });
         storeFor(path).delete(docId);
+        syncGroupEntries(fullPath);
         return;
       }
       const data = op.data ?? {};
@@ -228,6 +256,7 @@ export function createFakeDb(): FakeDb {
       const existing = store.get(docId) ?? {};
       store.set(docId, op.merge ? { ...existing, ...data } : { ...data });
       writes.push({ op: op.op, path, docId, data, merge: op.merge });
+      syncGroupEntries(fullPath);
     };
     return {
       delete: (ref: Node) => ops.push({ op: "delete", ref }),
@@ -251,22 +280,26 @@ export function createFakeDb(): FakeDb {
         const { path, docId } = resolveDoc(ref);
         writes.push({ op: "set", path, docId, data });
         storeFor(path).set(docId, { ...data });
+        syncGroupEntries(path ? `${path}/${docId}` : docId);
       },
       update: (ref: Node, data: FakeData) => {
         const { path, docId } = resolveDoc(ref);
         writes.push({ op: "update", path, docId, data });
         const store = storeFor(path);
         store.set(docId, { ...(store.get(docId) ?? {}), ...data });
+        syncGroupEntries(path ? `${path}/${docId}` : docId);
       },
       create: (ref: Node, data: FakeData) => {
         const { path, docId } = resolveDoc(ref);
         writes.push({ op: "create", path, docId, data });
         storeFor(path).set(docId, { ...data });
+        syncGroupEntries(path ? `${path}/${docId}` : docId);
       },
       delete: (ref: Node) => {
         const { path, docId } = resolveDoc(ref);
         writes.push({ op: "delete", path, docId });
         storeFor(path).delete(docId);
+        syncGroupEntries(path ? `${path}/${docId}` : docId);
       },
     };
     return tx;

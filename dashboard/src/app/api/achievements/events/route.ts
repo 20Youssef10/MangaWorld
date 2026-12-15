@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { rejectAnonymousUser, verifyAppIdToken } from "@/lib/app-auth";
-import { allowAppMutation } from "@/lib/app-rate-limit";
+import { allowAppMutation, allowAppMutationWeighted } from "@/lib/app-rate-limit";
 import { getAdminDb } from "@/lib/firebase-admin";
-import { genericErrorResponse } from "@/lib/security";
+import { genericErrorResponse, logSecurityEvent } from "@/lib/security";
 import {
   applyEventToMetrics,
   badgeForMetrics,
@@ -26,7 +26,13 @@ export const dynamic = "force-dynamic";
  *  - named users only (`rejectAnonymousUser`, vote/replies parity) — guests
  *    accrue no server progress (their anon uid churns per install)
  *  - bounded body: { event: "PAGE_READ"|"CHAPTER_READ", count?: 1..100
- *    (PAGE_READ only, default 1), eventId?: 8..64 chars } — anything else 400
+ *    (PAGE_READ only, default 1), eventId: 8..64 chars (MANDATORY — SEC-03
+ *    Phase 1) } — anything else 400
+ *  - count-weighted budgets (SEC-03 Phase 1): PAGE_READ is charged by its
+ *    claimed `count`, CHAPTER_READ by 1, against per-minute AND per-day
+ *    ceilings; a cap hit is audited. This bounds farming speed; it does not
+ *    verify the counts (the deferred metrics redesign would derive them
+ *    from server-observed reading evidence instead).
  *  - idempotent retries: a replayed eventId is acknowledged without a second
  *    increment (dedupe doc written in the same transaction)
  *  - idempotent awards: crossing a threshold writes awarded/awardedAt once;
@@ -37,6 +43,13 @@ export const dynamic = "force-dynamic";
 
 const EVENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_PAGE_BATCH = 100;
+// SEC-03 Phase-1 ceilings (weighted units, not requests). The honest client
+// flushes ~10 pages per PAGE_READ and one CHAPTER_READ per chapter, so these
+// sit far above real reading speed while capping scripted farming:
+const MINUTE_WEIGHTED_LIMIT = 600;
+const DAY_PAGES_LIMIT = 10_000;
+const DAY_CHAPTERS_LIMIT = 300;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function POST(request: NextRequest) {
   try {
@@ -67,12 +80,37 @@ export async function POST(request: NextRequest) {
       }
       count = payload.count;
     }
-    let eventId: string | null = null;
-    if (payload.eventId !== undefined) {
-      if (typeof payload.eventId !== "string" || !EVENT_ID_RE.test(payload.eventId)) {
-        return NextResponse.json({ error: "طلب حدث غير صالح" }, { status: 400 });
-      }
-      eventId = payload.eventId;
+    // SEC-03 Phase 1: eventId is MANDATORY — without it a replayed request
+    // double-counts (the dedupe doc can only engage when an id is supplied).
+    // The honest reporter always sends one per attempt.
+    if (typeof payload.eventId !== "string" || !EVENT_ID_RE.test(payload.eventId)) {
+      return NextResponse.json({ error: "طلب حدث غير صالح" }, { status: 400 });
+    }
+    const eventId = payload.eventId;
+
+    // SEC-03 Phase 1: count-weighted budgets (per-minute + per-day). Charged
+    // on the validated body, before any metrics write; cap hits are audited.
+    const weight = event === "PAGE_READ" ? count : 1;
+    const minuteOk = await allowAppMutationWeighted(
+      `achievement-event-min:${user.uid}`,
+      weight,
+      MINUTE_WEIGHTED_LIMIT,
+      60 * 1000
+    );
+    const dayOk = minuteOk
+      ? event === "PAGE_READ"
+        ? await allowAppMutationWeighted(`achievement-pages-day:${user.uid}`, count, DAY_PAGES_LIMIT, DAY_MS)
+        : await allowAppMutationWeighted(`achievement-chapters-day:${user.uid}`, 1, DAY_CHAPTERS_LIMIT, DAY_MS)
+      : false;
+    if (!minuteOk || !dayOk) {
+      await logSecurityEvent("achievement_cap_hit", {
+        uid: user.uid,
+        event,
+        count,
+        minuteOk,
+        dayOk,
+      });
+      return NextResponse.json({ error: "تم إرسال عدد كبير من المحاولات. حاول مرة أخرى لاحقاً." }, { status: 429 });
     }
 
     const db = getAdminDb();
@@ -81,7 +119,7 @@ export async function POST(request: NextRequest) {
 
     const userRef = db.collection("users").doc(user.uid);
     const metricsRef = userRef.collection("achievements").doc("_metrics");
-    const eventRef = eventId ? userRef.collection("achievementEvents").doc(eventId) : null;
+    const eventRef = userRef.collection("achievementEvents").doc(eventId);
 
     // Seed base is computed outside the transaction (reads only); the
     // transaction re-reads the metrics doc, so a racing first event that
@@ -92,11 +130,9 @@ export async function POST(request: NextRequest) {
       : await loadSeedMetrics(db, user.uid, now);
 
     const result = await db.runTransaction(async (transaction) => {
-      if (eventRef) {
-        const seen = await transaction.get(eventRef);
-        if (seen.exists) {
-          return { duplicate: true, newlyAwarded: [] as string[], awarded: [] as string[], metrics: null as AchievementMetricsState | null };
-        }
+      const seen = await transaction.get(eventRef);
+      if (seen.exists) {
+        return { duplicate: true, newlyAwarded: [] as string[], awarded: [] as string[], metrics: null as AchievementMetricsState | null };
       }
       const metricsSnap = await transaction.get(metricsRef);
       const base = metricsSnap.exists ? parseMetrics(metricsSnap.data()) : (seedBase ?? parseMetrics(undefined));
@@ -142,9 +178,7 @@ export async function POST(request: NextRequest) {
       for (const write of progressWrites) {
         transaction.set(userRef.collection("achievements").doc(write.id), write.doc);
       }
-      if (eventRef) {
-        transaction.set(eventRef, { event, count, createdAt: now });
-      }
+      transaction.set(eventRef, { event, count, createdAt: now });
 
       // Badge follows the server counters/awards. Only an existing profile is
       // updated — provisioning a partial profile here would shadow signup.

@@ -10,6 +10,8 @@ import { req } from "@/app/api/__tests__/route-harness";
 // DELETE revokes refresh tokens so a copied cookie dies with the logout.
 vi.mock("@/lib/auth", () => ({
   clearMfaGrantCookie: vi.fn(),
+  // FE-15: the route now gates on the role allow-list.
+  DASHBOARD_ROLES: ["viewer", "moderator", "super-admin"],
   deleteCurrentMfaGrant: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/firebase-admin", () => ({
@@ -118,6 +120,17 @@ describe("POST /api/auth/login", () => {
     mockAuth({ verifyIdToken: vi.fn().mockResolvedValue({ uid: "uid-n" }) });
     const res = await POST(req({ email: "n@b.com", password: "secret" }));
     expect(res.status).toBe(403);
+  });
+
+  // FE-15: an unknown role string must not mint a session cookie (every
+  // later sessionContext() would reject it anyway — fail at the gate).
+  it("blocks users with an unknown role string with 403 and no session cookie", async () => {
+    mockFetch(true);
+    const auth = mockAuth({ verifyIdToken: vi.fn().mockResolvedValue({ uid: "uid-f", role: "foo" }) });
+    const res = await POST(req({ email: "f@b.com", password: "secret" }));
+    expect(res.status).toBe(403);
+    expect(auth.createSessionCookie).not.toHaveBeenCalled();
+    expect(res.headers.get("set-cookie") ?? "").not.toContain("session=session-cookie");
   });
 
   it("logs in super-admins, provisions the profile, and sets a 24h session cookie", async () => {

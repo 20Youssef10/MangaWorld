@@ -292,4 +292,70 @@ describe("PATCH /api/users/[uid]", () => {
     mockRoleForbidden();
     expect((await PATCH(req({ role: "moderator" }), uidParams("uid-1"))).status).toBe(403);
   });
+
+  // ─── FE-14: validate-all-first, Auth-before-profile, audits survive ─────
+
+  it("writes nothing when a later field fails validation (claim uncalled, profile unchanged)", async () => {
+    const auth = mockAuth();
+    const res = await PATCH(req({ username: "new_name", bio: "x".repeat(1001) }), uidParams("uid-1"));
+    expect(res.status).toBe(400);
+    expect(vi.mocked(tryClaimUsername)).not.toHaveBeenCalled();
+    expect(auth.setCustomUserClaims).not.toHaveBeenCalled();
+    expect(fake.read("publicProfiles", "uid-1")).toMatchObject({ username: "oldname", bio: "hello" });
+    expect(fake.writesFor("publicProfiles")).toHaveLength(0);
+  });
+
+  it("runs strand checks before any claim or Auth write", async () => {
+    const auth = mockAuth();
+    vi.mocked(wouldStrandLastSuperAdmin).mockResolvedValue(true);
+    const res = await PATCH(req({ username: "new_name", role: "viewer" }), uidParams("uid-1"));
+    expect(res.status).toBe(400);
+    expect(vi.mocked(tryClaimUsername)).not.toHaveBeenCalled();
+    expect(auth.setCustomUserClaims).not.toHaveBeenCalled();
+    expect(fake.read("publicProfiles", "uid-1")?.username).toBe("oldname");
+  });
+
+  it("does not touch Auth when the username claim conflicts (409)", async () => {
+    const auth = mockAuth();
+    vi.mocked(tryClaimUsername).mockResolvedValue(false);
+    const res = await PATCH(req({ username: "taken_name", role: "moderator" }), uidParams("uid-1"));
+    expect(res.status).toBe(409);
+    expect(auth.setCustomUserClaims).not.toHaveBeenCalled();
+    expect(auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it("leaves the profile unchanged when an Auth mutation rejects", async () => {
+    const auth = mockAuth();
+    auth.updateUser.mockRejectedValue(new Error("auth down hunter2"));
+    const res = await PATCH(req({ email: "new@example.com", bio: "changed" }), uidParams("uid-1"));
+    expect(res.status).toBe(500);
+    // Generic error only — the backend message never reaches the client.
+    expect(JSON.stringify(await res.json())).not.toContain("hunter2");
+    expect(fake.read("publicProfiles", "uid-1")).toMatchObject({ username: "oldname", bio: "hello" });
+    expect(fake.writesFor("publicProfiles")).toHaveLength(0);
+  });
+
+  it("still audits a role change when token revocation rejects", async () => {
+    const auth = mockAuth();
+    auth.revokeRefreshTokens.mockRejectedValue(new Error("revoke hiccup"));
+    const res = await PATCH(req({ role: "moderator" }), uidParams("uid-1"));
+    expect(res.status).toBe(200);
+    expect(auth.setCustomUserClaims).toHaveBeenCalledWith("uid-1", { role: "moderator" });
+    expect(vi.mocked(logSecurityEvent)).toHaveBeenCalledWith("role_change", {
+      by: "admin-1",
+      target: "uid-1",
+      role: "moderator",
+    });
+    // FE-16: the persisted role index follows the claim change.
+    expect(fake.read("adminRoles", "uid-1")?.role).toBe("moderator");
+  });
+
+  it("releases the old username claim only after a successful change", async () => {
+    mockAuth();
+    const res = await PATCH(req({ username: "new_name" }), uidParams("uid-1"));
+    expect(res.status).toBe(200);
+    const { releaseUsernameIfOwned } = await import("@/lib/username");
+    expect(vi.mocked(releaseUsernameIfOwned)).toHaveBeenCalledWith("uid-1", "oldname");
+    expect(fake.read("publicProfiles", "uid-1")?.username).toBe("new_name");
+  });
 });

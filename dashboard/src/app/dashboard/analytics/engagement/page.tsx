@@ -19,7 +19,9 @@ interface ReadingDistribution {
 }
 
 interface EngagementData {
-  dailyActive: DailyActive[];
+  // FE-13: profile updates per day (primary name); dailyActive is legacy.
+  profileUpdatesPerDay: DailyActive[];
+  dailyActive?: DailyActive[];
   topManga: TopManga[];
   readingDistribution: ReadingDistribution[];
 }
@@ -68,13 +70,13 @@ export default function EngagementPage() {
         </div>
       </div>
 
-      {/* Retention Chart */}
+      {/* FE-13: profile updates per day (was mislabelled daily-active users) */}
       <div className="bg-[var(--card)] rounded-xl border border-[var(--border)] p-6">
-        <h4 className="font-medium mb-4">المستخدمون النشطون يومياً</h4>
-        {data.dailyActive.length > 0 ? (
+        <h4 className="font-medium mb-4">تعديلات الملفات الشخصية يومياً</h4>
+        {(data.profileUpdatesPerDay ?? data.dailyActive ?? []).length > 0 ? (
           <div className="flex items-end gap-2 h-48">
-            {data.dailyActive.map((d, i) => {
-              const maxUsers = Math.max(...data.dailyActive.map((x) => x.users), 1);
+            {(data.profileUpdatesPerDay ?? data.dailyActive ?? []).map((d, i) => {
+              const maxUsers = Math.max(...(data.profileUpdatesPerDay ?? data.dailyActive ?? []).map((x) => x.users), 1);
               const pct = Math.round((d.users / maxUsers) * 100);
               return (
                 <div key={`${d.date}-${i}`} className="flex-1 flex flex-col items-center gap-1">
@@ -95,10 +97,11 @@ export default function EngagementPage() {
         )}
       </div>
 
-      {/* Reading Time Distribution */}
+      {/* FE-17: users by hour of most recent activity (one timestamp per user) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-[var(--card)] rounded-xl border border-[var(--border)] p-6">
-          <h4 className="font-medium mb-4">توزيع أوقات القراءة</h4>
+          <h4 className="font-medium mb-4">المستخدمون حسب ساعة أحدث نشاط</h4>
+          <p className="text-xs text-[var(--muted-foreground)] mb-4">لكل مستخدم وقت أحدث نشاط واحد — ليست توزيعاً لأوقات القراءة</p>
           <div className="space-y-3">
             {data.readingDistribution.map((t) => (
               <div key={t.time}>

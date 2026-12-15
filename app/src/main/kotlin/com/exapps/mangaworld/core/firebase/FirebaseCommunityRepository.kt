@@ -342,7 +342,15 @@ class FirebaseCommunityRepository @Inject constructor(
         // replies could be hard-deleted). Top-level comments keep the direct
         // write until the server-only migration (see firestore.rules).
         if (isReplyCreate(replyTarget)) {
-            createReplyViaEndpoint(
+            // FE-21: durable outbox anchor BEFORE the first attempt. The
+            // anchor id IS the client replyId sent to the endpoint, whose
+            // create-if-absent transaction makes every retry (manual tap,
+            // worker-style re-drive, double-submit) land exactly one reply.
+            // A retryable failure keeps the row (recordRetry); a terminal
+            // failure records + drops it; success removes it. Cancellation
+            // keeps the row untouched, mirroring the top-level path below.
+            val anchor = resolveReplyOutboxWrite(
+                profile = profile,
                 mangaId = mangaId,
                 chapterUrl = chapterUrl,
                 slug = slug,
@@ -351,6 +359,24 @@ class FirebaseCommunityRepository @Inject constructor(
                 spoiler = spoiler,
                 replyTarget = replyTarget!!
             )
+            try {
+                createReplyViaEndpoint(
+                    mangaId = mangaId,
+                    chapterUrl = chapterUrl,
+                    slug = slug,
+                    sourceId = sourceId,
+                    text = trimmed,
+                    spoiler = spoiler,
+                    replyTarget = replyTarget!!,
+                    replyId = anchor.id
+                )
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (t: Throwable) {
+                handleFailedCommunityWrite(anchor, t)
+                throw t
+            }
+            communityWriteOutbox.remove(anchor.id)
             return@nonCancellableTimed
         }
         val comment = CommunityComment(
@@ -442,10 +468,75 @@ class FirebaseCommunityRepository @Inject constructor(
     }
 
     /**
+     * FE-21: finds (or durably creates) the outbox anchor for one reply
+     * intent. A manual retry re-enters postMangaComment with the same
+     * profile/manga/chapter/target/text, so the pending anchor is reused
+     * and its id rides along as the client `replyId`; the server's
+     * create-if-absent transaction then guarantees one reply doc and one
+     * replyCount increment however many attempts actually committed.
+     *
+     * The target is encoded in the anchor's review-only fields
+     * (reviewTitle = parentId, reviewBody = reviewId): the COMMENT
+     * executor ignores both, and genuine top-level comment anchors always
+     * carry nulls there, so a reply anchor can never be mistaken for one.
+     * Recovery is deliberately NOT scheduled for anchors — the Firestore
+     * executor has no REPLY delivery yet (that needs a REPLY kind in the
+     * work models/executor, outside this change); the foreground attempt
+     * plus manual retry reuse the id, and a landed reply removes the row.
+     */
+    private suspend fun resolveReplyOutboxWrite(
+        profile: CommunityProfile,
+        mangaId: String,
+        chapterUrl: String?,
+        slug: String,
+        sourceId: String,
+        text: String,
+        spoiler: Boolean,
+        replyTarget: com.exapps.mangaworld.domain.model.CommunityReplyTarget
+    ): PendingCommunityWrite {
+        val parentId = replyTarget.parentId
+        val reviewId = replyTarget.reviewId
+        val existing = communityWriteOutbox.pending().firstOrNull { write ->
+            write.kind == CommunityWriteKind.COMMENT &&
+                write.mangaId == mangaId &&
+                write.chapterUrl == chapterUrl &&
+                write.slug == slug &&
+                write.sourceId == sourceId &&
+                write.text == text &&
+                write.spoiler == spoiler &&
+                write.authorUid == profile.uid &&
+                write.reviewTitle == parentId &&
+                write.reviewBody == reviewId
+        }
+        if (existing != null) return existing
+        val anchor = PendingCommunityWrite(
+            id = UUID.randomUUID().toString(),
+            kind = CommunityWriteKind.COMMENT,
+            mangaId = mangaId,
+            chapterUrl = chapterUrl,
+            slug = slug,
+            sourceId = sourceId,
+            text = text,
+            spoiler = spoiler,
+            authorUid = profile.uid,
+            authorName = profile.displayName.ifBlank { profile.username },
+            authorUsername = profile.username,
+            authorAvatarUrl = profile.avatarUrl,
+            authorBadge = profile.badgeLabel,
+            createdAt = System.currentTimeMillis(),
+            reviewTitle = parentId,
+            reviewBody = reviewId
+        )
+        communityWriteOutbox.enqueue(anchor)
+        return anchor
+    }
+
+    /**
      * U-19 reply-create: POST /api/community/replies (vote-pattern HTTP).
      * Throws on any non-2xx — the caller must surface the failure, never
      * retry via the old direct-write + push-reply bump (that bump is the
-     * defect this endpoint replaces).
+     * defect this endpoint replaces). FE-21: [replyId] is the durable
+     * outbox anchor id; the server treats a replay as a duplicate ack.
      */
     private suspend fun createReplyViaEndpoint(
         mangaId: String,
@@ -454,7 +545,8 @@ class FirebaseCommunityRepository @Inject constructor(
         sourceId: String,
         text: String,
         spoiler: Boolean,
-        replyTarget: com.exapps.mangaworld.domain.model.CommunityReplyTarget
+        replyTarget: com.exapps.mangaworld.domain.model.CommunityReplyTarget,
+        replyId: String
     ) {
         // Replies must survive navigation like every other community write.
         nonCancellableTimed {
@@ -467,7 +559,8 @@ class FirebaseCommunityRepository @Inject constructor(
                     sourceId = sourceId,
                     text = text,
                     spoiler = spoiler,
-                    replyTarget = replyTarget
+                    replyTarget = replyTarget,
+                    replyId = replyId
                 )
                 val body = org.json.JSONObject().apply {
                     for ((key, value) in payload) {
@@ -1844,7 +1937,11 @@ internal fun buildReplyRequestPayload(
     sourceId: String,
     text: String,
     spoiler: Boolean,
-    replyTarget: com.exapps.mangaworld.domain.model.CommunityReplyTarget
+    replyTarget: com.exapps.mangaworld.domain.model.CommunityReplyTarget,
+    // FE-21: stable client reply id (the durable outbox anchor). Optional
+    // so existing callers/tests remain source-compatible; when present the
+    // server dedupes retries by it (create-if-absent).
+    replyId: String? = null
 ): Map<String, Any?> {
     val payload = mutableMapOf<String, Any?>(
         "mangaId" to mangaId,
@@ -1853,6 +1950,7 @@ internal fun buildReplyRequestPayload(
         "text" to text,
         "spoiler" to spoiler
     )
+    if (replyId != null) payload["replyId"] = replyId
     if (chapterUrl != null) payload["chapterUrl"] = chapterUrl
     val parentId = replyTarget.parentId
     val reviewId = replyTarget.reviewId

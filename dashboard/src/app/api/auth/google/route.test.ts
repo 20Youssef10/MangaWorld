@@ -73,6 +73,20 @@ afterEach(() => {
 });
 
 describe("POST /api/auth/google", () => {
+  // SEC-02: same-origin parity with /api/auth/login — a cross-site POST must
+  // be refused BEFORE throttling or token verification (login-CSRF).
+  it("rejects cross-origin posts with 403 before verification", async () => {
+    const auth = mockAuth();
+    const crossOriginReq = req({ idToken: "google-token" }) as unknown as { headers: Headers };
+    crossOriginReq.headers = new Headers({ host: "localhost", origin: "https://evil.example" });
+
+    const res = await POST(crossOriginReq as never);
+    expect(res.status).toBe(403);
+    expect(auth.verifyIdToken).not.toHaveBeenCalled();
+    expect(vi.mocked(consumeRateLimit)).not.toHaveBeenCalled();
+    expect(res.cookies.get("session")).toBeUndefined();
+  });
+
   it("issues a 24h session cookie for a moderator", async () => {
     const auth = mockAuth();
 

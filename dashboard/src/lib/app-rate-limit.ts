@@ -15,3 +15,18 @@ export async function allowAppMutation(
   const result = await consumeRateLimit("app-mutation", key, limit, windowMs);
   return result.allowed;
 }
+
+/**
+ * SEC-03 (Phase 1): count-weighted variant — a PAGE_READ batch of 100 pages
+ * charges 100 units, not 1 request, so the per-minute/per-day ceilings are
+ * denominated in claimed work rather than HTTP calls.
+ */
+export async function allowAppMutationWeighted(
+  key: string,
+  amount: number,
+  limit: number,
+  windowMs: number
+): Promise<boolean> {
+  const result = await consumeRateLimit("app-mutation", key, limit, windowMs, amount);
+  return result.allowed;
+}
