@@ -36,7 +36,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -309,7 +309,7 @@ class PhaseTwoSettingsTest {
         // android.net.Uri — the stub android.jar throws on Uri.parse in JVM
         // tests, which would fail re-auth before the mock is even reached
         // (and made the reauth-failure test pass vacuously). Stub the factory.
-        mockkObject(EmailAuthProvider)
+        mockkStatic(EmailAuthProvider::class)
         every { EmailAuthProvider.getCredential(any(), any()) } returns
             mockk<AuthCredential>(relaxed = true)
         val user = mockk<FirebaseUser>(relaxed = true)
