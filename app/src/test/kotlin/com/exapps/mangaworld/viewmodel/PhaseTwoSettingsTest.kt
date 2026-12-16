@@ -392,8 +392,10 @@ class PhaseTwoSettingsTest {
             var deleted = false
             vm.deleteAccountWithPassword("correct-password", onDeleted = { deleted = true })
             advanceUntilIdle()
-            assertTrue(deleted)
+            // DIAGNOSTIC ORDER: saveError first so a stage failure prints its
+            // typed message (reauth vs server) instead of a bare deleted=false.
             assertNull(vm.saveError.value)
+            assertTrue(deleted)
             io.mockk.coVerifyOrder {
                 user.reauthenticate(any())
                 coordinator.wipeLocalAccountDataAfterDeletion()
