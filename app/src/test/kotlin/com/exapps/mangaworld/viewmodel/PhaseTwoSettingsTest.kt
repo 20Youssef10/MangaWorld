@@ -392,8 +392,10 @@ class PhaseTwoSettingsTest {
             var deleted = false
             vm.deleteAccountWithPassword("correct-password", onDeleted = { deleted = true })
             advanceUntilIdle()
-            // DIAGNOSTIC ORDER: saveError first so a stage failure prints its
-            // typed message (reauth vs server) instead of a bare deleted=false.
+            // DIAGNOSTIC STAGE VERIFIES: prove purge reached token + HTTP
+            // stages (failure here names the exact stage that threw).
+            verify { user.getIdToken(true) }
+            verify { okHttpClient.newCall(any()) }
             assertNull(vm.saveError.value)
             assertTrue(deleted)
             io.mockk.coVerifyOrder {
