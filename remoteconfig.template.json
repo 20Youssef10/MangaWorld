@@ -6,7 +6,9 @@
     "latest_version": { "defaultValue": { "value": "" } },
     "update_url": { "defaultValue": { "value": "https://github.com/20Youssef10/MangaWorld/releases/latest" } },
     "plugin_key_rotation": { "defaultValue": { "value": "" } },
-    "plugin_kill_switch": { "defaultValue": { "value": "" } }
+    "plugin_kill_switch": { "defaultValue": { "value": "" } },
+    "plugin_kill_switch_signed": { "defaultValue": { "value": "" } },
+    "plugin_key_revocation_signed": { "defaultValue": { "value": "" } }
   },
   "version": {
     "versionNumber": "4"

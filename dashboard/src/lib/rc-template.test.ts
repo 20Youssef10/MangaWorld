@@ -86,6 +86,8 @@ describe("remoteconfig.template.json", () => {
       "min_supported_version",
       "plugin_key_rotation",
       "plugin_kill_switch",
+      "plugin_kill_switch_signed",
+      "plugin_key_revocation_signed",
       "update_url",
     ]);
   });
