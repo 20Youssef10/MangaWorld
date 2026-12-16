@@ -58,7 +58,9 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 
 /**
@@ -334,6 +336,9 @@ class PhaseTwoSettingsTest {
             .protocol(Protocol.HTTP_1_1)
             .code(serverCode)
             .message("status $serverCode")
+            // Body required: production reads via Response.use{}, and OkHttp
+            // Response.close() throws IllegalStateException on a null body.
+            .body("".toResponseBody("application/json".toMediaType()))
             .build()
         every { okHttpClient.newCall(any()) } returns call
         return user
@@ -394,8 +399,8 @@ class PhaseTwoSettingsTest {
             var deleted = false
             vm.deleteAccountWithPassword("correct-password", onDeleted = { deleted = true })
             advanceUntilIdle()
-            // DIAGNOSTIC STAGE VERIFIES: prove purge reached token + HTTP
-            // stages (failure here names the exact stage that threw).
+            // Stage verifies: fresh token fetched, purge HTTP call made and
+            // executed (ordering vs wipe asserted below via coVerifyOrder).
             verify { user.getIdToken(true) }
             verify { okHttpClient.newCall(any()) }
             verify { deleteCall!!.execute() }
