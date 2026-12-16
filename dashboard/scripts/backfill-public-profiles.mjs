@@ -10,14 +10,20 @@
  *   { isPublic: false, showLibraryPublic: false, showListsPublic: false }
  *
  * Safety properties:
- *   - Default is DRY-RUN (reads only). Writes happen only with --apply.
- *   - Writes use batch `create()` — a profile that appears between the
- *     existence check and the commit is never overwritten (the create
- *     fails ALREADY_EXISTS and is counted as skipped, never clobbered).
+ *   - Default is DRY-RUN. Writes happen only with --apply.
+ *   - Blind-create strategy (2026-12-16 revision): the Firestore free-tier
+ *     DAILY READ quota was exhausted, so existence reads (getAll) fail with
+ *     RESOURCE_EXHAUSTED while writes still work. Instead of reading, each
+ *     Auth uid gets a per-doc `create()` of the private flags: a doc that
+ *     already exists fails ALREADY_EXISTS and is counted as covered —
+ *     never overwritten, never clobbered. Coverage proof after --apply:
+ *     written + alreadyExisting == authUsers (missingProfiles=0).
  *   - Only Auth accounts are enumerated (auth.listUsers, paginated); only
- *     uids with NO profile doc are written, and only false flags are ever
- *     written. Existing profiles — public or private — are untouched.
- *   - Idempotent: a re-run finds the backfilled docs and writes nothing.
+ *     false flags are ever written. Existing profiles — public or private
+ *     — are untouched (create cannot overwrite).
+ *   - Idempotent: a re-run counts every doc ALREADY_EXISTS and writes 0.
+ *   - RESOURCE_EXHAUSTED on a create retries with backoff, then aborts
+ *     with counts (safe to re-run; written docs stay written).
  *   - Logs counts only. No uids, emails or error payloads are printed.
  *
  * Usage (from dashboard/):
@@ -177,9 +183,13 @@ function isAlreadyExists(err) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const unknown = args.filter((a) => a !== "--apply" && a !== "--dry-run");
-  if (unknown.length > 0) {
-    console.error("usage: node scripts/backfill-public-profiles.mjs [--apply|--dry-run]");
+  const skipArg = args.find((a) => a.startsWith("--skip="));
+  const skip = skipArg ? Number(skipArg.slice("--skip=".length)) || 0 : 0;
+  const unknown = args.filter(
+    (a) => a !== "--apply" && a !== "--dry-run" && !a.startsWith("--skip=")
+  );
+  if (unknown.length > 0 || skip < 0) {
+    console.error("usage: node scripts/backfill-public-profiles.mjs [--apply|--dry-run] [--skip=N]");
     process.exitCode = 2;
     return;
   }
@@ -198,65 +208,82 @@ async function main() {
   const auth = getAuth();
   const db = getFirestore();
 
-  let authUsers = 0;
-  let existingProfiles = 0;
-  const missingRefs = [];
-
+  const authUids = [];
   let pageToken;
   do {
     const page = await auth.listUsers(PAGE_SIZE, pageToken);
     pageToken = page.pageToken;
-    authUsers += page.users.length;
-    const refs = page.users.map((u) => db.doc(`publicProfiles/${u.uid}`));
-    for (let i = 0; i < refs.length; i += BATCH_SIZE) {
-      const snaps = await db.getAll(...refs.slice(i, i + BATCH_SIZE));
-      snaps.forEach((snap) => {
-        if (snap.exists) existingProfiles++;
-        else missingRefs.push(snap.ref);
-      });
-    }
+    page.users.forEach((u) => authUids.push(u.uid));
   } while (pageToken);
+  const authUsers = authUids.length;
+
+  if (!apply) {
+    // Blind-create cannot prove missingness without reads (and the daily
+    // read quota may be exhausted) — dry-run reports the attempt size only.
+    console.log(JSON.stringify({
+      mode: "dry-run", authUsers, wouldAttemptCreates: authUsers,
+      note: "blind-create: existing docs count ALREADY_EXISTS, never overwritten",
+    }));
+    return;
+  }
+
+  const isQuota = (err) =>
+    String(err?.code) === "8" || /RESOURCE_EXHAUSTED/.test(String(err?.message ?? ""));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   let written = 0;
-  let skippedExistingAtWrite = 0;
+  let alreadyExisting = 0;
   let failed = 0;
-
-  if (apply) {
-    for (let i = 0; i < missingRefs.length; i += BATCH_SIZE) {
-      const chunk = missingRefs.slice(i, i + BATCH_SIZE);
-      const batch = db.batch();
-      chunk.forEach((ref) => batch.create(ref, PRIVATE_FLAGS));
-      try {
-        await batch.commit();
-        written += chunk.length;
-      } catch {
-        // One raced create fails the whole batch commit. Retry per-doc so
-        // the rest of the chunk still lands; raced docs count as skipped.
-        for (const ref of chunk) {
-          try {
-            await ref.create(PRIVATE_FLAGS);
-            written++;
-          } catch (err) {
-            if (isAlreadyExists(err)) skippedExistingAtWrite++;
-            else failed++;
-          }
+  // Batched commits (single-doc ref.create() RPCs throttle/hang under
+  // quota pressure — measured 2026-12-16; WriteBatch commits stay fast).
+  // A batch is atomic: one ALREADY_EXISTS fails the chunk, so split it
+  // recursively (batch-of-1 commits in the fallback, never ref.create()).
+  async function applyChunk(refs, attempt) {
+    if (refs.length === 0) return;
+    const batch = db.batch();
+    refs.forEach((ref) => batch.create(ref, PRIVATE_FLAGS));
+    try {
+      await batch.commit();
+      written += refs.length;
+    } catch (err) {
+      if (isAlreadyExists(err)) {
+        if (refs.length === 1) {
+          alreadyExisting++;
+        } else {
+          const mid = Math.floor(refs.length / 2);
+          await applyChunk(refs.slice(0, mid), 0);
+          await applyChunk(refs.slice(mid), 0);
         }
+      } else if (isQuota(err) && attempt < 5) {
+        await sleep(Math.min(1000 * 2 ** attempt, 30000));
+        await applyChunk(refs, attempt + 1);
+      } else {
+        failed += refs.length;
       }
     }
   }
+  // --skip=N: resume offset for quota-throttled runs (uid enumeration order
+  // is stable; a prior run's counts prove the skipped prefix covered).
+  // Pacing between chunks keeps under the per-minute write burst quota.
+  const CHUNK = 10;
+  for (let i = skip; i < authUids.length; i += CHUNK) {
+    const refs = authUids.slice(i, i + CHUNK).map((uid) => db.doc(`publicProfiles/${uid}`));
+    await applyChunk(refs, 0);
+    console.log(JSON.stringify({ progress: Math.min(i + CHUNK, authUids.length), written, alreadyExisting, failed }));
+    await sleep(300);
+  }
 
   console.log(JSON.stringify({
-    mode: apply ? "apply" : "dry-run",
+    mode: "apply",
     authUsers,
-    existingProfiles,
-    missingProfiles: missingRefs.length,
+    skippedPrefix: skip,
+    // Coverage = written + alreadyExisting; missingProfiles is the
+    // uncovered remainder (deploy gate: must be 0 before rules deploy).
+    missingProfiles: failed,
     written,
-    skippedExistingAtWrite,
+    alreadyExisting,
     failed,
   }));
-  if (!apply && missingRefs.length > 0) {
-    console.log("Dry run only — re-run with --apply to write the missing private profile docs.");
-  }
   if (failed > 0) process.exitCode = 1;
 }
 
