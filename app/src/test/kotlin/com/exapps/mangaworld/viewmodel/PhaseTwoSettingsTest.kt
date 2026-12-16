@@ -81,6 +81,7 @@ class PhaseTwoSettingsTest {
     private val cloudinaryUploader = mockk<CloudinaryUploader>(relaxed = true)
     private val coordinator = mockk<FirebaseStartupCoordinator>(relaxed = true)
     private val okHttpClient = mockk<OkHttpClient>(relaxed = true)
+    private var deleteCall: Call? = null
     private var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
     private val auth = mockk<FirebaseAuth>(relaxed = true)
     private val firestore = mockk<FirebaseFirestore>(relaxed = true)
@@ -327,6 +328,7 @@ class PhaseTwoSettingsTest {
         every { tokenResult.token } returns "fresh-token"
         every { user.getIdToken(true) } returns com.google.android.gms.tasks.Tasks.forResult(tokenResult)
         val call = mockk<Call>(relaxed = true)
+        deleteCall = call
         every { call.execute() } returns Response.Builder()
             .request(Request.Builder().url("https://mangaworld-admin.vercel.app/api/users").build())
             .protocol(Protocol.HTTP_1_1)
@@ -396,6 +398,7 @@ class PhaseTwoSettingsTest {
             // stages (failure here names the exact stage that threw).
             verify { user.getIdToken(true) }
             verify { okHttpClient.newCall(any()) }
+            verify { deleteCall!!.execute() }
             assertNull(vm.saveError.value)
             assertTrue(deleted)
             io.mockk.coVerifyOrder {
