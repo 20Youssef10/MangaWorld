@@ -341,7 +341,9 @@ fun ReaderScreen(
                 currentPage = state.pageInChapter,
                 totalPages = maxOf(1, state.chapterPageCount),
                 showPageNumber = state.showPageNumber,
-                onPageSelected = viewModel::seekToPageInChapter
+                onPageSelected = viewModel::seekToPageInChapter,
+                commentCount = if (communityEnabled) state.chapterComments.size else null,
+                onOpenComments = { commentsSheetOpen = true }
             )
         }
 
@@ -1583,12 +1585,15 @@ private fun ReaderImageFilter.toColorFilter(): ColorFilter? {
 
 // ─── Bottom Bar ───────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReaderBottomBar(
     currentPage: Int,
     totalPages: Int,
     showPageNumber: Boolean,
-    onPageSelected: (Int) -> Unit
+    onPageSelected: (Int) -> Unit,
+    commentCount: Int? = null,
+    onOpenComments: (() -> Unit)? = null
 ) {
     if (totalPages == 0) return
     Column(
@@ -1607,11 +1612,41 @@ private fun ReaderBottomBar(
                 inactiveTrackColor = Color(0x55FFFFFF)
             )
         )
-        if (showPageNumber) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text("${currentPage + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                    Text("$totalPages", style = MaterialTheme.typography.labelSmall, color = Color(0x88FFFFFF))
+        val commentsCount = commentCount
+        val openComments = onOpenComments
+        if (showPageNumber || (commentsCount != null && openComments != null)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showPageNumber) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text("${currentPage + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("$totalPages", style = MaterialTheme.typography.labelSmall, color = Color(0x88FFFFFF))
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (commentsCount != null && openComments != null) {
+                    IconButton(onClick = openComments) {
+                        BadgedBox(
+                            badge = {
+                                if (commentsCount > 0) {
+                                    Badge(containerColor = MangaColors.Error) {
+                                        Text(if (commentsCount > 99) "99+" else "$commentsCount")
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.Forum,
+                                contentDescription = stringResource(R.string.discussion),
+                                tint = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }

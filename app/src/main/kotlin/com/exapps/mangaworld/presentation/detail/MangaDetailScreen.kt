@@ -465,6 +465,23 @@ private fun DetailContent(
                             modifier = Modifier.widthIn(min = 156.dp).height(52.dp)
                         )
                     }
+                    if (hasProgress) {
+                        sortedChapters.minByOrNull { it.number }?.let { firstChapter ->
+                            item {
+                                OutlinedButton(
+                                    onClick = { onChapterClick(firstChapter) },
+                                    modifier = Modifier.height(52.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MangaColors.OnSurface
+                                    ),
+                                    border = BorderStroke(1.dp, MangaColors.OutlineVariant)
+                                ) {
+                                    Text(stringResource(R.string.read_now))
+                                }
+                            }
+                        }
+                    }
                 }
                 item { DetailGlassAction(Icons.Filled.Download, stringResource(R.string.download), MangaColors.Cyan, onShowDownloadDialog) }
                 item {

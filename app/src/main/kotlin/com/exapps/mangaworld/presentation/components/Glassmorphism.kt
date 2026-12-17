@@ -185,6 +185,7 @@ fun GlassCard(
     cornerRadius: Dp = 14.dp,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
     onClick: (() -> Unit)? = null,
+    glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
     val clickableModifier = if (onClick != null) {
@@ -194,7 +195,7 @@ fun GlassCard(
     }
     Box(
         modifier = modifier
-            .glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.78f)
+            .glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.78f, glowIntensity = glowIntensity)
             .then(clickableModifier)
     ) {
         Box(

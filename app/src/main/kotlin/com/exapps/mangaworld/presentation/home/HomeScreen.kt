@@ -524,7 +524,8 @@ private fun LatestChapterGridCard(
             .height(224.dp)
             .clickable(onClickLabel = item.mangaTitle, onClick = onClick),
         shape = RoundedCornerShape(20.dp),
-        cornerRadius = 20.dp
+        cornerRadius = 20.dp,
+        glowIntensity = 0.5f
     ) {
         Box(Modifier.fillMaxSize()) {
             MangaCover(
