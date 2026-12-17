@@ -65,7 +65,10 @@ fun MangaCard(
             .glassSurface(
                 cornerRadius = 12.dp,
                 shape = RoundedCornerShape(12.dp),
-                glowColors = MangaColors.GradientPurpleCyan
+                glowColors = MangaColors.GradientPurpleCyan,
+                // Restraint (audit Phase 3): grid cards keep a hint of the
+                // brand glow instead of the full hero treatment.
+                glowIntensity = 0.55f
             )
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClickLabel = manga.title, role = Role.Button) { onClick() }

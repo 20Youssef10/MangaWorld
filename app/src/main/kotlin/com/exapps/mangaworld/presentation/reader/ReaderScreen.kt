@@ -1222,7 +1222,7 @@ private fun ReaderSettingsSheet(
     communityEnabled: Boolean,
     onOpenComments: () -> Unit
 ) {
-    var expandedSection by remember { mutableStateOf<String?>("actions") }
+    var expandedSection by rememberSaveable { mutableStateOf<String?>("actions") }
 
     Column(
         Modifier.fillMaxWidth()
