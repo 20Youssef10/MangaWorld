@@ -322,7 +322,45 @@ private fun DetailContent(
     }
     val hasProgress = readChapters.isNotEmpty()
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    // Replicates the in-lambda cleanPerson guard inside the LazyColumn below
+    // (that local fun is scoped to the LazyListScope lambda, so it cannot be
+    // reused here): blank / "null" / "{}" / "[]" / leading "{" / "Updating"
+    // all count as absent. Needed to compute the scroll offset without
+    // duplicating the item structure by eye.
+    fun hasCleanPerson(v: String?): Boolean {
+        val t = v?.trim().orEmpty()
+        return !(t.isBlank() || t == "null" || t == "{}" || t == "[]" || t.startsWith("{") ||
+            t.equals("Updating", true))
+    }
+    val showAdditionalInfo = hasCleanPerson(manga.authorName) ||
+        hasCleanPerson(manga.artistName) || manga.alternativeTitles.isNotEmpty()
+
+    val listState = rememberLazyListState()
+    // On open (with reading progress), jump straight to the first-unread
+    // chapter. The offset mirrors the LazyColumn item structure above the
+    // chapter rows exactly: header (1) + actions LazyRow (1) + optional
+    // genres / description / additional-info / related (1 each) + chapter
+    // header/search (1). If items are added above the chapter list, this
+    // offset MUST be updated to match or the scroll lands on the wrong row.
+    LaunchedEffect(nextChapter?.url, hasProgress) {
+        if (!hasProgress || chapterSearchQuery.isNotEmpty()) return@LaunchedEffect
+        val target = nextChapter ?: return@LaunchedEffect
+        val chapterIndex = filteredChapters.indexOfFirst { it.url == target.url && it.number == target.number }
+        if (chapterIndex < 0) return@LaunchedEffect
+        var offset = 2
+        if (manga.genres.isNotEmpty()) offset++
+        if (manga.description.isNotEmpty()) offset++
+        if (showAdditionalInfo) offset++
+        if (manga.relatedManga.isNotEmpty()) offset++
+        offset++ // chapter header/search item
+        val targetIndex = offset + chapterIndex
+        val totalItems = offset + filteredChapters.size + 1 // + trailing spacer item
+        if (targetIndex in 0 until totalItems) {
+            listState.scrollToItem(targetIndex)
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), state = listState) {
         // ── Header ──────────────────────────────────────────────────────────
         item {
             // v8 (#3): the old fixed 356dp box left a large empty blur band above
@@ -731,6 +769,7 @@ private fun ChapterItem(
             ),
         shape = RoundedCornerShape(16.dp),
         cornerRadius = 16.dp,
+        glowIntensity = 0.4f,
     ) {
         Row(
             modifier = Modifier

@@ -155,10 +155,11 @@ fun NeonGlassPanel(
     shape: Shape = RoundedCornerShape(20.dp),
     cornerRadius: Dp = 20.dp,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
+    glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier = modifier.glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.80f)
+        modifier = modifier.glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.80f, glowIntensity = glowIntensity)
     ) {
         Box(
             modifier = Modifier

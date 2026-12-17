@@ -170,7 +170,8 @@ fun MangaNavGraph(
                     navController.navigate(Screen.Reader.createRoute(src, mangaId, chapterUrl))
                 },
                 onOpenProfile = { navController.navigate(Screen.Profile.route) },
-                onOpenNotifications = { navController.navigate(Screen.Notifications.route) }
+                onOpenNotifications = { navController.navigate(Screen.Notifications.route) },
+                onOpenSearch = { navController.navigate(Screen.Search.route) }
             )
         }
         composable(Screen.Browse.route) {

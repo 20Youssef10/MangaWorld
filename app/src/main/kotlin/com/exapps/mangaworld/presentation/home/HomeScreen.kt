@@ -42,6 +42,7 @@ fun HomeScreen(
     onReadChapter: (sourceId: String, mangaId: String, chapterUrl: String) -> Unit = { _, _, _ -> },
     onOpenProfile: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -81,6 +82,19 @@ fun HomeScreen(
                             HomeNotificationButton(
                                 unreadCount = state.unreadNotifications,
                                 onClick = onOpenNotifications
+                            )
+                            IconButton(onClick = onOpenSearch) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = stringResource(R.string.search),
+                                    tint = MangaColors.OnSurface
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MangaColors.OnSurface
                             )
                             Spacer(Modifier.weight(1f))
                             HomeAvatarButton(

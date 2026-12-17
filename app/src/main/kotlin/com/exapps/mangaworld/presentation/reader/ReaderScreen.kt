@@ -1292,6 +1292,8 @@ private fun ReaderSettingsSheet(
         // v8 (#2): SegmentedButtons crushed Arabic labels into vertical
         // one-character-per-line boxes. Scrollable glass chips keep every
         // label on one line and match the design system.
+        // RD-03: mode, image filter, brightness and page spacing share one
+        // accordion section (the former filter/brightness/spacing sections).
         SectionHeader(stringResource(R.string.reading_mode), "mode", expandedSection, { expandedSection = it }) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1306,10 +1308,7 @@ private fun ReaderSettingsSheet(
                     )
                 }
             }
-        }
-
-        // Image Filter Section
-        SectionHeader(stringResource(R.string.str_343), "filter", expandedSection, { expandedSection = it }) {
+            Spacer(Modifier.height(12.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1323,16 +1322,10 @@ private fun ReaderSettingsSheet(
                     )
                 }
             }
-        }
-
-        // Brightness Section
-        SectionHeader(stringResource(R.string.brightness), "brightness", expandedSection, { expandedSection = it }) {
+            Spacer(Modifier.height(12.dp))
             Slider(value = state.brightness, onValueChange = onBrightnessChange, valueRange = 0.05f..1f)
             Text("${(state.brightness * 100).toInt()}%", color = MangaColors.Muted)
-        }
-
-        // Page Spacing
-        SectionHeader(stringResource(R.string.page_spacing), "spacing", expandedSection, { expandedSection = it }) {
+            Spacer(Modifier.height(12.dp))
             Slider(
                 value = state.pageSpacing.toFloat(),
                 onValueChange = { onPageSpacingChange(it.toInt()) },
@@ -1343,22 +1336,16 @@ private fun ReaderSettingsSheet(
         }
 
         // Reading Options
+        // RD-03: reading, overlays and display switches share one accordion
+        // section (the former overlays/display sections).
         SectionHeader(stringResource(R.string.reading_options), "reading", expandedSection, { expandedSection = it }) {
             SwitchRow(stringResource(R.string.incognito), state.incognitoMode, onIncognitoChange)
             SwitchRow(stringResource(R.string.auto_next_chapter_alt), state.autoOpenNextChapter, onAutoNextChange)
             SwitchRow(stringResource(R.string.keep_screen_on), state.keepScreenOn, onKeepScreenOnChange)
             SwitchRow(stringResource(R.string.show_page_number), state.showPageNumber, onShowPageNumberChange)
             SwitchRow(stringResource(R.string.smart_preload), state.smartPrefetchEnabled, onSmartPrefetchChange)
-        }
-
-        // Overlays
-        SectionHeader(stringResource(R.string.top_layers), "overlays", expandedSection, { expandedSection = it }) {
             SwitchRow(stringResource(R.string.show_reader_count), state.showLiveReadersOverlay, onLiveReadersChange)
             SwitchRow(stringResource(R.string.show_interactions), state.showReactionOverlay, onReactionsChange)
-        }
-
-        // Display
-        SectionHeader(stringResource(R.string.width), "display", expandedSection, { expandedSection = it }) {
             SwitchRow(stringResource(R.string.str_445), state.dualPageLandscape, onDualPageChange)
             SwitchRow(stringResource(R.string.str_280), state.webtoonAutoStitch, onWebtoonStitchChange)
         }

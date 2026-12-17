@@ -81,7 +81,7 @@ data class ThemeColors(
     val DividerColor: Color
 )
 
-private val DarkThemeColors = ThemeColors(
+internal val DarkThemeColors = ThemeColors(
     Background       = Color(0xFF0F0F17),
     Surface          = Color(0xFF13131B),
     SurfaceContainer = Color(0xFF1A1A26),
@@ -99,7 +99,7 @@ private val DarkThemeColors = ThemeColors(
     DividerColor     = Color(0xFF1A1A2E)
 )
 
-private val LightThemeColors = ThemeColors(
+internal val LightThemeColors = ThemeColors(
     Background       = Color(0xFFFBF8FF),
     Surface          = Color(0xFFFFFFFF),
     SurfaceContainer = Color(0xFFF4F0FA),
