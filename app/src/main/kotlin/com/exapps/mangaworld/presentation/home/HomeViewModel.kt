@@ -37,6 +37,8 @@ data class HomeUiState(
     val isOffline: Boolean = false,
     /** Library membership by mangaId — drives the bookmark state on chapter cards (#12). */
     val favoriteIds: Set<String> = emptySet(),
+    /** Most recent history entries that can resume directly (chapter URL present). */
+    val continueReading: List<ReadingHistoryItem> = emptyList(),
     /** Header: Firebase photo URL preferred, community avatar wins when set. */
     val avatarUrl: String? = null,
     val avatarInitial: String = "",
@@ -74,6 +76,16 @@ class HomeViewModel @Inject constructor(
     private var homeLoadSeq = 0L
 
     init {
+        // Continue-reading shelf: live history, resumable entries only.
+        viewModelScope.launch {
+            libraryRepo.getReadingHistory().collect { hist ->
+                _state.update {
+                    it.copy(
+                        continueReading = hist.filter { h -> h.lastChapterUrl.isNotBlank() }.take(8)
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             settingsRepo.getAppSettings()
                 // v9.2.3: pair each settings emission with the LIVE row stream.

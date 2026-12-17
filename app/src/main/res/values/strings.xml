@@ -1216,4 +1216,5 @@
     <string name="tap_zone_left">الضغط على اليسار</string>
     <string name="tap_zone_center">الضغط في المنتصف</string>
     <string name="tap_zone_right">الضغط على اليمين</string>
+    <string name="library_status_empty_title">لا توجد أعمال بهذه الحالة</string>
 </resources>

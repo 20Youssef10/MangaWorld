@@ -92,6 +92,22 @@ fun HomeScreen(
                     )
                 }
 
+                // Continue reading (resumes the last-read chapter in one tap)
+                if (state.continueReading.isNotEmpty()) {
+                    item {
+                        SectionHeader(
+                            title = stringResource(R.string.continue_reading_action),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    item {
+                        ContinueReadingRow(
+                            items = state.continueReading,
+                            onReadChapter = onReadChapter
+                        )
+                    }
+                }
+
                 // Featured carousel
                 if (state.featured.isNotEmpty()) {
                     item {
@@ -582,6 +598,84 @@ private fun TrendingRow(items: List<MangaItem>, onMangaClick: (MangaItem) -> Uni
                 onClick = { onMangaClick(manga) },
                 modifier = Modifier.width(120.dp)
             )
+        }
+    }
+}
+
+// ─── Continue Reading Row ─────────────────────────────────────────────────────
+
+@Composable
+private fun ContinueReadingRow(
+    items: List<ReadingHistoryItem>,
+    onReadChapter: (sourceId: String, mangaId: String, chapterUrl: String) -> Unit
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(bottom = 8.dp)
+    ) {
+        items(items, key = { "continue_${it.mangaId}" }) { item ->
+            val rawSource = item.sourceId.takeIf { it.isNotBlank() } ?: item.source.value
+            NeonGlassPanel(
+                modifier = Modifier
+                    .width(224.dp)
+                    .height(104.dp)
+                    .clickable(
+                        onClickLabel = item.title,
+                        role = androidx.compose.ui.semantics.Role.Button
+                    ) { onReadChapter(rawSource, item.mangaId, item.lastChapterUrl) },
+                shape = RoundedCornerShape(16.dp),
+                cornerRadius = 16.dp
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MangaCover(
+                        url = item.coverUrl,
+                        contentDescription = item.title,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .height(84.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MangaColors.OnSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            stringResource(
+                                R.string.fmt_058,
+                                item.lastChapterNumber.let {
+                                    if (it == it.toInt().toFloat()) it.toInt().toString() else it.toString()
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MangaColors.PrimaryLight
+                        )
+                        if (item.totalChapters > 0) {
+                            LinearProgressIndicator(
+                                progress = { item.progressPercent },
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                                color = MangaColors.Primary,
+                                trackColor = MangaColors.OutlineVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = MangaColors.Cyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
     }
 }

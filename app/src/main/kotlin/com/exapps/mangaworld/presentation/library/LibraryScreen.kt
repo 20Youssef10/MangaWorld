@@ -87,6 +87,8 @@ fun LibraryScreen(
         when (state.activeTab) {
             LibraryTab.FAVORITES -> FavoritesContent(
                 favorites = state.favorites,
+                statusFilter = state.statusFilter,
+                onStatusFilterChange = viewModel::setStatusFilter,
                 onMangaClick = { fav -> onMangaClick(fav.source.value, fav.slug) },
                 onRemove = { viewModel.removeFavorite(it.mangaId) },
                 onBrowse = onBrowseClick
@@ -131,6 +133,8 @@ fun LibraryScreen(
 @Composable
 private fun FavoritesContent(
     favorites: List<FavoriteManga>,
+    statusFilter: String?,
+    onStatusFilterChange: (String?) -> Unit,
     onMangaClick: (FavoriteManga) -> Unit,
     onRemove: (FavoriteManga) -> Unit,
     onBrowse: () -> Unit
@@ -146,15 +150,59 @@ private fun FavoritesContent(
         return
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 150.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        items(favorites, key = { it.mangaId }) { fav ->
-            FavoriteCard(fav = fav, onClick = { onMangaClick(fav) }, onRemove = { onRemove(fav) })
+    // Reading-status filter: statuses set on the detail sheet (Reading /
+    // Completed / Plan / On hold / Dropped) are finally visible in Library.
+    val filtered = if (statusFilter == null) favorites
+    else favorites.filter { it.readingStatus == statusFilter }
+
+    Column(Modifier.fillMaxSize()) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                FilterChip(
+                    selected = statusFilter == null,
+                    onClick = { onStatusFilterChange(null) },
+                    label = { Text(stringResource(R.string.browse_all)) },
+                    shape = RoundedCornerShape(100.dp)
+                )
+            }
+            items(ReadingListStatus.entries, key = { it.label }) { status ->
+                FilterChip(
+                    selected = statusFilter == status.label,
+                    onClick = { onStatusFilterChange(status.label) },
+                    label = { Text(stringResource(status.labelRes)) },
+                    shape = RoundedCornerShape(100.dp)
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            EmptyState(
+                icon = Icons.Filled.BookmarkBorder,
+                title = stringResource(R.string.library_status_empty_title),
+                action = {
+                    GradientButton(
+                        text = stringResource(R.string.browse_filter_reset),
+                        onClick = { onStatusFilterChange(null) }
+                    )
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            return@Column
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 150.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(filtered, key = { it.mangaId }) { fav ->
+                FavoriteCard(fav = fav, onClick = { onMangaClick(fav) }, onRemove = { onRemove(fav) })
+            }
         }
     }
 }
