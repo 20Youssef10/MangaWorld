@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ChevronRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -379,7 +380,7 @@ private fun SourceSettingAction(
             Text(label, color = MangaColors.OnSurface, fontWeight = FontWeight.Medium)
             Text(subtitle, color = MangaColors.Muted, style = MaterialTheme.typography.bodySmall)
         }
-        Icon(Icons.Filled.ChevronRight, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
+        Icon(Icons.AutoMirrored.Filled.ChevronRight, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
     }
 }
 

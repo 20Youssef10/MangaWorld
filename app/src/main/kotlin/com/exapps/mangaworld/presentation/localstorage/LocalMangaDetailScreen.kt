@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ChevronRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -99,7 +101,7 @@ fun LocalMangaDetailScreen(
                 title = { Text(manga?.title ?: stringResource(R.string.local_manga), color = MangaColors.OnSurface) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MangaColors.Surface)
@@ -206,7 +208,7 @@ fun LocalMangaDetailScreen(
                                         color = MangaColors.Muted
                                     )
                                 }
-                                Icon(Icons.Filled.ChevronRight, null, tint = MangaColors.Muted)
+                                Icon(Icons.AutoMirrored.Filled.ChevronRight, null, tint = MangaColors.Muted)
                             }
                         }
                     }

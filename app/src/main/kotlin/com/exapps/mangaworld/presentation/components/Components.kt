@@ -4,7 +4,6 @@ import android.content.Context
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 
-import android.graphics.Bitmap
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -22,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +44,20 @@ fun MangaCard(
     modifier: Modifier = Modifier,
     showRating: Boolean = true
 ) {
+    // Spoken description includes the metadata sighted users scan on the card
+    // (type, rating, latest chapter) instead of replacing it with the title.
+    val typeLabel = when (manga.type) {
+        MangaType.MANGA -> stringResource(R.string.manga)
+        MangaType.MANHWA -> stringResource(R.string.manhwa)
+        MangaType.MANHUA -> stringResource(R.string.manhua)
+        else -> null
+    }
+    val description = listOfNotNull(
+        manga.title,
+        typeLabel,
+        if (showRating) manga.rating?.let { "%.1f".format(it) } else null,
+        manga.latestChapter?.let { stringResource(R.string.fmt_059, it) }
+    ).joinToString(", ")
     // Glass card (v8): translucent surface + glow + gradient hairline instead of
     // an opaque elevated Card. Content structure unchanged.
     Column(
@@ -54,9 +68,9 @@ fun MangaCard(
                 glowColors = MangaColors.GradientPurpleCyan
             )
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClickLabel = manga.title) { onClick() }
+            .clickable(onClickLabel = manga.title, role = Role.Button) { onClick() }
             .semantics(mergeDescendants = true) {
-                contentDescription = manga.title
+                contentDescription = description
             }
     ) {
         Box {
@@ -155,8 +169,9 @@ fun MangaCover(
         model = ImageRequest.Builder(ctx)
             .data(url)
             .crossfade(300)
-            .allowHardware(false)
-            .bitmapConfig(Bitmap.Config.RGB_565)
+            // Covers are small decode-capped bitmaps: full ARGB + hardware
+            // bitmaps keep gradients/colour accurate (the RGB_565 software
+            // path banded cover art and was the lowest-fidelity image in the app).
             .precision(Precision.INEXACT)
             .withFirebaseTrace("manga_cover")
             .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
@@ -374,6 +389,10 @@ fun GradientButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    // Solid accessible primary container: white on #7C4DFF is 4.81:1, while the
+    // old purple→cyan gradient fell to 2.91:1 mid-label and 1.54:1 at the cyan
+    // end (below WCAG AA for the 16sp label). The brand gradient stays as the
+    // halo and the hairline border.
     Box(
         modifier = modifier
             .then(
@@ -389,8 +408,7 @@ fun GradientButton(
             )
             .clip(RoundedCornerShape(12.dp))
             .background(
-                if (enabled) Brush.horizontalGradient(MangaColors.GradientPurpleCyan)
-                else Brush.horizontalGradient(listOf(MangaColors.Muted, MangaColors.Muted))
+                if (enabled) MangaColors.Primary else MangaColors.Muted
             )
             .border(
                 width = 1.dp,
@@ -403,7 +421,7 @@ fun GradientButton(
                 ),
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(enabled = enabled) { onClick() }
+            .clickable(enabled = enabled, role = Role.Button) { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -423,13 +441,12 @@ fun GradientButton(
 fun GenreChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (selected)
-        Brush.horizontalGradient(MangaColors.GradientPurpleCyan)
-    else
-        Brush.linearGradient(listOf(MangaColors.SurfaceContainer, MangaColors.SurfaceContainer))
+    // Selected chip uses the solid primary container (4.81:1 with white text);
+    // a null onClick renders a non-interactive tag (no ripple, no role).
+    val bg = if (selected) MangaColors.Primary else MangaColors.SurfaceContainer
     val textColor = if (selected) Color.White else MangaColors.MutedLight
 
     Box(
@@ -449,7 +466,13 @@ fun GenreChip(
             )
             .clip(RoundedCornerShape(100.dp))
             .background(bg)
-            .clickable { onClick() }
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = textColor)

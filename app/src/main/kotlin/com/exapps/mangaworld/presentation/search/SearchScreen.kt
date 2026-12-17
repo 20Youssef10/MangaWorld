@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ChevronRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.graphics.Color
@@ -76,7 +77,7 @@ fun SearchScreen(
             trailingIcon = {
                 if (query.isNotEmpty())
                     IconButton(onClick = { viewModel.clear(); keyboard?.show() }) {
-                        Icon(Icons.Filled.Clear, null, tint = MangaColors.Muted)
+                        Icon(Icons.Filled.Clear, stringResource(R.string.cd_clear_query), tint = MangaColors.Muted)
                     }
             },
             shape = RoundedCornerShape(24.dp),
@@ -378,6 +379,6 @@ private fun SearchResultItem(
             Spacer(Modifier.height(4.dp))
             SourceBadge(sourceName)
         }
-        Icon(Icons.Filled.ChevronRight, null, tint = MangaColors.OutlineVariant)
+        Icon(Icons.AutoMirrored.Filled.ChevronRight, null, tint = MangaColors.OutlineVariant)
     }
 }

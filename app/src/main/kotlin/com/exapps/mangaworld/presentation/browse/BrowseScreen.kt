@@ -50,7 +50,7 @@ fun BrowseScreen(
             trailingIcon = {
                 if (uiState.query.isNotEmpty())
                     IconButton(onClick = { viewModel.setQuery("") }) {
-                        Icon(Icons.Filled.Clear, null, tint = MangaColors.Muted)
+                        Icon(Icons.Filled.Clear, stringResource(R.string.cd_clear_query), tint = MangaColors.Muted)
                     }
             },
             shape = RoundedCornerShape(24.dp),
@@ -150,60 +150,95 @@ fun BrowseScreen(
                 IconButton(onClick = viewModel::toggleView) {
                     Icon(
                         if (uiState.isGridView) Icons.Filled.ViewList else Icons.Filled.GridView,
-                        null, tint = MangaColors.PrimaryLight
+                        stringResource(R.string.cd_toggle_view), tint = MangaColors.PrimaryLight
                     )
                 }
             }
         }
 
         // Grid
-        LazyVerticalGrid(
-            columns = if (uiState.isGridView) GridCells.Fixed(2) else GridCells.Fixed(1),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Composite key with the positional index: the same manga (same
-            // source + slug) can legitimately appear twice in one page window
-            // while filters refresh, and duplicate keys crash Lazy grids.
-            items(pagingItems.itemCount, key = { i -> pagingItems.peek(i)?.let { "${it.source.value}_${it.slug}_$i" } ?: "item_$i" }) { index ->
-                val manga = pagingItems[index] ?: return@items
-                if (uiState.isGridView) {
-                    MangaCard(
-                        manga = manga,
-                        onClick = { onMangaClick(manga.source.value, manga.slug) }
+        when {
+            pagingItems.loadState.refresh is LoadState.Error -> EmptyState(
+                icon = Icons.Filled.ErrorOutline,
+                title = stringResource(R.string.error_retry_hint),
+                subtitle = stringResource(R.string.try_later),
+                action = {
+                    GradientButton(
+                        text = stringResource(R.string.retry),
+                        onClick = { pagingItems.retry() }
                     )
-                } else {
-                    BrowseListItem(
-                        manga = manga,
-                        onClick = { onMangaClick(manga.source.value, manga.slug) }
-                    )
-                }
-            }
-
-            // Loading footer
-            pagingItems.apply {
-                when {
-                    loadState.append is LoadState.Loading -> {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            MangaLoadingIndicator(Modifier.padding(16.dp))
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            pagingItems.itemCount == 0 &&
+                pagingItems.loadState.refresh is LoadState.NotLoading &&
+                pagingItems.loadState.append is LoadState.NotLoading -> EmptyState(
+                icon = Icons.Filled.SearchOff,
+                title = stringResource(R.string.search_empty),
+                subtitle = stringResource(R.string.try_different_keywords),
+                action = {
+                    GradientButton(
+                        text = stringResource(R.string.browse_filter_reset),
+                        onClick = {
+                            viewModel.setQuery("")
+                            viewModel.setGenre(null)
+                            viewModel.setSource(null)
+                            viewModel.setStatus(null)
+                            viewModel.setType(null)
+                            viewModel.setSortBy(SortBy.entries.first())
                         }
+                    )
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> LazyVerticalGrid(
+                columns = if (uiState.isGridView) GridCells.Adaptive(minSize = 140.dp) else GridCells.Fixed(1),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Composite key with the positional index: the same manga (same
+                // source + slug) can legitimately appear twice in one page window
+                // while filters refresh, and duplicate keys crash Lazy grids.
+                items(pagingItems.itemCount, key = { i -> pagingItems.peek(i)?.let { "${it.source.value}_${it.slug}_$i" } ?: "item_$i" }) { index ->
+                    val manga = pagingItems[index] ?: return@items
+                    if (uiState.isGridView) {
+                        MangaCard(
+                            manga = manga,
+                            onClick = { onMangaClick(manga.source.value, manga.slug) }
+                        )
+                    } else {
+                        BrowseListItem(
+                            manga = manga,
+                            onClick = { onMangaClick(manga.source.value, manga.slug) }
+                        )
                     }
-                    loadState.append is LoadState.Error -> {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            TextButton(onClick = { retry() },
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.reload), color = MangaColors.Primary)
+                }
+
+                // Loading footer
+                pagingItems.apply {
+                    when {
+                        loadState.append is LoadState.Loading -> {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                MangaLoadingIndicator(Modifier.padding(16.dp))
                             }
                         }
-                    }
-                    loadState.refresh is LoadState.Loading && itemCount == 0 -> {
-                        items(6, span = { GridItemSpan(1) }) {
-                            ShimmerBox(
-                                Modifier.fillMaxWidth().height(220.dp),
-                                RoundedCornerShape(12.dp)
-                            )
+                        loadState.append is LoadState.Error -> {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                TextButton(onClick = { retry() },
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.reload), color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                        loadState.refresh is LoadState.Loading && itemCount == 0 -> {
+                            items(6, span = { GridItemSpan(1) }) {
+                                ShimmerBox(
+                                    Modifier.fillMaxWidth().height(220.dp),
+                                    RoundedCornerShape(12.dp)
+                                )
+                            }
                         }
                     }
                 }

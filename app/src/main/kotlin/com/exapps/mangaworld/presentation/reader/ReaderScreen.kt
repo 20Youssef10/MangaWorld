@@ -23,6 +23,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -96,6 +98,34 @@ fun ReaderScreen(
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val activity = ctx as? Activity
+    val readerView = androidx.compose.ui.platform.LocalView.current
+
+    // Immersive reading (design audit): hide the system bars while the reader
+    // controls are hidden — WindowInsets.systemBars collapses to zero, so the
+    // screen's systemBarsPadding() follows automatically and pages go
+    // edge-to-edge. Bars return with the controls, and always on dispose.
+    DisposableEffect(activity, readerView) {
+        val window = activity?.window
+        window?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, readerView).systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        onDispose {
+            if (window != null) {
+                androidx.core.view.WindowCompat.getInsetsController(window, readerView)
+                    .show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    LaunchedEffect(activity, readerView, state.showControls) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, readerView)
+        if (state.showControls) {
+            controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     // Announce page changes to TalkBack users (per-chapter position).
     LaunchedEffect(state.pageInChapter, state.chapterPageCount, state.chapterUrl) {
@@ -291,6 +321,7 @@ fun ReaderScreen(
                 canRetry = state.lastDownloadFailed,
                 onOpenSettings = { settingsSheetOpen = true },
                 liveReaders = state.liveReaders,
+                showLiveReaders = state.showLiveReadersOverlay,
                 hasPreviousChapter = state.prevChapterUrl != null,
                 hasNextChapter = state.nextChapterUrl != null,
                 onPreviousChapter = viewModel::openPreviousChapter,
@@ -1034,39 +1065,42 @@ private fun MangaPageImage(
     var aspect by remember(pageUrl) { mutableStateOf(PageAspectCache.get(pageUrl)) }
     var isLoading by remember(pageUrl) { mutableStateOf(aspect == null) }
     var isError by remember(pageUrl) { mutableStateOf(false) }
+    var retryCount by remember(pageUrl) { mutableIntStateOf(0) }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        AsyncImage(
-            // U-26/U-27: shared builder with prefetch (decode-capped size,
-            // hardware bitmaps except on the SMART_CROP path) — identical
-            // cache-key inputs, so prefetch warms this exact request.
-            model = ReaderImageRequest.pageRequest(
-                context = ctx,
-                page = page,
-                imageFilter = imageFilter,
-                trace = "reader_page",
-                crossfadeMs = 200,
-            ),
-            imageLoader = ctx.imageLoader,
-            contentDescription = stringResource(R.string.accessibility_page, displayNumber),
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth()
-                .then(if (aspect != null) Modifier.aspectRatio(aspect!!) else Modifier),
-            colorFilter = imageFilter.toColorFilter(),
-            onLoading = { isLoading = true; isError = false },
-            onSuccess = { result ->
-                isLoading = false; isError = false
-                val drawable = result.result.drawable
-                val w = drawable.intrinsicWidth
-                val h = drawable.intrinsicHeight
-                if (w > 0 && h > 0) {
-                    val ratio = w.toFloat() / h.toFloat()
-                    PageAspectCache.put(pageUrl, ratio)
-                    aspect = ratio
-                }
-            },
-            onError = { isLoading = false; isError = true }
-        )
+        key(retryCount) {
+            AsyncImage(
+                // U-26/U-27: shared builder with prefetch (decode-capped size,
+                // hardware bitmaps except on the SMART_CROP path) — identical
+                // cache-key inputs, so prefetch warms this exact request.
+                model = ReaderImageRequest.pageRequest(
+                    context = ctx,
+                    page = page,
+                    imageFilter = imageFilter,
+                    trace = "reader_page",
+                    crossfadeMs = 200,
+                ),
+                imageLoader = ctx.imageLoader,
+                contentDescription = stringResource(R.string.accessibility_page, displayNumber),
+                contentScale = ContentScale.FillWidth,
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (aspect != null) Modifier.aspectRatio(aspect!!) else Modifier),
+                colorFilter = imageFilter.toColorFilter(),
+                onLoading = { isLoading = true; isError = false },
+                onSuccess = { result ->
+                    isLoading = false; isError = false
+                    val drawable = result.result.drawable
+                    val w = drawable.intrinsicWidth
+                    val h = drawable.intrinsicHeight
+                    if (w > 0 && h > 0) {
+                        val ratio = w.toFloat() / h.toFloat()
+                        PageAspectCache.put(pageUrl, ratio)
+                        aspect = ratio
+                    }
+                },
+                onError = { isLoading = false; isError = true }
+            )
+        }
         if (isLoading) {
             CircularProgressIndicator(
                 color = MangaColors.Primary,
@@ -1078,12 +1112,16 @@ private fun MangaPageImage(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth().height(200.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp)
             ) {
                 Icon(Icons.Filled.BrokenImage, null, tint = MangaColors.Muted, modifier = Modifier.size(40.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.fmt_076, displayNumber),
                     style = MaterialTheme.typography.bodySmall, color = MangaColors.Muted)
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = { isError = false; isLoading = true; retryCount++ }) {
+                    Text(stringResource(R.string.retry), color = MangaColors.Cyan)
+                }
             }
         }
     }
@@ -1101,6 +1139,7 @@ private fun ReaderTopBar(
     canRetry: Boolean,
     onOpenSettings: () -> Unit,
     liveReaders: Int,
+    showLiveReaders: Boolean,
     hasPreviousChapter: Boolean,
     hasNextChapter: Boolean,
     onPreviousChapter: () -> Unit,
@@ -1119,7 +1158,7 @@ private fun ReaderTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
             }
             androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1128,15 +1167,17 @@ private fun ReaderTopBar(
                     chapterLabel?.let {
                         Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
                     }
-                    Text(stringResource(R.string.reader_live_count, liveReaders), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                    if (showLiveReaders) {
+                        Text(stringResource(R.string.reader_live_count, liveReaders), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onPreviousChapter, enabled = hasPreviousChapter) {
-                    Icon(Icons.Filled.NavigateBefore, stringResource(R.string.reader_previous), tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_previous), tint = Color.White)
                 }
                 IconButton(onClick = onNextChapter, enabled = hasNextChapter) {
-                    Icon(Icons.Filled.NavigateNext, stringResource(R.string.reader_next), tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.reader_next), tint = Color.White)
                 }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.MoreVert, stringResource(R.string.settings), tint = Color.White)
@@ -1421,7 +1462,12 @@ private fun ReaderCommentsSheet(
     onOpenCommunity: () -> Unit
 ) {
     val expandedSpoilers = remember { mutableStateListOf<String>() }
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Sheet content must scroll: 20 comments overflowed the sheet with no way
+    // to reach the composer below them.
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.str_230), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             TextButton(onClick = onOpenCommunity) { Text(stringResource(R.string.str_327)) }
@@ -1569,7 +1615,7 @@ private fun ReaderError(message: String, onBack: () -> Unit) {
             OutlinedButton(onClick = onBack,
                 border = androidx.compose.foundation.BorderStroke(1.dp, MangaColors.OutlineVariant),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) {
-                Icon(Icons.Filled.ArrowBack, null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.back))
             }

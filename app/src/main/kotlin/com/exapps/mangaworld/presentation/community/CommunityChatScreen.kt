@@ -214,7 +214,7 @@ fun CommunityChatScreen(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = message, onValueChange = { message = it }, modifier = Modifier.weight(1f), label = { Text(stringResource(R.string.type_message)) })
                     IconButton(onClick = { if (message.isNotBlank()) viewModel.send(message) }) {
-                        Icon(Icons.Filled.Send, contentDescription = stringResource(R.string.accessibility_send), tint = MangaColors.Cyan)
+                        Icon(Icons.Filled.Send, contentDescription = stringResource(R.string.cd_send_message), tint = MangaColors.Cyan)
                     }
                 }
             } else {

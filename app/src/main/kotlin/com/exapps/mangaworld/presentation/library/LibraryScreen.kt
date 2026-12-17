@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -16,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +57,7 @@ fun LibraryScreen(
 
         // Tabs
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LibraryTab.entries.forEach { tab ->
@@ -64,7 +67,7 @@ fun LibraryScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (active) MangaColors.Primary else MangaColors.SurfaceContainer)
-                        .clickable { viewModel.selectTab(tab) }
+                        .selectable(selected = active, onClick = { viewModel.selectTab(tab) }, role = Role.Tab)
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -173,13 +176,23 @@ private fun FavoriteCard(fav: FavoriteManga, onClick: () -> Unit, onRemove: () -
                 contentDescription = fav.title,
                 modifier = Modifier.fillMaxWidth().aspectRatio(0.67f)
             )
-            Box(
-                Modifier.align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(6.dp))
-            ) {
-                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Filled.MoreVert, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+                // 48dp touch target with the original 28dp visual chip.
+                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x99000000)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            stringResource(R.string.options),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false },
                     modifier = Modifier.background(MangaColors.SurfaceContainer)) {
@@ -289,7 +302,7 @@ private fun HistoryItem(item: ReadingHistoryItem, onClick: () -> Unit, onRemove:
         }
         Box {
             IconButton(onClick = { showMenu = true }) {
-                Icon(Icons.Filled.MoreVert, null, tint = MangaColors.Muted)
+                Icon(Icons.Filled.MoreVert, stringResource(R.string.options), tint = MangaColors.Muted)
             }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false },
                 modifier = Modifier.background(MangaColors.SurfaceContainer)) {

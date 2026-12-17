@@ -260,8 +260,10 @@ data class ReaderSettings(
     val hapticsEnabled: Boolean = true,
     val imageFilter: ReaderImageFilter = ReaderImageFilter.NONE,
     val autoOpenNextChapter: Boolean = false,
-    val showLiveReadersOverlay: Boolean = true,
-    val showReactionOverlay: Boolean = true,
+    // Social reading overlays are opt-in: the default reading surface is clean
+    // artwork (floating reactions + live-reader pill were ON for every reader).
+    val showLiveReadersOverlay: Boolean = false,
+    val showReactionOverlay: Boolean = false,
     val dualPageLandscape: Boolean = false,
     val webtoonAutoStitch: Boolean = true,
     val volumeButtonPageTurn: Boolean = false,

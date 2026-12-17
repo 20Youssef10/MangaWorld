@@ -29,9 +29,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CloudSync
@@ -50,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -276,6 +279,7 @@ fun UserProfileScreen(
     onOpenReadingStats: () -> Unit,
     onOpenProfileSettings: () -> Unit = {},
     onMangaClick: (sourceId: String, slug: String) -> Unit = { _, _ -> },
+    onBack: () -> Unit = {},
     viewModel: UserProfileViewModel = hiltViewModel()
 ) {
     // Re-read Firestore on every visit: a profile provisioned after sign-in
@@ -322,13 +326,28 @@ fun UserProfileScreen(
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp)
     ) {
-        ProfileHeader(
-            profile = profile,
-            avatarUri = avatarUri,
-            bannerUri = bannerUri,
-            onAvatarClick = { avatarLauncher.launch("image/*") },
-            onBannerClick = { bannerLauncher.launch("image/*") }
-        )
+        Box {
+            ProfileHeader(
+                profile = profile,
+                avatarUri = avatarUri,
+                bannerUri = bannerUri,
+                onAvatarClick = { avatarLauncher.launch("image/*") },
+                onBannerClick = { bannerLauncher.launch("image/*") }
+            )
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .padding(top = 12.dp, start = 8.dp)
+                    .align(Alignment.TopStart)
+                    .background(Color(0x99000000), CircleShape)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                    tint = Color.White
+                )
+            }
+        }
 
         StatsRow(
             totalReadingTimeMs = totalReadingTimeMs,
@@ -506,6 +525,7 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
                 IconButton(
                     onClick = onAvatarClick,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(MangaColors.Cyan)
@@ -681,7 +701,7 @@ private fun QuickActionsGrid(
 ) {
     val actions = listOf(
         QuickAction(Icons.Filled.CloudSync, stringResource(R.string.cloud), MangaColors.Cyan, 0, onOpenCloudSync),
-        QuickAction(Icons.Filled.Tune, stringResource(R.string.more_diagnostics), MangaColors.Pink, 0, onOpenDiagnostics),
+        QuickAction(Icons.Filled.BugReport, stringResource(R.string.more_diagnostics), MangaColors.Pink, 0, onOpenDiagnostics),
         QuickAction(Icons.Filled.Notifications, stringResource(R.string.notifications), MangaColors.Yellow, unreadNotifications, onOpenNotifications),
         QuickAction(Icons.Filled.Speed, stringResource(R.string.stats), MangaColors.Orange, 0, onOpenReadingStats),
         QuickAction(Icons.Filled.Tune, stringResource(R.string.more_settings), MangaColors.Muted, 0, onOpenProfileSettings)

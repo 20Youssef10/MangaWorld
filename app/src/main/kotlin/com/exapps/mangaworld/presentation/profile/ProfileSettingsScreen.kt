@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1083,7 +1084,7 @@ fun ProfileSettingsScreen(
                     onSignOutAll = { showSignOutAllConfirm = true }
                 )
                 securityError?.let { message ->
-                    Text(message, color = MangaColors.Pink, style = MaterialTheme.typography.bodySmall,
+                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 8.dp))
                 }
                 passwordMessage?.let { message ->
@@ -1264,7 +1265,7 @@ private fun ProfileHeroSection(profile: CommunityProfile?, avatarUri: Uri?, onAv
                     }
                 }
             }
-            IconButton(onClick = onAvatarClick, modifier = Modifier.size(28.dp).clip(CircleShape).background(MangaColors.Cyan)) {
+            IconButton(onClick = onAvatarClick, modifier = Modifier.minimumInteractiveComponentSize().size(28.dp).clip(CircleShape).background(MangaColors.Cyan)) {
                 Icon(Icons.Filled.CameraAlt, stringResource(R.string.change_image), tint = MangaColors.Background, modifier = Modifier.size(14.dp))
             }
         }

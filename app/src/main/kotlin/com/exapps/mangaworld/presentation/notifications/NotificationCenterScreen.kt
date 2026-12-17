@@ -268,7 +268,7 @@ fun NotificationCenterScreen(
                     selected = !unreadOnly,
                     onClick = { if (unreadOnly) viewModel.toggleUnreadOnly() },
                     label = { Text(stringResource(R.string.browse_all)) },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(100.dp)
                 )
                 FilterChip(
                     selected = unreadOnly,
@@ -282,12 +282,12 @@ fun NotificationCenterScreen(
                                     Modifier.size(18.dp).clip(CircleShape).background(MangaColors.Primary),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("$unreadCount", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("$unreadCount", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(100.dp)
                 )
             }
 
@@ -357,31 +357,23 @@ private fun NotificationCard(
     }
 
     val typeColor = when (notification.type) {
-        "reply" -> MangaColors.Cyan
-        "mention" -> MangaColors.Primary
-        "reaction" -> MangaColors.Yellow
-        "thread" -> MangaColors.Green
-        "chat" -> MangaColors.Orange
-        "follow" -> MangaColors.Pink
-        "system" -> MangaColors.Muted
-        "chapter_update" -> MangaColors.Cyan
-        "suggestion" -> MangaColors.Yellow
-        "reminder" -> MangaColors.Pink
-        "push" -> MangaColors.PrimaryLight
+        "reply", "mention", "follow", "reaction", "thread", "chat" -> MangaColors.Cyan
+        "chapter_update", "suggestion", "push" -> MangaColors.PrimaryLight
+        "system", "reminder" -> MangaColors.Muted
         else -> MangaColors.Muted
     }
 
     val typeLabel = when (notification.type) {
         "reply" -> stringResource(R.string.community_reply)
-        "mention" -> stringResource(R.string.bookmark)
-        "reaction" -> stringResource(R.string.interact)
+        "mention" -> stringResource(R.string.notif_type_mention)
+        "reaction" -> stringResource(R.string.notif_type_reaction)
         "thread" -> stringResource(R.string.discussion_alt)
         "chat" -> stringResource(R.string.conversation)
         "follow" -> stringResource(R.string.follow)
         "system" -> stringResource(R.string.alert)
         "chapter_update" -> stringResource(R.string.home_latest)
         "suggestion" -> stringResource(R.string.more_suggestions)
-        "reminder" -> stringResource(R.string.settings_notifications)
+        "reminder" -> stringResource(R.string.notif_type_reminder)
         "push" -> stringResource(R.string.push_notification_type)
         else -> stringResource(R.string.notifications)
     }

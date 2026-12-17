@@ -177,8 +177,8 @@ class AppPreferences @Inject constructor(
                     ?.let { name -> ReaderImageFilter.entries.firstOrNull { it.name == name } }
                     ?: ReaderImageFilter.NONE,
                 autoOpenNextChapter = prefs[KEY_AUTO_OPEN_NEXT] ?: false,
-                showLiveReadersOverlay = prefs[KEY_SHOW_LIVE_READERS] ?: true,
-                showReactionOverlay = prefs[KEY_SHOW_REACTIONS] ?: true,
+                showLiveReadersOverlay = prefs[KEY_SHOW_LIVE_READERS] ?: false,
+                showReactionOverlay = prefs[KEY_SHOW_REACTIONS] ?: false,
                 dualPageLandscape = prefs[KEY_DUAL_PAGE] ?: false,
                 webtoonAutoStitch = prefs[KEY_WEBTOON_STITCH] ?: true,
                 pageSpacing = prefs[KEY_PAGE_SPACING] ?: 0,

@@ -336,7 +336,7 @@ fun SettingsScreen(
                         FilterChip(
                             selected = app.cleanupAfterHours == hours,
                             onClick = { viewModel.setCleanupHours(hours) },
-                            label = { Text("$hours") }
+                            label = { Text(stringResource(R.string.settings_cleanup_hours_value, hours)) }
                         )
                     }
                 }
@@ -353,14 +353,14 @@ fun SettingsScreen(
             SettingsItem(
                 icon = Icons.Filled.Storage,
                 title = stringResource(R.string.str_256),
-                subtitle = "${app.imageCacheLimitMb} MB"
+                subtitle = stringResource(R.string.settings_cache_mb_value, app.imageCacheLimitMb)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(128, 250, 500).forEach { size ->
                         FilterChip(
                             selected = app.imageCacheLimitMb == size,
                             onClick = { viewModel.setImageCacheLimit(size) },
-                            label = { Text("$size") }
+                            label = { Text(stringResource(R.string.settings_cache_mb_value, size)) }
                         )
                     }
                 }
@@ -386,6 +386,12 @@ fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_notifications)) {
+            SwitchItem(icon = Icons.Filled.Notifications,
+                title = stringResource(R.string.settings_notifications_new_chapters),
+                subtitle = stringResource(R.string.str_315),
+                checked = app.enableNotifications,
+                onCheckedChange = viewModel::setNotifications)
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(
                 icon = Icons.Filled.Notifications,
                 title = stringResource(R.string.alert_mode),
@@ -434,21 +440,9 @@ fun SettingsScreen(
             }
         }
 
-        // ── Notifications ─────────────────────────────────────────────────────
-        SettingsSection(stringResource(R.string.settings_notifications)) {
-            SwitchItem(icon = Icons.Filled.Notifications,
-                title = stringResource(R.string.settings_notifications_new_chapters),
-                subtitle = stringResource(R.string.str_315),
-                checked = app.enableNotifications,
-                onCheckedChange = viewModel::setNotifications)
-        }
-
         // ── About ─────────────────────────────────────────────────────────────
         SettingsSection(stringResource(R.string.about_app)) {
             SettingsItem(icon = Icons.Filled.Info, title = stringResource(R.string.settings_version), subtitle = com.exapps.mangaworld.BuildConfig.VERSION_NAME) {}
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SettingsItem(icon = Icons.Filled.Code, title = "com.exapps.mangaworld",
-                subtitle = stringResource(R.string.str_384)) {}
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(icon = Icons.Filled.CloudSync, title = stringResource(R.string.str_159), subtitle = stringResource(R.string.str_151)) {
                 OutlinedButton(onClick = onOpenCloudSync) { Text(stringResource(R.string.open)) }

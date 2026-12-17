@@ -50,7 +50,7 @@ val onboardingPages = listOf(
         iconTint = MangaColors.Cyan,
         iconBg = MangaColors.GlowCyan,
         titleRes = R.string.onboarding_sources_title,
-        subtitleText = "Olympus Staff · Azora Moon · Manga Starz\nManga Sid · Meshmanga"
+        subtitleRes = R.string.onboarding_sources_subtitle
     ),
     OnboardingPage(
         icon = Icons.Filled.Download,

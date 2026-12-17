@@ -179,6 +179,18 @@ private fun MangaApp(
         AppTheme.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
     }
 
+    // System bar icon polarity follows the APP theme (not the system dark mode
+    // that enableEdgeToEdge() auto-detects). Without this, choosing Dark on a
+    // light system — or Light on a dark one — drew invisible system icons.
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    SideEffect {
+        val window = (rootView.context as? android.app.Activity)?.window ?: return@SideEffect
+        androidx.core.view.WindowCompat.getInsetsController(window, rootView).apply {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }
+    }
+
     // After onboarding completes, show login screen
     var showPostOnboardingLogin by rememberSaveable { mutableStateOf(false) }
 
@@ -445,6 +457,10 @@ private fun MangaWorldContent(
         Screen.LocalStorage.route, Screen.Profile.route, Screen.Settings.route
     )
     val showBottomBar = currentDest?.route in topLevelRoutes
+    // Full-screen destinations draw behind the status bar (the reader hides the
+    // system bars itself while reading) instead of inheriting a global inset.
+    val immersiveRoutes = setOf(Screen.Reader.route, Screen.ReaderDeepLink.route)
+    val isImmersive = currentDest?.route in immersiveRoutes
 
     Scaffold(
         containerColor = MangaColors.Background,
@@ -474,7 +490,10 @@ private fun MangaWorldContent(
             Modifier
                 .fillMaxSize()
                 .padding(bottom = if (showBottomBar) paddingValues.calculateBottomPadding() else 0.dp)
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .then(
+                    if (isImmersive) Modifier
+                    else Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                )
         ) {
             MangaNavGraph(
                 navController = navController,
@@ -491,6 +510,14 @@ private fun MangaBottomBar(
     currentRoute: String?,
     onNavigate: (Screen) -> Unit
 ) {
+    // Sub-pages reached from More (Downloads, Local storage, Settings, Profile)
+    // keep the bar visible; highlight More instead of showing no selection.
+    val tabRoutes = bottomNavItems.map { it.first.route }
+    val selectedRoute = when {
+        currentRoute == null -> Screen.Home.route
+        currentRoute in tabRoutes -> currentRoute
+        else -> Screen.More.route
+    }
     NavigationBar(
         containerColor = MangaColors.Surface,
         tonalElevation = 0.dp,
@@ -498,7 +525,7 @@ private fun MangaBottomBar(
     ) {
         bottomNavItems.forEach { item ->
             val (screen, label, icon) = item
-            val selected = currentRoute == screen.route
+            val selected = selectedRoute == screen.route
             NavigationBarItem(
                 selected = selected,
                 onClick = { onNavigate(screen) },

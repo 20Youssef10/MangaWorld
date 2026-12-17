@@ -9,8 +9,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SentimentDissatisfied
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -148,7 +150,7 @@ fun SuggestionsScreen(
                 title = { Text(stringResource(R.string.str_116), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
                     }
                 },
                 actions = {
@@ -180,7 +182,12 @@ fun SuggestionsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("😅", style = MaterialTheme.typography.displayMedium)
+                        Icon(
+                            Icons.Filled.SentimentDissatisfied,
+                            null,
+                            modifier = Modifier.size(64.dp),
+                            tint = MangaColors.OutlineVariant
+                        )
                         errorMessage?.let { Text(it, color = MangaColors.OnSurfaceVariant) }
                         Button(
                             onClick = { viewModel.loadSuggestions() },
@@ -198,7 +205,12 @@ fun SuggestionsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("📭", style = MaterialTheme.typography.displayMedium)
+                        Icon(
+                            Icons.Filled.Inbox,
+                            null,
+                            modifier = Modifier.size(64.dp),
+                            tint = MangaColors.OutlineVariant
+                        )
                         Text(stringResource(R.string.no_suggestions_yet), color = MangaColors.OnSurfaceVariant)
                         Text(stringResource(R.string.str_224), color = MangaColors.Muted, style = MaterialTheme.typography.bodySmall)
                     }

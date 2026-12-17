@@ -94,7 +94,7 @@ fun LoginScreen(
 
             Row {
                 Text(stringResource(R.string.login_title_part1), color = MangaColors.OnSurface, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-                Text(stringResource(R.string.login_title_part2), color = MangaColors.Primary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
+                Text(stringResource(R.string.login_title_part2), color = MaterialTheme.colorScheme.primary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(stringResource(R.string.auth_tagline), color = MangaColors.OnSurfaceVariant, fontSize = 15.sp)
@@ -138,7 +138,7 @@ fun LoginScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Text(
                     stringResource(R.string.auth_forgot_password),
-                    color = MangaColors.Primary,
+                    color = MaterialTheme.colorScheme.primary,
                     fontSize = 13.sp,
                     modifier = Modifier.clickable { onForgotPasswordClick() }
                 )
@@ -215,7 +215,7 @@ fun LoginScreen(
                     Text(stringResource(R.string.auth_no_account), color = MangaColors.OnSurfaceVariant, fontSize = 13.sp)
                     Text(
                         stringResource(R.string.auth_register_now),
-                        color = MangaColors.Primary,
+                        color = MaterialTheme.colorScheme.primary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { onSignUpClick() }
@@ -326,14 +326,17 @@ fun MangaTextField(
         }
         if (isPassword && onTogglePasswordVisibility != null) {
             Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = if (passwordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                contentDescription = if (passwordVisible) stringResource(R.string.hide) else stringResource(R.string.show),
-                tint = MangaColors.OnSurfaceVariant,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clickable { onTogglePasswordVisibility() }
-            )
+            IconButton(
+                onClick = onTogglePasswordVisibility,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (passwordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                    contentDescription = if (passwordVisible) stringResource(R.string.hide) else stringResource(R.string.show),
+                    tint = MangaColors.OnSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

@@ -209,7 +209,8 @@ fun MangaNavGraph(
                 onOpenModeration = { navController.navigate(Screen.ModerationDashboard.route) },
                 onOpenReadingStats = { navController.navigate(Screen.ReadingStats.route) },
                 onOpenProfileSettings = { navController.navigate(Screen.ProfileSettings.route) },
-                onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) }
+                onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) },
+                onBack = { navController.popBackStack() }
             )
         }
         composable(Screen.UserLists.route) {
@@ -564,9 +565,13 @@ fun MangaNavGraph(
                 communityEnabled = !isImported,
                 isSignedIn = isSignedIn,
                 onBack = {
-                    // Always navigate back to detail screen (works for both normal and deep link paths)
-                    navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
-                        popUpTo(Screen.Detail.createRoute(sourceId, slug)) { inclusive = true }
+                    // Pop back to the existing Detail entry so its scroll/state
+                    // survives; only deep-linked readers (no Detail in the
+                    // stack) fall back to navigating there.
+                    if (!navController.popBackStack()) {
+                        navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
+                            popUpTo(Screen.Home.route)
+                        }
                     }
                 },
                 onOpenCommunity = if (isImported) {
@@ -623,8 +628,10 @@ fun MangaNavGraph(
                 communityEnabled = !isImported,
                 isSignedIn = isSignedIn,
                 onBack = {
-                    navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
-                        popUpTo(Screen.Detail.createRoute(sourceId, slug)) { inclusive = true }
+                    if (!navController.popBackStack()) {
+                        navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
+                            popUpTo(Screen.Home.route)
+                        }
                     }
                 },
                 onOpenCommunity = if (isImported) {

@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.local.entity.DownloadTaskEntity
+import com.exapps.mangaworld.presentation.components.EmptyState
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
@@ -185,7 +186,12 @@ fun DownloadsScreen(
         }
     ) { padding ->
         if (tasks.isEmpty()) {
-            EmptyState(Modifier.padding(padding))
+            EmptyState(
+                icon = Icons.Outlined.CloudDownload,
+                title = stringResource(R.string.library_empty_downloads),
+                subtitle = stringResource(R.string.downloaded_chapters_appear_here),
+                modifier = Modifier.fillMaxSize().padding(padding)
+            )
             return@Scaffold
         }
 
@@ -300,35 +306,6 @@ fun DownloadsScreen(
     }
 }
 
-// ─── Empty State ──────────────────────────────────────────────────────────────
-
-@Composable
-private fun EmptyState(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Icon(
-                Icons.Outlined.CloudDownload,
-                contentDescription = null,
-                modifier = Modifier.size(80.dp),
-                tint = MangaColors.Muted.copy(alpha = 0.5f)
-            )
-            Text(
-                stringResource(R.string.library_empty_downloads),
-                color = MangaColors.Muted,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                stringResource(R.string.downloaded_chapters_appear_here),
-                color = MangaColors.Muted.copy(alpha = 0.6f),
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    }
-}
-
 // ─── Manga Group Header ──────────────────────────────────────────────────────
 
 @Composable
@@ -364,7 +341,7 @@ private fun MangaGroupHeader(
                     modifier = Modifier.weight(1f)
                 )
                 if (inProgressCount + queuedCount > 0) {
-                    IconButton(onClick = onCancelAll, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onCancelAll, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Close, stringResource(R.string.clear_all), modifier = Modifier.size(18.dp), tint = MangaColors.Muted)
                     }
                 }

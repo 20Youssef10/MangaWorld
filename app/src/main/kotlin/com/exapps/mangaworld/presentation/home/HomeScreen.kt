@@ -138,9 +138,11 @@ fun HomeScreen(
                 if (state.suggested.isNotEmpty()) {
                     item {
                         Spacer(Modifier.height(8.dp))
+                        // Suggested/Trending are horizontal shelves showing their
+                        // full list; the old "see all" routed to Latest Updates
+                        // (a different destination) so the affordance is gone.
                         SectionHeader(
                             title = stringResource(R.string.home_suggested),
-                            onSeeAll = { onSeeAllLatest() },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
@@ -158,7 +160,6 @@ fun HomeScreen(
                         Spacer(Modifier.height(8.dp))
                         SectionHeader(
                             title = stringResource(R.string.home_trending),
-                            onSeeAll = { onSeeAllLatest() },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
@@ -541,7 +542,7 @@ private fun LatestChapterGridCard(
                 IconToggleButton(
                     checked = isFavorite,
                     onCheckedChange = { onToggleFavorite() },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
@@ -550,7 +551,7 @@ private fun LatestChapterGridCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onRead, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onRead, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Filled.MenuBook,
                         contentDescription = stringResource(R.string.cd_open_chapter),

@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +29,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
@@ -82,7 +82,7 @@ fun SourcesScreen(
                 title = { Text(stringResource(R.string.more_sources), color = MangaColors.OnSurface) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
                     }
                 },
                 // v9.1.1: the on-demand sync lane finally has a trigger —
@@ -128,7 +128,7 @@ fun SourcesScreen(
 
             // Unified grid for ALL sources
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Adaptive(minSize = 104.dp),
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -268,7 +268,7 @@ private fun SourceGridCard(
             // Domain hint (descriptor-derived display host)
             Text(
                 text = source.hostHint.take(18),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                style = MaterialTheme.typography.labelSmall,
                 color = MangaColors.Muted,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -279,7 +279,7 @@ private fun SourceGridCard(
             if (source.requiresVerification) {
                 Text(
                     "CF",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Yellow,
                     fontWeight = FontWeight.Bold
                 )
@@ -291,7 +291,7 @@ private fun SourceGridCard(
             if (!isEnabled) {
                 Text(
                     stringResource(R.string.disabled_alt),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Error,
                     fontWeight = FontWeight.Bold
                 )
@@ -302,13 +302,13 @@ private fun SourceGridCard(
             when (source.rowState) {
                 PluginRowState.HELD -> Text(
                     stringResource(R.string.plugin_needs_approval),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Yellow,
                     fontWeight = FontWeight.Bold
                 )
                 PluginRowState.QUARANTINED -> Text(
                     stringResource(R.string.plugin_quarantined),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Error,
                     fontWeight = FontWeight.Bold
                 )
@@ -316,7 +316,7 @@ private fun SourceGridCard(
                 // stays visible with a reason instead of vanishing everywhere.
                 PluginRowState.UNRESOLVED -> Text(
                     stringResource(R.string.plugin_unresolved),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Error,
                     fontWeight = FontWeight.Bold
                 )
@@ -325,19 +325,19 @@ private fun SourceGridCard(
                 // awaiting opt-in", and "kill-switch revoked".
                 PluginRowState.INCOMPATIBLE -> Text(
                     stringResource(R.string.plugin_incompatible),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Muted,
                     fontWeight = FontWeight.Bold
                 )
                 PluginRowState.AVAILABLE -> Text(
                     stringResource(R.string.plugin_available),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Cyan,
                     fontWeight = FontWeight.Bold
                 )
                 PluginRowState.REVOKED -> Text(
                     stringResource(R.string.plugin_revoked),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Error,
                     fontWeight = FontWeight.Bold
                 )

@@ -7,13 +7,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,9 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -143,7 +145,7 @@ fun MangaDetailScreen(
                 .align(Alignment.TopStart)
                 .background(Color(0x99000000), CircleShape)
         ) {
-            Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
         }
     }
 
@@ -310,6 +312,15 @@ private fun DetailContent(
     var descExpanded by remember { mutableStateOf(false) }
     var showLibrarySheet by remember { mutableStateOf(false) }
     val dominantColor = rememberDominantColor(manga.coverUrl)
+    // "Continue" resumes at the first unread chapter (falls back to chapter 1
+    // when the series has no progress). Previously the CTA always opened the
+    // lowest-numbered chapter, ignoring where the reader actually was.
+    val nextChapter = remember(sortedChapters, readChapters) {
+        sortedChapters.firstOrNull { ch ->
+            ChapterNumberMilli.fromFloat(ch.number)?.let { m -> readChapters.contains(m) } != true
+        } ?: sortedChapters.minByOrNull { it.number }
+    }
+    val hasProgress = readChapters.isNotEmpty()
 
     LazyColumn(Modifier.fillMaxSize()) {
         // ── Header ──────────────────────────────────────────────────────────
@@ -403,13 +414,16 @@ private fun DetailContent(
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (sortedChapters.isNotEmpty()) {
+                if (nextChapter != null) {
                     item {
                         GradientButton(
-                            text = stringResource(R.string.read_now),
-                            onClick = { onChapterClick(sortedChapters.minByOrNull { it.number }!!) },
+                            text = stringResource(
+                                if (hasProgress) R.string.continue_reading_action else R.string.read_now
+                            ),
+                            onClick = { onChapterClick(nextChapter) },
                             modifier = Modifier.widthIn(min = 156.dp).height(52.dp)
                         )
                     }
@@ -451,7 +465,7 @@ private fun DetailContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(bottom = 12.dp)
                 ) {
-                    items(manga.genres) { g -> GenreChip(label = g, selected = false, onClick = {}) }
+                    items(manga.genres) { g -> GenreChip(label = g, selected = false) }
                 }
             }
         }
@@ -528,7 +542,12 @@ private fun DetailContent(
                     Text(stringResource(R.string.similar_works), style = MaterialTheme.typography.titleSmall, color = MangaColors.PrimaryLight, fontWeight = FontWeight.Bold)
                     manga.relatedManga.take(8).forEach { item ->
                         Card(colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MangaCover(
+                                    url = item.coverUrl,
+                                    contentDescription = item.title,
+                                    modifier = Modifier.size(44.dp, 62.dp).clip(RoundedCornerShape(8.dp))
+                                )
                                 Column(Modifier.weight(1f)) {
                                     com.exapps.mangaworld.presentation.theme.LocalizedText(
                                         item.title,
@@ -602,8 +621,15 @@ private fun DetailContent(
                 leadingIcon = { Icon(Icons.Filled.Search, null, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (chapterSearchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onChapterSearch("") }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Filled.Close, null, modifier = Modifier.size(16.dp))
+                        IconButton(
+                            onClick = { onChapterSearch("") },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.cd_clear_query),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 },
@@ -674,6 +700,7 @@ private fun DetailContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChapterItem(
     chapter: Chapter,
@@ -684,20 +711,24 @@ private fun ChapterItem(
     onDownload: () -> Unit,
     onOpenChapterComments: (() -> Unit)?
 ) {
-    // pointerInput(Unit) launches once — capture the latest callbacks so taps
-    // never operate on a stale chapter copy (rememberUpdatedState).
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    // combinedClickable (not pointerInput): the row must be a real semantic
+    // Button so TalkBack/Switch Access can open a chapter, and the read state
+    // must be spoken. Long-press stays as the mark-read shortcut.
+    val readStateLabel = stringResource(
+        if (isRead) R.string.reader_state_read else R.string.reader_state_unread
+    )
+    val openLabel = stringResource(R.string.cd_open_chapter)
     NeonGlassPanel(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { currentOnClick() },
-                    onLongPress = { currentOnLongClick() }
-                )
-            },
+            .semantics { stateDescription = readStateLabel }
+            .combinedClickable(
+                onClickLabel = openLabel,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick
+            ),
         shape = RoundedCornerShape(16.dp),
         cornerRadius = 16.dp,
     ) {
@@ -877,20 +908,36 @@ private fun DetailGlassAction(
     onClick: () -> Unit,
     active: Boolean = false
 ) {
+    // Labelled action tile: icon-only squares hid features like "Compare
+    // sources" and "Add to list". The label doubles as the spoken name.
     NeonGlassPanel(
         modifier = Modifier
-            .size(52.dp)
-            .clickable(onClickLabel = contentDescription, onClick = onClick),
+            .heightIn(min = 64.dp)
+            .widthIn(min = 80.dp)
+            .clickable(onClickLabel = contentDescription, role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         cornerRadius = 16.dp,
         glowColors = if (active) MangaColors.GradientPurpleCyan else listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.align(Alignment.Center).size(23.dp)
-        )
+        Column(
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                contentDescription,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

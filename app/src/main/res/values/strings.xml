@@ -1197,4 +1197,20 @@
     <string name="goal_period_daily">يومي</string>
     <string name="goal_period_weekly">أسبوعي</string>
     <string name="goal_period_monthly">شهري</string>
+
+    <!-- Design audit (design/audit-phase1) additions -->
+    <string name="cd_clear_query">مسح البحث</string>
+    <string name="cd_toggle_view">تبديل طريقة العرض</string>
+    <string name="cd_more_options">المزيد من الخيارات</string>
+    <string name="cd_send_message">إرسال الرسالة</string>
+    <string name="reader_state_read">مقروء</string>
+    <string name="reader_state_unread">غير مقروء</string>
+    <string name="continue_reading_action">متابعة القراءة</string>
+    <string name="notif_type_mention">إشارة</string>
+    <string name="notif_type_reaction">تفاعل</string>
+    <string name="notif_type_reminder">تذكير</string>
+    <string name="onboarding_sources_subtitle">مصادر عربية متعددة تُحدَّث تلقائياً من كتالوج موقّع</string>
+    <string name="settings_cleanup_hours_value">%1$d ساعة</string>
+    <string name="settings_cache_mb_value">%1$d ميغابايت</string>
+    <string name="error_retry_hint">تعذّر تحميل المحتوى</string>
 </resources>

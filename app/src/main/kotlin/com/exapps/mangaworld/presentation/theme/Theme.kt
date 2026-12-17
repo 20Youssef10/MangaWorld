@@ -40,32 +40,25 @@ object MangaColors {
     val CompletedColor   = Color(0xFF8888AA)
     val HiatusColor      = Orange
 
-    // ─── DEPRECATED: Theme-dependent static vals ──────────────────────────────
-    // These always resolve to DarkThemeColors. Use themeColors() or mangaColors() instead.
-    @Deprecated("Use themeColors().Background or mangaColors().Background", ReplaceWith("themeColors().Background"))
-    val Background       = DarkThemeColors.Background
-    @Deprecated("Use themeColors().Surface or mangaColors().Surface", ReplaceWith("themeColors().Surface"))
-    val Surface          = DarkThemeColors.Surface
-    @Deprecated("Use themeColors().SurfaceContainer or mangaColors().SurfaceContainer", ReplaceWith("themeColors().SurfaceContainer"))
-    val SurfaceContainer = DarkThemeColors.SurfaceContainer
-    @Deprecated("Use themeColors().SurfaceHigh or mangaColors().SurfaceHigh", ReplaceWith("themeColors().SurfaceHigh"))
-    val SurfaceHigh      = DarkThemeColors.SurfaceHigh
-    @Deprecated("Use themeColors().SurfaceHighest or mangaColors().SurfaceHighest", ReplaceWith("themeColors().SurfaceHighest"))
-    val SurfaceHighest   = DarkThemeColors.SurfaceHighest
-    @Deprecated("Use themeColors().CardBg or mangaColors().CardBg", ReplaceWith("themeColors().CardBg"))
-    val CardBg           = DarkThemeColors.CardBg
-    @Deprecated("Use themeColors().OnSurface or mangaColors().OnSurface", ReplaceWith("themeColors().OnSurface"))
-    val OnSurface        = DarkThemeColors.OnSurface
-    @Deprecated("Use themeColors().OnSurfaceVariant or mangaColors().OnSurfaceVariant", ReplaceWith("themeColors().OnSurfaceVariant"))
-    val OnSurfaceVariant = DarkThemeColors.OnSurfaceVariant
-    @Deprecated("Use themeColors().Muted or mangaColors().Muted", ReplaceWith("themeColors().Muted"))
-    val Muted            = DarkThemeColors.Muted
-    @Deprecated("Use themeColors().MutedLight or mangaColors().MutedLight", ReplaceWith("themeColors().MutedLight"))
-    val MutedLight       = DarkThemeColors.MutedLight
-    @Deprecated("Use themeColors().OutlineVariant or mangaColors().OutlineVariant", ReplaceWith("themeColors().OutlineVariant"))
-    val OutlineVariant   = DarkThemeColors.OutlineVariant
-    @Deprecated("Use themeColors().DividerColor or mangaColors().DividerColor", ReplaceWith("themeColors().DividerColor"))
-    val DividerColor     = DarkThemeColors.DividerColor
+    // ─── Theme-dependent surface/text roles ───────────────────────────────────
+    // Resolved at composition time from LocalThemeColors so every call-site
+    // follows the active theme (Dark / Light / dynamic Material You). This
+    // replaces the old dark-only static vals that left Light theme unreadable.
+    //
+    // Compose-only: never read these from a non-composable context (remember
+    // blocks, LaunchedEffect, top-level vals). Use themeColors() there.
+    val Background: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.Background
+    val Surface: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.Surface
+    val SurfaceContainer: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.SurfaceContainer
+    val SurfaceHigh: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.SurfaceHigh
+    val SurfaceHighest: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.SurfaceHighest
+    val CardBg: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.CardBg
+    val OnSurface: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.OnSurface
+    val OnSurfaceVariant: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.OnSurfaceVariant
+    val Muted: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.Muted
+    val MutedLight: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.MutedLight
+    val OutlineVariant: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.OutlineVariant
+    val DividerColor: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.DividerColor
 }
 
 /**
@@ -97,9 +90,12 @@ private val DarkThemeColors = ThemeColors(
     CardBg           = Color(0xFF1B1B23),
     OnSurface        = Color(0xFFE4E1ED),
     OnSurfaceVariant = Color(0xFF9494B8),
-    Muted            = Color(0xFF666680),
+    // Contrast (WCAG 2.x, measured against Background/SurfaceContainer/SurfaceHigh):
+    // 5.99 / 5.41 / 4.53 — was #666680 at 3.43 / 3.10 / 2.59 (below AA for text).
+    Muted            = Color(0xFF8E8EAA),
     MutedLight       = Color(0xFFAAAACC),
-    OutlineVariant   = Color(0xFF494455),
+    // 3.79 / 3.42 — was #494455 at 2.04 / 1.84 (below 3:1 for UI/icons).
+    OutlineVariant   = Color(0xFF6B6480),
     DividerColor     = Color(0xFF1A1A2E)
 )
 
@@ -112,9 +108,11 @@ private val LightThemeColors = ThemeColors(
     CardBg           = Color(0xFFF8F5FC),
     OnSurface        = Color(0xFF1C1B1F),
     OnSurfaceVariant = Color(0xFF49454F),
-    Muted            = Color(0xFF8888AA),
-    MutedLight       = Color(0xFFAAAABC),
-    OutlineVariant   = Color(0xFFCAC4D0),
+    // Contrast on #FBF8FF / #F4F0FA / #F8F5FC: 5.87 / 5.49 / 5.72 (was 3.25 / 3.04 / 3.16).
+    Muted            = Color(0xFF5F5F7A),
+    MutedLight       = Color(0xFF4F4F66),
+    // 4.06 / 3.80 on light surfaces (was #CAC4D0 at 1.62 / 1.52).
+    OutlineVariant   = Color(0xFF7D7889),
     DividerColor     = Color(0xFFE0DCE8)
 )
 
@@ -310,27 +308,29 @@ fun MangaWorldTheme(
         else -> LightColorScheme
     }
 
+    // Material You mapping: every ThemeColors role is derived from the dynamic
+    // scheme (previously five roles — CardBg/Muted/MutedLight/OutlineVariant/
+    // DividerColor — stayed static, so the toggle was only half-applied).
+    fun ThemeColors.fromScheme(scheme: androidx.compose.material3.ColorScheme) = copy(
+        Background = scheme.background,
+        Surface = scheme.surface,
+        SurfaceContainer = scheme.surfaceContainer,
+        SurfaceHigh = scheme.surfaceContainerHigh,
+        SurfaceHighest = scheme.surfaceContainerHighest,
+        CardBg = scheme.surfaceContainerLow,
+        OnSurface = scheme.onSurface,
+        OnSurfaceVariant = scheme.onSurfaceVariant,
+        Muted = scheme.onSurfaceVariant,
+        MutedLight = scheme.onSurfaceVariant,
+        OutlineVariant = scheme.outlineVariant,
+        DividerColor = scheme.outlineVariant
+    )
+
     val themeColors = when {
         useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && darkTheme ->
-            DarkThemeColors.copy(
-                Background = colorScheme.background,
-                Surface = colorScheme.surface,
-                SurfaceContainer = colorScheme.surfaceContainer,
-                SurfaceHigh = colorScheme.surfaceContainerHigh,
-                SurfaceHighest = colorScheme.surfaceContainerHighest,
-                OnSurface = colorScheme.onSurface,
-                OnSurfaceVariant = colorScheme.onSurfaceVariant
-            )
+            DarkThemeColors.fromScheme(colorScheme)
         useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !darkTheme ->
-            LightThemeColors.copy(
-                Background = colorScheme.background,
-                Surface = colorScheme.surface,
-                SurfaceContainer = colorScheme.surfaceContainer,
-                SurfaceHigh = colorScheme.surfaceContainerHigh,
-                SurfaceHighest = colorScheme.surfaceContainerHighest,
-                OnSurface = colorScheme.onSurface,
-                OnSurfaceVariant = colorScheme.onSurfaceVariant
-            )
+            LightThemeColors.fromScheme(colorScheme)
         darkTheme -> DarkThemeColors
         else -> LightThemeColors
     }

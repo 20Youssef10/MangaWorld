@@ -426,7 +426,7 @@ private fun ListCard(
             Column {
                 if (listItems.isNotEmpty()) {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                        columns = GridCells.Adaptive(minSize = 104.dp),
                         modifier = Modifier.heightIn(max = 400.dp).padding(top = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -472,7 +472,7 @@ private fun ListItemCard(item: CustomUserListItem, onItemClick: () -> Unit, onRe
                     modifier = Modifier.fillMaxSize().background(MangaColors.SurfaceContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(item.title.take(2), color = MangaColors.Primary)
+                    Text(item.title.take(2), color = MaterialTheme.colorScheme.primary)
                 }
             }
             IconButton(
