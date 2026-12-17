@@ -32,6 +32,7 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.animatorScaleZero
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -332,6 +333,7 @@ private fun FeaturedCarousel(
     onMangaClick: (MangaItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ctx = LocalContext.current
     val pagerState = rememberPagerState { items.size }
 
     // A same-source refresh can shrink the list while the pager sits on a now
@@ -346,6 +348,8 @@ private fun FeaturedCarousel(
 
     // Auto-scroll — pause when user is interacting
     LaunchedEffect(pagerState, items.size) {
+        // Reduced-motion: never auto-advance the carousel.
+        if (ctx.animatorScaleZero()) return@LaunchedEffect
         if (items.size < 2) return@LaunchedEffect
         while (true) {
             delay(4000)

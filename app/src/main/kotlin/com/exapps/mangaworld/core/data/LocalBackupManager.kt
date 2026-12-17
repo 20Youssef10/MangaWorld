@@ -24,6 +24,7 @@ import com.exapps.mangaworld.core.data.local.entity.ReadingProgressEntity
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
+import com.exapps.mangaworld.domain.model.ReaderFitMode
 import com.exapps.mangaworld.domain.model.ReaderMode
 import com.exapps.mangaworld.domain.model.ReaderSettings
 import com.exapps.mangaworld.domain.repository.SettingsRepository
@@ -633,6 +634,7 @@ class LocalBackupManager @Inject constructor(
 
     private suspend fun applyReaderSettings(settings: ReaderSettings) {
         settingsRepository.updateReaderMode(settings.mode)
+        settingsRepository.updateReaderFitMode(settings.fitMode)
         settingsRepository.updateBrightness(settings.brightness)
         settingsRepository.updateKeepScreenOn(settings.keepScreenOn)
         settingsRepository.updatePageSpacing(settings.pageSpacing)
@@ -833,7 +835,7 @@ class LocalBackupManager @Inject constructor(
         put("lastSourceId", lastSourceId)
     }
     private fun ReaderSettings.toJson() = JSONObject().apply {
-        put("mode", mode.name); put("brightness", brightness.toDouble()); put("pageSpacing", pageSpacing); put("keepScreenOn", keepScreenOn)
+        put("mode", mode.name); put("fitMode", fitMode.name); put("brightness", brightness.toDouble()); put("pageSpacing", pageSpacing); put("keepScreenOn", keepScreenOn)
         put("showPageNumber", showPageNumber); put("autoWebtoonDetection", autoWebtoonDetection); put("incognitoMode", incognitoMode)
         put("smartPrefetchEnabled", smartPrefetchEnabled); put("hapticsEnabled", hapticsEnabled); put("imageFilter", imageFilter.name)
         put("autoOpenNextChapter", autoOpenNextChapter); put("showLiveReadersOverlay", showLiveReadersOverlay); put("showReactionOverlay", showReactionOverlay)
@@ -874,6 +876,7 @@ class LocalBackupManager @Inject constructor(
 
     private fun JSONObject.toReaderSettings(): ReaderSettings = ReaderSettings(
         mode = enumValue(optString("mode"), ReaderMode.VERTICAL_SCROLL),
+        fitMode = enumValue(optString("fitMode"), ReaderFitMode.FIT_WIDTH),
         // Clamp to the reader slider's range (ReaderScreen 0.05f..1f): an
         // out-of-range or non-finite stored value must not reach the slider.
         brightness = optDouble("brightness", 1.0)

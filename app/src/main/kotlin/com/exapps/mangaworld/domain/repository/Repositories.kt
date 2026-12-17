@@ -107,6 +107,7 @@ interface SettingsRepository {
 
     fun getReaderSettings(): Flow<ReaderSettings>
     suspend fun updateReaderMode(mode: ReaderMode)
+    suspend fun updateReaderFitMode(mode: ReaderFitMode)
     suspend fun updateBrightness(brightness: Float)
     suspend fun updateKeepScreenOn(enabled: Boolean)
     suspend fun updateAutoWebtoon(enabled: Boolean)

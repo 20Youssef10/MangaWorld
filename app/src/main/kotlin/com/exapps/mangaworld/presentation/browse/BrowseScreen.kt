@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.paging.LoadState
@@ -28,6 +29,7 @@ import com.exapps.mangaworld.presentation.theme.LocalizedText
 @Composable
 fun BrowseScreen(
     onMangaClick: (sourceId: String, slug: String) -> Unit,
+    onOpenSearch: (String) -> Unit = {},
     viewModel: BrowseViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -35,36 +37,33 @@ fun BrowseScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(MangaColors.Background)) {
-        // Search bar
-        OutlinedTextField(
-            value = uiState.query,
-            onValueChange = viewModel::setQuery,
+        // UI-12: one search experience — this is a tappable search-bar-shaped
+        // handoff to the Search tab, not a second text field filtering the
+        // catalog locally. The VM query (kept for the handoff; normally
+        // blank now that nothing edits it here) rides along as the seed.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            placeholder = {
-                Text(stringResource(R.string.search_manga_hint), color = MangaColors.Muted,
-                    style = MaterialTheme.typography.bodyMedium)
-            },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = MangaColors.Primary) },
-            trailingIcon = {
-                if (uiState.query.isNotEmpty())
-                    IconButton(onClick = { viewModel.setQuery("") }) {
-                        Icon(Icons.Filled.Clear, stringResource(R.string.cd_clear_query), tint = MangaColors.Muted)
-                    }
-            },
-            shape = RoundedCornerShape(24.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MangaColors.Primary,
-                unfocusedBorderColor = MangaColors.OutlineVariant,
-                unfocusedContainerColor = MangaColors.SurfaceContainer,
-                focusedContainerColor = MangaColors.SurfaceContainer,
-                cursorColor = MangaColors.Primary,
-                focusedTextColor = MangaColors.OnSurface,
-                unfocusedTextColor = MangaColors.OnSurface
-            ),
-            singleLine = true
-        )
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .height(52.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(MangaColors.SurfaceContainer)
+                .clickable(role = Role.Button) { onOpenSearch(uiState.query) },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Search, null, tint = MangaColors.Primary)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    stringResource(R.string.search_manga_hint),
+                    color = MangaColors.Muted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
 
         // Genre chips
         androidx.compose.foundation.lazy.LazyRow(

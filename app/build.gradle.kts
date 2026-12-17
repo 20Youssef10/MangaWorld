@@ -257,6 +257,7 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.splashscreen)
     implementation(libs.androidx.datastore)
+    implementation(libs.androidx.window)
     implementation(libs.coroutines.android)
 
     // Compose

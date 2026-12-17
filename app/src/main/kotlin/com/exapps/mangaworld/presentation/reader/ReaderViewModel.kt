@@ -83,6 +83,7 @@ data class ReaderUiState(
     val isAppendingNextChapter: Boolean = false,
     val showControls: Boolean = true,
     val readerMode: ReaderMode = ReaderMode.VERTICAL_SCROLL,
+    val fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     val brightness: Float = 1.0f,
     val error: ReaderLoadError? = null,
     val chapterUrl: String = "",
@@ -212,6 +213,7 @@ class ReaderViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         readerMode = settings.mode,
+                        fitMode = settings.fitMode,
                         brightness = settings.brightness,
                         incognitoMode = settings.incognitoMode,
                         imageFilter = settings.imageFilter,
@@ -867,6 +869,11 @@ class ReaderViewModel @Inject constructor(
     fun setReaderMode(mode: ReaderMode) {
         _state.update { it.copy(readerMode = mode) }
         viewModelScope.launch { settingsRepo.updateReaderMode(mode) }
+    }
+
+    fun setFitMode(mode: ReaderFitMode) {
+        _state.update { it.copy(fitMode = mode) }
+        viewModelScope.launch { settingsRepo.updateReaderFitMode(mode) }
     }
 
     fun downloadCurrentChapter() {

@@ -34,6 +34,7 @@ import coil.size.Precision
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.animatorScaleZero
 
 // ─── Manga Cover Card ─────────────────────────────────────────────────────────
 
@@ -294,6 +295,13 @@ fun SectionHeader(
 
 @Composable
 fun ShimmerBox(modifier: Modifier = Modifier, shape: RoundedCornerShape = RoundedCornerShape(8.dp)) {
+    // Reduced-motion: render a static placeholder instead of the infinite
+    // shimmer sweep (see animatorScaleZero in Theme.kt).
+    val ctx = LocalContext.current
+    if (ctx.animatorScaleZero()) {
+        Box(modifier.clip(shape).background(MangaColors.SurfaceContainer))
+        return
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val translateAnim by transition.animateFloat(
         initialValue = 0f,

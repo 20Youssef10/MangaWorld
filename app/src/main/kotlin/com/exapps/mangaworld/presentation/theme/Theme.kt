@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.presentation.theme
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
@@ -294,6 +295,16 @@ object Anim {
     /** Shimmer loop duration */
     const val shimmer = 1200
 }
+
+/**
+ * True when the system animator scale is 0 (reduced-motion / animations off).
+ *
+ * Deliberately reads [android.provider.Settings.Global.ANIMATOR_DURATION_SCALE]
+ * instead of LocalMotionDurationScale, whose API signature varies across
+ * Compose BOM versions.
+ */
+fun Context.animatorScaleZero(): Boolean =
+    android.provider.Settings.Global.getFloat(contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) <= 0f
 
 // ─── Theme Composable ─────────────────────────────────────────────────────────
 

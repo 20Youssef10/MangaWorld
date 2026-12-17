@@ -801,6 +801,7 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun setLastSourceId(sourceId: String) { prefs.setLastSourceId(sourceId) }
     override fun getReaderSettings() = prefs.readerSettings
     override suspend fun updateReaderMode(mode: ReaderMode) { prefs.setReaderMode(mode) }
+    override suspend fun updateReaderFitMode(mode: ReaderFitMode) { prefs.setReaderFitMode(mode) }
     override suspend fun updateBrightness(brightness: Float) { prefs.setBrightness(brightness) }
     override suspend fun updateKeepScreenOn(enabled: Boolean) { prefs.setKeepScreen(enabled) }
     override suspend fun updateAutoWebtoon(enabled: Boolean) { prefs.setAutoWebtoon(enabled) }

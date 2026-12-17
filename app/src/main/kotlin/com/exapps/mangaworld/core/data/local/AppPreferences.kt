@@ -72,6 +72,7 @@ class AppPreferences @Inject constructor(
         val KEY_PENDING_GATE_UID = stringPreferencesKey("pending_gate_uid")
 
         val KEY_READER_MODE = stringPreferencesKey("reader_mode")
+        val KEY_READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
         val KEY_BRIGHTNESS = floatPreferencesKey("brightness")
         val KEY_KEEP_SCREEN = booleanPreferencesKey("keep_screen")
         val KEY_SHOW_PAGE_NUM = booleanPreferencesKey("show_page_num")
@@ -166,6 +167,8 @@ class AppPreferences @Inject constructor(
             ReaderSettings(
                 mode = prefs[KEY_READER_MODE]?.let { m -> ReaderMode.entries.firstOrNull { it.name == m } }
                     ?: ReaderMode.VERTICAL_SCROLL,
+                fitMode = prefs[KEY_READER_FIT_MODE]?.let { m -> ReaderFitMode.entries.firstOrNull { it.name == m } }
+                    ?: ReaderFitMode.FIT_WIDTH,
                 brightness = prefs[KEY_BRIGHTNESS] ?: 1.0f,
                 keepScreenOn = prefs[KEY_KEEP_SCREEN] ?: true,
                 showPageNumber = prefs[KEY_SHOW_PAGE_NUM] ?: true,
@@ -460,6 +463,9 @@ class AppPreferences @Inject constructor(
     suspend fun setReaderMode(mode: ReaderMode) =
         dataStore.edit { it[KEY_READER_MODE] = mode.name }
 
+    suspend fun setReaderFitMode(mode: ReaderFitMode) =
+        dataStore.edit { it[KEY_READER_FIT_MODE] = mode.name }
+
     suspend fun setBrightness(v: Float) =
         dataStore.edit { it[KEY_BRIGHTNESS] = v }
 
@@ -665,6 +671,7 @@ internal fun MutablePreferences.removeAccountScopedSettings() {
     // Reader-doc settings carried by cloud sync. Tap actions are not in the
     // reader doc the sync layer writes, so they stay device-local.
     remove(AppPreferences.KEY_READER_MODE)
+    remove(AppPreferences.KEY_READER_FIT_MODE)
     remove(AppPreferences.KEY_BRIGHTNESS)
     remove(AppPreferences.KEY_PAGE_SPACING)
     remove(AppPreferences.KEY_KEEP_SCREEN)

@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -99,6 +100,32 @@ fun ReaderScreen(
     val haptics = LocalHapticFeedback.current
     val activity = ctx as? Activity
     val readerView = androidx.compose.ui.platform.LocalView.current
+
+    // Foldable posture (AND-04): track HALF_OPENED hinges so tabletop posture
+    // can keep pages off the hinge (see the ReaderContent wrap below).
+    // suspendRunCatching rethrows CancellationException; any other failure
+    // leaves foldingFeature null (unconstrained) — never block reading.
+    var foldingFeature by remember { mutableStateOf<androidx.window.layout.FoldingFeature?>(null) }
+    LaunchedEffect(ctx) {
+        suspendRunCatching {
+            androidx.window.layout.WindowInfoTracker.getOrCreate(ctx)
+                .windowLayoutInfo(ctx)
+                .collect { info ->
+                    foldingFeature = info.displayFeatures
+                        .filterIsInstance<androidx.window.layout.FoldingFeature>()
+                        .firstOrNull { it.state == androidx.window.layout.FoldingFeature.State.HALF_OPENED }
+                }
+        }
+    }
+    // Tabletop only: a HALF_OPENED horizontal hinge caps page content at the
+    // hinge top (upright top panel). Book posture (vertical hinge) is
+    // intentionally a no-op — the dual-page gutter aligns with the vertical
+    // hinge — and non-foldables never emit a feature, so behaviour there is
+    // byte-identical to before. Overlays stay unconstrained (see wrap below).
+    val tabletopHingeTopDp = foldingFeature
+        ?.takeIf { it.orientation == androidx.window.layout.FoldingFeature.Orientation.HORIZONTAL }
+        ?.bounds?.top?.takeIf { it > 0 }
+        ?.let { with(LocalDensity.current) { it.toDp() } }
 
     // Immersive reading (design audit): hide the system bars while the reader
     // controls are hidden — WindowInsets.systemBars collapses to zero, so the
@@ -278,23 +305,57 @@ fun ReaderScreen(
             state.pages.isEmpty() -> ReaderError(stringResource(R.string.no_pages), onBack)
                 else -> {
                     val hapticsNow = rememberUpdatedState(state.hapticsEnabled)
-                    ReaderContent(
-                    state = state,
-                    // Updated-state read: stable across recompositions.
-                    onPageChanged = viewModel::onPageChanged,
-                    onVisibleRangeChanged = viewModel::onVisibleRangeChanged,                    // Stable reference: routing lives in the VM (snapshot read),
-                    // so brightness/page-spacing churn no longer recomposes pages.
-                    onTap = remember(viewModel) {
-                        { x, y ->
-                            viewModel.onReaderTap(x, y)
-                            if (hapticsNow.value) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    // Tabletop posture only: constrain page content to the
+                    // upright top panel (above the horizontal hinge) so pages
+                    // never cross it; ReaderContent sizes to this Box, and the
+                    // webtoon list scrolls within the panel. The top/bottom
+                    // control overlays below stay outside this Box and remain
+                    // full-screen — the bottom bar then sits over the flat
+                    // bottom panel, the standard tabletop layout. Book posture
+                    // (vertical hinge) is intentionally unconstrained.
+                    if (tabletopHingeTopDp != null) {
+                        Box(
+                            Modifier.fillMaxWidth().height(tabletopHingeTopDp)
+                        ) {
+                            ReaderContent(
+                                state = state,
+                                // Updated-state read: stable across recompositions.
+                                onPageChanged = viewModel::onPageChanged,
+                                onVisibleRangeChanged = viewModel::onVisibleRangeChanged, // Stable reference: routing lives in the VM (snapshot read),
+                                // so brightness/page-spacing churn no longer recomposes pages.
+                                onTap = remember(viewModel) {
+                                    { x, y ->
+                                        viewModel.onReaderTap(x, y)
+                                        if (hapticsNow.value) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                                onLongPress = { showSavePageDialog = true },
+                                onModeChange = viewModel::setReaderMode,
+                                fitMode = state.fitMode,
+                                // Stable VM flow reference — collecting it causes no recompositions.
+                                viewportNudges = viewModel.viewportNudges
+                            )
                         }
-                    },
-                    onLongPress = { showSavePageDialog = true },
-                    onModeChange = viewModel::setReaderMode,
-                    // Stable VM flow reference — collecting it causes no recompositions.
-                    viewportNudges = viewModel.viewportNudges
-                )
+                    } else {
+                        ReaderContent(
+                            state = state,
+                            // Updated-state read: stable across recompositions.
+                            onPageChanged = viewModel::onPageChanged,
+                            onVisibleRangeChanged = viewModel::onVisibleRangeChanged, // Stable reference: routing lives in the VM (snapshot read),
+                            // so brightness/page-spacing churn no longer recomposes pages.
+                            onTap = remember(viewModel) {
+                                { x, y ->
+                                    viewModel.onReaderTap(x, y)
+                                    if (hapticsNow.value) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onLongPress = { showSavePageDialog = true },
+                            onModeChange = viewModel::setReaderMode,
+                            fitMode = state.fitMode,
+                            // Stable VM flow reference — collecting it causes no recompositions.
+                            viewportNudges = viewModel.viewportNudges
+                        )
+                    }
                 }
         }
 
@@ -519,6 +580,7 @@ fun ReaderScreen(
                 ReaderSettingsSheet(
                     state = state,
                     onModeChange = viewModel::setReaderMode,
+                    onFitModeChange = viewModel::setFitMode,
                     onFilterChange = viewModel::setImageFilter,
                     onBrightnessChange = viewModel::setBrightness,
                     onIncognitoChange = viewModel::setIncognito,
@@ -569,6 +631,7 @@ private fun ReaderContent(
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
     onModeChange: (ReaderMode) -> Unit,
+    fitMode: ReaderFitMode,
     viewportNudges: Flow<Int>
 ) {
     val configuration = LocalConfiguration.current
@@ -584,6 +647,10 @@ private fun ReaderContent(
                     pages = state.pages,
                     initialPage = state.currentPage,
                     imageFilter = state.imageFilter,
+                    // Continuous scroll requires width-fit: the pager's fitMode
+                    // does not apply here (override at this call site, not
+                    // inside MangaPageImage).
+                    fitMode = ReaderFitMode.FIT_WIDTH,
                     autoStitch = state.webtoonAutoStitch,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -603,6 +670,7 @@ private fun ReaderContent(
                     initialPage = state.currentPage,
                     currentPage = state.currentPage,
                     imageFilter = state.imageFilter,
+                    fitMode = fitMode,
                     onPageChanged = onPageChanged,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -613,7 +681,7 @@ private fun ReaderContent(
             } else {
                 HorizontalReader(pages = state.pages, rtl = true,
                     initialPage = state.currentPage, currentPage = state.currentPage,
-                    imageFilter = state.imageFilter, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
+                    imageFilter = state.imageFilter, fitMode = fitMode, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
                     chapterRanges = state.chapterRanges,
                     doubleTapZoomEnabled = state.doubleTapZoom)
             }
@@ -625,6 +693,7 @@ private fun ReaderContent(
                     initialPage = state.currentPage,
                     currentPage = state.currentPage,
                     imageFilter = state.imageFilter,
+                    fitMode = fitMode,
                     onPageChanged = onPageChanged,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -635,7 +704,7 @@ private fun ReaderContent(
             } else {
                 HorizontalReader(pages = state.pages, rtl = false,
                     initialPage = state.currentPage, currentPage = state.currentPage,
-                    imageFilter = state.imageFilter, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
+                    imageFilter = state.imageFilter, fitMode = fitMode, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
                     chapterRanges = state.chapterRanges,
                     doubleTapZoomEnabled = state.doubleTapZoom)
             }
@@ -653,6 +722,7 @@ private fun ReaderContent(
 private fun ZoomableMangaPage(
     page: ChapterPage,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     doubleTapZoomEnabled: Boolean,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit,
@@ -705,6 +775,7 @@ private fun ZoomableMangaPage(
         MangaPageImage(
             page = page,
             imageFilter = imageFilter,
+            fitMode = fitMode,
             displayNumber = displayNumber,
             modifier = Modifier
                 .fillMaxWidth()
@@ -725,6 +796,7 @@ private fun WebtoonReader(
     pages: List<ChapterPage>,
     initialPage: Int = 0,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     autoStitch: Boolean,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
@@ -829,6 +901,7 @@ private fun WebtoonReader(
                 ZoomableMangaPage(
                     page = page,
                     imageFilter = imageFilter,
+                    fitMode = fitMode,
                     doubleTapZoomEnabled = doubleTapZoomEnabled,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -871,6 +944,7 @@ private fun DualPageReader(
     initialPage: Int,
     currentPage: Int,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     onPageChanged: (Int) -> Unit,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
@@ -938,6 +1012,7 @@ private fun DualPageReader(
                 ZoomableMangaPage(
                     page = page,
                     imageFilter = imageFilter,
+                    fitMode = fitMode,
                     doubleTapZoomEnabled = doubleTapZoomEnabled,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -962,6 +1037,7 @@ private fun HorizontalReader(
     initialPage: Int,
     currentPage: Int = initialPage,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     onPageChanged: (Int) -> Unit,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
@@ -1018,6 +1094,7 @@ private fun HorizontalReader(
         ZoomableMangaPage(
             page = page,
             imageFilter = imageFilter,
+            fitMode = fitMode,
             doubleTapZoomEnabled = doubleTapZoomEnabled,
             onTap = onTap,
             onLongPress = onLongPress,
@@ -1058,6 +1135,7 @@ private object PageAspectCache {
 private fun MangaPageImage(
     page: ChapterPage,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     modifier: Modifier = Modifier,
     displayNumber: Int = page.index + 1
 ) {
@@ -1085,9 +1163,16 @@ private fun MangaPageImage(
                 ),
                 imageLoader = ctx.imageLoader,
                 contentDescription = stringResource(R.string.accessibility_page, displayNumber),
-                contentScale = ContentScale.FillWidth,
+                contentScale = when (fitMode) {
+                    ReaderFitMode.FIT_WIDTH -> ContentScale.FillWidth
+                    ReaderFitMode.FIT_HEIGHT -> ContentScale.FillHeight
+                    ReaderFitMode.ORIGINAL -> ContentScale.None
+                },
+                // The aspect-ratio reservation only makes sense for width-fit:
+                // FillHeight/None must not force a width-ratio box (pager pages
+                // are already bounded by their fillMaxSize parent).
                 modifier = Modifier.fillMaxWidth()
-                    .then(if (aspect != null) Modifier.aspectRatio(aspect!!) else Modifier),
+                    .then(if (fitMode == ReaderFitMode.FIT_WIDTH && aspect != null) Modifier.aspectRatio(aspect!!) else Modifier),
                 colorFilter = imageFilter.toColorFilter(),
                 onLoading = { isLoading = true; isError = false },
                 onSuccess = { result ->
@@ -1200,6 +1285,7 @@ private fun ReaderTopBar(
 private fun ReaderSettingsSheet(
     state: ReaderUiState,
     onModeChange: (ReaderMode) -> Unit,
+    onFitModeChange: (ReaderFitMode) -> Unit,
     onFilterChange: (ReaderImageFilter) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onIncognitoChange: (Boolean) -> Unit,
@@ -1323,6 +1409,23 @@ private fun ReaderSettingsSheet(
                         label = { Text(stringResource(filter.labelRes), maxLines = 1) },
                         shape = RoundedCornerShape(100.dp)
                     )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.reader_fit_mode), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReaderFitMode.entries.forEach { fit ->
+                        FilterChip(
+                            selected = state.fitMode == fit,
+                            onClick = { onFitModeChange(fit) },
+                            label = { Text(stringResource(fit.labelRes), maxLines = 1) },
+                            shape = RoundedCornerShape(100.dp)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))

@@ -219,6 +219,16 @@ enum class ReaderMode(@StringRes val labelRes: Int) {
     WEBTOON(R.string.reader_mode_webtoon)
 }
 
+// Note: persisted by `name` (AppPreferences + LocalBackupManager), like
+// ReaderMode above — unknown names fall back to FIT_WIDTH. The Firestore
+// reader doc does not carry it yet: adding it there also requires the
+// firestore.rules allow-list (validReaderPreferenceDoc) to ship first.
+enum class ReaderFitMode(@StringRes val labelRes: Int) {
+    FIT_WIDTH(R.string.reader_fit_width),
+    FIT_HEIGHT(R.string.reader_fit_height),
+    ORIGINAL(R.string.reader_fit_original)
+}
+
 enum class ReaderImageFilter(@StringRes val labelRes: Int) {
     NONE(R.string.reader_filter_none),
     GRAYSCALE(R.string.reader_filter_grayscale),
@@ -250,6 +260,8 @@ data class ReaderPageAnnotation(
 
 data class ReaderSettings(
     val mode: ReaderMode = ReaderMode.VERTICAL_SCROLL,
+    // Page fit inside the page box (persisted by name; webtoon always width-fits).
+    val fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     val brightness: Float = 1.0f,
     val pageSpacing: Int = 0,
     val keepScreenOn: Boolean = true,

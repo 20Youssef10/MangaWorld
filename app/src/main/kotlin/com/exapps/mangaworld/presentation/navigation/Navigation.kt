@@ -39,6 +39,7 @@ import com.exapps.mangaworld.presentation.profile.PublicProfileScreen
 import com.exapps.mangaworld.presentation.profile.UserProfileScreen
 import com.exapps.mangaworld.presentation.profile.UserListsScreen
 import com.exapps.mangaworld.presentation.reader.ReaderScreen
+import com.exapps.mangaworld.presentation.theme.Anim
 import com.exapps.mangaworld.presentation.search.SearchScreen
 import com.exapps.mangaworld.presentation.settings.SettingsScreen
 import com.exapps.mangaworld.presentation.stats.ReadingStatsScreen
@@ -64,7 +65,11 @@ import com.google.android.gms.auth.api.signin.GoogleSignInClient
 sealed class Screen(val route: String) {
     object Home        : Screen("home")
     object Browse      : Screen("browse")
-    object Search      : Screen("search")
+    object Search      : Screen("search") {
+        fun createRoute(query: String = ""): String =
+            if (query.isBlank()) "search"
+            else "search?query=${java.net.URLEncoder.encode(query, "UTF-8")}"
+    }
     object Library     : Screen("library")
     object Settings    : Screen("settings")
     object ProfileSettings : Screen("profile_settings")
@@ -154,10 +159,10 @@ fun MangaNavGraph(
     NavHost(
         navController = navController,
         startDestination = Screen.Home.route,
-        enterTransition  = { fadeIn(tween(220)) + slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(220)) },
-        exitTransition   = { fadeOut(tween(180)) + slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(180)) },
-        popEnterTransition  = { fadeIn(tween(220)) + slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(220)) },
-        popExitTransition   = { fadeOut(tween(180)) + slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(180)) }
+        enterTransition  = { fadeIn(tween(Anim.screenEnter)) + slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(Anim.screenEnter)) },
+        exitTransition   = { fadeOut(tween(Anim.screenExit)) + slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(Anim.screenExit)) },
+        popEnterTransition  = { fadeIn(tween(Anim.screenEnter)) + slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(Anim.screenEnter)) },
+        popExitTransition   = { fadeOut(tween(Anim.screenExit)) + slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(Anim.screenExit)) }
     ) {
         composable(
             route = Screen.Home.route,
@@ -176,12 +181,23 @@ fun MangaNavGraph(
         }
         composable(Screen.Browse.route) {
             BrowseScreen(
-                onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) }
+                onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) },
+                onOpenSearch = { q -> navController.navigate(Screen.Search.createRoute(q)) }
             )
         }
         composable(
-            route = Screen.Search.route,
-            deepLinks = listOf(navDeepLink { uriPattern = "mangaworld://screen/search" })
+            // Screen.Search.route stays the bare "search" so every existing
+            // navigate(Screen.Search.route) caller (bottom bar, Home) resolves
+            // to this destination with the query arg at its default; the
+            // pattern form is what carries an optional seeded query.
+            route = "search?query={query}",
+            arguments = listOf(
+                navArgument("query") { type = NavType.StringType; defaultValue = "" }
+            ),
+            deepLinks = listOf(
+                navDeepLink { uriPattern = "mangaworld://screen/search" },
+                navDeepLink { uriPattern = "mangaworld://screen/search?query={query}" }
+            )
         ) {
             SearchScreen(
                 onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) }

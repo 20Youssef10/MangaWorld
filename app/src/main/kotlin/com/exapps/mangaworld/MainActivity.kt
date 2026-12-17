@@ -448,6 +448,10 @@ private fun MangaWorldContent(
     // Only show bottom bar on top-level routes
     val topLevelRoutes = setOf(
         Screen.Home.route, Screen.Browse.route, Screen.Search.route,
+        // Search destination pattern carries an optional ?query={query} arg;
+        // Screen.Search.route ("search") is the navigation route, while the
+        // literal pattern is what currentDest.route reports on that screen.
+        "search?query={query}",
         Screen.Library.route, Screen.More.route, Screen.Downloads.route,
         Screen.LocalStorage.route, Screen.Profile.route, Screen.Settings.route
     )
@@ -564,10 +568,14 @@ private fun MangaWorldContent(
  * showing no selection. Shared by both shells so they can never drift.
  */
 private fun bottomBarSelectedRoute(currentRoute: String?): String {
+    // Search destination pattern is "search?query={query}"; Screen.Search.route
+    // ("search") is only the navigation route used to reach it — normalise so
+    // the Search tab highlights instead of falling through to More.
+    val normalized = if (currentRoute == "search?query={query}") Screen.Search.route else currentRoute
     val tabRoutes = bottomNavItems.map { it.first.route }
     return when {
-        currentRoute == null -> Screen.Home.route
-        currentRoute in tabRoutes -> currentRoute
+        normalized == null -> Screen.Home.route
+        normalized in tabRoutes -> normalized
         else -> Screen.More.route
     }
 }
