@@ -10,8 +10,10 @@ import androidx.glance.color.colorProviders
 import androidx.glance.unit.ColorProvider
 
 /**
- * MangaWorld brand palette — matches the in-app "Dark Blood" theme shown
- * in the widget preview mockup (deep black surfaces, blood-red accents).
+ * MangaWorld brand palette — mirrors the in-app theme tokens
+ * (`presentation/theme/Theme.kt`): purple/cyan accents on near-black surfaces.
+ * (The old red "Dark Blood" widget palette was a second brand identity and has
+ * been aligned to the app brand in the design audit.)
  *
  * NOTE: We intentionally do NOT use dynamicLightColorScheme/dynamicDarkColorScheme
  * (Material You). Those pull colors from the user's wallpaper and would silently
@@ -19,29 +21,33 @@ import androidx.glance.unit.ColorProvider
  * and only flex with WidgetTheme (system/light/dark/monochrome) chosen in settings.
  */
 private object MangaColors {
-    // Core brand red — same red as the logo splash / primary buttons in the mock.
-    val BloodRed = Color(0xFFE21B1B)
-    val BloodRedDeep = Color(0xFFB3151A)
-    val BloodRedSoft = Color(0xFFFF4B4B)
+    // Brand accents — identical to the in-app MangaColors accents.
+    val Primary = Color(0xFF7C4DFF)
+    val PrimaryDim = Color(0xFF4F00D0)
+    val GlowPurple = Color(0x4D7C4DFF)
 
-    // Dark theme surfaces — near-black with a faint red-tinted card surface.
-    val DarkBackground = Color(0xFF0D0B0C)
-    val DarkSurface = Color(0xFF171315)
-    val DarkSurfaceVariant = Color(0xFF241D1F)
-    val DarkOutline = Color(0x33E21B1B) // faint red hairline border seen around cards
-    val DarkOnSurface = Color(0xFFF5EEEE)
-    val DarkOnSurfaceVariant = Color(0xFFB9ACAE)
+    // Dark theme surfaces — app DarkThemeColors roles.
+    val DarkBackground = Color(0xFF0F0F17)
+    val DarkSurface = Color(0xFF13131B)
+    val DarkSurfaceVariant = Color(0xFF1A1A26)
+    val DarkOutline = GlowPurple // faint brand hairline border around cards
+    val DarkOnSurface = Color(0xFFE4E1ED)
+    val DarkOnSurfaceVariant = Color(0xFF9494B8)
 
-    // Light theme surfaces — kept warm/neutral so the red accent still reads as "MangaWorld".
-    val LightBackground = Color(0xFFFAF7F7)
+    // Light theme surfaces — app LightThemeColors roles + light scheme primary.
+    val LightPrimary = Color(0xFF6833EA)
+    val LightPrimaryContainer = Color(0xFFEDE7FF)
+    val LightOnPrimaryContainer = Color(0xFF20005F)
+    val LightBackground = Color(0xFFFBF8FF)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceVariant = Color(0xFFF1E9E9)
-    val LightOutline = Color(0x1AE21B1B)
-    val LightOnSurface = Color(0xFF1C1414)
-    val LightOnSurfaceVariant = Color(0xFF5C4E4F)
+    val LightSurfaceVariant = Color(0xFFF4F0FA)
+    val LightOutline = Color(0xFFCAC4D0)
+    val LightOnSurface = Color(0xFF1C1B1F)
+    val LightOnSurfaceVariant = Color(0xFF49454F)
+    val LightError = Color(0xFFBA1A1A)
 
-    // Monochrome — pure grayscale, red swapped for a near-white accent so the
-    // "أحادي اللون" preview swatch (grey pill) in the mock is honored.
+    // Monochrome — pure grayscale, brand accent swapped for a near-white accent
+    // so the "أحادي اللون" preview swatch (grey pill) in the mock is honored.
     val MonoAccent = Color(0xFFB0B0B0)
     val MonoBackground = Color(0xFF121212)
     val MonoSurface = Color(0xFF1B1B1B)
@@ -66,10 +72,10 @@ private data class WidgetPalette(
     val onError: Color
 )
 
-private fun darkPalette(accent: Color = MangaColors.BloodRed) = WidgetPalette(
+private fun darkPalette(accent: Color = MangaColors.Primary) = WidgetPalette(
     primary = accent,
     onPrimary = Color.White,
-    primaryContainer = MangaColors.BloodRedDeep,
+    primaryContainer = MangaColors.PrimaryDim,
     onPrimaryContainer = Color.White,
     background = MangaColors.DarkBackground,
     onBackground = MangaColors.DarkOnSurface,
@@ -78,15 +84,15 @@ private fun darkPalette(accent: Color = MangaColors.BloodRed) = WidgetPalette(
     surfaceVariant = MangaColors.DarkSurfaceVariant,
     onSurfaceVariant = MangaColors.DarkOnSurfaceVariant,
     outline = MangaColors.DarkOutline,
-    error = MangaColors.BloodRedSoft,
+    error = Color(0xFFCF6679),
     onError = Color.White
 )
 
-private fun lightPalette(accent: Color = MangaColors.BloodRed) = WidgetPalette(
+private fun lightPalette(accent: Color = MangaColors.LightPrimary) = WidgetPalette(
     primary = accent,
     onPrimary = Color.White,
-    primaryContainer = MangaColors.BloodRedDeep,
-    onPrimaryContainer = Color.White,
+    primaryContainer = MangaColors.LightPrimaryContainer,
+    onPrimaryContainer = MangaColors.LightOnPrimaryContainer,
     background = MangaColors.LightBackground,
     onBackground = MangaColors.LightOnSurface,
     surface = MangaColors.LightSurface,
@@ -94,7 +100,7 @@ private fun lightPalette(accent: Color = MangaColors.BloodRed) = WidgetPalette(
     surfaceVariant = MangaColors.LightSurfaceVariant,
     onSurfaceVariant = MangaColors.LightOnSurfaceVariant,
     outline = MangaColors.LightOutline,
-    error = MangaColors.BloodRedDeep,
+    error = MangaColors.LightError,
     onError = Color.White
 )
 

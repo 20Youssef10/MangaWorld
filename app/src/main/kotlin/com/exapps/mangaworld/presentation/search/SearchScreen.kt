@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.graphics.Color
@@ -379,6 +379,6 @@ private fun SearchResultItem(
             Spacer(Modifier.height(4.dp))
             SourceBadge(sourceName)
         }
-        Icon(Icons.AutoMirrored.Filled.ChevronRight, null, tint = MangaColors.OutlineVariant)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MangaColors.OutlineVariant)
     }
 }

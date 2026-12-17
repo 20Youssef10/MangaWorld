@@ -13,7 +13,7 @@ import com.exapps.mangaworld.core.source.plugins.SourceId
 // SourcePlugin.display + SourceDisplayResolver.)
 
 // ─── Manga Type ───────────────────────────────────────────────────────────────
-// U-36: display labels are string resources (pattern: TapGridConfig). The
+// U-36: display labels are string resources. The
 // Arabic literals left in `from()` below are parse rules, not display text.
 
 enum class MangaType(@StringRes val labelRes: Int) {
@@ -231,8 +231,8 @@ enum class ReaderImageFilter(@StringRes val labelRes: Int) {
 }
 
 // Note: this is the persisted reader-setting enum (AppPreferences + backup
-// store it by `name`); the tap-grid UI uses TapGridConfig.TapAction, which
-// already carries labelRes. labelRes exists here for parity/localization.
+// store it by `name`). ReaderViewModel.onReaderTap applies it in the
+// horizontal modes; labels come from labelRes.
 enum class TapAction(@StringRes val labelRes: Int) {
     PREV_PAGE(R.string.tap_prev_page),
     NEXT_PAGE(R.string.tap_next_page),

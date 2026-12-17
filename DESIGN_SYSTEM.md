@@ -96,9 +96,11 @@ with a hairline; do not add `glassSurface`/`NeonGlassPanel` to new list items.
 - Every `IconButton` needs a `contentDescription` (string resource) unless the
   icon is purely decorative inside an already-labelled control.
 - Directional icons must be auto-mirrored:
-  `Icons.AutoMirrored.Filled.ArrowBack`, `ArrowForward`, `ChevronRight`,
-  `KeyboardArrowLeft/Right`, `Send`, `Reply`, `ExitToApp`, `List`.
+  `Icons.AutoMirrored.Filled.ArrowBack`, `ArrowForward`, `KeyboardArrowRight`,
+  `KeyboardArrowLeft`, `Send`, `Reply`, `ExitToApp`, `List`.
   **Never** `Icons.Filled.ArrowBack` / `ChevronRight` / `ArrowForward`.
+  (There is no `AutoMirrored.Filled.ChevronRight` in the bundled icons version —
+  CI compile error; use `KeyboardArrowRight`.)
 - Tabs use `selectableGroup()` + `selectable(role = Role.Tab)` (or a shared tab
   wrapper) and announce selection.
 - Forms: label + supporting/error text, validate on blur, announce errors.

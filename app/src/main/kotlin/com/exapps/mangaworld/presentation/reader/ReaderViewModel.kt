@@ -112,6 +112,12 @@ data class ReaderUiState(
     val pageSpacing: Int = 0,
     val volumeButtonPageTurn: Boolean = false,
     val doubleTapZoom: Boolean = true,
+    // Horizontal-mode tap-zone actions (persisted via ReaderSettings.tap*).
+    // Defaults preserve the historical routing: side taps turn pages
+    // (reading-direction aware), centre tap toggles the chrome.
+    val tapLeftAction: TapAction = TapAction.PREV_PAGE,
+    val tapRightAction: TapAction = TapAction.NEXT_PAGE,
+    val tapMiddleAction: TapAction = TapAction.TOGGLE_CONTROLS,
     val prevChapterUrl: String? = null,
     val nextChapterUrl: String? = null,
     val bookmarkedPages: Set<Int> = emptySet(),
@@ -219,6 +225,9 @@ class ReaderViewModel @Inject constructor(
                         pageSpacing = settings.pageSpacing,
                         volumeButtonPageTurn = settings.volumeButtonPageTurn,
                         doubleTapZoom = settings.doubleTapZoom,
+                        tapLeftAction = settings.tapLeftAction,
+                        tapRightAction = settings.tapRightAction,
+                        tapMiddleAction = settings.tapMiddleAction,
                         showPageNumber = settings.showPageNumber,
                         keepScreenOn = settings.keepScreenOn
                     )
@@ -1062,6 +1071,13 @@ class ReaderViewModel @Inject constructor(
         _state.update { it.copy(doubleTapZoom = enabled) }
     }
 
+    fun setTapActions(left: TapAction, right: TapAction, middle: TapAction) = viewModelScope.launch {
+        settingsRepo.updateTapActions(left, right, middle)
+        _state.update {
+            it.copy(tapLeftAction = left, tapRightAction = right, tapMiddleAction = middle)
+        }
+    }
+
     fun setShowPageNumber(enabled: Boolean) = viewModelScope.launch {
         settingsRepo.updateShowPageNumber(enabled)
         _state.update { it.copy(showPageNumber = enabled) }
@@ -1078,34 +1094,40 @@ class ReaderViewModel @Inject constructor(
         // recomposing every page on any state change. It reads a state snapshot
         // here instead; the UI passes a stable reference (viewModel::onReaderTap).
         val st = _state.value
-        // Horizontal modes: side taps turn pages (respect RTL),
-        // centre toggles UI. Vertical/webtoon: tap toggles UI so
-        // scrolling never triggers accidental page jumps.
+        // Horizontal modes honour the persisted tap-zone actions
+        // (ReaderSettings.tapLeft/Right/Middle). RTL mirrors the physical
+        // side zones so the defaults keep their historical meaning: in an
+        // RTL book the physical left tap turns to the NEXT page. Vertical /
+        // webtoon always toggles the chrome, so scrolling a continuous
+        // chapter can never trigger an accidental page jump.
+        fun applyTapAction(action: TapAction) {
+            when (action) {
+                TapAction.PREV_PAGE -> {
+                    val prev = (st.currentPage - 1).coerceAtLeast(0)
+                    if (prev != st.currentPage) onPageChanged(prev) else toggleControls()
+                }
+                TapAction.NEXT_PAGE -> {
+                    val next = (st.currentPage + 1).coerceAtMost(maxOf(0, st.totalPages - 1))
+                    if (next != st.currentPage) onPageChanged(next) else toggleControls()
+                }
+                TapAction.TOGGLE_CONTROLS -> toggleControls()
+                TapAction.BOOKMARK -> toggleBookmarkCurrentPage()
+                TapAction.NONE -> Unit
+            }
+        }
         when (st.readerMode) {
             com.exapps.mangaworld.domain.model.ReaderMode.HORIZONTAL_RTL -> {
                 when {
-                    normalizedX < 0.33f -> {
-                        val next = (st.currentPage + 1).coerceAtMost(maxOf(0, st.totalPages - 1))
-                        if (next != st.currentPage) onPageChanged(next) else toggleControls()
-                    }
-                    normalizedX > 0.67f -> {
-                        val prev = (st.currentPage - 1).coerceAtLeast(0)
-                        if (prev != st.currentPage) onPageChanged(prev) else toggleControls()
-                    }
-                    else -> toggleControls()
+                    normalizedX < 0.33f -> applyTapAction(st.tapRightAction)
+                    normalizedX > 0.67f -> applyTapAction(st.tapLeftAction)
+                    else -> applyTapAction(st.tapMiddleAction)
                 }
             }
             com.exapps.mangaworld.domain.model.ReaderMode.HORIZONTAL_LTR -> {
                 when {
-                    normalizedX < 0.33f -> {
-                        val prev = (st.currentPage - 1).coerceAtLeast(0)
-                        if (prev != st.currentPage) onPageChanged(prev) else toggleControls()
-                    }
-                    normalizedX > 0.67f -> {
-                        val next = (st.currentPage + 1).coerceAtMost(maxOf(0, st.totalPages - 1))
-                        if (next != st.currentPage) onPageChanged(next) else toggleControls()
-                    }
-                    else -> toggleControls()
+                    normalizedX < 0.33f -> applyTapAction(st.tapLeftAction)
+                    normalizedX > 0.67f -> applyTapAction(st.tapRightAction)
+                    else -> applyTapAction(st.tapMiddleAction)
                 }
             }
             else -> toggleControls()

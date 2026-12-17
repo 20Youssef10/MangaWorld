@@ -286,7 +286,8 @@ fun MangaNavGraph(
         composable(Screen.Settings.route)    {
             SettingsScreen(
                 onOpenDiagnostics = { navController.navigate(Screen.Diagnostics.route) },
-                onOpenCloudSync = { navController.navigate(Screen.CloudSync.route) }
+                onOpenCloudSync = { navController.navigate(Screen.CloudSync.route) },
+                onOpenSources = { navController.navigate(Screen.Sources.route) }
             )
         }
         composable(Screen.Diagnostics.route) {

@@ -35,6 +35,7 @@ import com.exapps.mangaworld.presentation.utils.normalizeBlacklistInput
 fun SettingsScreen(
     onOpenDiagnostics: () -> Unit,
     onOpenCloudSync: () -> Unit,
+    onOpenSources: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val app by viewModel.appSettings.collectAsStateWithLifecycle()
@@ -166,12 +167,9 @@ fun SettingsScreen(
                 checked = reader.keepScreenOn,
                 onCheckedChange = viewModel::setKeepScreen)
             GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SwitchItem(icon = Icons.Filled.AutoAwesome,
-                title = stringResource(R.string.auto_webtoon_detection),
-                subtitle = stringResource(R.string.auto_read_mode),
-                checked = reader.autoWebtoonDetection,
-                onCheckedChange = viewModel::setAutoWebtoon)
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            // NOTE: the former "auto webtoon detection" toggle was removed — it
+            // persisted a preference the reader never consumed (dead setting).
+            // The stored preference is retained for backup compatibility.
             SwitchItem(
                 icon = Icons.Filled.VisibilityOff,
                 title = stringResource(R.string.incognito_browse),
@@ -259,19 +257,17 @@ fun SettingsScreen(
         }
 
         // ── Sources ───────────────────────────────────────────────────────────
+        // Source enable/consent management lives on the dedicated Sources
+        // screen (badges + settings sheet). Settings keeps a single entry row
+        // plus the Cloudflare solver shortcuts, instead of duplicating all
+        // 17 source switches here.
         SettingsSection(stringResource(R.string.more_sources)) {
-            val entries = viewModel.sourceEntries.collectAsStateWithLifecycle().value
-            entries.forEachIndexed { i, source ->
-                val enabled = app.enabledSources.contains(source.id)
-                SwitchItem(
-                    icon = Icons.Filled.Language,
-                    title = source.name,
-                    subtitle = viewModel.solverTarget(source.id)?.first ?: source.id,
-                    checked = enabled,
-                    onCheckedChange = { viewModel.toggleSource(source.id, it) }
-                )
-                if (i < entries.size - 1)
-                    GradientDivider(Modifier.padding(horizontal = 16.dp))
+            SettingsItem(
+                icon = Icons.Filled.Language,
+                title = stringResource(R.string.more_sources),
+                subtitle = stringResource(R.string.str_046)
+            ) {
+                OutlinedButton(onClick = onOpenSources) { Text(stringResource(R.string.open)) }
             }
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(

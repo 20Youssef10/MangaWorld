@@ -1175,8 +1175,8 @@
     <string name="reader_filter_warm_tint">صبغة دافئة</string>
     <string name="reader_filter_cool_tint">صبغة باردة</string>
     <string name="reader_filter_oled_black">أسود OLED</string>
-    <string name="tap_prev_page">الفصل السابق</string>
-    <string name="tap_next_page">الفصل التالي</string>
+    <string name="tap_prev_page">الصفحة السابقة</string>
+    <string name="tap_next_page">الصفحة التالية</string>
     <string name="tap_toggle_controls">إظهار/إخفاء الأدوات</string>
     <string name="tap_bookmark">إضافة إشارة مرجعية</string>
     <string name="tap_none">لا شيء</string>
@@ -1213,4 +1213,7 @@
     <string name="settings_cleanup_hours_value">%1$d ساعة</string>
     <string name="settings_cache_mb_value">%1$d ميغابايت</string>
     <string name="error_retry_hint">تعذّر تحميل المحتوى</string>
+    <string name="tap_zone_left">الضغط على اليسار</string>
+    <string name="tap_zone_center">الضغط في المنتصف</string>
+    <string name="tap_zone_right">الضغط على اليمين</string>
 </resources>

@@ -11,7 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -208,7 +208,7 @@ fun LocalMangaDetailScreen(
                                         color = MangaColors.Muted
                                     )
                                 }
-                                Icon(Icons.AutoMirrored.Filled.ChevronRight, null, tint = MangaColors.Muted)
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MangaColors.Muted)
                             }
                         }
                     }

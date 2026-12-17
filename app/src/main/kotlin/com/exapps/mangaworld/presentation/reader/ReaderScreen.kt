@@ -531,6 +531,7 @@ fun ReaderScreen(
                     onPageSpacingChange = viewModel::setPageSpacing,
                     onVolumeButtonChange = viewModel::setVolumeButton,
                     onDoubleTapZoomChange = viewModel::setDoubleTapZoom,
+                    onTapActionsChange = viewModel::setTapActions,
                     onShowPageNumberChange = viewModel::setShowPageNumber,
                     onDownload = { viewModel.downloadCurrentChapter() },
                     onCancelDownload = { viewModel.cancelDownload() },
@@ -1211,6 +1212,7 @@ private fun ReaderSettingsSheet(
     onPageSpacingChange: (Int) -> Unit,
     onVolumeButtonChange: (Boolean) -> Unit,
     onDoubleTapZoomChange: (Boolean) -> Unit,
+    onTapActionsChange: (TapAction, TapAction, TapAction) -> Unit,
     onShowPageNumberChange: (Boolean) -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -1366,6 +1368,48 @@ private fun ReaderSettingsSheet(
             SwitchRow(stringResource(R.string.str_287), state.volumeButtonPageTurn, onVolumeButtonChange)
             SwitchRow(stringResource(R.string.double_tap_zoom), state.doubleTapZoom, onDoubleTapZoomChange)
             SwitchRow(stringResource(R.string.haptic_feedback), state.hapticsEnabled, onHapticsChange)
+            // Horizontal-mode tap zones (persisted ReaderSettings.tap*). In
+            // RTL books the physical side zones mirror, matching onReaderTap.
+            TapActionRow(
+                label = stringResource(R.string.tap_zone_left),
+                selected = state.tapLeftAction,
+                onSelect = { onTapActionsChange(it, state.tapRightAction, state.tapMiddleAction) }
+            )
+            TapActionRow(
+                label = stringResource(R.string.tap_zone_center),
+                selected = state.tapMiddleAction,
+                onSelect = { onTapActionsChange(state.tapLeftAction, state.tapRightAction, it) }
+            )
+            TapActionRow(
+                label = stringResource(R.string.tap_zone_right),
+                selected = state.tapRightAction,
+                onSelect = { onTapActionsChange(state.tapLeftAction, it, state.tapMiddleAction) }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TapActionRow(
+    label: String,
+    selected: TapAction,
+    onSelect: (TapAction) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TapAction.entries.forEach { action ->
+                FilterChip(
+                    selected = selected == action,
+                    onClick = { onSelect(action) },
+                    label = { Text(stringResource(action.labelRes), maxLines = 1) },
+                    shape = RoundedCornerShape(100.dp)
+                )
+            }
         }
     }
 }
