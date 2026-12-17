@@ -769,7 +769,8 @@ fun CommunityRepliesScreen(
                 // Prominent action banner (v8 #6) — replaces the invisible bottom caption.
                 GlassCard(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    glowColors = listOf(MangaColors.Error, MangaColors.Error)
+                    glowColors = listOf(MangaColors.Error, MangaColors.Error),
+                    glowIntensity = 0.5f
                 ) {
                     Row(
                         modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp),

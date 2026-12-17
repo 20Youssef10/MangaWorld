@@ -341,7 +341,8 @@ private fun SourceMangaCard(manga: MangaItem, onClick: () -> Unit) {
             .glassSurface(
                 cornerRadius = 12.dp,
                 shape = RoundedCornerShape(12.dp),
-                glowColors = MangaColors.GradientPurpleCyan
+                glowColors = MangaColors.GradientPurpleCyan,
+                glowIntensity = 0.5f
             )
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClickLabel = manga.title, onClick = onClick)

@@ -253,7 +253,8 @@ private fun SuggestionCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 16.dp,
         glowColors = listOf(MangaColors.Yellow, MangaColors.Primary),
-        onClick = onClick
+        onClick = onClick,
+        glowIntensity = 0.5f
     ) {
         Row(
             modifier = Modifier.padding(12.dp),

@@ -166,7 +166,8 @@ private fun MoreGridCard(item: MoreGridItem) {
             .fillMaxWidth()
             .aspectRatio(1f),
         cornerRadius = 20.dp,
-        glowColors = listOf(item.color, item.color)
+        glowColors = listOf(item.color, item.color),
+        glowIntensity = 0.5f
     ) {
         Column(
             modifier = Modifier

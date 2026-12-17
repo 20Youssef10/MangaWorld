@@ -216,7 +216,8 @@ private fun FavoriteCard(fav: FavoriteManga, onClick: () -> Unit, onRemove: () -
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 12.dp,
         glowColors = MangaColors.GradientPurpleCyan,
-        onClick = onClick
+        onClick = onClick,
+        glowIntensity = 0.5f
     ) {
         Box {
             MangaCover(

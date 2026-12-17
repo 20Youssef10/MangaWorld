@@ -265,7 +265,8 @@ private fun LocalMangaCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 14.dp,
         glowColors = MangaColors.GradientPurpleCyan,
-        onClick = onClick
+        onClick = onClick,
+        glowIntensity = 0.5f
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {

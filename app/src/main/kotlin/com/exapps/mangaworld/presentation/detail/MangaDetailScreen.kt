@@ -312,13 +312,17 @@ private fun DetailContent(
     var descExpanded by remember { mutableStateOf(false) }
     var showLibrarySheet by remember { mutableStateOf(false) }
     val dominantColor = rememberDominantColor(manga.coverUrl)
-    // "Continue" resumes at the first unread chapter (falls back to chapter 1
-    // when the series has no progress). Previously the CTA always opened the
-    // lowest-numbered chapter, ignoring where the reader actually was.
+    // "Continue" resumes at the earliest unread chapter BY NUMBER (falls
+    // back to chapter 1 when the series has no progress). Independent of
+    // display order: sortedChapters is newest-first when chaptersReversed
+    // is on (the default), so firstOrNull(unread) picked the
+    // highest-numbered unread chapter instead. Previously the CTA always
+    // opened the lowest-numbered chapter, ignoring where the reader was.
     val nextChapter = remember(sortedChapters, readChapters) {
-        sortedChapters.firstOrNull { ch ->
+        val unread = sortedChapters.filter { ch ->
             ChapterNumberMilli.fromFloat(ch.number)?.let { m -> readChapters.contains(m) } != true
-        } ?: sortedChapters.minByOrNull { it.number }
+        }
+        unread.minByOrNull { it.number } ?: sortedChapters.minByOrNull { it.number }
     }
     val hasProgress = readChapters.isNotEmpty()
 
@@ -531,7 +535,8 @@ private fun DetailContent(
                 NeonGlassPanel(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(18.dp),
-                    cornerRadius = 18.dp
+                    cornerRadius = 18.dp,
+                    glowIntensity = 0.5f
                 ) {
                     Column(Modifier.padding(16.dp)) {
                     Text(
@@ -575,7 +580,8 @@ private fun DetailContent(
                 NeonGlassPanel(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(18.dp),
-                    cornerRadius = 18.dp
+                    cornerRadius = 18.dp,
+                    glowIntensity = 0.5f
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.additional_info), style = MaterialTheme.typography.titleSmall, color = MangaColors.PrimaryLight, fontWeight = FontWeight.Bold)

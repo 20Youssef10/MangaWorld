@@ -52,13 +52,15 @@ fun HomeScreen(
     }
     fun sourceNameOf(id: String): String = sourceNamesMap[id] ?: unknownSource
     // Continue shelf only offers resumable, currently-serving sources
-    // (local/imported entries always qualify).
+    // (local/imported entries always qualify). take(8) applies AFTER the
+    // serving filter so a non-serving prefix cannot empty the shelf (the
+    // ViewModel supplies a 24-entry candidate pool).
     val servingIds = remember(state.availableSources) { state.availableSources.map { it.id }.toSet() }
     val continueItems = state.continueReading.filter { item ->
         val raw = item.sourceId.takeIf { it.isNotBlank() } ?: item.source.value
         raw in servingIds || item.source.value in servingIds ||
             raw.startsWith("imported") || raw == "local" || item.source.value == "local"
-    }
+    }.take(8)
 
     Box(modifier = Modifier.fillMaxSize().background(MangaColors.Background)) {
         if (state.isLoading) {
@@ -400,7 +402,9 @@ private fun FeaturedCard(manga: MangaItem, sourceNameOf: (String) -> String, onC
             .height(224.dp)
             .clickable(onClickLabel = manga.title, onClick = onClick),
         shape = RoundedCornerShape(24.dp),
-        cornerRadius = 24.dp
+        cornerRadius = 24.dp,
+        // Hero surface (elevation level 2)
+        glowIntensity = 1f
     ) {
         Box(Modifier.fillMaxSize()) {
             AsyncImage(
@@ -648,7 +652,8 @@ private fun ContinueReadingRow(
                         role = androidx.compose.ui.semantics.Role.Button
                     ) { onReadChapter(rawSource, item.mangaId, item.lastChapterUrl) },
                 shape = RoundedCornerShape(16.dp),
-                cornerRadius = 16.dp
+                cornerRadius = 16.dp,
+                glowIntensity = 0.5f
             ) {
                 Row(
                     Modifier.fillMaxSize().padding(10.dp),

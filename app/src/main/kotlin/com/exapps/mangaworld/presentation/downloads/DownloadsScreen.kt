@@ -409,7 +409,8 @@ private fun ChapterDownloadCard(
             .padding(horizontal = 12.dp),
         cornerRadius = 10.dp,
         glowColors = if (task.status in listOf("failed", "cancelled")) listOf(MangaColors.Error, MangaColors.Error)
-                     else listOf(statusColor, statusColor)
+                     else listOf(statusColor, statusColor),
+        glowIntensity = 0.5f
     ) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -501,7 +502,8 @@ private fun CompletedChaptersSummary(count: Int, chapters: List<String> = emptyL
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
         cornerRadius = 10.dp,
-        glowColors = listOf(MangaColors.Primary, MangaColors.Primary)
+        glowColors = listOf(MangaColors.Primary, MangaColors.Primary),
+        glowIntensity = 0.5f
     ) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

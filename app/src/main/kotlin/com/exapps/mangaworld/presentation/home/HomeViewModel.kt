@@ -77,11 +77,14 @@ class HomeViewModel @Inject constructor(
 
     init {
         // Continue-reading shelf: live history, resumable entries only.
+        // Candidate pool of 24, not the final 8: HomeScreen applies the
+        // serving-source filter and only then takes 8, so capping to 8 here
+        // could let a non-serving prefix empty the shelf entirely.
         viewModelScope.launch {
             libraryRepo.getReadingHistory().collect { hist ->
                 _state.update {
                     it.copy(
-                        continueReading = hist.filter { h -> h.lastChapterUrl.isNotBlank() }.take(8)
+                        continueReading = hist.filter { h -> h.lastChapterUrl.isNotBlank() }.take(24)
                     )
                 }
             }

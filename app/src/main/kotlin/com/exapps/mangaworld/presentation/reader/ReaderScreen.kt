@@ -1225,6 +1225,7 @@ private fun ReaderSettingsSheet(
     onOpenComments: () -> Unit
 ) {
     var expandedSection by rememberSaveable { mutableStateOf<String?>("actions") }
+    val rtlHorizontal = state.readerMode == ReaderMode.HORIZONTAL_RTL
 
     Column(
         Modifier.fillMaxWidth()
@@ -1357,12 +1358,20 @@ private fun ReaderSettingsSheet(
             SwitchRow(stringResource(R.string.str_287), state.volumeButtonPageTurn, onVolumeButtonChange)
             SwitchRow(stringResource(R.string.double_tap_zoom), state.doubleTapZoom, onDoubleTapZoomChange)
             SwitchRow(stringResource(R.string.haptic_feedback), state.hapticsEnabled, onHapticsChange)
-            // Horizontal-mode tap zones (persisted ReaderSettings.tap*). In
-            // RTL books the physical side zones mirror, matching onReaderTap.
+            // Horizontal-mode tap zones (persisted ReaderSettings.tap*). Labels
+            // always describe the physical tap side, in fixed Left/Centre/Right
+            // order in every mode; only the bound slots mirror in
+            // HORIZONTAL_RTL, because ReaderViewModel.onReaderTap mirrors
+            // dispatch there (physical left -> tapRightAction, physical right
+            // -> tapLeftAction). So the row labelled Left edits the slot that
+            // fires on a physical left tap in every mode. Centre unaffected.
             TapActionRow(
                 label = stringResource(R.string.tap_zone_left),
-                selected = state.tapLeftAction,
-                onSelect = { onTapActionsChange(it, state.tapRightAction, state.tapMiddleAction) }
+                selected = if (rtlHorizontal) state.tapRightAction else state.tapLeftAction,
+                onSelect = { action ->
+                    if (rtlHorizontal) onTapActionsChange(state.tapLeftAction, action, state.tapMiddleAction)
+                    else onTapActionsChange(action, state.tapRightAction, state.tapMiddleAction)
+                }
             )
             TapActionRow(
                 label = stringResource(R.string.tap_zone_center),
@@ -1371,8 +1380,11 @@ private fun ReaderSettingsSheet(
             )
             TapActionRow(
                 label = stringResource(R.string.tap_zone_right),
-                selected = state.tapRightAction,
-                onSelect = { onTapActionsChange(state.tapLeftAction, it, state.tapMiddleAction) }
+                selected = if (rtlHorizontal) state.tapLeftAction else state.tapRightAction,
+                onSelect = { action ->
+                    if (rtlHorizontal) onTapActionsChange(action, state.tapRightAction, state.tapMiddleAction)
+                    else onTapActionsChange(state.tapLeftAction, action, state.tapMiddleAction)
+                }
             )
         }
     }

@@ -895,7 +895,8 @@ fun CommunityScreen(
                 // invisible in practice, which read as "nothing happened" (v8 #6).
                 GlassCard(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    glowColors = listOf(MangaColors.Error, MangaColors.Error)
+                    glowColors = listOf(MangaColors.Error, MangaColors.Error),
+                    glowIntensity = 0.5f
                 ) {
                     Row(
                         modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -1192,7 +1193,8 @@ internal fun CommunityCommentCard(
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         glowColors = if (isAuthor) MangaColors.GradientPurpleCyan
-                     else listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant)
+                     else listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant),
+        glowIntensity = 0.5f
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CommunityAuthorHeader(
@@ -1257,7 +1259,7 @@ internal fun CommunityReviewCard(
     onMentionClick: ((String) -> Unit)? = null
 ) {
     var showOverflow by remember { mutableStateOf(false) }
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), glowIntensity = 0.5f) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CommunityAuthorHeader(
                 name = review.authorName,

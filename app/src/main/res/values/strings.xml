@@ -1219,4 +1219,6 @@
     <string name="library_status_empty_title">لا توجد أعمال بهذه الحالة</string>
     <string name="more_section_services">الخدمات</string>
     <string name="more_section_app">التطبيق</string>
+    <string name="cd_rating_value">التقييم %1$s</string>
+    <string name="cd_join_separator">، </string>
 </resources>

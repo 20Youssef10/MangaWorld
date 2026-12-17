@@ -55,9 +55,9 @@ fun MangaCard(
     val description = listOfNotNull(
         manga.title,
         typeLabel,
-        if (showRating) manga.rating?.let { "%.1f".format(it) } else null,
+        if (showRating) manga.rating?.let { stringResource(R.string.cd_rating_value, "%.1f".format(it)) } else null,
         manga.latestChapter?.let { stringResource(R.string.fmt_059, it) }
-    ).joinToString(", ")
+    ).joinToString(stringResource(R.string.cd_join_separator))
     // Glass card (v8): translucent surface + glow + gradient hairline instead of
     // an opaque elevated Card. Content structure unchanged.
     Column(

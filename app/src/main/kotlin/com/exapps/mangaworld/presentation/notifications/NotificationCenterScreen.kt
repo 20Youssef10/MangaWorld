@@ -390,7 +390,8 @@ private fun NotificationCard(
     } else {
         com.exapps.mangaworld.presentation.components.GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            glowColors = listOf(MangaColors.PrimaryLight, MangaColors.PrimaryLight)
+            glowColors = listOf(MangaColors.PrimaryLight, MangaColors.PrimaryLight),
+            glowIntensity = 0.5f
         ) {
             Box(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
                 NotificationCardRow(notification, typeIcon, typeColor, typeLabel, onMentionClick)
