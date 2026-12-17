@@ -359,6 +359,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.room.testing)
+    androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     // U-33 / p3-next §3: the reader load-path device test fakes the
     // repository and relaxes the rest of the ViewModel's collaborators.
