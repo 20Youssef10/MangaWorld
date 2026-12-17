@@ -2,8 +2,6 @@ package com.exapps.mangaworld.presentation.settings
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 
-import android.app.Activity
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -18,14 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.exapps.mangaworld.core.data.CookieCache
 import com.exapps.mangaworld.domain.model.*
-import com.exapps.mangaworld.presentation.webview.WebViewSolverActivity
 import com.exapps.mangaworld.presentation.components.GradientDivider
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
@@ -34,27 +29,14 @@ import com.exapps.mangaworld.presentation.utils.normalizeBlacklistInput
 @Composable
 fun SettingsScreen(
     onOpenDiagnostics: () -> Unit,
-    onOpenCloudSync: () -> Unit,
-    onOpenSources: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val app by viewModel.appSettings.collectAsStateWithLifecycle()
     val reader by viewModel.readerSettings.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.imageCacheSizeBytes.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var blacklistDialog by remember { mutableStateOf(false) }
     var blacklistText by remember(app.contentBlacklist) { mutableStateOf(app.contentBlacklist.joinToString("\n")) }
-    val cfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val cookies = result.data?.getStringExtra(WebViewSolverActivity.RESULT_COOKIES).orEmpty()
-            val domain = result.data?.getStringExtra(WebViewSolverActivity.EXTRA_DOMAIN).orEmpty()
-            if (cookies.isNotBlank() && domain.isNotBlank()) {
-                CookieCache.put(domain, cookies)
-                viewModel.saveCookies(domain, cookies)
-            }
-        }
-    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(viewModel::exportBackup)
     }
@@ -256,48 +238,6 @@ fun SettingsScreen(
             )
         }
 
-        // ── Sources ───────────────────────────────────────────────────────────
-        // Source enable/consent management lives on the dedicated Sources
-        // screen (badges + settings sheet). Settings keeps a single entry row
-        // plus the Cloudflare solver shortcuts, instead of duplicating all
-        // 17 source switches here.
-        SettingsSection(stringResource(R.string.more_sources)) {
-            SettingsItem(
-                icon = Icons.Filled.Language,
-                title = stringResource(R.string.more_sources),
-                subtitle = stringResource(R.string.str_046)
-            ) {
-                OutlinedButton(onClick = onOpenSources) { Text(stringResource(R.string.open)) }
-            }
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SettingsItem(
-                icon = Icons.Filled.Shield,
-                title = stringResource(R.string.str_265),
-                subtitle = "Olympus / Starz"
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = {
-                        cfLauncher.launch(
-                            Intent(
-                                context,
-                                WebViewSolverActivity::class.java
-                            ).putExtra(WebViewSolverActivity.EXTRA_URL, viewModel.solverTarget("olympus")?.first ?: "https://olympustaff.com")
-                                .putExtra(WebViewSolverActivity.EXTRA_DOMAIN, viewModel.solverTarget("olympus")?.second ?: "olympustaff.com")
-                        )
-                    }) { Text("Olympus") }
-                    OutlinedButton(onClick = {
-                        cfLauncher.launch(
-                            Intent(
-                                context,
-                                WebViewSolverActivity::class.java
-                            ).putExtra(WebViewSolverActivity.EXTRA_URL, viewModel.solverTarget("starz")?.first ?: "https://starzmanga.com")
-                                .putExtra(WebViewSolverActivity.EXTRA_DOMAIN, viewModel.solverTarget("starz")?.second ?: "starzmanga.com")
-                        )
-                    }) { Text("Starz") }
-                }
-            }
-        }
-
         // ── Downloads ─────────────────────────────────────────────────────────
         SettingsSection(stringResource(R.string.more_downloads)) {
             SwitchItem(icon = Icons.Filled.Wifi,
@@ -439,10 +379,6 @@ fun SettingsScreen(
         // ── About ─────────────────────────────────────────────────────────────
         SettingsSection(stringResource(R.string.about_app)) {
             SettingsItem(icon = Icons.Filled.Info, title = stringResource(R.string.settings_version), subtitle = com.exapps.mangaworld.BuildConfig.VERSION_NAME) {}
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SettingsItem(icon = Icons.Filled.CloudSync, title = stringResource(R.string.str_159), subtitle = stringResource(R.string.str_151)) {
-                OutlinedButton(onClick = onOpenCloudSync) { Text(stringResource(R.string.open)) }
-            }
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(icon = Icons.Filled.BugReport, title = stringResource(R.string.diagnostics_sources_health), subtitle = stringResource(R.string.str_330)) {
                 OutlinedButton(onClick = onOpenDiagnostics) { Text(stringResource(R.string.open)) }

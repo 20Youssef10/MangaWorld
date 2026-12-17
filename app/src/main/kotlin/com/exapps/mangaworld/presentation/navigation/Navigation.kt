@@ -302,9 +302,7 @@ fun MangaNavGraph(
         }
         composable(Screen.Settings.route)    {
             SettingsScreen(
-                onOpenDiagnostics = { navController.navigate(Screen.Diagnostics.route) },
-                onOpenCloudSync = { navController.navigate(Screen.CloudSync.route) },
-                onOpenSources = { navController.navigate(Screen.Sources.route) }
+                onOpenDiagnostics = { navController.navigate(Screen.Diagnostics.route) }
             )
         }
         composable(Screen.Diagnostics.route) {
@@ -398,8 +396,6 @@ fun MangaNavGraph(
                 onOpenGoals = { navController.navigate(Screen.Goals.route) },
                 onOpenSources = { navController.navigate(Screen.Sources.route) },
                 onOpenSettings = { navController.navigate(Screen.Settings.route) },
-                onOpenDiagnostics = { navController.navigate(Screen.Diagnostics.route) },
-                onOpenCloudSync = { navController.navigate(Screen.CloudSync.route) },
                 onOpenSuggestions = { navController.navigate(Screen.Suggestions.route) },
                 onOpenProfile = { navController.navigate(Screen.Profile.route) },
                 onOpenModeration = { navController.navigate(Screen.ModerationDashboard.route) },

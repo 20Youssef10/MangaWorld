@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
 import com.exapps.mangaworld.presentation.auth.login.MangaTextField
 import com.exapps.mangaworld.presentation.theme.MangaColors
 
@@ -151,7 +153,7 @@ fun SignUpScreen(
             )
             if (usernameError != null) {
                 Spacer(Modifier.height(4.dp))
-                Text(usernameError, color = MangaColors.Yellow, fontSize = 12.sp)
+                Text(usernameError, color = MangaColors.Yellow, fontSize = 12.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
             Spacer(Modifier.height(12.dp))
 
@@ -194,12 +196,12 @@ fun SignUpScreen(
 
             if (error != null) {
                 Spacer(Modifier.height(8.dp))
-                Text(error, color = MangaColors.Error, fontSize = 13.sp)
+                Text(error, color = MangaColors.Error, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
 
             if (password.isNotBlank() && confirmPassword.isNotBlank() && password != confirmPassword) {
                 Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.auth_error_passwords_mismatch), color = MangaColors.Yellow, fontSize = 12.sp)
+                Text(stringResource(R.string.auth_error_passwords_mismatch), color = MangaColors.Yellow, fontSize = 12.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
 
             Spacer(Modifier.height(20.dp))

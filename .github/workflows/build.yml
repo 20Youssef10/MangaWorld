@@ -339,6 +339,42 @@ jobs:
         timeout-minutes: 30
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
+      # Paparazzi screenshot tests (AND-05 spike): ComponentScreenshotTest
+      # renders design-system components on the JVM. Plain testDebugUnitTest
+      # runs Paparazzi in report-only mode (it never compares or fails), so
+      # verification is an explicit step here. Until goldens are committed,
+      # verify is skipped (hashFiles(...) == '') and the bootstrap record
+      # step generates them; the always() upload below publishes the recorded
+      # PNGs (and any failure diffs/reports) for review and verbatim commit
+      # under app/src/test/snapshots/images/.
+      # TODO(AND-05): once bootstrap goldens are reviewed and committed, the
+      # record step becomes dead code — delete it (or keep it gated exactly
+      # as-is so a future golden deletion re-bootstraps loudly instead of
+      # passing vacuously). Also revisit if Gradle 9.4 compat or the Compose
+      # runtime skew changes the verdict Paparazzi 2.0.0-alpha02 gets here.
+      - name: Verify Paparazzi Snapshots
+        if: hashFiles('app/src/test/snapshots/images/*.png') != ''
+        timeout-minutes: 30
+        run: ./gradlew :app:verifyPaparazziDebug --tests "*ComponentScreenshotTest*" --stacktrace
+
+      - name: Record Paparazzi Snapshots (bootstrap)
+        if: hashFiles('app/src/test/snapshots/images/*.png') == ''
+        timeout-minutes: 30
+        run: |
+          echo "::warning::No Paparazzi goldens committed — recording bootstrap snapshots. Download the paparazzi-snapshots artifact, review the PNGs, and commit them under app/src/test/snapshots/images/."
+          ./gradlew :app:recordPaparazziDebug --tests "*ComponentScreenshotTest*" --stacktrace
+
+      - name: Upload Paparazzi Snapshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: paparazzi-snapshots
+          path: |
+            app/src/test/snapshots/
+            app/build/paparazzi/failures/
+            app/build/reports/paparazzi/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload Lint Results
         if: always()

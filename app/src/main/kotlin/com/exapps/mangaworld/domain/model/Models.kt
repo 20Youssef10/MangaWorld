@@ -220,9 +220,9 @@ enum class ReaderMode(@StringRes val labelRes: Int) {
 }
 
 // Note: persisted by `name` (AppPreferences + LocalBackupManager), like
-// ReaderMode above — unknown names fall back to FIT_WIDTH. The Firestore
-// reader doc does not carry it yet: adding it there also requires the
-// firestore.rules allow-list (validReaderPreferenceDoc) to ship first.
+// ReaderMode above — unknown names fall back to FIT_WIDTH. Syncs with the
+// other reader prefs in the Firestore reader doc (`fitMode` is allow-listed
+// in validReaderPreferenceDoc).
 enum class ReaderFitMode(@StringRes val labelRes: Int) {
     FIT_WIDTH(R.string.reader_fit_width),
     FIT_HEIGHT(R.string.reader_fit_height),

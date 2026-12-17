@@ -71,8 +71,6 @@ fun MoreScreen(
     onOpenGoals: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
-    onOpenCloudSync: () -> Unit,
     onOpenSuggestions: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onOpenModeration: () -> Unit = {},
@@ -85,6 +83,9 @@ fun MoreScreen(
     // UX-04: the flat tile list is grouped into labelled sections. Every tile,
     // icon, colour, subtitle, handler and visibility condition is unchanged —
     // only the grouping (and Moderation moving into the App group) changed.
+    // IA de-duplication: the Cloud Sync tile (canonical home: ProfileSettings
+    // Sync section) and the Diagnostics tile (canonical home: Settings About
+    // row) were removed here.
     // Group titles reuse existing strings only: library_section_title is the sole
     // suitable existing section title, so the Services/App titles stay null until
     // dedicated strings are added (see report) rather than inventing R.string refs.
@@ -96,9 +97,6 @@ fun MoreScreen(
         MoreGridItem(Icons.Filled.EmojiEvents, stringResource(R.string.more_goals), stringResource(R.string.track_progress), MangaColors.Yellow, onOpenGoals)
     )
     val serviceItems = buildList {
-        if (isSignedIn) {
-            add(MoreGridItem(Icons.Filled.Cloud, stringResource(R.string.more_sync), stringResource(R.string.cloud_data), MangaColors.Cyan, onOpenCloudSync))
-        }
         add(MoreGridItem(Icons.Filled.Tune, stringResource(R.string.more_sources), stringResource(R.string.str_046), MangaColors.Green, onOpenSources))
     }
     val appItems = buildList {
@@ -106,7 +104,6 @@ fun MoreScreen(
             add(MoreGridItem(Icons.Filled.Person, stringResource(R.string.more_profile), stringResource(R.string.account_data), MangaColors.Cyan, onOpenProfile))
         }
         add(MoreGridItem(Icons.Filled.Settings, stringResource(R.string.more_settings), stringResource(R.string.customize_app), MangaColors.Muted, onOpenSettings))
-        add(MoreGridItem(Icons.Filled.BugReport, stringResource(R.string.more_diagnostics), stringResource(R.string.technical_info), MangaColors.Orange, onOpenDiagnostics))
         if (canModerate) {
             add(MoreGridItem(Icons.Filled.Shield, stringResource(R.string.moderation_title), stringResource(R.string.more_moderation_subtitle), MangaColors.Yellow, onOpenModeration))
         }
