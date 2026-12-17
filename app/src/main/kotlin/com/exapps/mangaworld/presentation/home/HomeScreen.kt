@@ -50,6 +50,14 @@ fun HomeScreen(
         state.availableSources.associate { it.id to it.name }
     }
     fun sourceNameOf(id: String): String = sourceNamesMap[id] ?: unknownSource
+    // Continue shelf only offers resumable, currently-serving sources
+    // (local/imported entries always qualify).
+    val servingIds = remember(state.availableSources) { state.availableSources.map { it.id }.toSet() }
+    val continueItems = state.continueReading.filter { item ->
+        val raw = item.sourceId.takeIf { it.isNotBlank() } ?: item.source.value
+        raw in servingIds || item.source.value in servingIds ||
+            raw.startsWith("imported") || raw == "local" || item.source.value == "local"
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(MangaColors.Background)) {
         if (state.isLoading) {
@@ -93,7 +101,7 @@ fun HomeScreen(
                 }
 
                 // Continue reading (resumes the last-read chapter in one tap)
-                if (state.continueReading.isNotEmpty()) {
+                if (continueItems.isNotEmpty()) {
                     item {
                         SectionHeader(
                             title = stringResource(R.string.continue_reading_action),
@@ -102,7 +110,7 @@ fun HomeScreen(
                     }
                     item {
                         ContinueReadingRow(
-                            items = state.continueReading,
+                            items = continueItems,
                             onReadChapter = onReadChapter
                         )
                     }

@@ -105,6 +105,7 @@ fun LoginScreen(
                 value = email,
                 onValueChange = onEmailChanged,
                 placeholder = stringResource(R.string.auth_email_hint),
+                label = stringResource(R.string.auth_email_hint),
                 leadingIcon = Icons.Filled.Email,
                 keyboardType = KeyboardType.Email,
                 imeAction = ImeAction.Next,
@@ -117,6 +118,7 @@ fun LoginScreen(
                 value = password,
                 onValueChange = onPasswordChanged,
                 placeholder = stringResource(R.string.auth_password_hint),
+                label = stringResource(R.string.auth_password_hint),
                 leadingIcon = Icons.Filled.Lock,
                 isPassword = true,
                 passwordVisible = passwordVisible,
@@ -274,6 +276,7 @@ fun MangaTextField(
     placeholder: String,
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
     modifier: Modifier = Modifier,
+    label: String? = null,
     isPassword: Boolean = false,
     passwordVisible: Boolean = false,
     onTogglePasswordVisibility: (() -> Unit)? = null,
@@ -281,16 +284,27 @@ fun MangaTextField(
     imeAction: ImeAction = ImeAction.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
-    Row(
-        modifier = modifier
+    Column(modifier = modifier) {
+        // Persistent label: placeholder-only fields lose their name the moment
+        // the user types (audit UX-07). Other call sites opt in explicitly.
+        if (label != null) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MangaColors.OnSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+        }
+        Row(
+            modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(MangaColors.Surface)
             .border(1.dp, MangaColors.SurfaceContainer, RoundedCornerShape(14.dp))
             .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Icon(leadingIcon, contentDescription = null, tint = MangaColors.Primary, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(12.dp))
         Box(modifier = Modifier.weight(1f)) {
@@ -337,6 +351,7 @@ fun MangaTextField(
                     modifier = Modifier.size(20.dp)
                 )
             }
+        }
         }
     }
 }

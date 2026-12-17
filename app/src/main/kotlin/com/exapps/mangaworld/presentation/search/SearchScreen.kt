@@ -61,7 +61,8 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    // Do not auto-focus on tab entry: the keyboard popping up on every visit
+    // to Search is intrusive; the field still requests focus when tapped.
 
     Column(Modifier.fillMaxSize().background(MangaColors.Background)) {
         // ── Search bar ───────────────────────────────────────────────────────
