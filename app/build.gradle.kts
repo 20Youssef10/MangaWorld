@@ -84,9 +84,10 @@ val canSign = resolvedKeystoreFile != null && keystorePassword.isNotBlank() &&
 
 android {
     namespace  = "com.exapps.mangaworld"
-    // API 36 (Android 16): Play requires target 36 for updates from Aug 2026.
-    // AGP 8.10+ is the minimum line whose documented max API covers 36.
-    compileSdk = 36
+    // API 37 (Android 17): compile/target 37 (S3 of the deps train).
+    // AGP 9.1.1+ is the minimum line whose max API covers 37; the train
+    // pins AGP 9.5.3 (see gradle/libs.versions.toml).
+    compileSdk = 37
 
     // Train A slice 7: WAMR JNI backend (libmangaworld_wasm). NDK 27 pinned
     // for the verified 16 KB alignment fix (ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES,
@@ -96,7 +97,7 @@ android {
     defaultConfig {
         applicationId = "com.exapps.mangaworld"
         minSdk        = 26
-        targetSdk     = 36
+        targetSdk     = 37
         versionCode   = 284
         versionName   = "9.9.2"
 

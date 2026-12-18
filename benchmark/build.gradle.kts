@@ -19,7 +19,9 @@ plugins {
  */
 android {
     namespace = "com.exapps.mangaworld.benchmark"
-    compileSdk = 36
+    // Aligned with :app (target 37 train). A com.android.test APK declares
+    // no targetSdk of its own, so only compileSdk moves here.
+    compileSdk = 37
 
     // The app under test. Its `benchmark` build type is release-like,
     // non-debuggable and debug-signed (see app/build.gradle.kts).
