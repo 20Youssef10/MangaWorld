@@ -1,8 +1,6 @@
 package com.exapps.mangaworld.presentation.theme
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
@@ -87,8 +85,3 @@ object BrandPalette {
  * previews, the widget-adjacent test fixtures — sees today's brand.
  */
 val LocalAccentColors = staticCompositionLocalOf { BrandPalette.DarkCoreAccents }
-
-/** Active accents from any composable (mirrors [themeColors] / [semanticColors]). */
-@Composable
-@ReadOnlyComposable
-fun accentColors(): AccentColors = LocalAccentColors.current

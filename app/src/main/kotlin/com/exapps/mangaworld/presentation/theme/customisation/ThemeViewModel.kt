@@ -6,11 +6,9 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.AppTheme
 import com.exapps.mangaworld.domain.model.ThemeDensityPreference
 import com.exapps.mangaworld.domain.model.ThemeShapePreference
-import com.exapps.mangaworld.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -20,17 +18,18 @@ import javax.inject.Inject
  *
  * Device-local by construction: no `FirebaseSyncManager` injection and no
  * `saveAndSync`-style push — every setter writes only through
- * [ThemeRepository] to the local settings store. Each setter is guarded
- * against the current [preferences] value so redundant taps never write.
+ * [ThemeRepository] to the local settings store, and [preferences] is
+ * [ThemeRepository.preferences] collected into a [StateFlow]. Each setter
+ * is guarded against the current [preferences] value so redundant taps
+ * never write.
  */
 @HiltViewModel
 class ThemeViewModel @Inject constructor(
-    private val themeRepository: ThemeRepository,
-    private val settingsRepository: SettingsRepository
+    private val themeRepository: ThemeRepository
 ) : ViewModel() {
 
     val preferences: StateFlow<ThemePreferences> =
-        settingsRepository.getAppSettings().map { it.toThemePreferences() }
+        themeRepository.preferences
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemePreferences())
 
     fun selectPreset(presetId: String) {

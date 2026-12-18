@@ -13,9 +13,10 @@ import androidx.compose.ui.text.style.TextDirection
 /**
  * Material3 [Shapes] at [shapeScale], built from the unscaled
  * [MangaCorner] base values. Pure (no composition read) so it can be
- * unit-tested and reused by non-composable callers. At scale 1f the
- * result equals the legacy [MangaShapes] exactly
- * (extraSmall 4 / small 8 / medium 12 / large 16 / extraLarge 20 dp).
+ * unit-tested and reused by non-composable callers. At scale 1f this
+ * reproduces the legacy unscaled shapes exactly
+ * (extraSmall 4 / small 8 / medium 12 / large 16 / extraLarge 20 dp);
+ * `MangaThemeProvider` installs `buildShapes(config.shapeScale)`.
  */
 fun buildShapes(shapeScale: Float): Shapes = Shapes(
     extraSmall = RoundedCornerShape(MangaCorner.xsBase * shapeScale),

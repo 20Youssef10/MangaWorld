@@ -62,8 +62,6 @@ class SettingsViewModel @Inject constructor(
         return base to host
     }
 
-    fun setTheme(theme: AppTheme) = saveAndSync { repo.updateTheme(theme) }
-    fun setDynamicColors(v: Boolean) = saveAndSync { repo.setDynamicColors(v) }
     fun setBiometricLock(v: Boolean) = saveAndSync { repo.setBiometricLock(v) }
     fun setSecureReader(v: Boolean) = saveAndSync { repo.setSecureReader(v) }
     fun setNotificationMode(v: NotificationDeliveryMode) = saveAndSync { repo.setNotificationDeliveryMode(v) }

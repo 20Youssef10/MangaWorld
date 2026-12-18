@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.exapps.mangaworld.presentation.theme.LocalComponentTokens
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.mangaColors
 
@@ -171,14 +172,17 @@ fun Modifier.pulsingGlow(
 @Composable
 fun NeonGlassPanel(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
-    cornerRadius: Dp = 20.dp,
+    shape: Shape? = null,
+    cornerRadius: Dp? = null,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
     glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val tokens = LocalComponentTokens.current
+    val effectiveShape = shape ?: tokens.panelShape
+    val effectiveCorner = cornerRadius ?: tokens.panelCornerRadius
     Box(
-        modifier = modifier.glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.80f, glowIntensity = glowIntensity)
+        modifier = modifier.glassSurface(effectiveCorner, effectiveShape, glowColors, baseAlpha = 0.80f, glowIntensity = glowIntensity)
     ) {
         Box(
             modifier = Modifier
@@ -200,21 +204,24 @@ fun NeonGlassPanel(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(14.dp),
-    cornerRadius: Dp = 14.dp,
+    shape: Shape? = null,
+    cornerRadius: Dp? = null,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
     onClick: (() -> Unit)? = null,
     glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val tokens = LocalComponentTokens.current
+    val effectiveShape = shape ?: tokens.cardShape
+    val effectiveCorner = cornerRadius ?: tokens.cardCornerRadius
     val clickableModifier = if (onClick != null) {
-        Modifier.clip(shape).clickable(onClick = onClick)
+        Modifier.clip(effectiveShape).clickable(onClick = onClick)
     } else {
         Modifier
     }
     Box(
         modifier = modifier
-            .glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.78f, glowIntensity = glowIntensity)
+            .glassSurface(effectiveCorner, effectiveShape, glowColors, baseAlpha = 0.78f, glowIntensity = glowIntensity)
             .then(clickableModifier)
     ) {
         Box(
@@ -245,13 +252,14 @@ fun GlassBottomSheet(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     val colors = mangaColors()
+    val sheetTopShape = LocalComponentTokens.current.sheetTopShape
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
         sheetState = sheetState,
         containerColor = colors.Surface.copy(alpha = 0.96f),
         contentColor = colors.OnSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = sheetTopShape,
         dragHandle = {
             Box(
                 modifier = Modifier

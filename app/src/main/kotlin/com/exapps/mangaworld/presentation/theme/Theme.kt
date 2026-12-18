@@ -263,7 +263,7 @@ object MangaCorner {
     // Base (unscaled) corner radii — the pre-engine values. Scale-aware
     // getters below multiply these by LocalThemeScaling.shapeScale; at
     // scale 1f every getter returns exactly its base. Non-composable code
-    // (MangaShapes, buildShapes, ComponentTokens) reads the bases.
+    // (buildShapes in ThemeProvider.kt, ComponentTokens) reads the bases.
     internal val xsBase   = 4.dp
     internal val smBase   = 6.dp
     internal val mdBase   = 8.dp
@@ -288,19 +288,6 @@ object MangaCorner {
     // shape scale, and it is also read from non-composable token code.
     val pill = 100.dp
 }
-
-/**
- * Legacy unscaled Material3 shapes (scale 1), built from the base corner
- * values. Kept for compatibility; `MangaThemeProvider` installs
- * `buildShapes(config.shapeScale)` instead, which equals this at 1f.
- */
-val MangaShapes = Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.xsBase),
-    small      = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.mdBase),
-    medium     = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.xlBase),
-    large      = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.xxxlBase),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.jumboBase),
-)
 
 // ─── Spacing System ──────────────────────────────────────────────────────────
 
