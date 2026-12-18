@@ -35,6 +35,7 @@ import coil.size.Precision
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.animatorScaleZero
 
 // ─── Manga Cover Card ─────────────────────────────────────────────────────────
@@ -420,7 +421,7 @@ fun GradientButton(
             .then(
                 if (enabled) {
                     Modifier.glowHalo(
-                        cornerRadius = 12.dp,
+                        cornerRadius = MangaCorner.xl,
                         color = MangaColors.Primary,
                         intensity = 0.55f
                     )
@@ -428,7 +429,7 @@ fun GradientButton(
                     Modifier
                 }
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .background(
                 if (enabled) MangaColors.Primary else MangaColors.Muted
             )
@@ -441,7 +442,7 @@ fun GradientButton(
                         MangaColors.Cyan.copy(alpha = 0.35f)
                     )
                 ),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(MangaCorner.xl)
             )
             .clickable(enabled = enabled, role = Role.Button) { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -475,18 +476,18 @@ fun GenreChip(
         modifier = modifier
             .then(
                 if (selected) {
-                    Modifier.glowHalo(cornerRadius = 100.dp, color = MangaColors.Cyan, intensity = 0.40f)
+                    Modifier.glowHalo(cornerRadius = MangaCorner.pill, color = MangaColors.Cyan, intensity = 0.40f)
                 } else {
                     Modifier.glassSurface(
-                        cornerRadius = 100.dp,
-                        shape = RoundedCornerShape(100.dp),
+                        cornerRadius = MangaCorner.pill,
+                        shape = RoundedCornerShape(MangaCorner.pill),
                         glowColors = listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant),
                         baseAlpha = 0.55f,
                         glowIntensity = 0.35f
                     )
                 }
             )
-            .clip(RoundedCornerShape(100.dp))
+            .clip(RoundedCornerShape(MangaCorner.pill))
             .background(bg)
             .then(
                 if (onClick != null) {

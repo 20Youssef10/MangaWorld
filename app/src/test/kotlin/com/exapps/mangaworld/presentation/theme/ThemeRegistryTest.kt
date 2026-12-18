@@ -1,0 +1,117 @@
+package com.exapps.mangaworld.presentation.theme
+
+import com.exapps.mangaworld.domain.model.AppTheme
+import com.exapps.mangaworld.domain.model.ThemeDensityPreference
+import com.exapps.mangaworld.domain.model.ThemeShapePreference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Pure-JVM contract for [ThemeRegistry]: preset ids, mode resolution and
+ * the shape/density scale mapping shared with the settings slice.
+ */
+class ThemeRegistryTest {
+
+    @Test
+    fun presetIdsAreUniqueAndCoverTheContract() {
+        val ids = ThemeRegistry.presets.map { it.id }
+        assertEquals(listOf("dark_core", "void_purple", "emerald", "paper"), ids)
+        assertEquals(ids.size, ids.toSet().size)
+    }
+
+    @Test
+    fun getByIdUnknownAndNullFallBackToDarkCore() {
+        assertEquals("dark_core", ThemeRegistry.getById(null).id)
+        assertEquals("dark_core", ThemeRegistry.getById("does-not-exist").id)
+        assertEquals("dark_core", ThemeRegistry.getById("").id)
+        assertEquals("void_purple", ThemeRegistry.getById("void_purple").id)
+        assertEquals("emerald", ThemeRegistry.getById("emerald").id)
+        assertEquals("paper", ThemeRegistry.getById("paper").id)
+    }
+
+    @Test
+    fun resolveDarkCoreFollowsModeAndSystem() {
+        val dark = ThemeRegistry.resolve("dark_core", AppTheme.DARK, systemDark = false)
+        assertTrue(dark.isDark)
+        assertFalse(dark.legacyLight)
+
+        val light = ThemeRegistry.resolve("dark_core", AppTheme.LIGHT, systemDark = true)
+        assertFalse(light.isDark)
+        assertTrue(light.legacyLight)
+
+        val systemDark = ThemeRegistry.resolve("dark_core", AppTheme.SYSTEM, systemDark = true)
+        assertTrue(systemDark.isDark)
+        assertFalse(systemDark.legacyLight)
+
+        val systemLight = ThemeRegistry.resolve("dark_core", AppTheme.SYSTEM, systemDark = false)
+        assertFalse(systemLight.isDark)
+        assertTrue(systemLight.legacyLight)
+    }
+
+    @Test
+    fun resolveDarkCoreNullAndUnknownBehaveLikeDarkCore() {
+        val fromNull = ThemeRegistry.resolve(null, AppTheme.LIGHT, systemDark = true)
+        assertEquals("dark_core", fromNull.id)
+        assertTrue(fromNull.legacyLight)
+
+        val fromUnknown = ThemeRegistry.resolve("mystery", AppTheme.DARK, systemDark = true)
+        assertEquals("dark_core", fromUnknown.id)
+        assertTrue(fromUnknown.isDark)
+    }
+
+    @Test
+    fun resolveNamedPresetsIgnoreMode() {
+        for (mode in AppTheme.entries) {
+            for (systemDark in listOf(true, false)) {
+                val voidPurple = ThemeRegistry.resolve("void_purple", mode, systemDark)
+                assertEquals("void_purple", voidPurple.id)
+                assertTrue(voidPurple.isDark)
+                assertFalse(voidPurple.legacyLight)
+
+                val emerald = ThemeRegistry.resolve("emerald", mode, systemDark)
+                assertEquals("emerald", emerald.id)
+                assertTrue(emerald.isDark)
+                assertFalse(emerald.legacyLight)
+
+                val paper = ThemeRegistry.resolve("paper", mode, systemDark)
+                assertEquals("paper", paper.id)
+                assertFalse(paper.isDark)
+                assertFalse(paper.legacyLight)
+            }
+        }
+    }
+
+    @Test
+    fun scaleMappingMatchesTheEngineContract() {
+        assertEquals(1f, shapeScaleFor(ThemeShapePreference.DEFAULT), 0f)
+        assertEquals(1.3f, shapeScaleFor(ThemeShapePreference.ROUNDED), 0f)
+        assertEquals(0.45f, shapeScaleFor(ThemeShapePreference.SHARP), 0f)
+
+        assertEquals(0.85f, spacingScaleFor(ThemeDensityPreference.COMPACT), 0f)
+        assertEquals(1f, spacingScaleFor(ThemeDensityPreference.STANDARD), 0f)
+        assertEquals(1.15f, spacingScaleFor(ThemeDensityPreference.COMFORTABLE), 0f)
+
+        // Object-member delegates agree with the top-level functions.
+        assertEquals(1.3f, ThemeRegistry.shapeScaleFor(ThemeShapePreference.ROUNDED), 0f)
+        assertEquals(0.85f, ThemeRegistry.spacingScaleFor(ThemeDensityPreference.COMPACT), 0f)
+    }
+
+    @Test
+    fun resolveAppliesScalesAndDefaultsToUnscaled() {
+        val scaled = ThemeRegistry.resolve(
+            presetId = "emerald",
+            mode = AppTheme.DARK,
+            systemDark = true,
+            shape = ThemeShapePreference.SHARP,
+            density = ThemeDensityPreference.COMFORTABLE
+        )
+        assertEquals(0.45f, scaled.shapeScale, 0f)
+        assertEquals(1.15f, scaled.spacingScale, 0f)
+
+        val defaulted = ThemeRegistry.resolve("paper", AppTheme.LIGHT, systemDark = false)
+        assertEquals(1f, defaulted.shapeScale, 0f)
+        assertEquals(1f, defaulted.spacingScale, 0f)
+    }
+}

@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +46,8 @@ import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.FirebaseRemoteConfigManager
 import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
-import com.exapps.mangaworld.domain.model.AppTheme
+import com.exapps.mangaworld.domain.model.ThemeDensityPreference
+import com.exapps.mangaworld.domain.model.ThemeShapePreference
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.presentation.dialog.UpdateGateHost
 import com.exapps.mangaworld.presentation.navigation.*
@@ -175,11 +177,30 @@ private fun MangaApp(
     val settings by settingsRepo.getAppSettings().collectAsStateWithLifecycle(
         initialValue = com.exapps.mangaworld.domain.model.AppSettings()
     )
-    val isDark = when (settings.theme) {
-        AppTheme.DARK -> true
-        AppTheme.LIGHT -> false
-        AppTheme.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
-    }
+    val systemDark = isSystemInDarkTheme()
+    // Theme engine: the registry resolves preset + mode + custom accent +
+    // shape/density scales to one config. Android 12+ dynamic colours apply
+    // ONLY to an untouched DarkCore (default preset, no custom accent,
+    // default shape/density) — any explicit preset or customisation fully
+    // overrides them. Handled inside the theme layer: [useLegacyDynamic]
+    // is passed as `useDynamicColors` to the single MangaWorldTheme call
+    // site below, so toggling it never flips a composition branch.
+    val themeConfig = ThemeRegistry.resolve(
+        settings.themePresetId,
+        settings.theme,
+        systemDark,
+        settings.customAccentArgb,
+        settings.themeShape,
+        settings.themeDensity
+    )
+    val useLegacyDynamic = settings.themePresetId == "dark_core" &&
+        settings.useDynamicColors &&
+        settings.customAccentArgb == null &&
+        settings.themeShape == ThemeShapePreference.DEFAULT &&
+        settings.themeDensity == ThemeDensityPreference.STANDARD
+    // themeConfig.isDark is always correct here: DarkCore's dark/light
+    // frames carry isDark by mode, and dynamic colours (applied inside
+    // MangaWorldTheme) do not change dark/light.
 
     // System-bar icon polarity is set in MangaWorldContent, where route
     // awareness lets the black reader canvas force light icons (see there).
@@ -229,7 +250,11 @@ private fun MangaApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    MangaWorldTheme(darkTheme = isDark, useDynamicColors = settings.useDynamicColors) {
+    // Single MangaWorldTheme call site: dynamic-colour handling lives
+    // inside the theme layer (see the config overload in Theme.kt), so
+    // crossing the useLegacyDynamic predicate never disposes/recomposes
+    // this subtree and resets its remember state.
+    MangaWorldTheme(config = themeConfig, useDynamicColors = useLegacyDynamic) {
         CompositionLocalProvider(
             LocalLayoutDirection provides if (settings.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
         ) {
@@ -370,7 +395,7 @@ private fun MangaApp(
                         deepLinkIntents = deepLinkIntents,
                         googleSignInClient = googleSignInClient,
                         setFacebookCallbackManager = setFacebookCallbackManager,
-                        isDark = isDark,
+                        isDark = themeConfig.isDark,
                         isSignedIn = userIsLoggedIn
                     )
                 }

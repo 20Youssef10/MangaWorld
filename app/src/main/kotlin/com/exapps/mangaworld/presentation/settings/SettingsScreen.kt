@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -16,6 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -23,15 +28,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.components.GradientDivider
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.ThemeRegistry
+import com.exapps.mangaworld.presentation.theme.customisation.ThemeViewModel
 import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
 import com.exapps.mangaworld.presentation.utils.normalizeBlacklistInput
 
 @Composable
 fun SettingsScreen(
     onOpenDiagnostics: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel()
+    viewModel: SettingsViewModel = hiltViewModel(),
+    themeViewModel: ThemeViewModel = hiltViewModel()
 ) {
     val app by viewModel.appSettings.collectAsStateWithLifecycle()
+    val themePrefs by themeViewModel.preferences.collectAsStateWithLifecycle()
     val reader by viewModel.readerSettings.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.imageCacheSizeBytes.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
@@ -57,40 +68,269 @@ fun SettingsScreen(
 
         // ── Appearance ────────────────────────────────────────────────────────
         SettingsSection(stringResource(R.string.appearance)) {
-            SettingsItem(
-                icon = Icons.Filled.Palette, title = stringResource(R.string.theme),
-                subtitle = stringResource(app.theme.labelRes)
+            // A stored id the registry no longer knows resolves to DarkCore,
+            // so it must not count as an explicit preset here (mode row and
+            // dynamic colours stay available; no card is selected below).
+            val presetKnown = remember(themePrefs.selectedThemeId) {
+                ThemeRegistry.presets.any { it.id == themePrefs.selectedThemeId }
+            }
+            val explicitPreset = presetKnown && themePrefs.usesExplicitPreset
+            // Preset picker (theme engine): the four catalogue presets as
+            // swatch cards. An explicit preset fixes dark/light, so the mode
+            // dropdown and dynamic colours below only apply to DarkCore.
+            Text(
+                stringResource(R.string.theme),
+                style = MaterialTheme.typography.labelLarge,
+                color = MangaColors.Cyan,
+                modifier = Modifier.padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.lg, bottom = Spacing.sm)
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.xl, vertical = Spacing.md),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md)
             ) {
-                var expanded by remember { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { expanded = true }) {
-                        Text(stringResource(app.theme.labelRes), color = MangaColors.Cyan)
-                        Icon(Icons.Filled.ArrowDropDown, null, tint = MangaColors.Cyan)
-                    }
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
-                        modifier = Modifier.background(MangaColors.SurfaceContainer)) {
-                        AppTheme.entries.forEach { theme ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(theme.labelRes), color = MangaColors.OnSurface) },
-                                onClick = { viewModel.setTheme(theme); expanded = false },
-                                leadingIcon = {
-                                    if (theme == app.theme)
-                                        Icon(Icons.Filled.Check, null, tint = MangaColors.Primary)
-                                }
+                ThemeRegistry.presets.forEach { preset ->
+                    val selected = preset.id == themePrefs.selectedThemeId
+                    Column(
+                        Modifier
+                            .width(148.dp)
+                            .selectable(selected = selected, role = Role.RadioButton) {
+                                themeViewModel.selectPreset(preset.id)
+                            }
+                            .background(preset.themeColors.Surface, RoundedCornerShape(MangaCorner.xl))
+                            .border(
+                                if (selected) BorderStroke(2.dp, MangaColors.Primary)
+                                else BorderStroke(1.dp, MangaColors.OutlineVariant),
+                                RoundedCornerShape(MangaCorner.xl)
                             )
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .background(
+                                    preset.themeColors.Background,
+                                    RoundedCornerShape(topStart = MangaCorner.xl, topEnd = MangaCorner.xl)
+                                )
+                        ) {
+                            Row(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = Spacing.md),
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                            ) {
+                                listOf(preset.accents.primary, preset.accents.secondary, preset.accents.tertiary).forEach { dot ->
+                                    Box(Modifier.size(18.dp).background(dot, CircleShape))
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(end = Spacing.md)
+                                    .size(width = 28.dp, height = 18.dp)
+                                    .background(preset.themeColors.SurfaceContainer, RoundedCornerShape(MangaCorner.sm))
+                            )
+                            if (selected) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MangaColors.Primary,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(Spacing.sm)
+                                        .size(18.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            stringResource(preset.nameRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MangaColors.OnSurface,
+                            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.md)
+                        )
+                    }
+                }
+            }
+            GradientDivider(Modifier.padding(horizontal = Spacing.xl))
+            if (!explicitPreset) {
+                SettingsItem(
+                    icon = Icons.Filled.Palette, title = stringResource(R.string.theme),
+                    subtitle = stringResource(themePrefs.mode.labelRes)
+                ) {
+                    var expanded by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton(onClick = { expanded = true }) {
+                            Text(stringResource(themePrefs.mode.labelRes), color = MangaColors.Cyan)
+                            Icon(Icons.Filled.ArrowDropDown, null, tint = MangaColors.Cyan)
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
+                            modifier = Modifier.background(MangaColors.SurfaceContainer)) {
+                            AppTheme.entries.forEach { theme ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(theme.labelRes), color = MangaColors.OnSurface) },
+                                    onClick = { themeViewModel.setMode(theme); expanded = false },
+                                    leadingIcon = {
+                                        if (theme == themePrefs.mode)
+                                            Icon(Icons.Filled.Check, null, tint = MangaColors.Primary)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                GradientDivider(Modifier.padding(horizontal = Spacing.xl))
+            }
+            SwitchItem(
+                icon = Icons.Filled.ColorLens,
+                title = stringResource(R.string.settings_dynamic_colors),
+                subtitle = if (explicitPreset) stringResource(R.string.theme_dynamic_preset_note)
+                else stringResource(R.string.system_color_match),
+                checked = themePrefs.useDynamicColors,
+                onCheckedChange = themeViewModel::setDynamicColors,
+                enabled = !explicitPreset
+            )
+            GradientDivider(Modifier.padding(horizontal = Spacing.xl))
+            // Custom accent: "Default" (preset accent) + six curated swatches.
+            // The engine guarantees on-primary contrast for any pick, so these
+            // palette literals need no local contrast handling.
+            Text(
+                stringResource(R.string.theme_custom_accent),
+                style = MaterialTheme.typography.labelLarge,
+                color = MangaColors.Cyan,
+                modifier = Modifier.padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.lg, bottom = Spacing.sm)
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.xl, vertical = Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+            ) {
+                val defaultSelected = themePrefs.customAccentArgb == null
+                val defaultLabel = stringResource(R.string.theme_accent_default)
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .selectable(selected = defaultSelected, role = Role.RadioButton) {
+                            themeViewModel.setCustomAccent(null)
+                        }
+                        .semantics { contentDescription = defaultLabel },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .background(MangaColors.OutlineVariant, CircleShape)
+                            .border(
+                                if (defaultSelected) 2.dp else 0.dp,
+                                if (defaultSelected) Color.White else Color.Transparent,
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (defaultSelected) {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                val accentOptions = listOf(
+                    0xFF7C4DFFL to R.string.theme_accent_violet,
+                    0xFF047857L to R.string.theme_accent_emerald,
+                    0xFF0277BDL to R.string.theme_accent_ocean,
+                    0xFFAD1457L to R.string.theme_accent_rose,
+                    0xFFC62828L to R.string.theme_accent_crimson,
+                    0xFF8D6E00L to R.string.theme_accent_amber
+                )
+                accentOptions.forEach { (argb, labelRes) ->
+                    val accentSelected = themePrefs.customAccentArgb == argb
+                    val accentLabel = stringResource(labelRes)
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .selectable(selected = accentSelected, role = Role.RadioButton) {
+                                themeViewModel.setCustomAccent(argb)
+                            }
+                            .semantics { contentDescription = accentLabel },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .background(Color(argb.toInt()), CircleShape)
+                                .border(
+                                    if (accentSelected) 2.dp else 0.dp,
+                                    if (accentSelected) Color.White else Color.Transparent,
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (accentSelected) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
             }
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SwitchItem(
-                icon = Icons.Filled.ColorLens,
-                title = stringResource(R.string.settings_dynamic_colors),
-                subtitle = stringResource(R.string.system_color_match),
-                checked = app.useDynamicColors,
-                onCheckedChange = viewModel::setDynamicColors
+            Spacer(Modifier.height(Spacing.sm))
+            GradientDivider(Modifier.padding(horizontal = Spacing.xl))
+            // Shape + density (engine scales; chips follow the active scheme).
+            Text(
+                stringResource(R.string.theme_shape),
+                style = MaterialTheme.typography.labelLarge,
+                color = MangaColors.Cyan,
+                modifier = Modifier.padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.lg, bottom = Spacing.sm)
             )
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.xl, vertical = Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+            ) {
+                val shapeOptions = listOf(
+                    ThemeShapePreference.DEFAULT to R.string.theme_shape_default,
+                    ThemeShapePreference.ROUNDED to R.string.theme_shape_rounded,
+                    ThemeShapePreference.SHARP to R.string.theme_shape_sharp
+                )
+                shapeOptions.forEach { (shape, labelRes) ->
+                    FilterChip(
+                        selected = themePrefs.shape == shape,
+                        onClick = { themeViewModel.setShape(shape) },
+                        label = { Text(stringResource(labelRes)) }
+                    )
+                }
+            }
+            GradientDivider(Modifier.padding(horizontal = Spacing.xl))
+            Text(
+                stringResource(R.string.theme_density),
+                style = MaterialTheme.typography.labelLarge,
+                color = MangaColors.Cyan,
+                modifier = Modifier.padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.lg, bottom = Spacing.sm)
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = Spacing.xl, vertical = Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+            ) {
+                val densityOptions = listOf(
+                    ThemeDensityPreference.COMPACT to R.string.theme_density_compact,
+                    ThemeDensityPreference.STANDARD to R.string.theme_density_standard,
+                    ThemeDensityPreference.COMFORTABLE to R.string.theme_density_comfortable
+                )
+                densityOptions.forEach { (density, labelRes) ->
+                    FilterChip(
+                        selected = themePrefs.density == density,
+                        onClick = { themeViewModel.setDensity(density) },
+                        label = { Text(stringResource(labelRes)) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(Spacing.sm))
+            GradientDivider(Modifier.padding(horizontal = Spacing.xl))
             SwitchItem(
                 icon = Icons.Filled.Star,
                 title = stringResource(R.string.home_section_featured),
@@ -565,12 +805,14 @@ private fun SwitchItem(
     title: String,
     subtitle: String? = null,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
 ) {
     SettingsItem(icon = icon, title = title, subtitle = subtitle) {
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = MangaColors.Primary,

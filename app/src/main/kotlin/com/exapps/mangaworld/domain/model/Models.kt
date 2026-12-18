@@ -299,6 +299,20 @@ enum class AppTheme(@StringRes val labelRes: Int) {
     SYSTEM(R.string.theme_system)
 }
 
+/** Theme corner-shape preference, persisted by [name]. Device-local (see [AppSettings]). */
+enum class ThemeShapePreference {
+    DEFAULT,
+    ROUNDED,
+    SHARP
+}
+
+/** Theme spacing/density preference, persisted by [name]. Device-local (see [AppSettings]). */
+enum class ThemeDensityPreference {
+    COMPACT,
+    STANDARD,
+    COMFORTABLE
+}
+
 /** Home shelves in display order (personalisation: visibility + ordering). */
 enum class HomeShelf(@StringRes val labelRes: Int) {
     FEATURED(R.string.home_section_featured),
@@ -318,6 +332,15 @@ data class AppSettings(
     val enabledSources: Set<String> = BuiltinSourceIds.ALL,
     val onboardingCompleted: Boolean = false,
     val useDynamicColors: Boolean = true,
+    /**
+     * Theme customisation — DEVICE-LOCAL: not Firestore-synced (no push-map
+     * or rules change) and backup-additive (local backup only, schema v4;
+     * an old backup restores these to their defaults).
+     */
+    val themePresetId: String = "dark_core",
+    val customAccentArgb: Long? = null,
+    val themeShape: ThemeShapePreference = ThemeShapePreference.DEFAULT,
+    val themeDensity: ThemeDensityPreference = ThemeDensityPreference.STANDARD,
     val biometricLockEnabled: Boolean = false,
     val secureReaderEnabled: Boolean = false,
     val notificationDeliveryMode: NotificationDeliveryMode = NotificationDeliveryMode.INSTANT,

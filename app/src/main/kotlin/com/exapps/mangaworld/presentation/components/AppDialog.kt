@@ -1,6 +1,5 @@
 package com.exapps.mangaworld.presentation.components
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -9,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import com.exapps.mangaworld.presentation.theme.LocalComponentTokens
 import com.exapps.mangaworld.presentation.theme.MangaColors
 
 /**
@@ -49,7 +48,8 @@ fun AppDialog(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
         containerColor = MangaColors.Surface,
-        shape = RoundedCornerShape(16.dp),
+        // Component token (16.dp at shape scale 1 — the previous literal).
+        shape = LocalComponentTokens.current.dialogShape,
         title = {
             Text(
                 title,

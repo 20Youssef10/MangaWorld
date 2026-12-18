@@ -8,6 +8,10 @@ import androidx.glance.GlanceTheme
 import androidx.glance.color.ColorProviders
 import androidx.glance.color.colorProviders
 import androidx.glance.unit.ColorProvider
+import com.exapps.mangaworld.presentation.theme.BrandPalette
+import com.exapps.mangaworld.presentation.theme.DarkThemeColors
+import com.exapps.mangaworld.presentation.theme.LightThemeColors
+import com.exapps.mangaworld.presentation.theme.presets.LegacyLightColorScheme
 
 /**
  * MangaWorld brand palette — mirrors the in-app theme tokens
@@ -21,30 +25,35 @@ import androidx.glance.unit.ColorProvider
  * and only flex with WidgetTheme (system/light/dark/monochrome) chosen in settings.
  */
 private object MangaColors {
-    // Brand accents — identical to the in-app MangaColors accents.
-    val Primary = Color(0xFF7C4DFF)
-    val PrimaryDim = Color(0xFF4F00D0)
-    val GlowPurple = Color(0x4D7C4DFF)
+    // Brand accents — referenced from BrandPalette (the single plain-val
+    // source of truth) instead of duplicated hex literals. Glance widgets
+    // cannot read CompositionLocals, so widgets intentionally stay on the
+    // DarkCore brand frame: theme presets and custom accents in the app
+    // do NOT recolour widgets (see theme-engine audit, 2026-12-18).
+    val Primary = BrandPalette.Primary
+    val PrimaryDim = BrandPalette.PrimaryDim
+    val GlowPurple = BrandPalette.GlowPurple
+    val Error = BrandPalette.Error
 
-    // Dark theme surfaces — app DarkThemeColors roles.
-    val DarkBackground = Color(0xFF0F0F17)
-    val DarkSurface = Color(0xFF13131B)
-    val DarkSurfaceVariant = Color(0xFF1A1A26)
+    // Dark theme surfaces — app DarkThemeColors roles (same values).
+    val DarkBackground = DarkThemeColors.Background
+    val DarkSurface = DarkThemeColors.Surface
+    val DarkSurfaceVariant = DarkThemeColors.SurfaceContainer
     val DarkOutline = GlowPurple // faint brand hairline border around cards
-    val DarkOnSurface = Color(0xFFE4E1ED)
-    val DarkOnSurfaceVariant = Color(0xFF9494B8)
+    val DarkOnSurface = DarkThemeColors.OnSurface
+    val DarkOnSurfaceVariant = DarkThemeColors.OnSurfaceVariant
 
-    // Light theme surfaces — app LightThemeColors roles + light scheme primary.
-    val LightPrimary = Color(0xFF6833EA)
-    val LightPrimaryContainer = Color(0xFFEDE7FF)
-    val LightOnPrimaryContainer = Color(0xFF20005F)
-    val LightBackground = Color(0xFFFBF8FF)
-    val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceVariant = Color(0xFFF4F0FA)
-    val LightOutline = Color(0xFFCAC4D0)
-    val LightOnSurface = Color(0xFF1C1B1F)
-    val LightOnSurfaceVariant = Color(0xFF49454F)
-    val LightError = Color(0xFFBA1A1A)
+    // Light theme surfaces — app LightThemeColors roles + light scheme roles.
+    val LightPrimary = LegacyLightColorScheme.primary
+    val LightPrimaryContainer = LegacyLightColorScheme.primaryContainer
+    val LightOnPrimaryContainer = LegacyLightColorScheme.onPrimaryContainer
+    val LightBackground = LightThemeColors.Background
+    val LightSurface = LightThemeColors.Surface
+    val LightSurfaceVariant = LightThemeColors.SurfaceContainer
+    val LightOutline = Color(0xFFCAC4D0) // pre-contrast-fix outline, kept: no current token equals it and light widgets already shipped with it
+    val LightOnSurface = LightThemeColors.OnSurface
+    val LightOnSurfaceVariant = LightThemeColors.OnSurfaceVariant
+    val LightError = LegacyLightColorScheme.error
 
     // Monochrome — pure grayscale, brand accent swapped for a near-white accent
     // so the "أحادي اللون" preview swatch (grey pill) in the mock is honored.
@@ -84,7 +93,7 @@ private fun darkPalette(accent: Color = MangaColors.Primary) = WidgetPalette(
     surfaceVariant = MangaColors.DarkSurfaceVariant,
     onSurfaceVariant = MangaColors.DarkOnSurfaceVariant,
     outline = MangaColors.DarkOutline,
-    error = Color(0xFFCF6679),
+    error = MangaColors.Error,
     onError = Color.White
 )
 
@@ -116,7 +125,7 @@ private fun monochromePalette() = WidgetPalette(
     surfaceVariant = MangaColors.MonoSurfaceVariant,
     onSurfaceVariant = MangaColors.MonoOnSurfaceVariant,
     outline = Color(0x33FFFFFF),
-    error = Color(0xFFCF6679),
+    error = MangaColors.Error,
     onError = Color.Black
 )
 

@@ -92,6 +92,16 @@ interface SettingsRepository {
     suspend fun toggleSource(sourceId: String, enabled: Boolean)
     suspend fun setEnabledSources(sourceIds: Set<String>)
     suspend fun setDynamicColors(enabled: Boolean)
+
+    /**
+     * Theme customisation setters — DEVICE-LOCAL: never Firestore-synced
+     * (no push-map/rules change) and never routed through a sync push;
+     * local backup only.
+     */
+    suspend fun setThemePreset(presetId: String)
+    suspend fun setCustomAccent(argb: Long?)
+    suspend fun setThemeShape(pref: ThemeShapePreference)
+    suspend fun setThemeDensity(pref: ThemeDensityPreference)
     suspend fun setBiometricLock(enabled: Boolean)
     suspend fun setSecureReader(enabled: Boolean)
     suspend fun setNotificationDeliveryMode(mode: NotificationDeliveryMode)

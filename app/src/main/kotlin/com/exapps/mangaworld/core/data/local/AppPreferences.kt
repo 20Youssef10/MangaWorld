@@ -35,6 +35,11 @@ class AppPreferences @Inject constructor(
         val KEY_NOTIFY_FOLLOWERS = booleanPreferencesKey("notifications_followers")
         val KEY_ENABLED_SOURCES = stringPreferencesKey("enabled_sources")
         val KEY_DYNAMIC_COLORS = booleanPreferencesKey("dynamic_colors")
+        // Theme customisation (device-local: never Firestore-synced).
+        val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
+        val KEY_CUSTOM_ACCENT = longPreferencesKey("theme_custom_accent")
+        val KEY_THEME_SHAPE = stringPreferencesKey("theme_shape")
+        val KEY_THEME_DENSITY = stringPreferencesKey("theme_density")
         val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
         val KEY_SECURE_READER = booleanPreferencesKey("secure_reader")
         val KEY_NOTIFICATION_MODE = stringPreferencesKey("notification_mode")
@@ -138,6 +143,18 @@ class AppPreferences @Inject constructor(
                     ?: com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL,
                 onboardingCompleted = prefs[KEY_ONBOARDING_DONE] ?: false,
                 useDynamicColors = prefs[KEY_DYNAMIC_COLORS] ?: true,
+                // Any stored preset string passes through as-is (blank
+                // excepted); the theme registry resolves unknown ids to
+                // dark_core. No validation here beyond blank -> default.
+                themePresetId = prefs[KEY_THEME_PRESET]
+                    ?.takeIf { it.isNotBlank() } ?: "dark_core",
+                customAccentArgb = prefs[KEY_CUSTOM_ACCENT],
+                themeShape = prefs[KEY_THEME_SHAPE]
+                    ?.let { name -> ThemeShapePreference.entries.firstOrNull { it.name == name } }
+                    ?: ThemeShapePreference.DEFAULT,
+                themeDensity = prefs[KEY_THEME_DENSITY]
+                    ?.let { name -> ThemeDensityPreference.entries.firstOrNull { it.name == name } }
+                    ?: ThemeDensityPreference.STANDARD,
                 biometricLockEnabled = prefs[KEY_BIOMETRIC_LOCK] ?: false,
                 secureReaderEnabled = prefs[KEY_SECURE_READER] ?: false,
                 notificationDeliveryMode = prefs[KEY_NOTIFICATION_MODE]
@@ -268,6 +285,20 @@ class AppPreferences @Inject constructor(
 
     suspend fun setDynamicColors(v: Boolean) =
         dataStore.edit { it[KEY_DYNAMIC_COLORS] = v }
+
+    suspend fun setThemePreset(presetId: String) =
+        dataStore.edit { it[KEY_THEME_PRESET] = presetId.trim().ifBlank { "dark_core" } }
+
+    suspend fun setCustomAccent(argb: Long?) =
+        dataStore.edit { prefs ->
+            if (argb == null) prefs.remove(KEY_CUSTOM_ACCENT) else prefs[KEY_CUSTOM_ACCENT] = argb
+        }
+
+    suspend fun setThemeShape(pref: ThemeShapePreference) =
+        dataStore.edit { it[KEY_THEME_SHAPE] = pref.name }
+
+    suspend fun setThemeDensity(pref: ThemeDensityPreference) =
+        dataStore.edit { it[KEY_THEME_DENSITY] = pref.name }
 
     suspend fun setBiometricLock(v: Boolean) =
         dataStore.edit { it[KEY_BIOMETRIC_LOCK] = v }
@@ -718,6 +749,13 @@ internal fun MutablePreferences.removeAccountScopedSettings() {
     remove(AppPreferences.KEY_THEME)
     remove(AppPreferences.KEY_ENABLED_SOURCES)
     remove(AppPreferences.KEY_DYNAMIC_COLORS)
+    // Theme customisation (device-local, never synced) resets with the
+    // theme keys above: the incoming account starts from the defaults
+    // (dark_core / no custom accent / DEFAULT shape / STANDARD density).
+    remove(AppPreferences.KEY_THEME_PRESET)
+    remove(AppPreferences.KEY_CUSTOM_ACCENT)
+    remove(AppPreferences.KEY_THEME_SHAPE)
+    remove(AppPreferences.KEY_THEME_DENSITY)
     remove(AppPreferences.KEY_NOTIFICATION_MODE)
     remove(AppPreferences.KEY_AUTO_CLEANUP)
     remove(AppPreferences.KEY_CLEANUP_HOURS)
