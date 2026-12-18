@@ -39,7 +39,8 @@ data class OnboardingPage(
     val subtitleText: String? = null
 )
 
-val onboardingPages = listOf(
+@Composable
+fun onboardingPages(): List<OnboardingPage> = listOf(
     OnboardingPage(
         icon = Icons.Filled.MenuBook,
         iconTint = MangaColors.PrimaryLight,
@@ -73,9 +74,10 @@ val onboardingPages = listOf(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
-    val pagerState = rememberPagerState { onboardingPages.size }
+    val pages = onboardingPages()
+    val pagerState = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
-    val isLast = pagerState.currentPage == onboardingPages.size - 1
+    val isLast = pagerState.currentPage == pages.size - 1
     val dominant = rememberDominantColor(R.mipmap.ic_launcher)
 
     Box(
@@ -100,7 +102,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                 state = pagerState,
                 modifier = Modifier.weight(1f)
             ) { page ->
-                OnboardingPageContent(onboardingPages[page])
+                OnboardingPageContent(pages[page])
             }
 
             // Dots + navigation
@@ -110,7 +112,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
             ) {
                 // Dots
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    repeat(onboardingPages.size) { i ->
+                    repeat(pages.size) { i ->
                         val active = i == pagerState.currentPage
                         Box(
                             Modifier
