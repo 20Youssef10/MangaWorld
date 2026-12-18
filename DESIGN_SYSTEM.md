@@ -148,8 +148,8 @@ untracked by convention).
   one config file + one `ThemeRegistry` entry; no screen changes.
 - **Accents are theme-driven now:** `MangaColors.Primary/Cyan/Pink/…` are
   `@Composable` getters over `LocalAccentColors` (same pattern as the
-  surface roles). Never read them outside composition — use
-  `accentColors()` captured in-body, and `BrandPalette` (plain vals, exact
+  surface roles). Never read them outside composition — capture in-body,
+  and `BrandPalette` (plain vals, exact
   baseline hexes) from non-composable contexts (schemes, tests, widgets).
   `Spacing`/`MangaCorner` likewise scale via `LocalThemeScaling`
   (`themeDensity`/`themeShape` preferences; `pill` unscaled).
@@ -159,12 +159,14 @@ untracked by convention).
   dark/light and fully override Material You dynamic colours (dynamic
   applies only to an untouched DarkCore). Custom accent overrides primary
   and derives an AA `primaryLight`/`onPrimary` pair automatically.
-- **Persistence:** device-local DataStore keys in `AppPreferences`
+- **Persistence:** DataStore keys in `AppPreferences`
   (`theme_preset`, `theme_custom_accent`, `theme_shape`, `theme_density`),
   exposed via `ThemeRepository`/`ThemeViewModel`
-  (`presentation/theme/customisation/`). **Not** Firestore-synced (push map
-  and rules `hasOnly` untouched by design); backup-additive in
-  `LocalBackupManager` schema v4 (old backups parse to DarkCore defaults).
+  (`presentation/theme/customisation/`). Roams via Firestore sync (push
+  map + fingerprint + `validUserSyncDoc` clauses; ruleset `d0cdde0b…`,
+  rollback `75fc16d9…`) with deferred propagation (next snapshot push);
+  backup-additive in `LocalBackupManager` schema v4 (old backups parse to
+  DarkCore defaults).
 - **Settings UI:** preset cards with live swatches (tap = apply), mode
   dropdown (DarkCore only), dynamic-colours switch (DarkCore only), custom
   accent swatches, shape/density chips. Widgets (`WidgetTheme.kt`) stay

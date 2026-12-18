@@ -299,14 +299,14 @@ enum class AppTheme(@StringRes val labelRes: Int) {
     SYSTEM(R.string.theme_system)
 }
 
-/** Theme corner-shape preference, persisted by [name]. Device-local (see [AppSettings]). */
+/** Theme corner-shape preference, persisted by [name]. Roams via cloud sync (see [AppSettings]). */
 enum class ThemeShapePreference {
     DEFAULT,
     ROUNDED,
     SHARP
 }
 
-/** Theme spacing/density preference, persisted by [name]. Device-local (see [AppSettings]). */
+/** Theme spacing/density preference, persisted by [name]. Roams via cloud sync (see [AppSettings]). */
 enum class ThemeDensityPreference {
     COMPACT,
     STANDARD,
@@ -333,9 +333,11 @@ data class AppSettings(
     val onboardingCompleted: Boolean = false,
     val useDynamicColors: Boolean = true,
     /**
-     * Theme customisation — DEVICE-LOCAL: not Firestore-synced (no push-map
-     * or rules change) and backup-additive (local backup only, schema v4;
-     * an old backup restores these to their defaults).
+     * Theme customisation — roams via Firestore sync (push map +
+     * `validUserSyncDoc` clauses, ruleset `d0cdde0b…`) and is
+     * backup-additive (schema v4; an old backup restores these to their
+     * defaults). Writes are local-first; roaming converges on the next
+     * snapshot push (deferred, not immediate — see ThemeViewModel).
      */
     val themePresetId: String = "dark_core",
     val customAccentArgb: Long? = null,

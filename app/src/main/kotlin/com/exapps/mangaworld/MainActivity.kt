@@ -193,11 +193,16 @@ private fun MangaApp(
         settings.themeShape,
         settings.themeDensity
     )
-    val useLegacyDynamic = themeConfig.id == "dark_core" &&
-        settings.useDynamicColors &&
-        settings.customAccentArgb == null &&
-        settings.themeShape == ThemeShapePreference.DEFAULT &&
-        settings.themeDensity == ThemeDensityPreference.STANDARD
+    // [ThemeRegistry.dynamicColorsAvailable] is the single predicate for
+    // "dynamic colours may apply" (untouched DarkCore only); the user's
+    // own dynamic-colours toggle gates it here.
+    val useLegacyDynamic = settings.useDynamicColors &&
+        ThemeRegistry.dynamicColorsAvailable(
+            settings.themePresetId,
+            settings.customAccentArgb,
+            settings.themeShape,
+            settings.themeDensity
+        )
     // themeConfig.isDark is always correct here: DarkCore's dark/light
     // frames carry isDark by mode, and dynamic colours (applied inside
     // MangaWorldTheme) do not change dark/light.

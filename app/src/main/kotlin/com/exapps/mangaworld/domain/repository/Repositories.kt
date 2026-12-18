@@ -94,9 +94,10 @@ interface SettingsRepository {
     suspend fun setDynamicColors(enabled: Boolean)
 
     /**
-     * Theme customisation setters — DEVICE-LOCAL: never Firestore-synced
-     * (no push-map/rules change) and never routed through a sync push;
-     * local backup only.
+     * Theme customisation setters — local writes that roam via the sync
+     * snapshot push (push map + rules allow-listed) and local backup.
+     * Setters never push themselves; propagation is deferred to the next
+     * snapshot push (fingerprint-gated).
      */
     suspend fun setThemePreset(presetId: String)
     suspend fun setCustomAccent(argb: Long?)

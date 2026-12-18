@@ -11,14 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -123,42 +115,6 @@ fun Modifier.glowHalo(
                 colors = listOf(color.copy(alpha = intensity), Color.Transparent),
                 center = Offset(size.width * 0.5f, size.height * 0.5f),
                 radius = maxOf(size.width, size.height) * 0.9f
-            ),
-            cornerRadius = CornerRadius(radius, radius)
-        )
-    }
-}
-
-/**
- * Breathing glow for hero surfaces (featured card, read-now button). The pulse is
- * slow and subtle so it reads as ambient light rather than animation noise.
- */
-fun Modifier.pulsingGlow(
-    cornerRadius: Dp,
-    glowColors: List<Color>
-): Modifier = composed {
-    require(glowColors.isNotEmpty()) { "pulsingGlow requires at least one glow color" }
-    val transition = rememberInfiniteTransition(label = "glass_pulse")
-    val phase by transition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glass_pulse_phase"
-    )
-    this.drawBehind {
-        val radius = cornerRadius.toPx()
-        drawRoundRect(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    glowColors.first().copy(alpha = 0.20f * phase),
-                    glowColors.last().copy(alpha = 0.08f * phase),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.75f, size.height * 0.15f),
-                radius = maxOf(size.width, size.height) * 1.2f
             ),
             cornerRadius = CornerRadius(radius, radius)
         )

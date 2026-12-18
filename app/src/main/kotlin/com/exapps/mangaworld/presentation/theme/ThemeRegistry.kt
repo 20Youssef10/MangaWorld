@@ -58,9 +58,35 @@ object ThemeRegistry {
         PaperConfig
     )
 
-    /** Catalogue config by id; unknown/`null` → DarkCore (dark frame). */
-    fun getById(id: String?): AppThemeConfig =
-        presets.firstOrNull { it.id == id } ?: DarkCoreConfig
+    /**
+     * Catalogue config by id, resolved through [resolve] so there is exactly
+     * one id → frame mapping in the codebase: `dark_core`/unknown/`null` →
+     * the DarkCore dark frame, every other preset → its own frame. For known
+     * ids the result is value-equal to the [presets] entry (default scales,
+     * no custom accent — [AppThemeConfig.withCustomAccent] with `null`
+     * returns the receiver unchanged).
+     */
+    fun getById(id: String?): AppThemeConfig = resolve(id, AppTheme.DARK, systemDark = true)
+
+    /**
+     * Whether Material You dynamic colours may apply for the given persisted
+     * settings. Dynamic colours apply ONLY to an untouched DarkCore — the
+     * default preset (unknown/`null` ids fall back to DarkCore via [getById]),
+     * no custom accent, and default shape/density. Any explicit preset or
+     * any customisation fully overrides them. This is the single predicate
+     * shared by `MainActivity` (the theme call site) and the settings
+     * screen's dynamic-colours switch — do not re-derive it at call sites.
+     */
+    fun dynamicColorsAvailable(
+        presetId: String?,
+        customAccentArgb: Long?,
+        shape: ThemeShapePreference,
+        density: ThemeDensityPreference
+    ): Boolean =
+        getById(presetId).id == "dark_core" &&
+            customAccentArgb == null &&
+            shape == ThemeShapePreference.DEFAULT &&
+            density == ThemeDensityPreference.STANDARD
 
     fun shapeScaleFor(shape: ThemeShapePreference): Float =
         com.exapps.mangaworld.presentation.theme.shapeScaleFor(shape)

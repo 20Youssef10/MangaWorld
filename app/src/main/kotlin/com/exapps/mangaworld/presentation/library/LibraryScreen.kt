@@ -288,7 +288,7 @@ private fun HistoryItem(item: ReadingHistoryItem, onClick: () -> Unit, onRemove:
     Row(
         modifier = Modifier.fillMaxWidth()
             .glassSurface(
-                cornerRadius = 12.dp,
+                cornerRadius = MangaCorner.xl,
                 shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = listOf(MangaColors.PrimaryLight, MangaColors.PrimaryLight),
                 baseAlpha = 0.6f,

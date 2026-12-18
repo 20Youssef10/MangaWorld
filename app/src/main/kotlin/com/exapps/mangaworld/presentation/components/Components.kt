@@ -67,14 +67,14 @@ fun MangaCard(
     Column(
         modifier = modifier
             .glassSurface(
-                cornerRadius = 12.dp,
-                shape = RoundedCornerShape(12.dp),
+                cornerRadius = MangaCorner.xl,
+                shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = MangaColors.GradientPurpleCyan,
                 // Restraint (audit Phase 3): grid cards keep a hint of the
                 // brand glow instead of the full hero treatment.
                 glowIntensity = 0.55f
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .clickable(onClickLabel = manga.title, role = Role.Button) { onClick() }
             .semantics(mergeDescendants = true) {
                 contentDescription = description
@@ -244,8 +244,8 @@ fun SourceBadge(sourceName: String, modifier: Modifier = Modifier) {
         color = MangaColors.MutedLight,
         modifier = modifier
             .glassSurface(
-                cornerRadius = 4.dp,
-                shape = RoundedCornerShape(4.dp),
+                cornerRadius = MangaCorner.xs,
+                shape = RoundedCornerShape(MangaCorner.xs),
                 glowColors = listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant),
                 baseAlpha = 0.55f,
                 glowIntensity = 0.3f

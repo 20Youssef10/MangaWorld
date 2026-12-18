@@ -35,7 +35,7 @@ class AppPreferences @Inject constructor(
         val KEY_NOTIFY_FOLLOWERS = booleanPreferencesKey("notifications_followers")
         val KEY_ENABLED_SOURCES = stringPreferencesKey("enabled_sources")
         val KEY_DYNAMIC_COLORS = booleanPreferencesKey("dynamic_colors")
-        // Theme customisation (device-local: never Firestore-synced).
+        // Theme customisation (roams via Firestore sync; reset per-account below).
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_CUSTOM_ACCENT = longPreferencesKey("theme_custom_accent")
         val KEY_THEME_SHAPE = stringPreferencesKey("theme_shape")
@@ -749,8 +749,8 @@ internal fun MutablePreferences.removeAccountScopedSettings() {
     remove(AppPreferences.KEY_THEME)
     remove(AppPreferences.KEY_ENABLED_SOURCES)
     remove(AppPreferences.KEY_DYNAMIC_COLORS)
-    // Theme customisation (device-local, never synced) resets with the
-    // theme keys above: the incoming account starts from the defaults
+    // Theme customisation resets with the theme keys above (the incoming
+    // account's own cloud doc restores its values before any push):
     // (dark_core / no custom accent / DEFAULT shape / STANDARD density).
     remove(AppPreferences.KEY_THEME_PRESET)
     remove(AppPreferences.KEY_CUSTOM_ACCENT)

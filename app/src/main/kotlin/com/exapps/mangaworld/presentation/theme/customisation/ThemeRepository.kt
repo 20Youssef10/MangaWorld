@@ -12,11 +12,12 @@ import javax.inject.Singleton
 /**
  * Thin delegate over [SettingsRepository] for theme customisation.
  *
- * Device-local by construction: every write goes to the local
- * DataStore-backed settings repository only — nothing here touches
- * `FirebaseSyncManager`, so no setter can trigger a cloud push.
- * Unchanged-value guards live in [ThemeViewModel] (the current value is
- * not available synchronously here).
+ * Every write goes to the local DataStore-backed settings repository
+ * only — nothing here touches `FirebaseSyncManager`, so no setter
+ * triggers a cloud push itself; values roam on the next snapshot push
+ * (deferred semantics, see [ThemeViewModel]). Unchanged-value guards
+ * live in [ThemeViewModel] (the current value is not available
+ * synchronously here).
  */
 @Singleton
 class ThemeRepository @Inject constructor(

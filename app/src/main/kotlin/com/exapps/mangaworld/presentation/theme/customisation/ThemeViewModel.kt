@@ -16,11 +16,12 @@ import javax.inject.Inject
 /**
  * Theme customisation view model.
  *
- * Device-local by construction: no `FirebaseSyncManager` injection and no
- * `saveAndSync`-style push — every setter writes only through
- * [ThemeRepository] to the local settings store, and [preferences] is
- * [ThemeRepository.preferences] collected into a [StateFlow]. Each setter
- * is guarded against the current [preferences] value so redundant taps
+ * No `FirebaseSyncManager` injection and no `saveAndSync`-style push —
+ * every setter writes only through [ThemeRepository] to the local
+ * settings store, and [preferences] is [ThemeRepository.preferences]
+ * collected into a [StateFlow]. Roaming converges on the next snapshot
+ * push (fingerprint-gated; deferred, not immediate). Each setter is
+ * guarded against the current [preferences] value so redundant taps
  * never write.
  */
 @HiltViewModel

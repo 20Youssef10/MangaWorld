@@ -11,6 +11,8 @@ import com.exapps.mangaworld.core.source.plugins.PluginIndexStore
 import com.exapps.mangaworld.core.source.sync.PluginSyncScheduler
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.AppTheme
+import com.exapps.mangaworld.domain.model.ThemeDensityPreference
+import com.exapps.mangaworld.domain.model.ThemeShapePreference
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -147,6 +149,55 @@ class LocalBackupManagerImportTest {
         coVerify { harness.settings.setCleanupAfterHours(1) }
         coVerify { harness.settings.updateBrightness(1f) }
         coVerify { harness.settings.updatePageSpacing(30) }
+    }
+
+    // Roaming theme customisation + shelf toggles also ride the local
+    // backup (additive schema v4): a backup carrying the keys imports them
+    // through the repository setters with the parsed values.
+    @Test
+    fun importFromThemeKeysAppliesParsedValues() {
+        val appSettings = JSONObject()
+            .put("theme", "LIGHT")
+            .put("themePresetId", "emerald")
+            .put("customAccentArgb", 0xFF00FF00L)
+            .put("themeShape", "SHARP")
+            .put("themeDensity", "COMPACT")
+            .put("showFeaturedShelf", false)
+            .put("showSuggestedShelf", true)
+            .put("showTrendingShelf", false)
+        val json = JSONObject()
+            .put("schemaVersion", 4)
+            .put("favorites", JSONArray())
+            .put("appSettings", appSettings)
+            .put("readerSettings", JSONObject())
+            .toString()
+        val harness = importBytes(json.toByteArray())
+
+        assertTrue(harness.result is LocalBackupManager.ImportResult.Success)
+        coVerify(exactly = 1) { harness.settings.setThemePreset("emerald") }
+        coVerify(exactly = 1) { harness.settings.setCustomAccent(0xFF00FF00L) }
+        coVerify(exactly = 1) { harness.settings.setThemeShape(ThemeShapePreference.SHARP) }
+        coVerify(exactly = 1) { harness.settings.setThemeDensity(ThemeDensityPreference.COMPACT) }
+        coVerify(exactly = 1) { harness.settings.setShowFeaturedShelf(false) }
+        coVerify(exactly = 1) { harness.settings.setShowSuggestedShelf(true) }
+        coVerify(exactly = 1) { harness.settings.setShowTrendingShelf(false) }
+    }
+
+    // An old backup without the theme keys parses them to their defaults
+    // (dark_core / null / DEFAULT / STANDARD, shelves shown) and importing
+    // one therefore resets customisation — the documented semantics.
+    @Test
+    fun importFromOldBackupWithoutThemeKeysAppliesDefaults() {
+        val harness = importBytes(fixtureJson(includeSecurityKeys = false).toByteArray())
+
+        assertTrue(harness.result is LocalBackupManager.ImportResult.Success)
+        coVerify(exactly = 1) { harness.settings.setThemePreset("dark_core") }
+        coVerify(exactly = 1) { harness.settings.setCustomAccent(null) }
+        coVerify(exactly = 1) { harness.settings.setThemeShape(ThemeShapePreference.DEFAULT) }
+        coVerify(exactly = 1) { harness.settings.setThemeDensity(ThemeDensityPreference.STANDARD) }
+        coVerify(exactly = 1) { harness.settings.setShowFeaturedShelf(true) }
+        coVerify(exactly = 1) { harness.settings.setShowSuggestedShelf(true) }
+        coVerify(exactly = 1) { harness.settings.setShowTrendingShelf(true) }
     }
 
     @Test

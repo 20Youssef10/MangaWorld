@@ -634,7 +634,7 @@ class LocalBackupManager @Inject constructor(
         settingsRepository.setNotificationsEnabled(settings.enableNotifications)
         settingsRepository.setEnabledSources(settings.enabledSources)
         settingsRepository.setDynamicColors(settings.useDynamicColors)
-        // Theme customisation (device-local, backup-additive): an old
+        // Theme customisation (backup-additive; also roams via sync): an old
         // backup parses these to their defaults, so importing one resets
         // the preset to dark_core — mirrors the shelf-order semantics.
         settingsRepository.setThemePreset(settings.themePresetId)

@@ -5,7 +5,10 @@ import com.exapps.mangaworld.domain.model.AppTheme
 import com.exapps.mangaworld.domain.model.ThemeDensityPreference
 import com.exapps.mangaworld.domain.model.ThemeShapePreference
 import com.exapps.mangaworld.presentation.theme.presets.DarkCoreConfig
+import com.exapps.mangaworld.presentation.theme.presets.EmeraldConfig
 import com.exapps.mangaworld.presentation.theme.presets.LegacyLightConfig
+import com.exapps.mangaworld.presentation.theme.presets.PaperConfig
+import com.exapps.mangaworld.presentation.theme.presets.VoidPurpleConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +35,49 @@ class ThemeRegistryTest {
         assertEquals("void_purple", ThemeRegistry.getById("void_purple").id)
         assertEquals("emerald", ThemeRegistry.getById("emerald").id)
         assertEquals("paper", ThemeRegistry.getById("paper").id)
+    }
+
+    @Test
+    fun getByIdReturnsCatalogueConfigValueForEveryId() {
+        // getById delegates to resolve(DARK, systemDark = true): for known
+        // ids the result must stay value-equal to the catalogue entry
+        // (default scales, no custom accent), and unknown/null fall back
+        // to the DarkCore dark frame.
+        assertEquals(DarkCoreConfig, ThemeRegistry.getById(null))
+        assertEquals(DarkCoreConfig, ThemeRegistry.getById("bogus"))
+        assertEquals(DarkCoreConfig, ThemeRegistry.getById("dark_core"))
+        assertEquals(VoidPurpleConfig, ThemeRegistry.getById("void_purple"))
+        assertEquals(EmeraldConfig, ThemeRegistry.getById("emerald"))
+        assertEquals(PaperConfig, ThemeRegistry.getById("paper"))
+        for (preset in ThemeRegistry.presets) {
+            assertEquals(preset, ThemeRegistry.getById(preset.id))
+        }
+    }
+
+    @Test
+    fun dynamicColorsAvailableMatrix() {
+        val shape = ThemeShapePreference.DEFAULT
+        val density = ThemeDensityPreference.STANDARD
+        // Untouched DarkCore (and unknown ids, which fall back to it): available.
+        assertTrue(ThemeRegistry.dynamicColorsAvailable("dark_core", null, shape, density))
+        assertTrue(ThemeRegistry.dynamicColorsAvailable(null, null, shape, density))
+        assertTrue(ThemeRegistry.dynamicColorsAvailable("bogus", null, shape, density))
+        // Any customisation switches dynamic colours off.
+        assertFalse(ThemeRegistry.dynamicColorsAvailable("dark_core", 0xFF112233L, shape, density))
+        assertFalse(
+            ThemeRegistry.dynamicColorsAvailable(
+                "dark_core", null, ThemeShapePreference.ROUNDED, density
+            )
+        )
+        assertFalse(
+            ThemeRegistry.dynamicColorsAvailable(
+                "dark_core", null, shape, ThemeDensityPreference.COMFORTABLE
+            )
+        )
+        // Any explicit preset switches dynamic colours off.
+        assertFalse(ThemeRegistry.dynamicColorsAvailable("void_purple", null, shape, density))
+        assertFalse(ThemeRegistry.dynamicColorsAvailable("paper", null, shape, density))
+        assertFalse(ThemeRegistry.dynamicColorsAvailable("emerald", null, shape, density))
     }
 
     @Test

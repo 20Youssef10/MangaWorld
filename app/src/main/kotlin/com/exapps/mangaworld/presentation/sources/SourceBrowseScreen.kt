@@ -342,7 +342,7 @@ private fun SourceMangaCard(manga: MangaItem, onClick: () -> Unit) {
             .fillMaxWidth()
             .aspectRatio(0.65f)
             .glassSurface(
-                cornerRadius = 12.dp,
+                cornerRadius = MangaCorner.xl,
                 shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = MangaColors.GradientPurpleCyan,
                 glowIntensity = 0.5f

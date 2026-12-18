@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,7 +32,10 @@ import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.ThemeRegistry
+import com.exapps.mangaworld.presentation.theme.customisation.CuratedThemeAccents
 import com.exapps.mangaworld.presentation.theme.customisation.ThemeViewModel
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
 import com.exapps.mangaworld.presentation.utils.normalizeBlacklistInput
 
@@ -76,13 +80,13 @@ fun SettingsScreen(
             }
             val explicitPreset = presetKnown && themePrefs.usesExplicitPreset
             // Dynamic colours need one predicate in this screen and in
-            // MainActivity: the *resolved* preset (unknown ids fall back to
-            // DarkCore) plus no custom accent and default shape/density.
-            val resolvedPresetId = ThemeRegistry.presets.firstOrNull { it.id == themePrefs.selectedThemeId }?.id ?: "dark_core"
-            val dynamicAvailable = resolvedPresetId == "dark_core" &&
-                themePrefs.customAccentArgb == null &&
-                themePrefs.shape == ThemeShapePreference.DEFAULT &&
-                themePrefs.density == ThemeDensityPreference.STANDARD
+            // MainActivity: [ThemeRegistry.dynamicColorsAvailable].
+            val dynamicAvailable = ThemeRegistry.dynamicColorsAvailable(
+                themePrefs.selectedThemeId,
+                themePrefs.customAccentArgb,
+                themePrefs.shape,
+                themePrefs.density
+            )
             // Preset picker (theme engine): the four catalogue presets as
             // swatch cards. An explicit preset fixes dark/light, so the mode
             // dropdown and dynamic colours below only apply to DarkCore.
@@ -104,7 +108,12 @@ fun SettingsScreen(
                     Column(
                         Modifier
                             .width(148.dp)
-                            .selectable(selected = selected, role = Role.RadioButton) {
+                            .selectable(
+                                selected = selected,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(),
+                                role = Role.RadioButton
+                            ) {
                                 themeViewModel.selectPreset(preset.id)
                             }
                             .background(preset.themeColors.Surface, RoundedCornerShape(MangaCorner.xl))
@@ -221,7 +230,12 @@ fun SettingsScreen(
                 Box(
                     Modifier
                         .size(48.dp)
-                        .selectable(selected = defaultSelected, role = Role.RadioButton) {
+                        .selectable(
+                            selected = defaultSelected,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(),
+                            role = Role.RadioButton
+                        ) {
                             themeViewModel.setCustomAccent(null)
                         }
                         .semantics { contentDescription = defaultLabel },
@@ -243,21 +257,20 @@ fun SettingsScreen(
                         }
                     }
                 }
-                val accentOptions = listOf(
-                    0xFF7C4DFFL to R.string.theme_accent_violet,
-                    0xFF047857L to R.string.theme_accent_emerald,
-                    0xFF0277BDL to R.string.theme_accent_ocean,
-                    0xFFAD1457L to R.string.theme_accent_rose,
-                    0xFFC62828L to R.string.theme_accent_crimson,
-                    0xFF8D6E00L to R.string.theme_accent_amber
-                )
-                accentOptions.forEach { (argb, labelRes) ->
+                CuratedThemeAccents.forEach { accent ->
+                    val argb = accent.argb
+                    val labelRes = accent.labelRes
                     val accentSelected = themePrefs.customAccentArgb == argb
                     val accentLabel = stringResource(labelRes)
                     Box(
                         Modifier
                             .size(48.dp)
-                            .selectable(selected = accentSelected, role = Role.RadioButton) {
+                            .selectable(
+                                selected = accentSelected,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(),
+                                role = Role.RadioButton
+                            ) {
                                 themeViewModel.setCustomAccent(argb)
                             }
                             .semantics { contentDescription = accentLabel },
@@ -304,6 +317,7 @@ fun SettingsScreen(
                 )
                 shapeOptions.forEach { (shape, labelRes) ->
                     FilterChip(
+                        modifier = Modifier.minimumInteractiveComponentSize(),
                         selected = themePrefs.shape == shape,
                         onClick = { themeViewModel.setShape(shape) },
                         label = { Text(stringResource(labelRes)) }
@@ -331,6 +345,7 @@ fun SettingsScreen(
                 )
                 densityOptions.forEach { (density, labelRes) ->
                     FilterChip(
+                        modifier = Modifier.minimumInteractiveComponentSize(),
                         selected = themePrefs.density == density,
                         onClick = { themeViewModel.setDensity(density) },
                         label = { Text(stringResource(labelRes)) }
