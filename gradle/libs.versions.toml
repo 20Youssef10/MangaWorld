@@ -31,7 +31,7 @@ glance = "1.1.1"
 biometric = "1.1.0"
 palette = "1.0.0"
 firebase-bom = "34.2.0"
-google-services-plugin = "4.4.2"
+google-services-plugin = "4.6.0"
 play-services-auth = "21.3.0"
 # Facebook SDK (login kept deliberately per owner decision D6). 19.0.1 is the
 # latest stable on Maven Central (metadata lastUpdated 2026-11-04); its AARs
@@ -41,8 +41,8 @@ play-services-auth = "21.3.0"
 # 19.x merges ACCESS_ADSERVICES_* permissions from facebook-core; the app
 # manifest strips them with tools:node="remove" (advertiser collection is off).
 facebook = "19.0.1"
-firebase-crashlytics-plugin = "3.0.2"
-firebase-perf-plugin = "1.4.2"
+firebase-crashlytics-plugin = "3.0.8"
+firebase-perf-plugin = "2.0.2"
 # Macrobenchmark (device measure gate for the Stage-2 perf work, U-26/U-27).
 # 1.3.3 is the last 1.3.x stable: it ships `MacrobenchmarkRule`
 # (benchmark-macro-junit4) and the metric set (benchmark-macro) this repo
