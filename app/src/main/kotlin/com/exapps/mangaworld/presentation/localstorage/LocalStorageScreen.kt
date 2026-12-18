@@ -265,7 +265,6 @@ private fun LocalMangaCard(
     var showActions by remember { mutableStateOf(false) }
     com.exapps.mangaworld.presentation.components.GlassCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 14.dp,
         glowColors = MangaColors.GradientPurpleCyan,
         onClick = onClick,
         glowIntensity = 0.5f

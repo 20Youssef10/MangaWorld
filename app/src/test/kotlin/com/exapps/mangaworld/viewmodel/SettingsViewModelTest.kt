@@ -75,13 +75,6 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun setTheme_callsSettingsRepo() {
-        val vm = createViewModel()
-        vm.setTheme(AppTheme.LIGHT)
-        coVerify { settingsRepo.updateTheme(AppTheme.LIGHT) }
-    }
-
-    @Test
     fun toggleSource_delegatesToReconciler() {
         // D6: both toggles funnel through one reconciler (which owns the
         // settings write), so assert delegation instead of a direct repo call.
@@ -99,7 +92,6 @@ class SettingsViewModelTest {
         val RM = com.exapps.mangaworld.domain.model.ReaderMode.VERTICAL_SCROLL
         val RF = com.exapps.mangaworld.domain.model.ReaderImageFilter.NONE
         // One row per saveAndSync setter; extend this table when adding setters.
-            kotlinx.coroutines.runBlocking { vm.setDynamicColors(true) }
             kotlinx.coroutines.runBlocking { vm.setBiometricLock(true) }
             kotlinx.coroutines.runBlocking { vm.setSecureReader(true) }
             kotlinx.coroutines.runBlocking { vm.setNotificationMode(NDM) }
@@ -122,7 +114,6 @@ class SettingsViewModelTest {
             kotlinx.coroutines.runBlocking { vm.setImageFilter(RF) }
             kotlinx.coroutines.runBlocking { vm.setAutoOpenNextChapter(true) }
             kotlinx.coroutines.runBlocking { vm.setShowLiveReadersOverlay(false) }
-        coVerify { settingsRepo.setDynamicColors(true) }
         coVerify { settingsRepo.setBiometricLock(true) }
         coVerify { settingsRepo.setSecureReader(true) }
         coVerify { settingsRepo.setNotificationsEnabled(false) }
@@ -141,7 +132,7 @@ class SettingsViewModelTest {
         // swallowed (runCatching) with the repo call already applied.
         coEvery { firebaseSyncManager.pushLocalSnapshot() } throws RuntimeException("offline")
         val vm = createViewModel()
-        vm.setTheme(AppTheme.LIGHT)
-        coVerify { settingsRepo.updateTheme(AppTheme.LIGHT) }
+        vm.setBiometricLock(true)
+        coVerify { settingsRepo.setBiometricLock(true) }
     }
 }

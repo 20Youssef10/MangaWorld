@@ -92,6 +92,17 @@ interface SettingsRepository {
     suspend fun toggleSource(sourceId: String, enabled: Boolean)
     suspend fun setEnabledSources(sourceIds: Set<String>)
     suspend fun setDynamicColors(enabled: Boolean)
+
+    /**
+     * Theme customisation setters — local writes that roam via the sync
+     * snapshot push (push map + rules allow-listed) and local backup.
+     * Setters never push themselves; propagation is deferred to the next
+     * snapshot push (fingerprint-gated).
+     */
+    suspend fun setThemePreset(presetId: String)
+    suspend fun setCustomAccent(argb: Long?)
+    suspend fun setThemeShape(pref: ThemeShapePreference)
+    suspend fun setThemeDensity(pref: ThemeDensityPreference)
     suspend fun setBiometricLock(enabled: Boolean)
     suspend fun setSecureReader(enabled: Boolean)
     suspend fun setNotificationDeliveryMode(mode: NotificationDeliveryMode)

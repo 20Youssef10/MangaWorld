@@ -133,3 +133,49 @@ ignore it).
 - Every user-facing string is a string resource (including units and labels).
 - New keys use descriptive names (`cd_*` for content descriptions); avoid
   `str_###`.
+
+## 11. Theme Engine (`feat/theme-engine`)
+
+User-customisable runtime theming, layered on the tokens above. The full
+audit (counts, hardcoded-site classification, migration risks) lives in
+`tmp/review/theme-engine-audit-2026-12-18.md` (local artefact; `tmp/` is
+untracked by convention).
+
+- **Presets** (`presentation/theme/presets/`): `dark_core` (default;
+  byte-identical to the pre-engine Dark/Light frames), `void_purple`,
+  `emerald`, `paper`. Each `AppThemeConfig` independently carries its M3
+  `ColorScheme`, `ThemeColors`, `AccentColors`, `isDark`. Adding a preset =
+  one config file + one `ThemeRegistry` entry; no screen changes.
+- **Accents are theme-driven now:** `MangaColors.Primary/Cyan/Pink/…` are
+  `@Composable` getters over `LocalAccentColors` (same pattern as the
+  surface roles). Never read them outside composition — capture in-body,
+  and `BrandPalette` (plain vals, exact
+  baseline hexes) from non-composable contexts (schemes, tests, widgets).
+  `Spacing`/`MangaCorner` likewise scale via `LocalThemeScaling`
+  (`themeDensity`/`themeShape` preferences; `pill` unscaled).
+- **Resolution:** `ThemeRegistry.resolve(presetId, mode, systemDark,
+  customAccentArgb, shape, density)` is pure/JVM-testable. `dark_core`
+  follows the legacy Dark/Light/System mode; explicit presets fix their own
+  dark/light and fully override Material You dynamic colours (dynamic
+  applies only to an untouched DarkCore). Custom accent overrides primary
+  and derives an AA `primaryLight`/`onPrimary` pair automatically.
+- **Persistence:** DataStore keys in `AppPreferences`
+  (`theme_preset`, `theme_custom_accent`, `theme_shape`, `theme_density`),
+  exposed via `ThemeRepository`/`ThemeViewModel`
+  (`presentation/theme/customisation/`). Roams via Firestore sync (push
+  map + fingerprint + `validUserSyncDoc` clauses; ruleset `d0cdde0b…`,
+  rollback `75fc16d9…`) with deferred propagation (next snapshot push);
+  backup-additive in `LocalBackupManager` schema v4 (old backups parse to
+  DarkCore defaults).
+- **Settings UI:** preset cards with live swatches (tap = apply), mode
+  dropdown (DarkCore only), dynamic-colours switch (DarkCore only), custom
+  accent swatches, shape/density chips. Widgets (`WidgetTheme.kt`) stay
+  DarkCore-branded — Glance cannot read composition locals.
+- **Contrast floors per preset** are asserted in `PresetContrastTest`
+  (Muted ≥4.5 on all surfaces, `primaryLight`/`secondary` on background
+  ≥4.5, white on `primary` ≥4.5; LegacyLight asserts scheme-primary floors
+  because the brand `primaryLight`/cyan cannot reach AA on the light frame
+  without breaking byte-identity). Do not darken preset `Muted` tokens
+  below their tested ratios.
+- Reader appearance (`ReaderSettings`) remains fully independent of the
+  app theme — theme changes never touch reading preferences.

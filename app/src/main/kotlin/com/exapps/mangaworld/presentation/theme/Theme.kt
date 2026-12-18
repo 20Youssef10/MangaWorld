@@ -13,33 +13,46 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.exapps.mangaworld.R
 
-// ─── Brand Colors (hardcoded accents — never change with theme) ──────────────
+// ─── Brand Colors (accent roles follow LocalAccentColors; see AccentColors.kt) ─
 
 object MangaColors {
-    // Accents — always the same regardless of dynamic colors
-    val Primary          = Color(0xFF7C4DFF)   // Purple
-    val PrimaryLight     = Color(0xFFCDBDFF)
-    val PrimaryDim       = Color(0xFF4F00D0)
-    val Cyan             = Color(0xFF00E5FF)
-    val CyanDim          = Color(0xFF00A3B4)
-    val Pink             = Color(0xFFFF4081)
-    val Green            = Color(0xFF4CAF50)
-    val Yellow           = Color(0xFFFFD700)
-    val Orange           = Color(0xFFFF9800)
-    val Error            = Color(0xFFCF6679)
+    // ─── Accent roles (engine, 2026-12-18) ────────────────────────────────────
+    // Composable getters over LocalAccentColors, mirroring the surface/text
+    // getters below. In the DarkCore/LegacyLight frames these resolve to the
+    // exact pre-engine brand hexes from BrandPalette, so existing call sites
+    // render identically; presets (VoidPurple/Emerald/Paper) and a custom
+    // accent re-point them. Compose-only: never read from remember{},
+    // drawBehind/Canvas lambdas, top-level vals or plain helpers — capture
+    // the colour in the composable body first (see audit fallout list).
+    val Primary     : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.primary
+    val PrimaryLight: Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.primaryLight
+    val PrimaryDim  : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.primaryDim
+    val Cyan        : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.secondary
+    val CyanDim     : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.secondaryDim
+    val Pink        : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.tertiary
+    val Green       : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.success
+    val Yellow      : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.warning
+    val Orange      : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.orange
+    val Error       : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.error
 
-    // Gradient helpers
-    val GradientPurpleCyan = listOf(Primary, Cyan)
-    val GlowPurple       = Color(0x4D7C4DFF)
-    val GlowCyan         = Color(0x4D00E5FF)
+    // Gradient helpers (composable: rebuilt from the active accents)
+    val GradientPurpleCyan: List<Color> @Composable @ReadOnlyComposable
+        get() = listOf(LocalAccentColors.current.primary, LocalAccentColors.current.secondary)
+    // 0x4D alpha ≈ 0.302 — the pre-engine literal glow colours.
+    val GlowPurple    : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.primary.copy(alpha = 0.302f)
+    val GlowCyan      : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.secondary.copy(alpha = 0.302f)
 
-    // Semantic
-    val NewBadge         = Pink
-    val PaidBadge        = Yellow
-    val ReadColor        = Green
-    val OngoingColor     = Green
-    val CompletedColor   = Color(0xFF8888AA)
-    val HiatusColor      = Orange
+    // Semantic badge/status roles follow the preset accents...
+    val NewBadge        : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.tertiary
+    val PaidBadge       : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.warning
+    val ReadColor       : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.success
+    val OngoingColor    : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.success
+    // ...except CompletedColor: a neutral grey status that is deliberately
+    // NOT preset-divergent (it pairs with the fixed 20%-alpha grey pill in
+    // StatusBadge, Components.kt), so it stays a plain val readable from
+    // non-composable contexts.
+    val CompletedColor  = Color(0xFF8888AA)
+    val HiatusColor     : Color @Composable @ReadOnlyComposable get() = LocalAccentColors.current.orange
 
     // ─── Theme-dependent surface/text roles ───────────────────────────────────
     // Resolved at composition time from LocalThemeColors so every call-site
@@ -167,101 +180,36 @@ val LocalSemanticColors = staticCompositionLocalOf {
         textSecondary = DarkThemeColors.OnSurfaceVariant,
         textTertiary = DarkThemeColors.Muted,
         onAccent = Color.White,
-        link = MangaColors.PrimaryLight,
+        // BrandPalette, not the composable MangaColors getters: a
+        // staticCompositionLocalOf default lambda is not a composable
+        // context. Values are identical to the pre-engine defaults.
+        link = BrandPalette.PrimaryLight,
         borderSubtle = DarkThemeColors.OutlineVariant,
-        borderAccent = MangaColors.Primary,
-        accentPrimary = MangaColors.Primary,
-        accentSecondary = MangaColors.Cyan,
-        accentContainer = MangaColors.Primary,
+        borderAccent = BrandPalette.Primary,
+        accentPrimary = BrandPalette.Primary,
+        accentSecondary = BrandPalette.Cyan,
+        accentContainer = BrandPalette.Primary,
         onAccentContainer = Color.White,
-        statusSuccess = MangaColors.Green,
-        statusWarning = MangaColors.Yellow,
-        statusError = MangaColors.Error, // Color(0xFFCF6679)
-        statusInfo = MangaColors.Cyan,
+        statusSuccess = BrandPalette.Green,
+        statusWarning = BrandPalette.Yellow,
+        statusError = BrandPalette.Error, // Color(0xFFCF6679)
+        statusInfo = BrandPalette.Cyan,
         scrim = Color(0x99000000),
         stateDisabled = DarkThemeColors.Muted,
-        focusRing = MangaColors.Primary
+        focusRing = BrandPalette.Primary
     )
 }
 
 @Composable
 fun semanticColors(): SemanticColors = LocalSemanticColors.current
 
-// ─── Material3 Color Scheme ───────────────────────────────────────────────────
+// ─── Material3 Color Schemes ────────────────────────────────────────────────
 
-/**
- * Material3 ColorScheme — used by MaterialTheme(colorScheme = ...).
- * References DarkThemeColors/LightThemeColors directly (not the deprecated MangaColors static vals).
- * For custom composables, prefer themeColors() or mangaColors() which read from LocalThemeColors.
- */
-private val DarkColorScheme = darkColorScheme(
-    primary           = MangaColors.PrimaryLight,
-    onPrimary         = Color(0xFF370096),
-    primaryContainer  = MangaColors.Primary,
-    onPrimaryContainer= Color(0xFFFCF6FF),
-    secondary         = Color(0xFFBDF4FF),
-    onSecondary       = Color(0xFF00363D),
-    secondaryContainer= MangaColors.Cyan,
-    onSecondaryContainer = Color(0xFF00616D),
-    tertiary          = Color(0xFFFFB1C1),
-    onTertiary        = Color(0xFF66002A),
-    tertiaryContainer = MangaColors.Pink,
-    error             = Color(0xFFFFB4AB),
-    background        = DarkThemeColors.Background,
-    onBackground      = DarkThemeColors.OnSurface,
-    surface           = DarkThemeColors.Surface,
-    onSurface         = DarkThemeColors.OnSurface,
-    surfaceVariant    = DarkThemeColors.SurfaceHigh,
-    onSurfaceVariant  = DarkThemeColors.OnSurfaceVariant,
-    outline           = Color(0xFF948EA1),
-    outlineVariant    = DarkThemeColors.OutlineVariant,
-    inverseSurface    = Color(0xFFE5E1E8),
-    inverseOnSurface = Color(0xFF1C1B1F),
-    inversePrimary    = MangaColors.PrimaryDim,
-    surfaceTint       = MangaColors.PrimaryLight,
-    surfaceContainerLow      = DarkThemeColors.Surface,
-    surfaceContainerLowest   = DarkThemeColors.Background,
-    surfaceBright            = DarkThemeColors.SurfaceHighest,
-    surfaceDim               = DarkThemeColors.Background,
-    surfaceContainer  = DarkThemeColors.SurfaceContainer,
-    surfaceContainerHigh = DarkThemeColors.SurfaceHigh,
-    surfaceContainerHighest = DarkThemeColors.SurfaceHighest,
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary           = Color(0xFF6833EA),
-    onPrimary         = Color(0xFFFFFFFF),
-    primaryContainer  = Color(0xFFEDE7FF),
-    onPrimaryContainer= Color(0xFF20005F),
-    secondary         = Color(0xFF006B73),
-    onSecondary       = Color(0xFFFFFFFF),
-    secondaryContainer= Color(0xFFB2EEF8),
-    onSecondaryContainer = Color(0xFF002025),
-    tertiary          = Color(0xFF8C3256),
-    onTertiary        = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFD9E3),
-    error             = Color(0xFFBA1A1A),
-    onError           = Color(0xFFFFFFFF),
-    background        = LightThemeColors.Background,
-    onBackground      = LightThemeColors.OnSurface,
-    surface           = LightThemeColors.Surface,
-    onSurface         = LightThemeColors.OnSurface,
-    surfaceVariant    = LightThemeColors.SurfaceHigh,
-    onSurfaceVariant  = LightThemeColors.OnSurfaceVariant,
-    outline           = Color(0xFF7A7581),
-    outlineVariant    = LightThemeColors.OutlineVariant,
-    inverseSurface    = Color(0xFF313033),
-    inverseOnSurface = Color(0xFFF4EFF4),
-    inversePrimary    = Color(0xFFD8C0FF),
-    surfaceTint       = Color(0xFF6833EA),
-    surfaceContainerLow      = LightThemeColors.Surface,
-    surfaceContainerLowest   = LightThemeColors.Background,
-    surfaceBright            = LightThemeColors.SurfaceHighest,
-    surfaceDim               = LightThemeColors.Background,
-    surfaceContainer  = LightThemeColors.SurfaceContainer,
-    surfaceContainerHigh = LightThemeColors.SurfaceHigh,
-    surfaceContainerHighest = LightThemeColors.SurfaceHighest,
-)
+// The DarkCore / LegacyLight schemes moved to presets/DarkCore.kt
+// (DarkCoreColorScheme / LegacyLightColorScheme), built from BrandPalette
+// and DarkThemeColors/LightThemeColors. They live there so the preset
+// catalogue owns its schemes; Theme.kt no longer constructs schemes at
+// top level. Values are unchanged from the pre-engine Dark/Light schemes.
 
 // ─── Typography ───────────────────────────────────────────────────────────────
 
@@ -312,38 +260,61 @@ val MangaTypography = Typography(
 // ─── Shapes ───────────────────────────────────────────────────────────────────
 
 object MangaCorner {
-    val xs   = 4.dp
-    val sm   = 6.dp
-    val md   = 8.dp
-    val lg   = 10.dp
-    val xl   = 12.dp
-    val xxl  = 14.dp
-    val xxxl = 16.dp
-    val huge = 18.dp
-    val jumbo= 20.dp
+    // Base (unscaled) corner radii — the pre-engine values. Scale-aware
+    // getters below multiply these by LocalThemeScaling.shapeScale; at
+    // scale 1f every getter returns exactly its base. Non-composable code
+    // (buildShapes in ThemeProvider.kt, ComponentTokens) reads the bases.
+    internal val xsBase   = 4.dp
+    internal val smBase   = 6.dp
+    internal val mdBase   = 8.dp
+    internal val lgBase   = 10.dp
+    internal val xlBase   = 12.dp
+    internal val xxlBase  = 14.dp
+    internal val xxxlBase = 16.dp
+    internal val hugeBase = 18.dp
+    internal val jumboBase= 20.dp
+
+    val xs  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xsBase   * LocalThemeScaling.current.shapeScale
+    val sm  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = smBase   * LocalThemeScaling.current.shapeScale
+    val md  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = mdBase   * LocalThemeScaling.current.shapeScale
+    val lg  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = lgBase   * LocalThemeScaling.current.shapeScale
+    val xl  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xlBase   * LocalThemeScaling.current.shapeScale
+    val xxl : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xxlBase  * LocalThemeScaling.current.shapeScale
+    val xxxl: androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xxxlBase * LocalThemeScaling.current.shapeScale
+    val huge: androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = hugeBase * LocalThemeScaling.current.shapeScale
+    val jumbo: androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = jumboBase * LocalThemeScaling.current.shapeScale
+
+    // Pill stays unscaled on purpose: a pill must remain a pill at every
+    // shape scale, and it is also read from non-composable token code.
     val pill = 100.dp
 }
-
-val MangaShapes = Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.xs),
-    small      = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.md),
-    medium     = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.xl),
-    large      = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.xxxl),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(MangaCorner.jumbo),
-)
 
 // ─── Spacing System ──────────────────────────────────────────────────────────
 
 object Spacing {
-    val xs  = 2.dp    // icon-to-text gaps, micro padding
-    val sm  = 4.dp    // small internal gaps
-    val md  = 8.dp    // common inner padding, chip padding
-    val lg  = 12.dp   // section content padding, field spacing
-    val xl  = 16.dp   // standard page horizontal padding
-    val xxl = 20.dp   // setting section padding
-    val xxxl = 24.dp   // section spacers, card padding
-    val huge = 32.dp   // empty state padding, form horizontal padding
-    val jumbo = 40.dp  // login/signup form top spacer
+    // Base (unscaled) spacing — the pre-engine values. Getters multiply by
+    // LocalThemeScaling.spacingScale; at scale 1f each returns its base
+    // exactly. Compose-only (like the surface getters): capture the Dp in
+    // the composable body before crossing into drawBehind/Canvas/remember.
+    internal val xsBase   = 2.dp    // icon-to-text gaps, micro padding
+    internal val smBase   = 4.dp    // small internal gaps
+    internal val mdBase   = 8.dp    // common inner padding, chip padding
+    internal val lgBase   = 12.dp   // section content padding, field spacing
+    internal val xlBase   = 16.dp   // standard page horizontal padding
+    internal val xxlBase  = 20.dp   // setting section padding
+    internal val xxxlBase = 24.dp   // section spacers, card padding
+    internal val hugeBase = 32.dp   // empty state padding, form horizontal padding
+    internal val jumboBase= 40.dp   // login/signup form top spacer
+
+    val xs  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xsBase   * LocalThemeScaling.current.spacingScale
+    val sm  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = smBase   * LocalThemeScaling.current.spacingScale
+    val md  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = mdBase   * LocalThemeScaling.current.spacingScale
+    val lg  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = lgBase   * LocalThemeScaling.current.spacingScale
+    val xl  : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xlBase   * LocalThemeScaling.current.spacingScale
+    val xxl : androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xxlBase  * LocalThemeScaling.current.spacingScale
+    val xxxl: androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = xxxlBase * LocalThemeScaling.current.spacingScale
+    val huge: androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = hugeBase * LocalThemeScaling.current.spacingScale
+    val jumbo: androidx.compose.ui.unit.Dp @Composable @ReadOnlyComposable get() = jumboBase * LocalThemeScaling.current.spacingScale
 }
 
 // ─── Animation System ────────────────────────────────────────────────────────
@@ -378,98 +349,72 @@ fun Context.animatorScaleZero(): Boolean =
 
 // ─── Theme Composable ─────────────────────────────────────────────────────────
 
+/**
+ * Legacy theme entry point — signature and behaviour preserved exactly.
+ *
+ * Delegates to the config overload below with the DarkCore
+ * ([darkTheme] = true) or LegacyLight (false) frame, so dynamic colour
+ * (scheme from the system on API 31+, every [ThemeColors] role re-derived
+ * via `ThemeColors.fromScheme` in ThemeProvider.kt, accents staying on
+ * the brand palette) and the non-dynamic path funnel through the one
+ * provider call site there. For those frames the resolved semantic
+ * colours move to `resolveSemanticColors` (ThemeProvider.kt), which
+ * reproduces the pre-engine mapping field-for-field (including `link` /
+ * `statusError` following the scheme), so legacy frames render
+ * byte-identically to before the engine.
+ */
 @Composable
 fun MangaWorldTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     useDynamicColors: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    MangaWorldTheme(
+        config = if (darkTheme) {
+            com.exapps.mangaworld.presentation.theme.presets.DarkCoreConfig
+        } else {
+            com.exapps.mangaworld.presentation.theme.presets.LegacyLightConfig
+        },
+        useDynamicColors = useDynamicColors,
+        content = content
+    )
+}
+
+/**
+ * Engine entry point: install a fully-resolved [AppThemeConfig]
+ * (see [ThemeRegistry.resolve]). Prefer this in new call sites; the
+ * legacy overload above remains for existing callers and previews.
+ *
+ * When [useDynamicColors] is set (and the device runs API 31+), the
+ * system dynamic scheme replaces the config's scheme and surface/text
+ * roles are re-derived from it via `ThemeColors.fromScheme`; accents and
+ * scales stay as configured. The effective config is computed FIRST and
+ * [MangaThemeProvider] is invoked exactly once — the dynamic branch never
+ * wraps the provider call, so toggling dynamic colours (or selecting /
+ * leaving a preset at the call site) cannot flip a composition call site
+ * above the content and dispose its `remember` state.
+ */
+@Composable
+fun MangaWorldTheme(
+    config: AppThemeConfig,
+    useDynamicColors: Boolean = false,
+    content: @Composable () -> Unit
+) {
     val context = LocalContext.current
-    val colorScheme = when {
-        useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && darkTheme -> dynamicDarkColorScheme(context)
-        useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !darkTheme -> dynamicLightColorScheme(context)
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
-    // Material You mapping: every ThemeColors role is derived from the dynamic
-    // scheme (previously five roles — CardBg/Muted/MutedLight/OutlineVariant/
-    // DividerColor — stayed static, so the toggle was only half-applied).
-    fun ThemeColors.fromScheme(scheme: androidx.compose.material3.ColorScheme) = copy(
-        Background = scheme.background,
-        Surface = scheme.surface,
-        SurfaceContainer = scheme.surfaceContainer,
-        SurfaceHigh = scheme.surfaceContainerHigh,
-        SurfaceHighest = scheme.surfaceContainerHighest,
-        CardBg = scheme.surfaceContainerLow,
-        OnSurface = scheme.onSurface,
-        OnSurfaceVariant = scheme.onSurfaceVariant,
-        Muted = scheme.onSurfaceVariant,
-        MutedLight = scheme.onSurfaceVariant,
-        OutlineVariant = scheme.outlineVariant,
-        DividerColor = scheme.outlineVariant
-    )
-
-    val themeColors = when {
-        useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && darkTheme ->
-            DarkThemeColors.fromScheme(colorScheme)
-        useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !darkTheme ->
-            LightThemeColors.fromScheme(colorScheme)
-        darkTheme -> DarkThemeColors
-        else -> LightThemeColors
-    }
-
-    // Semantic layer: surface/text roles follow the resolved themeColors;
-    // link/statusError follow the scheme (accessible in light/dynamic);
-    // accent/status rest stays on the fixed brand values.
-    val resolvedSemanticColors = SemanticColors(
-        canvas = themeColors.Background,
-        surface = themeColors.Surface,
-        surfaceRaised = themeColors.SurfaceContainer,
-        sheet = themeColors.Surface,
-        textPrimary = themeColors.OnSurface,
-        textSecondary = themeColors.OnSurfaceVariant,
-        textTertiary = themeColors.Muted,
-        onAccent = Color.White,
-        link = colorScheme.primary,
-        borderSubtle = themeColors.OutlineVariant,
-        borderAccent = MangaColors.Primary,
-        accentPrimary = MangaColors.Primary,
-        accentSecondary = MangaColors.Cyan,
-        accentContainer = MangaColors.Primary,
-        onAccentContainer = Color.White,
-        statusSuccess = MangaColors.Green,
-        statusWarning = MangaColors.Yellow,
-        statusError = colorScheme.error,
-        statusInfo = MangaColors.Cyan,
-        scrim = Color(0x99000000),
-        stateDisabled = themeColors.Muted,
-        focusRing = MangaColors.Primary
-    )
-
-    CompositionLocalProvider(
-        // Default font for every Text that does not set one explicitly: Text()
-        // merges its style into LocalTextStyle, so ad-hoc TextStyle(fontSize=…)
-        // usages inherit IBM Plex instead of the platform default. Typography
-        // styles carry their own families (Cairo/IBM Plex) and win on merge.
-        // textDirection = Content fixes glyph order for mixed Arabic/Latin.
-        // Alignment is handled per-string via LocalizedText/contentTextAlign:
-        // TextAlign.Start follows the app layout (RTL) and would right-align
-        // English titles, so dynamic content uses absolute Left/Right instead.
-        LocalTextStyle provides LocalTextStyle.current.copy(
-            fontFamily = IbmPlexArabicFontFamily,
-            textDirection = androidx.compose.ui.text.style.TextDirection.Content
-        ),
-        LocalThemeColors provides themeColors,
-        LocalSemanticColors provides resolvedSemanticColors
-    ) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography  = MangaTypography,
-            shapes      = MangaShapes,
-            content     = content
+    val effectiveConfig = if (useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val scheme = if (config.isDark) {
+            dynamicDarkColorScheme(context)
+        } else {
+            dynamicLightColorScheme(context)
+        }
+        config.copy(
+            colorScheme = scheme,
+            themeColors = config.themeColors.fromScheme(scheme)
         )
+    } else {
+        config
     }
+    MangaThemeProvider(effectiveConfig, content)
 }
 
 /** Access theme-aware colors from any composable */

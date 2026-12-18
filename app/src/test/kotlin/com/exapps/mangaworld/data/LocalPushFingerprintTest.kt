@@ -10,6 +10,8 @@ import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.AppTheme
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
 import com.exapps.mangaworld.domain.model.ReaderSettings
+import com.exapps.mangaworld.domain.model.ThemeDensityPreference
+import com.exapps.mangaworld.domain.model.ThemeShapePreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -65,6 +67,30 @@ class LocalPushFingerprintTest {
             fingerprint(),
             fingerprint(settings = AppSettings(theme = AppTheme.LIGHT)),
         )
+    }
+
+    // Roaming theme customisation + shelf toggles: a change to ANY of the
+    // seven newly pushed user-doc fields must dirty the fingerprint,
+    // otherwise the identical-snapshot skip would silently drop the push
+    // and the field would never roam (preset-only change included).
+    @Test
+    fun changedRoamingThemeOrShelfField_differs() {
+        val base = fingerprint()
+        assertNotEquals(base, fingerprint(settings = AppSettings(themePresetId = "emerald")))
+        assertNotEquals(base, fingerprint(settings = AppSettings(customAccentArgb = 0xFF00FF00L)))
+        assertNotEquals(
+            fingerprint(settings = AppSettings(customAccentArgb = 0xFF00FF00L)),
+            fingerprint(settings = AppSettings(customAccentArgb = 0xFFFF0000L)),
+        )
+        assertNotEquals(
+            fingerprint(settings = AppSettings(customAccentArgb = 0xFF00FF00L)),
+            base,
+        )
+        assertNotEquals(base, fingerprint(settings = AppSettings(themeShape = ThemeShapePreference.SHARP)))
+        assertNotEquals(base, fingerprint(settings = AppSettings(themeDensity = ThemeDensityPreference.COMPACT)))
+        assertNotEquals(base, fingerprint(settings = AppSettings(showFeaturedShelf = false)))
+        assertNotEquals(base, fingerprint(settings = AppSettings(showSuggestedShelf = false)))
+        assertNotEquals(base, fingerprint(settings = AppSettings(showTrendingShelf = false)))
     }
 
     @Test

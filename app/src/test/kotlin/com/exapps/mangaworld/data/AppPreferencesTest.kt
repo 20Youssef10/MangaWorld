@@ -38,6 +38,12 @@ class AppPreferencesTest {
             AppPreferences.KEY_THEME to "LIGHT",
             AppPreferences.KEY_ENABLED_SOURCES to "azora,asq3",
             AppPreferences.KEY_DYNAMIC_COLORS to false,
+            // Theme customisation resets with the theme keys (defaults
+            // dark_core / no accent / DEFAULT / STANDARD for the new account).
+            AppPreferences.KEY_THEME_PRESET to "paper",
+            AppPreferences.KEY_CUSTOM_ACCENT to 0xFF112233L,
+            AppPreferences.KEY_THEME_SHAPE to "SHARP",
+            AppPreferences.KEY_THEME_DENSITY to "COMPACT",
             AppPreferences.KEY_NOTIFICATION_MODE to "INSTANT",
             AppPreferences.KEY_AUTO_CLEANUP to true,
             AppPreferences.KEY_CLEANUP_HOURS to 48,
@@ -63,6 +69,10 @@ class AppPreferencesTest {
         assertNull(prefs[AppPreferences.KEY_THEME])
         assertNull(prefs[AppPreferences.KEY_ENABLED_SOURCES])
         assertNull(prefs[AppPreferences.KEY_DYNAMIC_COLORS])
+        assertNull(prefs[AppPreferences.KEY_THEME_PRESET])
+        assertNull(prefs[AppPreferences.KEY_CUSTOM_ACCENT])
+        assertNull(prefs[AppPreferences.KEY_THEME_SHAPE])
+        assertNull(prefs[AppPreferences.KEY_THEME_DENSITY])
         assertNull(prefs[AppPreferences.KEY_NOTIFICATION_MODE])
         assertNull(prefs[AppPreferences.KEY_AUTO_CLEANUP])
         assertNull(prefs[AppPreferences.KEY_CLEANUP_HOURS])

@@ -350,6 +350,9 @@ private fun SourceGridCard(
     }
 }
 
+// @Composable since the accent engine: MangaColors accents are composable
+// getters over LocalAccentColors. Sole caller (SourceGridCard) is composable.
+@Composable
 private fun getSourceColor(source: SourceUiEntry): Color = when (source.engine) {
     SourceEngine.MADARA -> MangaColors.Pink
     SourceEngine.MANGAREADER -> MangaColors.Cyan

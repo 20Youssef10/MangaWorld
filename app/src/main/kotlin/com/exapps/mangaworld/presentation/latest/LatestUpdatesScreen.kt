@@ -272,7 +272,6 @@ fun LatestUpdatesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onOpenChapter(item.source.value, item.mangaId, item.chapterUrl) },
-                        cornerRadius = 14.dp,
                         glowColors = listOf(MangaColors.Cyan, MangaColors.Primary),
                         glowIntensity = 0.5f
                     ) {

@@ -34,7 +34,9 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.domain.model.*
+import com.exapps.mangaworld.presentation.theme.LocalComponentTokens
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.animatorScaleZero
 
 // ─── Manga Cover Card ─────────────────────────────────────────────────────────
@@ -65,14 +67,14 @@ fun MangaCard(
     Column(
         modifier = modifier
             .glassSurface(
-                cornerRadius = 12.dp,
-                shape = RoundedCornerShape(12.dp),
+                cornerRadius = MangaCorner.xl,
+                shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = MangaColors.GradientPurpleCyan,
                 // Restraint (audit Phase 3): grid cards keep a hint of the
                 // brand glow instead of the full hero treatment.
                 glowIntensity = 0.55f
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .clickable(onClickLabel = manga.title, role = Role.Button) { onClick() }
             .semantics(mergeDescendants = true) {
                 contentDescription = description
@@ -242,8 +244,8 @@ fun SourceBadge(sourceName: String, modifier: Modifier = Modifier) {
         color = MangaColors.MutedLight,
         modifier = modifier
             .glassSurface(
-                cornerRadius = 4.dp,
-                shape = RoundedCornerShape(4.dp),
+                cornerRadius = MangaCorner.xs,
+                shape = RoundedCornerShape(MangaCorner.xs),
                 glowColors = listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant),
                 baseAlpha = 0.55f,
                 glowIntensity = 0.3f
@@ -415,12 +417,13 @@ fun GradientButton(
     // old purple→cyan gradient fell to 2.91:1 mid-label and 1.54:1 at the cyan
     // end (below WCAG AA for the 16sp label). The brand gradient stays as the
     // halo and the hairline border.
+    val buttonShape = LocalComponentTokens.current.buttonShape
     Box(
         modifier = modifier
             .then(
                 if (enabled) {
                     Modifier.glowHalo(
-                        cornerRadius = 12.dp,
+                        cornerRadius = MangaCorner.xl,
                         color = MangaColors.Primary,
                         intensity = 0.55f
                     )
@@ -428,7 +431,7 @@ fun GradientButton(
                     Modifier
                 }
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(buttonShape)
             .background(
                 if (enabled) MangaColors.Primary else MangaColors.Muted
             )
@@ -441,7 +444,7 @@ fun GradientButton(
                         MangaColors.Cyan.copy(alpha = 0.35f)
                     )
                 ),
-                shape = RoundedCornerShape(12.dp)
+                shape = buttonShape
             )
             .clickable(enabled = enabled, role = Role.Button) { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -470,23 +473,24 @@ fun GenreChip(
     // a null onClick renders a non-interactive tag (no ripple, no role).
     val bg = if (selected) MangaColors.Primary else MangaColors.SurfaceContainer
     val textColor = if (selected) Color.White else MangaColors.MutedLight
+    val chipShape = LocalComponentTokens.current.chipShape
 
     Box(
         modifier = modifier
             .then(
                 if (selected) {
-                    Modifier.glowHalo(cornerRadius = 100.dp, color = MangaColors.Cyan, intensity = 0.40f)
+                    Modifier.glowHalo(cornerRadius = MangaCorner.pill, color = MangaColors.Cyan, intensity = 0.40f)
                 } else {
                     Modifier.glassSurface(
-                        cornerRadius = 100.dp,
-                        shape = RoundedCornerShape(100.dp),
+                        cornerRadius = MangaCorner.pill,
+                        shape = chipShape,
                         glowColors = listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant),
                         baseAlpha = 0.55f,
                         glowIntensity = 0.35f
                     )
                 }
             )
-            .clip(RoundedCornerShape(100.dp))
+            .clip(chipShape)
             .background(bg)
             .then(
                 if (onClick != null) {

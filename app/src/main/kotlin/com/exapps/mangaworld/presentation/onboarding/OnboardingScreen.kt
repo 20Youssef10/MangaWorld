@@ -39,7 +39,8 @@ data class OnboardingPage(
     val subtitleText: String? = null
 )
 
-val onboardingPages = listOf(
+@Composable
+fun onboardingPages(): List<OnboardingPage> = listOf(
     OnboardingPage(
         icon = Icons.Filled.MenuBook,
         iconTint = MangaColors.PrimaryLight,
@@ -57,14 +58,14 @@ val onboardingPages = listOf(
     OnboardingPage(
         icon = Icons.Filled.Download,
         iconTint = MangaColors.Green,
-        iconBg = Color(0x2244BB44),
+        iconBg = MangaColors.Green.copy(alpha = 0.133f),
         titleRes = R.string.onboarding_offline_title,
         subtitleRes = R.string.download_favorites_offline
     ),
     OnboardingPage(
         icon = Icons.Filled.Tune,
         iconTint = MangaColors.Yellow,
-        iconBg = Color(0x22FFDD00),
+        iconBg = MangaColors.Yellow.copy(alpha = 0.133f),
         titleRes = R.string.onboarding_custom_title,
         subtitleRes = R.string.str_443
     )
@@ -73,9 +74,10 @@ val onboardingPages = listOf(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OnboardingScreen(onFinish: () -> Unit) {
-    val pagerState = rememberPagerState { onboardingPages.size }
+    val pages = onboardingPages()
+    val pagerState = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
-    val isLast = pagerState.currentPage == onboardingPages.size - 1
+    val isLast = pagerState.currentPage == pages.size - 1
     val dominant = rememberDominantColor(R.mipmap.ic_launcher)
 
     Box(
@@ -100,7 +102,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                 state = pagerState,
                 modifier = Modifier.weight(1f)
             ) { page ->
-                OnboardingPageContent(onboardingPages[page])
+                OnboardingPageContent(pages[page])
             }
 
             // Dots + navigation
@@ -110,7 +112,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
             ) {
                 // Dots
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    repeat(onboardingPages.size) { i ->
+                    repeat(pages.size) { i ->
                         val active = i == pagerState.currentPage
                         Box(
                             Modifier

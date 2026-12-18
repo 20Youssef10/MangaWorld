@@ -28,6 +28,8 @@ import com.exapps.mangaworld.domain.model.ReaderImageFilter
 import com.exapps.mangaworld.domain.model.ReaderFitMode
 import com.exapps.mangaworld.domain.model.ReaderMode
 import com.exapps.mangaworld.domain.model.ReaderSettings
+import com.exapps.mangaworld.domain.model.ThemeDensityPreference
+import com.exapps.mangaworld.domain.model.ThemeShapePreference
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -632,6 +634,13 @@ class LocalBackupManager @Inject constructor(
         settingsRepository.setNotificationsEnabled(settings.enableNotifications)
         settingsRepository.setEnabledSources(settings.enabledSources)
         settingsRepository.setDynamicColors(settings.useDynamicColors)
+        // Theme customisation (backup-additive; also roams via sync): an old
+        // backup parses these to their defaults, so importing one resets
+        // the preset to dark_core — mirrors the shelf-order semantics.
+        settingsRepository.setThemePreset(settings.themePresetId)
+        settingsRepository.setCustomAccent(settings.customAccentArgb)
+        settingsRepository.setThemeShape(settings.themeShape)
+        settingsRepository.setThemeDensity(settings.themeDensity)
         // C L-1: intentionally NO setBiometricLock / setSecureReader /
         // setShowLibraryPublic here — import never writes the trio.
         settingsRepository.setNotificationDeliveryMode(settings.notificationDeliveryMode)
@@ -849,6 +858,9 @@ class LocalBackupManager @Inject constructor(
         put("theme", theme.name); put("downloadOnWifiOnly", downloadOnWifiOnly); put("autoDownloadNewChapters", autoDownloadNewChapters)
         put("enableNotifications", enableNotifications); put("enabledSources", JSONArray(enabledSources.toList())); put("onboardingCompleted", onboardingCompleted)
         put("useDynamicColors", useDynamicColors); put("biometricLockEnabled", biometricLockEnabled); put("secureReaderEnabled", secureReaderEnabled)
+        put("themePresetId", themePresetId)
+        customAccentArgb?.let { put("customAccentArgb", it) }
+        put("themeShape", themeShape.name); put("themeDensity", themeDensity.name)
         put("notificationDeliveryMode", notificationDeliveryMode.name); put("autoCleanupReadDownloads", autoCleanupReadDownloads); put("cleanupAfterHours", cleanupAfterHours)
         put("imageCacheLimitMb", imageCacheLimitMb); put("contentBlacklist", JSONArray(contentBlacklist.toList())); put("spoilerCollapseDefault", spoilerCollapseDefault); put("mutedUserIds", JSONArray(mutedUserIds.toList()))
         put("readingListStatus", readingListStatus); put("favoriteGenres", JSONArray(favoriteGenres))
@@ -876,6 +888,16 @@ class LocalBackupManager @Inject constructor(
         enabledSources = optJSONArray("enabledSources")?.toStringSet() ?: emptySet(),
         onboardingCompleted = optBoolean("onboardingCompleted", false),
         useDynamicColors = optBoolean("useDynamicColors", true),
+        // Old backups lack these keys -> defaults (dark_core / null /
+        // DEFAULT / STANDARD), so importing one resets the preset.
+        themePresetId = optString("themePresetId").take(64).takeIf { it.isNotBlank() } ?: "dark_core",
+        customAccentArgb = if (has("customAccentArgb") && !isNull("customAccentArgb")) {
+            optLong("customAccentArgb")
+        } else {
+            null
+        },
+        themeShape = enumValue(optString("themeShape"), ThemeShapePreference.DEFAULT),
+        themeDensity = enumValue(optString("themeDensity"), ThemeDensityPreference.STANDARD),
         biometricLockEnabled = optBoolean("biometricLockEnabled", false),
         secureReaderEnabled = optBoolean("secureReaderEnabled", false),
         notificationDeliveryMode = enumValue(optString("notificationDeliveryMode"), com.exapps.mangaworld.domain.model.NotificationDeliveryMode.INSTANT),

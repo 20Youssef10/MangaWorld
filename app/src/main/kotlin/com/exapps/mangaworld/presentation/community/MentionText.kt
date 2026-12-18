@@ -59,7 +59,10 @@ internal fun MentionText(
         )
         return
     }
-    val annotated: AnnotatedString = remember(text) {
+    // Captured before remember{}: the calculation lambda is not a
+    // composable context, and MangaColors.Cyan is now a composable getter.
+    val mentionColor = MangaColors.Cyan
+    val annotated: AnnotatedString = remember(text, mentionColor) {
         buildAnnotatedString {
             var cursor = 0
             for (match in MENTION_REGEX.findAll(text)) {
@@ -68,7 +71,7 @@ internal fun MentionText(
                 }
                 val username = match.groupValues[1]
                 pushStringAnnotation(tag = MENTION_TAG, annotation = username)
-                withStyle(SpanStyle(color = MangaColors.Cyan, fontWeight = FontWeight.SemiBold)) {
+                withStyle(SpanStyle(color = mentionColor, fontWeight = FontWeight.SemiBold)) {
                     append(match.value)
                 }
                 pop()
