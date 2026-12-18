@@ -2,11 +2,11 @@
 agp = "9.5.3"
 kotlin = "2.5.0"
 ksp = "2.3.16"
-hilt = "2.54"
+hilt = "2.61"
 compose-bom = "2025.01.00"
 navigation-compose = "2.8.5"
 hilt-navigation-compose = "1.2.0"
-room = "2.6.1"
+room = "2.8.5"
 datastore = "1.1.1"
 coil = "2.7.0"
 jsoup = "1.18.3"
@@ -91,8 +91,8 @@ room-paging = { group = "androidx.room", name = "room-paging", version.ref = "ro
 
 # WorkManager
 work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
-hilt-work = { group = "androidx.hilt", name = "hilt-work", version = "1.2.0" }
-hilt-work-compiler = { group = "androidx.hilt", name = "hilt-compiler", version = "1.2.0" }
+hilt-work = { group = "androidx.hilt", name = "hilt-work", version = "1.4.0" }
+hilt-work-compiler = { group = "androidx.hilt", name = "hilt-compiler", version = "1.4.0" }
 
 # Hilt
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
