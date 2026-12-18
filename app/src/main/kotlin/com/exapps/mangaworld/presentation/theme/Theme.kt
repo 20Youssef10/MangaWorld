@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.presentation.theme
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
@@ -40,32 +41,25 @@ object MangaColors {
     val CompletedColor   = Color(0xFF8888AA)
     val HiatusColor      = Orange
 
-    // ─── DEPRECATED: Theme-dependent static vals ──────────────────────────────
-    // These always resolve to DarkThemeColors. Use themeColors() or mangaColors() instead.
-    @Deprecated("Use themeColors().Background or mangaColors().Background", ReplaceWith("themeColors().Background"))
-    val Background       = DarkThemeColors.Background
-    @Deprecated("Use themeColors().Surface or mangaColors().Surface", ReplaceWith("themeColors().Surface"))
-    val Surface          = DarkThemeColors.Surface
-    @Deprecated("Use themeColors().SurfaceContainer or mangaColors().SurfaceContainer", ReplaceWith("themeColors().SurfaceContainer"))
-    val SurfaceContainer = DarkThemeColors.SurfaceContainer
-    @Deprecated("Use themeColors().SurfaceHigh or mangaColors().SurfaceHigh", ReplaceWith("themeColors().SurfaceHigh"))
-    val SurfaceHigh      = DarkThemeColors.SurfaceHigh
-    @Deprecated("Use themeColors().SurfaceHighest or mangaColors().SurfaceHighest", ReplaceWith("themeColors().SurfaceHighest"))
-    val SurfaceHighest   = DarkThemeColors.SurfaceHighest
-    @Deprecated("Use themeColors().CardBg or mangaColors().CardBg", ReplaceWith("themeColors().CardBg"))
-    val CardBg           = DarkThemeColors.CardBg
-    @Deprecated("Use themeColors().OnSurface or mangaColors().OnSurface", ReplaceWith("themeColors().OnSurface"))
-    val OnSurface        = DarkThemeColors.OnSurface
-    @Deprecated("Use themeColors().OnSurfaceVariant or mangaColors().OnSurfaceVariant", ReplaceWith("themeColors().OnSurfaceVariant"))
-    val OnSurfaceVariant = DarkThemeColors.OnSurfaceVariant
-    @Deprecated("Use themeColors().Muted or mangaColors().Muted", ReplaceWith("themeColors().Muted"))
-    val Muted            = DarkThemeColors.Muted
-    @Deprecated("Use themeColors().MutedLight or mangaColors().MutedLight", ReplaceWith("themeColors().MutedLight"))
-    val MutedLight       = DarkThemeColors.MutedLight
-    @Deprecated("Use themeColors().OutlineVariant or mangaColors().OutlineVariant", ReplaceWith("themeColors().OutlineVariant"))
-    val OutlineVariant   = DarkThemeColors.OutlineVariant
-    @Deprecated("Use themeColors().DividerColor or mangaColors().DividerColor", ReplaceWith("themeColors().DividerColor"))
-    val DividerColor     = DarkThemeColors.DividerColor
+    // ─── Theme-dependent surface/text roles ───────────────────────────────────
+    // Resolved at composition time from LocalThemeColors so every call-site
+    // follows the active theme (Dark / Light / dynamic Material You). This
+    // replaces the old dark-only static vals that left Light theme unreadable.
+    //
+    // Compose-only: never read these from a non-composable context (remember
+    // blocks, LaunchedEffect, top-level vals). Use themeColors() there.
+    val Background: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.Background
+    val Surface: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.Surface
+    val SurfaceContainer: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.SurfaceContainer
+    val SurfaceHigh: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.SurfaceHigh
+    val SurfaceHighest: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.SurfaceHighest
+    val CardBg: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.CardBg
+    val OnSurface: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.OnSurface
+    val OnSurfaceVariant: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.OnSurfaceVariant
+    val Muted: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.Muted
+    val MutedLight: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.MutedLight
+    val OutlineVariant: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.OutlineVariant
+    val DividerColor: Color @Composable @ReadOnlyComposable get() = LocalThemeColors.current.DividerColor
 }
 
 /**
@@ -88,7 +82,7 @@ data class ThemeColors(
     val DividerColor: Color
 )
 
-private val DarkThemeColors = ThemeColors(
+internal val DarkThemeColors = ThemeColors(
     Background       = Color(0xFF0F0F17),
     Surface          = Color(0xFF13131B),
     SurfaceContainer = Color(0xFF1A1A26),
@@ -97,13 +91,16 @@ private val DarkThemeColors = ThemeColors(
     CardBg           = Color(0xFF1B1B23),
     OnSurface        = Color(0xFFE4E1ED),
     OnSurfaceVariant = Color(0xFF9494B8),
-    Muted            = Color(0xFF666680),
+    // Contrast (WCAG 2.x, measured against Background/SurfaceContainer/SurfaceHigh):
+    // 5.99 / 5.41 / 4.53 — was #666680 at 3.43 / 3.10 / 2.59 (below AA for text).
+    Muted            = Color(0xFF8E8EAA),
     MutedLight       = Color(0xFFAAAACC),
-    OutlineVariant   = Color(0xFF494455),
+    // 3.79 / 3.42 — was #494455 at 2.04 / 1.84 (below 3:1 for UI/icons).
+    OutlineVariant   = Color(0xFF6B6480),
     DividerColor     = Color(0xFF1A1A2E)
 )
 
-private val LightThemeColors = ThemeColors(
+internal val LightThemeColors = ThemeColors(
     Background       = Color(0xFFFBF8FF),
     Surface          = Color(0xFFFFFFFF),
     SurfaceContainer = Color(0xFFF4F0FA),
@@ -112,13 +109,83 @@ private val LightThemeColors = ThemeColors(
     CardBg           = Color(0xFFF8F5FC),
     OnSurface        = Color(0xFF1C1B1F),
     OnSurfaceVariant = Color(0xFF49454F),
-    Muted            = Color(0xFF8888AA),
-    MutedLight       = Color(0xFFAAAABC),
-    OutlineVariant   = Color(0xFFCAC4D0),
+    // Contrast on #FBF8FF / #F4F0FA / #F8F5FC: 5.87 / 5.49 / 5.72 (was 3.25 / 3.04 / 3.16).
+    Muted            = Color(0xFF5F5F7A),
+    MutedLight       = Color(0xFF4F4F66),
+    // 4.06 / 3.80 on light surfaces (was #CAC4D0 at 1.62 / 1.52).
+    OutlineVariant   = Color(0xFF7D7889),
     DividerColor     = Color(0xFFE0DCE8)
 )
 
 val LocalThemeColors = staticCompositionLocalOf { DarkThemeColors }
+
+// ─── Semantic Colors ──────────────────────────────────────────────────────────
+
+/**
+ * Semantic colour roles (audit §11) — intent-named aliases over the resolved
+ * [ThemeColors] + Material3 [androidx.compose.material3.ColorScheme].
+ *
+ * Feature code should prefer these names ("canvas", "textSecondary",
+ * "borderSubtle") over raw surface/text roles so a future palette change
+ * touches one mapping in [MangaWorldTheme]. Accent and status roles stay on
+ * the fixed brand values ([MangaColors]) except `link`/`statusError`, which
+ * follow the scheme so they remain accessible in light/dynamic themes.
+ */
+@Immutable
+data class SemanticColors(
+    val canvas: Color,
+    val surface: Color,
+    val surfaceRaised: Color,
+    val sheet: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textTertiary: Color,
+    val onAccent: Color,
+    val link: Color,
+    val borderSubtle: Color,
+    val borderAccent: Color,
+    val accentPrimary: Color,
+    val accentSecondary: Color,
+    val accentContainer: Color,
+    val onAccentContainer: Color,
+    val statusSuccess: Color,
+    val statusWarning: Color,
+    val statusError: Color,
+    val statusInfo: Color,
+    val scrim: Color,
+    val stateDisabled: Color,
+    val focusRing: Color
+)
+
+val LocalSemanticColors = staticCompositionLocalOf {
+    SemanticColors(
+        canvas = DarkThemeColors.Background, // #0F0F17
+        surface = DarkThemeColors.Surface, // #13131B
+        surfaceRaised = DarkThemeColors.SurfaceContainer, // #1A1A26
+        sheet = DarkThemeColors.Surface,
+        textPrimary = DarkThemeColors.OnSurface,
+        textSecondary = DarkThemeColors.OnSurfaceVariant,
+        textTertiary = DarkThemeColors.Muted,
+        onAccent = Color.White,
+        link = MangaColors.PrimaryLight,
+        borderSubtle = DarkThemeColors.OutlineVariant,
+        borderAccent = MangaColors.Primary,
+        accentPrimary = MangaColors.Primary,
+        accentSecondary = MangaColors.Cyan,
+        accentContainer = MangaColors.Primary,
+        onAccentContainer = Color.White,
+        statusSuccess = MangaColors.Green,
+        statusWarning = MangaColors.Yellow,
+        statusError = MangaColors.Error, // Color(0xFFCF6679)
+        statusInfo = MangaColors.Cyan,
+        scrim = Color(0x99000000),
+        stateDisabled = DarkThemeColors.Muted,
+        focusRing = MangaColors.Primary
+    )
+}
+
+@Composable
+fun semanticColors(): SemanticColors = LocalSemanticColors.current
 
 // ─── Material3 Color Scheme ───────────────────────────────────────────────────
 
@@ -204,9 +271,11 @@ private val LightColorScheme = lightColorScheme(
  * official Google Fonts repo — bundled (not GMS Downloadable Fonts) because the
  * app supports devices without Play Services.
  *
- * Cairo Bold was instanced from the variable font (slnt=0, wght=700).
+ * Cairo Bold (wght=700) and Cairo Medium (wght=500) are static instances
+ * instanced from the variable font at slnt=0.
  */
 val CairoFontFamily = FontFamily(
+    Font(R.font.cairo_medium, FontWeight.Medium),
     Font(R.font.cairo_bold, FontWeight.Bold)
 )
 
@@ -226,15 +295,18 @@ val MangaTypography = Typography(
     headlineMedium= TextStyle(fontFamily = CairoFontFamily, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp),
     headlineSmall = TextStyle(fontFamily = CairoFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp),
     titleLarge    = TextStyle(fontFamily = CairoFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp),
-    titleMedium   = TextStyle(fontFamily = CairoFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp),
-    titleSmall    = TextStyle(fontFamily = CairoFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp),
+    titleMedium   = TextStyle(fontFamily = CairoFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 24.sp),
+    titleSmall    = TextStyle(fontFamily = CairoFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp),
     // IBM Plex Sans Arabic — body, labels, buttons, inputs
     bodyLarge     = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Normal, lineHeight = 24.sp),
     bodyMedium    = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Normal, lineHeight = 20.sp),
     bodySmall     = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 12.sp, fontWeight = FontWeight.Normal, lineHeight = 16.sp),
-    labelLarge    = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp, letterSpacing = 0.5.sp),
-    labelMedium   = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp, letterSpacing = 0.5.sp),
-    labelSmall    = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 10.sp, fontWeight = FontWeight.Medium, lineHeight = 14.sp, letterSpacing = 0.5.sp),
+    // Labels: no letter-spacing — Arabic is cursive and tracking breaks the
+    // joined baseline. Sizes raised one step (audit DS-05): labelSmall is the
+    // most-used style in the app and was 10sp.
+    labelLarge    = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp, letterSpacing = 0.sp),
+    labelMedium   = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp, letterSpacing = 0.sp),
+    labelSmall    = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 15.sp, letterSpacing = 0.sp),
 )
 
 // ─── Shapes ───────────────────────────────────────────────────────────────────
@@ -294,6 +366,16 @@ object Anim {
     const val shimmer = 1200
 }
 
+/**
+ * True when the system animator scale is 0 (reduced-motion / animations off).
+ *
+ * Deliberately reads [android.provider.Settings.Global.ANIMATOR_DURATION_SCALE]
+ * instead of LocalMotionDurationScale, whose API signature varies across
+ * Compose BOM versions.
+ */
+fun Context.animatorScaleZero(): Boolean =
+    android.provider.Settings.Global.getFloat(contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) <= 0f
+
 // ─── Theme Composable ─────────────────────────────────────────────────────────
 
 @Composable
@@ -310,30 +392,60 @@ fun MangaWorldTheme(
         else -> LightColorScheme
     }
 
+    // Material You mapping: every ThemeColors role is derived from the dynamic
+    // scheme (previously five roles — CardBg/Muted/MutedLight/OutlineVariant/
+    // DividerColor — stayed static, so the toggle was only half-applied).
+    fun ThemeColors.fromScheme(scheme: androidx.compose.material3.ColorScheme) = copy(
+        Background = scheme.background,
+        Surface = scheme.surface,
+        SurfaceContainer = scheme.surfaceContainer,
+        SurfaceHigh = scheme.surfaceContainerHigh,
+        SurfaceHighest = scheme.surfaceContainerHighest,
+        CardBg = scheme.surfaceContainerLow,
+        OnSurface = scheme.onSurface,
+        OnSurfaceVariant = scheme.onSurfaceVariant,
+        Muted = scheme.onSurfaceVariant,
+        MutedLight = scheme.onSurfaceVariant,
+        OutlineVariant = scheme.outlineVariant,
+        DividerColor = scheme.outlineVariant
+    )
+
     val themeColors = when {
         useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && darkTheme ->
-            DarkThemeColors.copy(
-                Background = colorScheme.background,
-                Surface = colorScheme.surface,
-                SurfaceContainer = colorScheme.surfaceContainer,
-                SurfaceHigh = colorScheme.surfaceContainerHigh,
-                SurfaceHighest = colorScheme.surfaceContainerHighest,
-                OnSurface = colorScheme.onSurface,
-                OnSurfaceVariant = colorScheme.onSurfaceVariant
-            )
+            DarkThemeColors.fromScheme(colorScheme)
         useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !darkTheme ->
-            LightThemeColors.copy(
-                Background = colorScheme.background,
-                Surface = colorScheme.surface,
-                SurfaceContainer = colorScheme.surfaceContainer,
-                SurfaceHigh = colorScheme.surfaceContainerHigh,
-                SurfaceHighest = colorScheme.surfaceContainerHighest,
-                OnSurface = colorScheme.onSurface,
-                OnSurfaceVariant = colorScheme.onSurfaceVariant
-            )
+            LightThemeColors.fromScheme(colorScheme)
         darkTheme -> DarkThemeColors
         else -> LightThemeColors
     }
+
+    // Semantic layer: surface/text roles follow the resolved themeColors;
+    // link/statusError follow the scheme (accessible in light/dynamic);
+    // accent/status rest stays on the fixed brand values.
+    val resolvedSemanticColors = SemanticColors(
+        canvas = themeColors.Background,
+        surface = themeColors.Surface,
+        surfaceRaised = themeColors.SurfaceContainer,
+        sheet = themeColors.Surface,
+        textPrimary = themeColors.OnSurface,
+        textSecondary = themeColors.OnSurfaceVariant,
+        textTertiary = themeColors.Muted,
+        onAccent = Color.White,
+        link = colorScheme.primary,
+        borderSubtle = themeColors.OutlineVariant,
+        borderAccent = MangaColors.Primary,
+        accentPrimary = MangaColors.Primary,
+        accentSecondary = MangaColors.Cyan,
+        accentContainer = MangaColors.Primary,
+        onAccentContainer = Color.White,
+        statusSuccess = MangaColors.Green,
+        statusWarning = MangaColors.Yellow,
+        statusError = colorScheme.error,
+        statusInfo = MangaColors.Cyan,
+        scrim = Color(0x99000000),
+        stateDisabled = themeColors.Muted,
+        focusRing = MangaColors.Primary
+    )
 
     CompositionLocalProvider(
         // Default font for every Text that does not set one explicitly: Text()
@@ -348,7 +460,8 @@ fun MangaWorldTheme(
             fontFamily = IbmPlexArabicFontFamily,
             textDirection = androidx.compose.ui.text.style.TextDirection.Content
         ),
-        LocalThemeColors provides themeColors
+        LocalThemeColors provides themeColors,
+        LocalSemanticColors provides resolvedSemanticColors
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

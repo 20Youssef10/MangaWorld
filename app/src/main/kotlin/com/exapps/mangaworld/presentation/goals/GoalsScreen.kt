@@ -11,7 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +27,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -96,7 +98,7 @@ fun GoalsScreen(
                 title = { Text(stringResource(R.string.goals_and_achievements), color = MangaColors.OnSurface) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MangaColors.Surface)
@@ -107,7 +109,7 @@ fun GoalsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(vertical = 16.dp)
         ) {
@@ -156,11 +158,11 @@ fun GoalsScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(MangaCorner.xxxl)
                     ) {
                         Text(
                             stringResource(R.string.str_357),
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(Spacing.xl),
                             color = MangaColors.OnSurfaceVariant
                         )
                     }
@@ -212,10 +214,10 @@ private fun StatCard(
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MangaCorner.xxxl)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(Spacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(emoji, fontSize = 24.sp)
@@ -243,10 +245,10 @@ private fun GoalCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MangaCorner.xxxl)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -277,7 +279,7 @@ private fun GoalCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp)),
+                    .clip(RoundedCornerShape(MangaCorner.xs)),
                 color = if (goal.isCompleted) MangaColors.Cyan else MangaColors.Primary,
                 trackColor = MangaColors.Muted.copy(alpha = 0.3f)
             )
@@ -299,12 +301,12 @@ private fun AchievementCard(achievementUi: com.exapps.mangaworld.core.firebase.A
         colors = CardDefaults.cardColors(
             containerColor = if (achievementUi.isUnlocked) MangaColors.Surface else MangaColors.Surface.copy(alpha = 0.5f)
         ),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MangaCorner.xxxl)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(Spacing.xl),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {

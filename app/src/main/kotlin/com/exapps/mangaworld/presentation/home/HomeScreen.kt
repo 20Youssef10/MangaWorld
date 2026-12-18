@@ -32,6 +32,7 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.animatorScaleZero
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -42,6 +43,7 @@ fun HomeScreen(
     onReadChapter: (sourceId: String, mangaId: String, chapterUrl: String) -> Unit = { _, _, _ -> },
     onOpenProfile: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -50,6 +52,16 @@ fun HomeScreen(
         state.availableSources.associate { it.id to it.name }
     }
     fun sourceNameOf(id: String): String = sourceNamesMap[id] ?: unknownSource
+    // Continue shelf only offers resumable, currently-serving sources
+    // (local/imported entries always qualify). take(8) applies AFTER the
+    // serving filter so a non-serving prefix cannot empty the shelf (the
+    // ViewModel supplies a 24-entry candidate pool).
+    val servingIds = remember(state.availableSources) { state.availableSources.map { it.id }.toSet() }
+    val continueItems = state.continueReading.filter { item ->
+        val raw = item.sourceId.takeIf { it.isNotBlank() } ?: item.source.value
+        raw in servingIds || item.source.value in servingIds ||
+            raw.startsWith("imported") || raw == "local" || item.source.value == "local"
+    }.take(8)
 
     Box(modifier = Modifier.fillMaxSize().background(MangaColors.Background)) {
         if (state.isLoading) {
@@ -74,6 +86,19 @@ fun HomeScreen(
                                 unreadCount = state.unreadNotifications,
                                 onClick = onOpenNotifications
                             )
+                            IconButton(onClick = onOpenSearch) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = stringResource(R.string.search),
+                                    tint = MangaColors.OnSurface
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MangaColors.OnSurface
+                            )
                             Spacer(Modifier.weight(1f))
                             HomeAvatarButton(
                                 avatarUrl = state.avatarUrl,
@@ -92,81 +117,105 @@ fun HomeScreen(
                     )
                 }
 
-                // Featured carousel
-                if (state.featured.isNotEmpty()) {
+                // Continue reading (resumes the last-read chapter in one tap)
+                if (continueItems.isNotEmpty()) {
                     item {
-                        FeaturedCarousel(
-                            items = state.featured,
-                            sourceNameOf = ::sourceNameOf,
-                            onMangaClick = { m -> onMangaClick(m.source.value, m.slug) },
-                            modifier = Modifier.padding(vertical = 12.dp)
+                        SectionHeader(
+                            title = stringResource(R.string.continue_reading_action),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
-                }
-
-                // Latest chapters header
-                item {
-                    SectionHeader(
-                        title = stringResource(R.string.home_latest),
-                        onSeeAll = onSeeAllLatest,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                }
-
-                if (state.latestChapters.isEmpty()) {
                     item {
-                        Text(
-                            stringResource(R.string.home_empty_chapters),
-                            color = MangaColors.OnSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                        )
-                    }
-                } else {
-                    item {
-                        LatestChapterGrid(
-                            sourceNameOf = ::sourceNameOf,
-                            items = state.latestChapters.take(12),
-                            favoriteIds = state.favoriteIds,
-                            onMangaClick = { item -> onMangaClick(item.source.value, item.mangaSlug) },
-                            onToggleFavorite = viewModel::toggleFavorite,
+                        ContinueReadingRow(
+                            items = continueItems,
                             onReadChapter = onReadChapter
                         )
                     }
                 }
 
-                if (state.suggested.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(8.dp))
-                        SectionHeader(
-                            title = stringResource(R.string.home_suggested),
-                            onSeeAll = { onSeeAllLatest() },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
-                    item {
-                        TrendingRow(
-                            items = state.suggested,
-                            onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
-                        )
-                    }
-                }
-
-                // Trending header (the one hardcoded layout: after suggested)
-                if (state.trending.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(8.dp))
-                        SectionHeader(
-                            title = stringResource(R.string.home_trending),
-                            onSeeAll = { onSeeAllLatest() },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
-                    item {
-                        TrendingRow(
-                            items = state.trending,
-                            onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
-                        )
+                // Personalised shelf order (Continue shelf above stays pinned first)
+                for (shelf in state.homeShelfOrder) {
+                    when (shelf) {
+                        HomeShelf.FEATURED -> {
+                            if (state.showFeaturedShelf && state.featured.isNotEmpty()) {
+                                item {
+                                    FeaturedCarousel(
+                                        items = state.featured,
+                                        sourceNameOf = ::sourceNameOf,
+                                        onMangaClick = { m -> onMangaClick(m.source.value, m.slug) },
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HomeShelf.LATEST -> {
+                            // Latest chapters header
+                            item {
+                                SectionHeader(
+                                    title = stringResource(R.string.home_latest),
+                                    onSeeAll = onSeeAllLatest,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            if (state.latestChapters.isEmpty()) {
+                                item {
+                                    Text(
+                                        stringResource(R.string.home_empty_chapters),
+                                        color = MangaColors.OnSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
+                            } else {
+                                item {
+                                    LatestChapterGrid(
+                                        sourceNameOf = ::sourceNameOf,
+                                        items = state.latestChapters.take(12),
+                                        favoriteIds = state.favoriteIds,
+                                        onMangaClick = { item -> onMangaClick(item.source.value, item.mangaSlug) },
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onReadChapter = onReadChapter
+                                    )
+                                }
+                            }
+                        }
+                        HomeShelf.SUGGESTED -> {
+                            if (state.showSuggestedShelf && state.suggested.isNotEmpty()) {
+                                item {
+                                    Spacer(Modifier.height(8.dp))
+                                    // Suggested/Trending are horizontal shelves showing their
+                                    // full list; the old "see all" routed to Latest Updates
+                                    // (a different destination) so the affordance is gone.
+                                    SectionHeader(
+                                        title = stringResource(R.string.home_suggested),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
+                                item {
+                                    TrendingRow(
+                                        items = state.suggested,
+                                        onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
+                                    )
+                                }
+                            }
+                        }
+                        HomeShelf.TRENDING -> {
+                            if (state.showTrendingShelf && state.trending.isNotEmpty()) {
+                                item {
+                                    Spacer(Modifier.height(8.dp))
+                                    SectionHeader(
+                                        title = stringResource(R.string.home_trending),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
+                                item {
+                                    TrendingRow(
+                                        items = state.trending,
+                                        onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -291,6 +340,7 @@ private fun FeaturedCarousel(
     onMangaClick: (MangaItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ctx = LocalContext.current
     val pagerState = rememberPagerState { items.size }
 
     // A same-source refresh can shrink the list while the pager sits on a now
@@ -305,6 +355,8 @@ private fun FeaturedCarousel(
 
     // Auto-scroll — pause when user is interacting
     LaunchedEffect(pagerState, items.size) {
+        // Reduced-motion: never auto-advance the carousel.
+        if (ctx.animatorScaleZero()) return@LaunchedEffect
         if (items.size < 2) return@LaunchedEffect
         while (true) {
             delay(4000)
@@ -361,7 +413,9 @@ private fun FeaturedCard(manga: MangaItem, sourceNameOf: (String) -> String, onC
             .height(224.dp)
             .clickable(onClickLabel = manga.title, onClick = onClick),
         shape = RoundedCornerShape(24.dp),
-        cornerRadius = 24.dp
+        cornerRadius = 24.dp,
+        // Hero surface (elevation level 2)
+        glowIntensity = 1f
     ) {
         Box(Modifier.fillMaxSize()) {
             AsyncImage(
@@ -485,7 +539,8 @@ private fun LatestChapterGridCard(
             .height(224.dp)
             .clickable(onClickLabel = item.mangaTitle, onClick = onClick),
         shape = RoundedCornerShape(20.dp),
-        cornerRadius = 20.dp
+        cornerRadius = 20.dp,
+        glowIntensity = 0.5f
     ) {
         Box(Modifier.fillMaxSize()) {
             MangaCover(
@@ -541,7 +596,7 @@ private fun LatestChapterGridCard(
                 IconToggleButton(
                     checked = isFavorite,
                     onCheckedChange = { onToggleFavorite() },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         if (isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
@@ -550,7 +605,7 @@ private fun LatestChapterGridCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onRead, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onRead, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Filled.MenuBook,
                         contentDescription = stringResource(R.string.cd_open_chapter),
@@ -581,6 +636,85 @@ private fun TrendingRow(items: List<MangaItem>, onMangaClick: (MangaItem) -> Uni
                 onClick = { onMangaClick(manga) },
                 modifier = Modifier.width(120.dp)
             )
+        }
+    }
+}
+
+// ─── Continue Reading Row ─────────────────────────────────────────────────────
+
+@Composable
+private fun ContinueReadingRow(
+    items: List<ReadingHistoryItem>,
+    onReadChapter: (sourceId: String, mangaId: String, chapterUrl: String) -> Unit
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(bottom = 8.dp)
+    ) {
+        items(items, key = { "continue_${it.mangaId}" }) { item ->
+            val rawSource = item.sourceId.takeIf { it.isNotBlank() } ?: item.source.value
+            NeonGlassPanel(
+                modifier = Modifier
+                    .width(224.dp)
+                    .height(104.dp)
+                    .clickable(
+                        onClickLabel = item.title,
+                        role = androidx.compose.ui.semantics.Role.Button
+                    ) { onReadChapter(rawSource, item.mangaId, item.lastChapterUrl) },
+                shape = RoundedCornerShape(16.dp),
+                cornerRadius = 16.dp,
+                glowIntensity = 0.5f
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MangaCover(
+                        url = item.coverUrl,
+                        contentDescription = item.title,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .height(84.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MangaColors.OnSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            stringResource(
+                                R.string.fmt_058,
+                                item.lastChapterNumber.let {
+                                    if (it == it.toInt().toFloat()) it.toInt().toString() else it.toString()
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MangaColors.PrimaryLight
+                        )
+                        if (item.totalChapters > 0) {
+                            LinearProgressIndicator(
+                                progress = { item.progressPercent },
+                                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                                color = MangaColors.Primary,
+                                trackColor = MangaColors.OutlineVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = MangaColors.Cyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
     }
 }

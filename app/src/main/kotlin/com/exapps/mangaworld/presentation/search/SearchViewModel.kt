@@ -79,6 +79,26 @@ class SearchViewModel @Inject constructor(
     val availableGenres: StateFlow<List<String>> = _availableGenres.asStateFlow()
 
     init {
+        // UI-12: seed from the Browse handoff / query deep link. createRoute
+        // encodes with URLEncoder (space -> '+'), and Navigation's own arg
+        // decoding leaves '+' intact (it only resolves %XX), so URLDecoder
+        // restores the typed query — the same encode/decode pair the Reader
+        // route uses in Navigation.kt. Guarded two ways: only seed when the
+        // restored "search_query" state is still blank (never clobber
+        // process-death restoration), and fall back to the raw arg if it
+        // contains a literal '%' the framework already decoded ("50%"),
+        // which URLDecoder would reject as an incomplete escape.
+        if (_query.value.isBlank()) {
+            savedStateHandle.get<String>("query")?.takeIf { it.isNotBlank() }?.let { raw ->
+                val decoded = try {
+                    java.net.URLDecoder.decode(raw, "UTF-8")
+                } catch (_: IllegalArgumentException) {
+                    raw
+                }
+                if (decoded.isNotBlank()) setQuery(decoded)
+            }
+        }
+
         loadSearchHistory()
         loadAvailableGenres()
 

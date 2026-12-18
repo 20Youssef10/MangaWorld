@@ -56,6 +56,10 @@ class AppPreferences @Inject constructor(
         const val TOMBSTONE_TTL_MS = 90L * 24L * 60L * 60L * 1000L
         val KEY_LAST_POSITIONS_PUSH = longPreferencesKey("last_positions_push_ms")
         val KEY_SHOW_LIBRARY_PUBLIC = booleanPreferencesKey("show_library_public")
+        val KEY_SHOW_FEATURED_SHELF = booleanPreferencesKey("show_featured_shelf")
+        val KEY_SHOW_SUGGESTED_SHELF = booleanPreferencesKey("show_suggested_shelf")
+        val KEY_SHOW_TRENDING_SHELF = booleanPreferencesKey("show_trending_shelf")
+        val KEY_HOME_SHELF_ORDER = stringPreferencesKey("home_shelf_order")
         val KEY_LAST_SOURCE_ID = stringPreferencesKey("last_source_id")
         // U-10: timestamp guard for cloud settings apply (FirebaseSyncManager).
         val KEY_SETTINGS_APPLIED_AT = longPreferencesKey("settings_applied_at_ms")
@@ -72,6 +76,7 @@ class AppPreferences @Inject constructor(
         val KEY_PENDING_GATE_UID = stringPreferencesKey("pending_gate_uid")
 
         val KEY_READER_MODE = stringPreferencesKey("reader_mode")
+        val KEY_READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
         val KEY_BRIGHTNESS = floatPreferencesKey("brightness")
         val KEY_KEEP_SCREEN = booleanPreferencesKey("keep_screen")
         val KEY_SHOW_PAGE_NUM = booleanPreferencesKey("show_page_num")
@@ -91,6 +96,10 @@ class AppPreferences @Inject constructor(
         val KEY_TAP_LEFT_ACTION = stringPreferencesKey("reader_tap_left_action")
         val KEY_TAP_RIGHT_ACTION = stringPreferencesKey("reader_tap_right_action")
         val KEY_TAP_MIDDLE_ACTION = stringPreferencesKey("reader_tap_middle_action")
+        // Audit 10.6: sources already shown the one-time reading-direction
+        // suggestion (device-local prompt-once state, never synced; carried
+        // by local backup only).
+        val KEY_MODE_SUGGESTED_SOURCES = stringSetPreferencesKey("reader_mode_suggested_sources")
 
         // Normalized: "Example.COM" and "example.com" are one host and must
         // share one cookie row (callers pass raw URL-derived strings).
@@ -157,6 +166,16 @@ class AppPreferences @Inject constructor(
                     ?.filter { it.isNotBlank() }
                     ?: emptyList(),
                 showLibraryPublic = prefs[KEY_SHOW_LIBRARY_PUBLIC] ?: true,
+                showFeaturedShelf = prefs[KEY_SHOW_FEATURED_SHELF] ?: true,
+                showSuggestedShelf = prefs[KEY_SHOW_SUGGESTED_SHELF] ?: true,
+                showTrendingShelf = prefs[KEY_SHOW_TRENDING_SHELF] ?: true,
+                homeShelfOrder = prefs[KEY_HOME_SHELF_ORDER]
+                    ?.split(",")
+                    ?.mapNotNull { part -> HomeShelf.entries.firstOrNull { it.name == part.trim() } }
+                    ?.takeIf { parsed ->
+                        parsed.size == HomeShelf.entries.size && parsed.toSet().size == parsed.size
+                    }
+                    ?: HomeShelf.entries,
                 lastSourceId = prefs[KEY_LAST_SOURCE_ID] ?: "azora"
             )
         }
@@ -166,6 +185,8 @@ class AppPreferences @Inject constructor(
             ReaderSettings(
                 mode = prefs[KEY_READER_MODE]?.let { m -> ReaderMode.entries.firstOrNull { it.name == m } }
                     ?: ReaderMode.VERTICAL_SCROLL,
+                fitMode = prefs[KEY_READER_FIT_MODE]?.let { m -> ReaderFitMode.entries.firstOrNull { it.name == m } }
+                    ?: ReaderFitMode.FIT_WIDTH,
                 brightness = prefs[KEY_BRIGHTNESS] ?: 1.0f,
                 keepScreenOn = prefs[KEY_KEEP_SCREEN] ?: true,
                 showPageNumber = prefs[KEY_SHOW_PAGE_NUM] ?: true,
@@ -177,8 +198,8 @@ class AppPreferences @Inject constructor(
                     ?.let { name -> ReaderImageFilter.entries.firstOrNull { it.name == name } }
                     ?: ReaderImageFilter.NONE,
                 autoOpenNextChapter = prefs[KEY_AUTO_OPEN_NEXT] ?: false,
-                showLiveReadersOverlay = prefs[KEY_SHOW_LIVE_READERS] ?: true,
-                showReactionOverlay = prefs[KEY_SHOW_REACTIONS] ?: true,
+                showLiveReadersOverlay = prefs[KEY_SHOW_LIVE_READERS] ?: false,
+                showReactionOverlay = prefs[KEY_SHOW_REACTIONS] ?: false,
                 dualPageLandscape = prefs[KEY_DUAL_PAGE] ?: false,
                 webtoonAutoStitch = prefs[KEY_WEBTOON_STITCH] ?: true,
                 pageSpacing = prefs[KEY_PAGE_SPACING] ?: 0,
@@ -194,6 +215,31 @@ class AppPreferences @Inject constructor(
                     ?.let { TapAction.entries.firstOrNull { action -> action.name == it } }
                     ?: TapAction.TOGGLE_CONTROLS
             )
+        }
+
+    /**
+     * Audit 10.6: sources whose one-time reading-direction suggestion has
+     * already been spent (shown-and-acted, shown-and-dismissed, or silently
+     * spent by a no-banner outcome). Empty on first run / corrupt store.
+     */
+    val modeSuggestedSources: Flow<Set<String>> = safeData.map { prefs ->
+        prefs[KEY_MODE_SUGGESTED_SOURCES] ?: emptySet()
+    }
+
+    /** Audit 10.6: atomically add one source to the suggested-seen set. */
+    suspend fun markModeSuggested(sourceId: String) {
+        if (sourceId.isBlank()) return
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_MODE_SUGGESTED_SOURCES] ?: emptySet()
+            if (sourceId !in current) prefs[KEY_MODE_SUGGESTED_SOURCES] = current + sourceId
+        }
+    }
+
+    /** Replace the suggested-seen set wholesale (local-backup restore). */
+    suspend fun setModeSuggestedSources(values: Set<String>) =
+        dataStore.edit { prefs ->
+            prefs[KEY_MODE_SUGGESTED_SOURCES] =
+                values.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         }
 
     suspend fun setTheme(theme: AppTheme) =
@@ -278,6 +324,18 @@ class AppPreferences @Inject constructor(
 
     suspend fun setShowLibraryPublic(enabled: Boolean) =
         dataStore.edit { it[KEY_SHOW_LIBRARY_PUBLIC] = enabled }
+
+    suspend fun setShowFeaturedShelf(enabled: Boolean) =
+        dataStore.edit { it[KEY_SHOW_FEATURED_SHELF] = enabled }
+
+    suspend fun setShowSuggestedShelf(enabled: Boolean) =
+        dataStore.edit { it[KEY_SHOW_SUGGESTED_SHELF] = enabled }
+
+    suspend fun setShowTrendingShelf(enabled: Boolean) =
+        dataStore.edit { it[KEY_SHOW_TRENDING_SHELF] = enabled }
+
+    suspend fun setHomeShelfOrder(order: List<HomeShelf>) =
+        dataStore.edit { it[KEY_HOME_SHELF_ORDER] = order.joinToString(",") { shelf -> shelf.name } }
 
     suspend fun setLastSourceId(sourceId: String) =
         dataStore.edit { it[KEY_LAST_SOURCE_ID] = sourceId.take(64) }
@@ -413,8 +471,10 @@ class AppPreferences @Inject constructor(
      * new account's doc restores it before any push. Also preserved
      * by omission: onboarding, download/notification toggles sync never
      * carries, tap actions, `reading_list_status`, `favorite_genres`,
-     * `last_source_id` and `notif_source_*` toggles (all device-local
-     * state, see the remove list).
+     * `last_source_id`, the home-shelf toggles (`show_*_shelf`) and order
+     * (`home_shelf_order`, device-local display prefs sync never carries)
+     * and `notif_source_*` toggles (all
+     * device-local state, see the remove list).
      *
      * ACC-06: every `cookie_*` key IS removed (it was previously
      * preserved by omission). Site session cookies — including any
@@ -459,6 +519,9 @@ class AppPreferences @Inject constructor(
 
     suspend fun setReaderMode(mode: ReaderMode) =
         dataStore.edit { it[KEY_READER_MODE] = mode.name }
+
+    suspend fun setReaderFitMode(mode: ReaderFitMode) =
+        dataStore.edit { it[KEY_READER_FIT_MODE] = mode.name }
 
     suspend fun setBrightness(v: Float) =
         dataStore.edit { it[KEY_BRIGHTNESS] = v }
@@ -665,6 +728,7 @@ internal fun MutablePreferences.removeAccountScopedSettings() {
     // Reader-doc settings carried by cloud sync. Tap actions are not in the
     // reader doc the sync layer writes, so they stay device-local.
     remove(AppPreferences.KEY_READER_MODE)
+    remove(AppPreferences.KEY_READER_FIT_MODE)
     remove(AppPreferences.KEY_BRIGHTNESS)
     remove(AppPreferences.KEY_PAGE_SPACING)
     remove(AppPreferences.KEY_KEEP_SCREEN)

@@ -9,8 +9,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SentimentDissatisfied
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,6 +35,8 @@ import com.exapps.mangaworld.core.data.SuggestionsManager
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.domain.model.MangaItem
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -148,7 +152,7 @@ fun SuggestionsScreen(
                 title = { Text(stringResource(R.string.str_116), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
                     }
                 },
                 actions = {
@@ -176,11 +180,16 @@ fun SuggestionsScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(32.dp),
+                            .padding(Spacing.huge),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("😅", style = MaterialTheme.typography.displayMedium)
+                        Icon(
+                            Icons.Filled.SentimentDissatisfied,
+                            null,
+                            modifier = Modifier.size(64.dp),
+                            tint = MangaColors.OutlineVariant
+                        )
                         errorMessage?.let { Text(it, color = MangaColors.OnSurfaceVariant) }
                         Button(
                             onClick = { viewModel.loadSuggestions() },
@@ -194,11 +203,16 @@ fun SuggestionsScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(32.dp),
+                            .padding(Spacing.huge),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("📭", style = MaterialTheme.typography.displayMedium)
+                        Icon(
+                            Icons.Filled.Inbox,
+                            null,
+                            modifier = Modifier.size(64.dp),
+                            tint = MangaColors.OutlineVariant
+                        )
                         Text(stringResource(R.string.no_suggestions_yet), color = MangaColors.OnSurfaceVariant)
                         Text(stringResource(R.string.str_224), color = MangaColors.Muted, style = MaterialTheme.typography.bodySmall)
                     }
@@ -241,10 +255,11 @@ private fun SuggestionCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 16.dp,
         glowColors = listOf(MangaColors.Yellow, MangaColors.Primary),
-        onClick = onClick
+        onClick = onClick,
+        glowIntensity = 0.5f
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(Spacing.lg),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -258,7 +273,7 @@ private fun SuggestionCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(80.dp, 110.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(MangaCorner.lg))
                     .background(MangaColors.SurfaceContainer)
             )
             Column(
@@ -281,8 +296,8 @@ private fun SuggestionCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MangaColors.Cyan,
                                 modifier = Modifier
-                                    .background(MangaColors.Cyan.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .background(MangaColors.Cyan.copy(alpha = 0.1f), RoundedCornerShape(MangaCorner.xs))
+                                    .padding(horizontal = 6.dp, vertical = Spacing.xs)
                             )
                         }
                     }

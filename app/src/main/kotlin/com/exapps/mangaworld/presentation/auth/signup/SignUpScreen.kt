@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
@@ -24,8 +24,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.exapps.mangaworld.presentation.auth.login.MangaTextField
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,7 +68,7 @@ fun SignUpScreen(
                 title = { Text(stringResource(R.string.auth_signup), color = MangaColors.OnSurface) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MangaColors.Surface)
@@ -73,7 +79,7 @@ fun SignUpScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = Spacing.huge),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(24.dp))
@@ -90,7 +96,7 @@ fun SignUpScreen(
             OutlinedButton(
                 onClick = onGoogleSignInClick,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = MangaColors.Surface)
             ) {
                 Icon(
@@ -108,7 +114,7 @@ fun SignUpScreen(
             OutlinedButton(
                 onClick = onFacebookLoginClick,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1877F2))
             ) {
                 Text("f", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
@@ -151,7 +157,7 @@ fun SignUpScreen(
             )
             if (usernameError != null) {
                 Spacer(Modifier.height(4.dp))
-                Text(usernameError, color = MangaColors.Yellow, fontSize = 12.sp)
+                Text(usernameError, color = MangaColors.Yellow, fontSize = 12.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
             Spacer(Modifier.height(12.dp))
 
@@ -194,12 +200,12 @@ fun SignUpScreen(
 
             if (error != null) {
                 Spacer(Modifier.height(8.dp))
-                Text(error, color = MangaColors.Error, fontSize = 13.sp)
+                Text(error, color = semanticColors().statusError, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
 
             if (password.isNotBlank() && confirmPassword.isNotBlank() && password != confirmPassword) {
                 Spacer(Modifier.height(4.dp))
-                Text(stringResource(R.string.auth_error_passwords_mismatch), color = MangaColors.Yellow, fontSize = 12.sp)
+                Text(stringResource(R.string.auth_error_passwords_mismatch), color = MangaColors.Yellow, fontSize = 12.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
 
             Spacer(Modifier.height(20.dp))
@@ -214,7 +220,7 @@ fun SignUpScreen(
                     onSignUp(email.trim(), password, displayName.trim(), normalizedUsername)
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Primary),
                 enabled = canSubmit
             ) {

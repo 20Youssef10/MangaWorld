@@ -23,7 +23,9 @@ import com.exapps.mangaworld.core.data.local.entity.ReaderAnnotationEntity
 import com.exapps.mangaworld.core.data.local.entity.ReadingProgressEntity
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.ChapterNumberMilli
+import com.exapps.mangaworld.domain.model.HomeShelf
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
+import com.exapps.mangaworld.domain.model.ReaderFitMode
 import com.exapps.mangaworld.domain.model.ReaderMode
 import com.exapps.mangaworld.domain.model.ReaderSettings
 import com.exapps.mangaworld.domain.repository.SettingsRepository
@@ -236,6 +238,15 @@ class LocalBackupManager @Inject constructor(
                 .toJson()
         )
         put("readerSettings", settingsRepository.getReaderSettings().first().toJson())
+        // Additive (schema v4 unchanged): the one-time reading-direction
+        // seen-set is device-local prompt state, never synced — the local
+        // backup is its only ride to a new device.
+        suspendRunCatching {
+            put(
+                "modeSuggestedSources",
+                JSONArray(settingsRepository.getModeSuggestedSources().first().toList())
+            )
+        }.onFailure { Log.w(TAG, "Mode-suggested sources export skipped: ${it.message}") }
         suspendRunCatching { put("readingStats", readingStatsStore.snapshot()) }
             .onFailure { Log.w(TAG, "Stats export skipped: ${it.message}") }
         // BK-4 (plan §11A): backups store plugin REFERENCES ({id, version,
@@ -480,6 +491,14 @@ class LocalBackupManager @Inject constructor(
             applyAppSettings(withSources)
         }
         root.optJSONObject("readerSettings")?.toReaderSettings()?.let { applyReaderSettings(it) }
+        // Additive (schema v4 unchanged): restore the reading-direction
+        // seen-set from the local backup (its only ride; never synced). Old
+        // backups without the key parse empty — wholesale replace, mirroring
+        // the appSettings defaults applied above.
+        suspendRunCatching {
+            val seen = root.optJSONArray("modeSuggestedSources")?.toStringSet() ?: emptySet()
+            settingsRepository.setModeSuggestedSources(seen)
+        }.onFailure { runCatching { Log.w(TAG, "Mode-suggested sources restore skipped: ${it.message}") } }
         root.optJSONObject("readingStats")?.let { stats ->
             suspendRunCatching { readingStatsStore.restore(stats) }
                 .onFailure { runCatching { Log.w(TAG, "Stats restore skipped: ${it.message}") } }
@@ -621,6 +640,10 @@ class LocalBackupManager @Inject constructor(
         settingsRepository.setImageCacheLimitMb(settings.imageCacheLimitMb)
         settingsRepository.setContentBlacklist(settings.contentBlacklist)
         settingsRepository.setSpoilerCollapseDefault(settings.spoilerCollapseDefault)
+        settingsRepository.setShowFeaturedShelf(settings.showFeaturedShelf)
+        settingsRepository.setShowSuggestedShelf(settings.showSuggestedShelf)
+        settingsRepository.setShowTrendingShelf(settings.showTrendingShelf)
+        settingsRepository.setHomeShelfOrder(settings.homeShelfOrder)
         settingsRepository.setMutedUserIds(settings.mutedUserIds)
         settingsRepository.setOnboardingCompleted(settings.onboardingCompleted)
         settingsRepository.setReadingListStatus(settings.readingListStatus)
@@ -633,6 +656,7 @@ class LocalBackupManager @Inject constructor(
 
     private suspend fun applyReaderSettings(settings: ReaderSettings) {
         settingsRepository.updateReaderMode(settings.mode)
+        settingsRepository.updateReaderFitMode(settings.fitMode)
         settingsRepository.updateBrightness(settings.brightness)
         settingsRepository.updateKeepScreenOn(settings.keepScreenOn)
         settingsRepository.updatePageSpacing(settings.pageSpacing)
@@ -829,11 +853,13 @@ class LocalBackupManager @Inject constructor(
         put("imageCacheLimitMb", imageCacheLimitMb); put("contentBlacklist", JSONArray(contentBlacklist.toList())); put("spoilerCollapseDefault", spoilerCollapseDefault); put("mutedUserIds", JSONArray(mutedUserIds.toList()))
         put("readingListStatus", readingListStatus); put("favoriteGenres", JSONArray(favoriteGenres))
         put("showLibraryPublic", showLibraryPublic)
+        put("showFeaturedShelf", showFeaturedShelf); put("showSuggestedShelf", showSuggestedShelf); put("showTrendingShelf", showTrendingShelf)
+        put("homeShelfOrder", JSONArray(homeShelfOrder.map { it.name }))
         put("notifyComments", notifyComments); put("notifyLikes", notifyLikes); put("notifyFollowers", notifyFollowers)
         put("lastSourceId", lastSourceId)
     }
     private fun ReaderSettings.toJson() = JSONObject().apply {
-        put("mode", mode.name); put("brightness", brightness.toDouble()); put("pageSpacing", pageSpacing); put("keepScreenOn", keepScreenOn)
+        put("mode", mode.name); put("fitMode", fitMode.name); put("brightness", brightness.toDouble()); put("pageSpacing", pageSpacing); put("keepScreenOn", keepScreenOn)
         put("showPageNumber", showPageNumber); put("autoWebtoonDetection", autoWebtoonDetection); put("incognitoMode", incognitoMode)
         put("smartPrefetchEnabled", smartPrefetchEnabled); put("hapticsEnabled", hapticsEnabled); put("imageFilter", imageFilter.name)
         put("autoOpenNextChapter", autoOpenNextChapter); put("showLiveReadersOverlay", showLiveReadersOverlay); put("showReactionOverlay", showReactionOverlay)
@@ -865,6 +891,15 @@ class LocalBackupManager @Inject constructor(
         readingListStatus = optString("readingListStatus").take(MAX_TEXT_SHORT).takeIf { it.isNotBlank() },
         favoriteGenres = optJSONArray("favoriteGenres")?.toStringList() ?: emptyList(),
         showLibraryPublic = optBoolean("showLibraryPublic", true),
+        showFeaturedShelf = optBoolean("showFeaturedShelf", true),
+        showSuggestedShelf = optBoolean("showSuggestedShelf", true),
+        showTrendingShelf = optBoolean("showTrendingShelf", true),
+        homeShelfOrder = optJSONArray("homeShelfOrder")?.toStringList()
+            ?.mapNotNull { name -> HomeShelf.entries.firstOrNull { it.name == name } }
+            ?.takeIf { parsed ->
+                parsed.size == HomeShelf.entries.size && parsed.toSet().size == parsed.size
+            }
+            ?: HomeShelf.entries,
         notifyComments = optBoolean("notifyComments", true),
         notifyLikes = optBoolean("notifyLikes", true),
         notifyFollowers = optBoolean("notifyFollowers", true),
@@ -874,6 +909,7 @@ class LocalBackupManager @Inject constructor(
 
     private fun JSONObject.toReaderSettings(): ReaderSettings = ReaderSettings(
         mode = enumValue(optString("mode"), ReaderMode.VERTICAL_SCROLL),
+        fitMode = enumValue(optString("fitMode"), ReaderFitMode.FIT_WIDTH),
         // Clamp to the reader slider's range (ReaderScreen 0.05f..1f): an
         // out-of-range or non-finite stored value must not reach the slider.
         brightness = optDouble("brightness", 1.0)

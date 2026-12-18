@@ -29,9 +29,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CloudSync
@@ -50,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,6 +93,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.auth.ensureSocialProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -276,6 +281,7 @@ fun UserProfileScreen(
     onOpenReadingStats: () -> Unit,
     onOpenProfileSettings: () -> Unit = {},
     onMangaClick: (sourceId: String, slug: String) -> Unit = { _, _ -> },
+    onBack: () -> Unit = {},
     viewModel: UserProfileViewModel = hiltViewModel()
 ) {
     // Re-read Firestore on every visit: a profile provisioned after sign-in
@@ -322,13 +328,28 @@ fun UserProfileScreen(
             .verticalScroll(rememberScrollState())
             .padding(bottom = 28.dp)
     ) {
-        ProfileHeader(
-            profile = profile,
-            avatarUri = avatarUri,
-            bannerUri = bannerUri,
-            onAvatarClick = { avatarLauncher.launch("image/*") },
-            onBannerClick = { bannerLauncher.launch("image/*") }
-        )
+        Box {
+            ProfileHeader(
+                profile = profile,
+                avatarUri = avatarUri,
+                bannerUri = bannerUri,
+                onAvatarClick = { avatarLauncher.launch("image/*") },
+                onBannerClick = { bannerLauncher.launch("image/*") }
+            )
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .padding(top = Spacing.lg, start = Spacing.md)
+                    .align(Alignment.TopStart)
+                    .background(Color(0x99000000), CircleShape)
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                    tint = Color.White
+                )
+            }
+        }
 
         StatsRow(
             totalReadingTimeMs = totalReadingTimeMs,
@@ -433,7 +454,7 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(12.dp)
+                    .padding(Spacing.lg)
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.5f)),
@@ -452,7 +473,7 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = HeroCoverHeight - HeroOverlap)
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = Spacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(contentAlignment = Alignment.BottomEnd) {
@@ -506,6 +527,7 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
                 IconButton(
                     onClick = onAvatarClick,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(MangaColors.Cyan)
@@ -538,9 +560,9 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(MangaCorner.md))
                             .background(MangaColors.GlowCyan)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 10.dp, vertical = Spacing.sm)
                     )
                 }
             }
@@ -549,7 +571,7 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
                     text = stringResource(R.string.profile_username_handle, profile.username),
                     color = MangaColors.Cyan,
                     style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = Spacing.sm),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -560,7 +582,7 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
                     color = MangaColors.OnSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(top = 8.dp, start = 20.dp, end = 20.dp),
+                    modifier = Modifier.padding(top = Spacing.md, start = Spacing.xxl, end = Spacing.xxl),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -582,7 +604,7 @@ private fun StatsRow(totalReadingTimeMs: Long, chaptersRead: Int, streak: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = Spacing.xl, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         StatCard(modifier = Modifier.weight(1f), icon = Icons.Filled.AccessTime, tint = MangaColors.Cyan, value = readingTimeText, label = stringResource(R.string.reading_time))
@@ -595,7 +617,7 @@ private fun StatsRow(totalReadingTimeMs: Long, chaptersRead: Int, streak: Int) {
 private fun StatCard(modifier: Modifier, icon: ImageVector, tint: Color, value: String, label: String) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxxl))
             .background(MangaColors.SurfaceContainer)
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -616,7 +638,7 @@ private fun AchievementsPreview(unlockedCount: Int, totalAchievements: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = Spacing.xl, vertical = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -640,7 +662,7 @@ private fun AchievementsPreview(unlockedCount: Int, totalAchievements: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
+            .padding(horizontal = Spacing.xl, vertical = Spacing.xs),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         repeat(totalAchievements) { index ->
@@ -681,7 +703,7 @@ private fun QuickActionsGrid(
 ) {
     val actions = listOf(
         QuickAction(Icons.Filled.CloudSync, stringResource(R.string.cloud), MangaColors.Cyan, 0, onOpenCloudSync),
-        QuickAction(Icons.Filled.Tune, stringResource(R.string.more_diagnostics), MangaColors.Pink, 0, onOpenDiagnostics),
+        QuickAction(Icons.Filled.BugReport, stringResource(R.string.more_diagnostics), MangaColors.Pink, 0, onOpenDiagnostics),
         QuickAction(Icons.Filled.Notifications, stringResource(R.string.notifications), MangaColors.Yellow, unreadNotifications, onOpenNotifications),
         QuickAction(Icons.Filled.Speed, stringResource(R.string.stats), MangaColors.Orange, 0, onOpenReadingStats),
         QuickAction(Icons.Filled.Tune, stringResource(R.string.more_settings), MangaColors.Muted, 0, onOpenProfileSettings)
@@ -691,10 +713,10 @@ private fun QuickActionsGrid(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .padding(horizontal = Spacing.xl, vertical = 6.dp)
+            .clip(RoundedCornerShape(MangaCorner.huge))
             .background(MangaColors.SurfaceContainer)
-            .padding(16.dp)
+            .padding(Spacing.xl)
     ) {
         Text(stringResource(R.string.quick_actions), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(16.dp))
@@ -724,7 +746,7 @@ private fun QuickActionItem(modifier: Modifier = Modifier, action: QuickAction) 
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(MangaCorner.xxxl))
                     .background(action.tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -762,10 +784,10 @@ private fun CustomListsSection(lists: List<CustomUserList>, onOpenLists: () -> U
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .padding(horizontal = Spacing.xl, vertical = 6.dp)
+            .clip(RoundedCornerShape(MangaCorner.huge))
             .background(MangaColors.SurfaceContainer)
-            .padding(16.dp)
+            .padding(Spacing.xl)
     ) {
         Row(
             Modifier.fillMaxWidth(),
@@ -815,7 +837,7 @@ private fun ListCardItem(list: CustomUserList, onClick: () -> Unit) {
         modifier = Modifier
             .width(148.dp)
             .height(192.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxxl))
             .background(MangaColors.SurfaceHigh)
             .clickable(onClick = onClick)
     ) {
@@ -843,7 +865,7 @@ private fun ListCardItem(list: CustomUserList, onClick: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
+                .padding(Spacing.lg),
             verticalArrangement = Arrangement.Bottom
         ) {
             Text(
@@ -897,10 +919,10 @@ private fun LibraryReadingListsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .padding(horizontal = Spacing.xl, vertical = 6.dp)
+            .clip(RoundedCornerShape(MangaCorner.huge))
             .background(MangaColors.SurfaceContainer)
-            .padding(16.dp)
+            .padding(Spacing.xl)
     ) {
         Text(stringResource(R.string.library_section_title), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(12.dp))
@@ -937,7 +959,7 @@ private fun LibraryMangaCard(manga: FavoriteManga, sourceNames: Map<String, Stri
         modifier = Modifier
             .width(110.dp)
             .height(160.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .background(MangaColors.SurfaceHigh)
             .clickable(onClick = onClick)
     ) {
@@ -961,7 +983,7 @@ private fun LibraryMangaCard(manga: FavoriteManga, sourceNames: Map<String, Stri
                     )
                 )
             }
-            Column(modifier = Modifier.padding(8.dp)) {
+            Column(modifier = Modifier.padding(Spacing.md)) {
                 Text(
                     manga.title,
                     color = MangaColors.OnSurface,
@@ -1002,7 +1024,7 @@ private fun PrivacyRow(
         Box(
             modifier = Modifier
                 .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(MangaCorner.xl))
                 .background(MangaColors.SurfaceHigh),
             contentAlignment = Alignment.Center
         ) {
@@ -1042,10 +1064,10 @@ private fun NotificationsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .padding(horizontal = Spacing.xl, vertical = 6.dp)
+            .clip(RoundedCornerShape(MangaCorner.huge))
             .background(MangaColors.SurfaceContainer)
-            .padding(16.dp)
+            .padding(Spacing.xl)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.profile_community_notifications), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
@@ -1055,7 +1077,7 @@ private fun NotificationsSection(
                     modifier = Modifier
                         .clip(RoundedCornerShape(percent = 50))
                         .background(MangaColors.Pink)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .padding(horizontal = Spacing.md, vertical = Spacing.xs)
                 ) {
                     Text(unreadCount.toString(), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
@@ -1076,10 +1098,10 @@ private fun NotificationCard(item: CommunityNotification, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxl))
             .background(if (item.read) MangaColors.SurfaceHigh else MangaColors.GlowPurple)
             .clickable(onClick = onClick)
-            .padding(12.dp),
+            .padding(Spacing.lg),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -1112,17 +1134,17 @@ private fun ModerationEntryCard(onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .padding(horizontal = Spacing.xl, vertical = 6.dp)
+            .clip(RoundedCornerShape(MangaCorner.xxxl))
             .background(MangaColors.SurfaceContainer)
             .clickable(onClick = onClick)
-            .padding(16.dp),
+            .padding(Spacing.xl),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(MangaCorner.xl))
                 .background(MangaColors.Yellow.copy(alpha = 0.15f)),
             contentAlignment = Alignment.Center
         ) {

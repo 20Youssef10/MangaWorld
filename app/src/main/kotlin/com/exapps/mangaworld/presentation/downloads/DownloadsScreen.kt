@@ -32,7 +32,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.local.entity.DownloadTaskEntity
+import com.exapps.mangaworld.presentation.components.EmptyState
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -185,7 +188,12 @@ fun DownloadsScreen(
         }
     ) { padding ->
         if (tasks.isEmpty()) {
-            EmptyState(Modifier.padding(padding))
+            EmptyState(
+                icon = Icons.Outlined.CloudDownload,
+                title = stringResource(R.string.library_empty_downloads),
+                subtitle = stringResource(R.string.downloaded_chapters_appear_here),
+                modifier = Modifier.fillMaxSize().padding(padding)
+            )
             return@Scaffold
         }
 
@@ -300,35 +308,6 @@ fun DownloadsScreen(
     }
 }
 
-// ─── Empty State ──────────────────────────────────────────────────────────────
-
-@Composable
-private fun EmptyState(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Icon(
-                Icons.Outlined.CloudDownload,
-                contentDescription = null,
-                modifier = Modifier.size(80.dp),
-                tint = MangaColors.Muted.copy(alpha = 0.5f)
-            )
-            Text(
-                stringResource(R.string.library_empty_downloads),
-                color = MangaColors.Muted,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                stringResource(R.string.downloaded_chapters_appear_here),
-                color = MangaColors.Muted.copy(alpha = 0.6f),
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    }
-}
-
 // ─── Manga Group Header ──────────────────────────────────────────────────────
 
 @Composable
@@ -344,8 +323,8 @@ private fun MangaGroupHeader(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        shape = RoundedCornerShape(14.dp),
+            .padding(horizontal = Spacing.lg),
+        shape = RoundedCornerShape(MangaCorner.xxl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer),
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -364,7 +343,7 @@ private fun MangaGroupHeader(
                     modifier = Modifier.weight(1f)
                 )
                 if (inProgressCount + queuedCount > 0) {
-                    IconButton(onClick = onCancelAll, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onCancelAll, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Close, stringResource(R.string.clear_all), modifier = Modifier.size(18.dp), tint = MangaColors.Muted)
                     }
                 }
@@ -397,8 +376,8 @@ private fun MangaGroupHeader(
 private fun StatusChip(text: String, color: Color) {
     Box(
         Modifier
-            .background(color.copy(alpha = 0.15f), RoundedCornerShape(100.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .background(color.copy(alpha = 0.15f), RoundedCornerShape(MangaCorner.pill))
+            .padding(horizontal = Spacing.md, vertical = 3.dp)
     ) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = color, fontWeight = FontWeight.Medium)
     }
@@ -429,13 +408,14 @@ private fun ChapterDownloadCard(
     com.exapps.mangaworld.presentation.components.GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = Spacing.lg),
         cornerRadius = 10.dp,
         glowColors = if (task.status in listOf("failed", "cancelled")) listOf(MangaColors.Error, MangaColors.Error)
-                     else listOf(statusColor, statusColor)
+                     else listOf(statusColor, statusColor),
+        glowIntensity = 0.5f
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = Spacing.lg, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Status dot
@@ -482,7 +462,7 @@ private fun ChapterDownloadCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = statusColor,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(start = 8.dp)
+                modifier = Modifier.padding(start = Spacing.md)
             )
             // Action buttons
             if (onPause != null) {
@@ -522,12 +502,13 @@ private fun CompletedChaptersSummary(count: Int, chapters: List<String> = emptyL
     com.exapps.mangaworld.presentation.components.GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = Spacing.lg),
         cornerRadius = 10.dp,
-        glowColors = listOf(MangaColors.Primary, MangaColors.Primary)
+        glowColors = listOf(MangaColors.Primary, MangaColors.Primary),
+        glowIntensity = 0.5f
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = Spacing.lg, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(Icons.Filled.CheckCircle, null, tint = MangaColors.Primary, modifier = Modifier.size(16.dp))
@@ -547,7 +528,7 @@ private fun CompletedChaptersSummary(count: Int, chapters: List<String> = emptyL
             }
         }
         if (expanded && chapters.isNotEmpty()) {
-            Column(Modifier.padding(start = 36.dp, end = 12.dp, bottom = 10.dp)) {
+            Column(Modifier.padding(start = 36.dp, end = Spacing.lg, bottom = 10.dp)) {
                 chapters.take(20).forEach { title ->
                     Text(
                         "• $title",
@@ -562,7 +543,7 @@ private fun CompletedChaptersSummary(count: Int, chapters: List<String> = emptyL
                         stringResource(R.string.downloads_more_items, chapters.size - 20),
                         style = MaterialTheme.typography.labelSmall,
                         color = MangaColors.Muted,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.padding(top = Spacing.sm)
                     )
                 }
             }

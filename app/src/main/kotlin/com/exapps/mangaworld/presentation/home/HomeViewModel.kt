@@ -37,11 +37,18 @@ data class HomeUiState(
     val isOffline: Boolean = false,
     /** Library membership by mangaId — drives the bookmark state on chapter cards (#12). */
     val favoriteIds: Set<String> = emptySet(),
+    /** Most recent history entries that can resume directly (chapter URL present). */
+    val continueReading: List<ReadingHistoryItem> = emptyList(),
     /** Header: Firebase photo URL preferred, community avatar wins when set. */
     val avatarUrl: String? = null,
     val avatarInitial: String = "",
     /** Header: unread community notifications badge. */
     val unreadNotifications: Int = 0,
+    /** Home shelf personalisation (display-only; never triggers a reload). */
+    val showFeaturedShelf: Boolean = true,
+    val showSuggestedShelf: Boolean = true,
+    val showTrendingShelf: Boolean = true,
+    val homeShelfOrder: List<HomeShelf> = HomeShelf.entries,
     val error: String? = null
 )
 
@@ -74,6 +81,42 @@ class HomeViewModel @Inject constructor(
     private var homeLoadSeq = 0L
 
     init {
+        // Continue-reading shelf: live history, resumable entries only.
+        // Candidate pool of 24, not the final 8: HomeScreen applies the
+        // serving-source filter and only then takes 8, so capping to 8 here
+        // could let a non-serving prefix empty the shelf entirely.
+        viewModelScope.launch {
+            libraryRepo.getReadingHistory().collect { hist ->
+                _state.update {
+                    it.copy(
+                        continueReading = hist.filter { h -> h.lastChapterUrl.isNotBlank() }.take(24)
+                    )
+                }
+            }
+        }
+        // Home shelf personalisation: display-only flags copied into state by a
+        // lightweight collector that deliberately avoids the load pipeline
+        // below (whose distinctUntilChanged keys on enabledSources /
+        // blacklist / row ids) — toggling a shelf must never reload Home.
+        viewModelScope.launch {
+            settingsRepo.getAppSettings()
+                .distinctUntilChanged { old, new ->
+                    old.showFeaturedShelf == new.showFeaturedShelf &&
+                        old.showSuggestedShelf == new.showSuggestedShelf &&
+                        old.showTrendingShelf == new.showTrendingShelf &&
+                        old.homeShelfOrder == new.homeShelfOrder
+                }
+                .collect { settings ->
+                    _state.update {
+                        it.copy(
+                            showFeaturedShelf = settings.showFeaturedShelf,
+                            showSuggestedShelf = settings.showSuggestedShelf,
+                            showTrendingShelf = settings.showTrendingShelf,
+                            homeShelfOrder = settings.homeShelfOrder
+                        )
+                    }
+                }
+        }
         viewModelScope.launch {
             settingsRepo.getAppSettings()
                 // v9.2.3: pair each settings emission with the LIVE row stream.

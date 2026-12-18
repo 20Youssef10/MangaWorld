@@ -26,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import com.exapps.mangaworld.presentation.components.GradientButton
 import com.exapps.mangaworld.presentation.theme.rememberDominantColor
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import kotlinx.coroutines.launch
 
 data class OnboardingPage(
@@ -50,7 +52,7 @@ val onboardingPages = listOf(
         iconTint = MangaColors.Cyan,
         iconBg = MangaColors.GlowCyan,
         titleRes = R.string.onboarding_sources_title,
-        subtitleText = "Olympus Staff · Azora Moon · Manga Starz\nManga Sid · Meshmanga"
+        subtitleRes = R.string.onboarding_sources_subtitle
     ),
     OnboardingPage(
         icon = Icons.Filled.Download,
@@ -83,7 +85,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     ) {
         Column(Modifier.fillMaxSize()) {
             // Skip
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.lg),
                 horizontalArrangement = Arrangement.End) {
                 AnimatedVisibility(!isLast) {
                     TextButton(onClick = onFinish) {
@@ -103,7 +105,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 
             // Dots + navigation
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.xxxl, vertical = Spacing.huge),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Dots
@@ -113,7 +115,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                         Box(
                             Modifier
                                 .size(if (active) 24.dp else 8.dp, 8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(RoundedCornerShape(MangaCorner.xs))
                                 .background(
                                     if (active) MangaColors.Primary else MangaColors.OutlineVariant
                                 )
@@ -141,7 +143,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 @Composable
 private fun OnboardingPageContent(page: OnboardingPage) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 32.dp),
+        Modifier.fillMaxSize().padding(horizontal = Spacing.huge),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {

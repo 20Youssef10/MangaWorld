@@ -48,6 +48,7 @@ class HomeViewModelTest {
         val defaultSettings = AppSettings(enabledSources = setOf("azora", "olympus"))
         every { settingsRepo.getAppSettings() } returns flowOf(defaultSettings)
         every { libraryRepo.getFavorites() } returns flowOf(emptyList())
+        every { libraryRepo.getReadingHistory() } returns flowOf(emptyList())
         every { sessionManager.authState } returns flowOf(null)
         every { communityRepo.observeNotifications(any()) } returns flowOf(emptyList())
         coEvery { mangaRepo.getHomeData(any()) } returns Result.success(

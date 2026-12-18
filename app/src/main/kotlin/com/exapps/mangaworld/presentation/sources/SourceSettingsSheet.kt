@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,7 +27,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.exapps.mangaworld.core.source.plugins.ManifestPreview
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
+import com.exapps.mangaworld.presentation.components.AppDialog
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,7 +61,7 @@ fun SourceSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = Spacing.xxl, vertical = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Header
@@ -70,7 +74,7 @@ fun SourceSettingsSheet(
                     AsyncImage(
                         model = source.logoUrl,
                         contentDescription = source.name,
-                        modifier = Modifier.size(36.dp).padding(end = 12.dp),
+                        modifier = Modifier.size(36.dp).padding(end = Spacing.lg),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         onState = { state ->
                             if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
@@ -80,7 +84,7 @@ fun SourceSettingsSheet(
                     androidx.compose.foundation.Image(
                         painter = androidx.compose.ui.res.painterResource(id = source.logoRes),
                         contentDescription = source.name,
-                        modifier = Modifier.size(36.dp).padding(end = 12.dp)
+                        modifier = Modifier.size(36.dp).padding(end = Spacing.lg)
                     )
                 }
                 Column {
@@ -98,7 +102,7 @@ fun SourceSettingsSheet(
                 }
             }
 
-            HorizontalDivider(color = MangaColors.Muted.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = MangaColors.Muted.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = Spacing.md))
 
             // Consent section (v9.1.0): held/quarantined rows show what is
             // waiting and offer the explicit action. Serving rows skip this.
@@ -112,7 +116,7 @@ fun SourceSettingsSheet(
                     onResync = onResync,
                     onKeepDisabled = onDismiss
                 )
-                HorizontalDivider(color = MangaColors.Muted.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 8.dp))
+                HorizontalDivider(color = MangaColors.Muted.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = Spacing.md))
             }
 
             // Enable/disable source
@@ -133,7 +137,7 @@ fun SourceSettingsSheet(
                 onCheckedChange = onToggleNotification
             )
 
-            HorizontalDivider(color = MangaColors.Muted.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = 4.dp))
+            HorizontalDivider(color = MangaColors.Muted.copy(alpha = 0.2f), modifier = Modifier.padding(vertical = Spacing.sm))
 
             // Open in browser
             SourceSettingAction(
@@ -173,31 +177,22 @@ fun SourceSettingsSheet(
     }
 
     if (showClearConfirm) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { showClearConfirm = false },
-            containerColor = MangaColors.Surface,
-            title = { Text(LocalContext.current.getString(R.string.clear_cookies), color = MangaColors.OnSurface) },
-            text = {
-                Text(
-                    stringResource(R.string.str_296, source.name) + LocalContext.current.getString(R.string.str_006),
-                    color = MangaColors.OnSurfaceVariant
-                )
+            title = context.getString(R.string.clear_cookies),
+            confirmText = context.getString(R.string.clear),
+            onConfirm = {
+                showClearConfirm = false
+                onClearCookies()
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearConfirm = false
-                        onClearCookies()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Error)
-                ) { Text(LocalContext.current.getString(R.string.clear)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text(LocalContext.current.getString(R.string.cancel), color = MangaColors.Muted)
-                }
-            }
-        )
+            confirmColor = MaterialTheme.colorScheme.error,
+            dismissText = context.getString(R.string.cancel)
+        ) {
+            Text(
+                stringResource(R.string.str_296, source.name) + LocalContext.current.getString(R.string.str_006),
+                color = MangaColors.OnSurfaceVariant
+            )
+        }
     }
 }
 
@@ -228,7 +223,7 @@ private fun PluginConsentSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = Spacing.sm),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
@@ -247,7 +242,7 @@ private fun PluginConsentSection(
             },
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = if (held) MangaColors.Yellow else MangaColors.Error
+            color = if (held) MangaColors.Yellow else semanticColors().statusError
         )
         detail?.let { facts ->
             PluginFactRow(label = stringResource(R.string.plugin_version), value = "v${facts.version}")
@@ -267,7 +262,7 @@ private fun PluginConsentSection(
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (held) {
@@ -300,7 +295,7 @@ private fun PluginConsentSection(
         }
         if (busy) {
             LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
                 color = MangaColors.Cyan
             )
         }
@@ -339,7 +334,7 @@ private fun SourceSettingToggle(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 12.dp),
+            .padding(vertical = Spacing.lg),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = MangaColors.Cyan, modifier = Modifier.size(22.dp))
@@ -370,7 +365,7 @@ private fun SourceSettingAction(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = Spacing.lg),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = MangaColors.OnSurfaceVariant, modifier = Modifier.size(22.dp))
@@ -379,7 +374,7 @@ private fun SourceSettingAction(
             Text(label, color = MangaColors.OnSurface, fontWeight = FontWeight.Medium)
             Text(subtitle, color = MangaColors.Muted, style = MaterialTheme.typography.bodySmall)
         }
-        Icon(Icons.Filled.ChevronRight, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
     }
 }
 

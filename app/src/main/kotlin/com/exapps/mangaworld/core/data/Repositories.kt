@@ -798,9 +798,14 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun setMutedUserIds(values: Set<String>) { prefs.setMutedUsers(values) }
     override suspend fun setReadingListStatus(status: String?) { prefs.setReadingListStatus(status) }
     override suspend fun setShowLibraryPublic(enabled: Boolean) { prefs.setShowLibraryPublic(enabled) }
+    override suspend fun setShowFeaturedShelf(enabled: Boolean) { prefs.setShowFeaturedShelf(enabled) }
+    override suspend fun setShowSuggestedShelf(enabled: Boolean) { prefs.setShowSuggestedShelf(enabled) }
+    override suspend fun setShowTrendingShelf(enabled: Boolean) { prefs.setShowTrendingShelf(enabled) }
+    override suspend fun setHomeShelfOrder(order: List<HomeShelf>) { prefs.setHomeShelfOrder(order) }
     override suspend fun setLastSourceId(sourceId: String) { prefs.setLastSourceId(sourceId) }
     override fun getReaderSettings() = prefs.readerSettings
     override suspend fun updateReaderMode(mode: ReaderMode) { prefs.setReaderMode(mode) }
+    override suspend fun updateReaderFitMode(mode: ReaderFitMode) { prefs.setReaderFitMode(mode) }
     override suspend fun updateBrightness(brightness: Float) { prefs.setBrightness(brightness) }
     override suspend fun updateKeepScreenOn(enabled: Boolean) { prefs.setKeepScreen(enabled) }
     override suspend fun updateAutoWebtoon(enabled: Boolean) { prefs.setAutoWebtoon(enabled) }
@@ -820,6 +825,9 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun updateTapActions(left: TapAction, right: TapAction, middle: TapAction) {
         prefs.setTapActions(left, right, middle)
     }
+    override fun getModeSuggestedSources(): Flow<Set<String>> = prefs.modeSuggestedSources
+    override suspend fun markModeSuggested(sourceId: String) { prefs.markModeSuggested(sourceId) }
+    override suspend fun setModeSuggestedSources(values: Set<String>) { prefs.setModeSuggestedSources(values) }
     override fun getCookies(domain: String) = prefs.getCookies(domain)
     override suspend fun saveCookies(domain: String, cookies: String) { prefs.saveCookies(domain, cookies) }
     override suspend fun clearCookies(domain: String) { prefs.clearCookies(domain) }

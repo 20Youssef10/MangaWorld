@@ -35,6 +35,8 @@ import com.exapps.mangaworld.domain.model.CommunityNotificationType
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.presentation.community.MentionText
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -261,14 +263,14 @@ fun NotificationCenterScreen(
         ) {
             // Filter chips
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
                     selected = !unreadOnly,
                     onClick = { if (unreadOnly) viewModel.toggleUnreadOnly() },
                     label = { Text(stringResource(R.string.browse_all)) },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.pill)
                 )
                 FilterChip(
                     selected = unreadOnly,
@@ -282,12 +284,12 @@ fun NotificationCenterScreen(
                                     Modifier.size(18.dp).clip(CircleShape).background(MangaColors.Primary),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("$unreadCount", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text("$unreadCount", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.pill)
                 )
             }
 
@@ -357,31 +359,23 @@ private fun NotificationCard(
     }
 
     val typeColor = when (notification.type) {
-        "reply" -> MangaColors.Cyan
-        "mention" -> MangaColors.Primary
-        "reaction" -> MangaColors.Yellow
-        "thread" -> MangaColors.Green
-        "chat" -> MangaColors.Orange
-        "follow" -> MangaColors.Pink
-        "system" -> MangaColors.Muted
-        "chapter_update" -> MangaColors.Cyan
-        "suggestion" -> MangaColors.Yellow
-        "reminder" -> MangaColors.Pink
-        "push" -> MangaColors.PrimaryLight
+        "reply", "mention", "follow", "reaction", "thread", "chat" -> MangaColors.Cyan
+        "chapter_update", "suggestion", "push" -> MangaColors.PrimaryLight
+        "system", "reminder" -> MangaColors.Muted
         else -> MangaColors.Muted
     }
 
     val typeLabel = when (notification.type) {
         "reply" -> stringResource(R.string.community_reply)
-        "mention" -> stringResource(R.string.bookmark)
-        "reaction" -> stringResource(R.string.interact)
+        "mention" -> stringResource(R.string.notif_type_mention)
+        "reaction" -> stringResource(R.string.notif_type_reaction)
         "thread" -> stringResource(R.string.discussion_alt)
         "chat" -> stringResource(R.string.conversation)
         "follow" -> stringResource(R.string.follow)
         "system" -> stringResource(R.string.alert)
         "chapter_update" -> stringResource(R.string.home_latest)
         "suggestion" -> stringResource(R.string.more_suggestions)
-        "reminder" -> stringResource(R.string.settings_notifications)
+        "reminder" -> stringResource(R.string.notif_type_reminder)
         "push" -> stringResource(R.string.push_notification_type)
         else -> stringResource(R.string.notifications)
     }
@@ -390,7 +384,7 @@ private fun NotificationCard(
     if (notification.read) {
         Card(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(MangaCorner.xl),
             colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
         ) {
             NotificationCardRow(notification, typeIcon, typeColor, typeLabel, onMentionClick)
@@ -398,7 +392,8 @@ private fun NotificationCard(
     } else {
         com.exapps.mangaworld.presentation.components.GlassCard(
             modifier = Modifier.fillMaxWidth(),
-            glowColors = listOf(MangaColors.PrimaryLight, MangaColors.PrimaryLight)
+            glowColors = listOf(MangaColors.PrimaryLight, MangaColors.PrimaryLight),
+            glowIntensity = 0.5f
         ) {
             Box(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
                 NotificationCardRow(notification, typeIcon, typeColor, typeLabel, onMentionClick)
@@ -461,8 +456,8 @@ private fun NotificationCardRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    Modifier.background(typeColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                    Modifier.background(typeColor.copy(alpha = 0.1f), RoundedCornerShape(MangaCorner.xs))
+                        .padding(horizontal = 6.dp, vertical = Spacing.xs)
                 ) {
                     Text(typeLabel, color = typeColor, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                 }

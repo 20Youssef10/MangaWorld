@@ -13,7 +13,7 @@ import com.exapps.mangaworld.core.source.plugins.SourceId
 // SourcePlugin.display + SourceDisplayResolver.)
 
 // ─── Manga Type ───────────────────────────────────────────────────────────────
-// U-36: display labels are string resources (pattern: TapGridConfig). The
+// U-36: display labels are string resources. The
 // Arabic literals left in `from()` below are parse rules, not display text.
 
 enum class MangaType(@StringRes val labelRes: Int) {
@@ -219,6 +219,16 @@ enum class ReaderMode(@StringRes val labelRes: Int) {
     WEBTOON(R.string.reader_mode_webtoon)
 }
 
+// Note: persisted by `name` (AppPreferences + LocalBackupManager), like
+// ReaderMode above — unknown names fall back to FIT_WIDTH. Syncs with the
+// other reader prefs in the Firestore reader doc (`fitMode` is allow-listed
+// in validReaderPreferenceDoc).
+enum class ReaderFitMode(@StringRes val labelRes: Int) {
+    FIT_WIDTH(R.string.reader_fit_width),
+    FIT_HEIGHT(R.string.reader_fit_height),
+    ORIGINAL(R.string.reader_fit_original)
+}
+
 enum class ReaderImageFilter(@StringRes val labelRes: Int) {
     NONE(R.string.reader_filter_none),
     GRAYSCALE(R.string.reader_filter_grayscale),
@@ -231,8 +241,8 @@ enum class ReaderImageFilter(@StringRes val labelRes: Int) {
 }
 
 // Note: this is the persisted reader-setting enum (AppPreferences + backup
-// store it by `name`); the tap-grid UI uses TapGridConfig.TapAction, which
-// already carries labelRes. labelRes exists here for parity/localization.
+// store it by `name`). ReaderViewModel.onReaderTap applies it in the
+// horizontal modes; labels come from labelRes.
 enum class TapAction(@StringRes val labelRes: Int) {
     PREV_PAGE(R.string.tap_prev_page),
     NEXT_PAGE(R.string.tap_next_page),
@@ -250,6 +260,8 @@ data class ReaderPageAnnotation(
 
 data class ReaderSettings(
     val mode: ReaderMode = ReaderMode.VERTICAL_SCROLL,
+    // Page fit inside the page box (persisted by name; webtoon always width-fits).
+    val fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     val brightness: Float = 1.0f,
     val pageSpacing: Int = 0,
     val keepScreenOn: Boolean = true,
@@ -260,8 +272,10 @@ data class ReaderSettings(
     val hapticsEnabled: Boolean = true,
     val imageFilter: ReaderImageFilter = ReaderImageFilter.NONE,
     val autoOpenNextChapter: Boolean = false,
-    val showLiveReadersOverlay: Boolean = true,
-    val showReactionOverlay: Boolean = true,
+    // Social reading overlays are opt-in: the default reading surface is clean
+    // artwork (floating reactions + live-reader pill were ON for every reader).
+    val showLiveReadersOverlay: Boolean = false,
+    val showReactionOverlay: Boolean = false,
     val dualPageLandscape: Boolean = false,
     val webtoonAutoStitch: Boolean = true,
     val volumeButtonPageTurn: Boolean = false,
@@ -283,6 +297,14 @@ enum class AppTheme(@StringRes val labelRes: Int) {
     DARK(R.string.theme_dark),
     LIGHT(R.string.theme_light),
     SYSTEM(R.string.theme_system)
+}
+
+/** Home shelves in display order (personalisation: visibility + ordering). */
+enum class HomeShelf(@StringRes val labelRes: Int) {
+    FEATURED(R.string.home_section_featured),
+    LATEST(R.string.home_latest),
+    SUGGESTED(R.string.home_suggested),
+    TRENDING(R.string.home_trending)
 }
 
 data class AppSettings(
@@ -308,6 +330,11 @@ data class AppSettings(
     val readingListStatus: String? = null,
     val favoriteGenres: List<String> = emptyList(),
     val showLibraryPublic: Boolean = true,
+    val showFeaturedShelf: Boolean = true,
+    val showSuggestedShelf: Boolean = true,
+    val showTrendingShelf: Boolean = true,
+    /** Display order of the Home shelves; defaults to declaration order. */
+    val homeShelfOrder: List<HomeShelf> = HomeShelf.entries,
     val appLanguage: String = "ar",
     /** Last source opened on Home — restored on launch instead of AZORA (item 10). */
     val lastSourceId: String = "azora"
