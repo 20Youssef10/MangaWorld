@@ -30,6 +30,29 @@ ksp {
     arg("room.incremental", "true")
 }
 
+// Kotlin 2.5.0 emits metadata v2.5.0, but the Hilt processor classpath
+// resolves kotlin-metadata-jvm 2.3.21 (dagger-compiler 2.61's POM;
+// room-compiler-processing wants 2.2.0), whose reader caps at metadata
+// 2.4.0 — CI run 50404322233 failed at :app:hiltJavaCompileDebug with
+// "Provided Metadata instance has version 2.5.0, while maximum supported
+// version is 2.4.0" (Dagger's shaded Room processing calls
+// KotlinClassMetadata.readStrict). kotlin-metadata-jvm 2.5.0 exists on
+// Maven Central (2026-12-02) and reads 2.5.0 metadata; Dagger has no
+// release newer than 2.61 yet (re-verified 2026-12-19). Force it on the
+// processor configurations ONLY (never the runtime/compile classpath):
+// the Hilt plugin's hiltAnnotationProcessor<Variant> configurations —
+// the annotationProcessorPath of hiltJavaCompile<Variant> — extendsFrom
+// both the main `ksp` config and the per-variant `ksp<Variant>` config
+// (which does not extend `ksp`; google/ksp#1433), so each resolving
+// config gets the force instead of relying on extendsFrom inheritance.
+// Remove this block when a Dagger release bundles a >=2.5-capable
+// kotlin-metadata-jvm (check dagger-compiler's POM on each Hilt bump).
+configurations.matching {
+    it.name.startsWith("ksp") || it.name.startsWith("hiltAnnotationProcessor")
+}.configureEach {
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
+}
+
 // ─── Signing from environment variables or Gradle properties ─────────────────
 fun env(vararg names: String): String =
     names.firstNotNullOfOrNull {
