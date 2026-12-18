@@ -4,8 +4,6 @@ import android.content.Context
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +69,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +86,7 @@ import com.exapps.mangaworld.domain.model.CommunityProfile
 import com.exapps.mangaworld.domain.model.MangaReview
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
+import com.exapps.mangaworld.presentation.components.AppTabs
 import com.exapps.mangaworld.presentation.components.GlassCard
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -976,50 +974,18 @@ private fun CommunityTabs(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // A11Y-06: real tab semantics (selectableGroup + Role.Tab), mirroring
-        // the Library tabs. The chat chip below is navigation, not a tab, so
-        // it stays outside the selectable group.
-        Row(
-            modifier = Modifier.weight(1f).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val commentsSelected = selected == CommunityTab.COMMENTS
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (commentsSelected) MangaColors.Primary else MangaColors.SurfaceContainer)
-                    .selectable(selected = commentsSelected, onClick = { onTabSelected(CommunityTab.COMMENTS) }, role = Role.Tab)
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    stringResource(R.string.comments),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (commentsSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (commentsSelected) Color.White else MangaColors.MutedLight
-                )
-            }
-            if (!chapterMode) {
-                val reviewsSelected = selected == CommunityTab.REVIEWS
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (reviewsSelected) MangaColors.Primary else MangaColors.SurfaceContainer)
-                        .selectable(selected = reviewsSelected, onClick = { onTabSelected(CommunityTab.REVIEWS) }, role = Role.Tab)
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        stringResource(R.string.community_reviews),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (reviewsSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (reviewsSelected) Color.White else MangaColors.MutedLight
-                    )
-                }
-            }
-        }
+        // A11Y-06: real tab semantics (selectableGroup + Role.Tab) come from
+        // AppTabs, mirroring the Library tabs. The chat chip below is
+        // navigation, not a tab, so it stays outside the selectable group.
+        AppTabs(
+            labels = buildList {
+                add(stringResource(R.string.comments))
+                if (!chapterMode) add(stringResource(R.string.community_reviews))
+            },
+            selectedIndex = if (selected == CommunityTab.COMMENTS) 0 else 1,
+            onSelect = { onTabSelected(if (it == 0) CommunityTab.COMMENTS else CommunityTab.REVIEWS) },
+            modifier = Modifier.weight(1f)
+        )
         // Labeled chat entry — text label prevents the old "duplicate comments
         // button" confusion (v8 #4).
         FilterChip(

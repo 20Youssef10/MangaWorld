@@ -2,6 +2,7 @@ package com.exapps.mangaworld.presentation.components
 
 import android.content.Context
 import com.exapps.mangaworld.R
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.animation.core.*
@@ -353,7 +354,8 @@ fun EmptyState(
     title: String,
     subtitle: String? = null,
     action: (@Composable () -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    illustrationRes: Int? = null
 ) {
     Column(
         modifier = modifier
@@ -362,12 +364,20 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MangaColors.OutlineVariant,
-            modifier = Modifier.size(64.dp)
-        )
+        if (illustrationRes != null) {
+            Image(
+                painter = painterResource(illustrationRes),
+                contentDescription = null,
+                modifier = Modifier.size(112.dp)
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MangaColors.OutlineVariant,
+                modifier = Modifier.size(64.dp)
+            )
+        }
         Spacer(Modifier.height(16.dp))
         Text(
             title,

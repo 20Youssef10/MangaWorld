@@ -304,7 +304,8 @@ private fun SearchResults(
                     icon = Icons.Filled.SearchOff,
                     title = stringResource(R.string.str_370, query),
                     subtitle = stringResource(R.string.try_different_keywords),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    illustrationRes = R.drawable.ic_empty_moon
                 )
                 return
             }

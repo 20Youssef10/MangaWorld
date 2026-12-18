@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.*
@@ -278,6 +279,7 @@ fun MangaDetailScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DetailContent(
     manga: MangaDetail,
@@ -405,18 +407,15 @@ private fun DetailContent(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        NeonGlassPanel(
-                            modifier = Modifier.size(108.dp, 154.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            cornerRadius = 18.dp
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(ctx).data(manga.coverUrl).crossfade(true).withFirebaseTrace("detail_related_cover").build(),
-                                imageLoader = ctx.imageLoader,
-                                contentDescription = manga.title, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                        AsyncImage(
+                            model = ImageRequest.Builder(ctx).data(manga.coverUrl).crossfade(true).withFirebaseTrace("detail_related_cover").build(),
+                            imageLoader = ctx.imageLoader,
+                            contentDescription = manga.title, contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(108.dp, 154.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .border(1.dp, MangaColors.OutlineVariant, RoundedCornerShape(18.dp))
+                        )
                         Column(Modifier.weight(1f).padding(bottom = 2.dp)) {
                             com.exapps.mangaworld.presentation.theme.LocalizedText(
                                 manga.title,
@@ -632,7 +631,8 @@ private fun DetailContent(
         }
 
         // ── Chapter list header ───────────────────────────────────────────────
-        item {
+        stickyHeader {
+            Column(Modifier.fillMaxWidth().background(MangaColors.Background)) {
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -726,6 +726,7 @@ private fun DetailContent(
                         Text(stringResource(R.string.fmt_046, readCount), style = MaterialTheme.typography.labelSmall)
                     }
                 }
+            }
             }
         }
 

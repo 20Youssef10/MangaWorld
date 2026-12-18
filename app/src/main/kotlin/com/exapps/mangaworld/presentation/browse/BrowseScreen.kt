@@ -188,7 +188,8 @@ fun BrowseScreen(
                         }
                     )
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                illustrationRes = R.drawable.ic_empty_moon
             )
             else -> LazyVerticalGrid(
                 columns = if (uiState.isGridView) GridCells.Adaptive(minSize = 140.dp) else GridCells.Fixed(1),

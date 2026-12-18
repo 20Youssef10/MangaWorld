@@ -79,6 +79,7 @@
     <string name="home_trending">الأكثر قراءة</string>
     <string name="home_latest">أحدث الفصول</string>
     <string name="home_suggested">مقترح لك</string>
+    <string name="home_section_featured">المميز</string>
     <string name="home_alert_prefix">تنبيه:</string>
     <string name="home_empty_chapters">لا توجد فصول جديدة حالياً</string>
 
@@ -1225,4 +1226,8 @@
     <string name="reader_fit_width">ملء العرض</string>
     <string name="reader_fit_height">ملء الارتفاع</string>
     <string name="reader_fit_original">الحجم الأصلي</string>
+    <!-- Audit 10.6: one-time reading-direction suggestion -->
+    <string name="reader_mode_suggest_title">اقتراح اتجاه القراءة</string>
+    <string name="reader_mode_suggest_webtoon">تبدو هذه الصفحات كشريط ويب تون طويل. التبديل إلى التمرير العمودي قد يناسبها أكثر.</string>
+    <string name="reader_mode_suggest_manga">تبدو هذه الصفحات كصفحات مانغا تقليدية. التبديل إلى القراءة الأفقية من اليمين لليسار قد يناسبها أكثر.</string>
 </resources>

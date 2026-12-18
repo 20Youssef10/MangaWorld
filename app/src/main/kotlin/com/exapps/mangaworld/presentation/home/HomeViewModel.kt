@@ -44,6 +44,10 @@ data class HomeUiState(
     val avatarInitial: String = "",
     /** Header: unread community notifications badge. */
     val unreadNotifications: Int = 0,
+    /** Home shelf personalisation (display-only; never triggers a reload). */
+    val showFeaturedShelf: Boolean = true,
+    val showSuggestedShelf: Boolean = true,
+    val showTrendingShelf: Boolean = true,
     val error: String? = null
 )
 
@@ -88,6 +92,24 @@ class HomeViewModel @Inject constructor(
                     )
                 }
             }
+        }
+        // Home shelf personalisation: display-only flags copied into state by a
+        // lightweight collector that deliberately avoids the load pipeline
+        // below (whose distinctUntilChanged keys on enabledSources /
+        // blacklist / row ids) — toggling a shelf must never reload Home.
+        viewModelScope.launch {
+            settingsRepo.getAppSettings()
+                .map { Triple(it.showFeaturedShelf, it.showSuggestedShelf, it.showTrendingShelf) }
+                .distinctUntilChanged()
+                .collect { (featured, suggested, trending) ->
+                    _state.update {
+                        it.copy(
+                            showFeaturedShelf = featured,
+                            showSuggestedShelf = suggested,
+                            showTrendingShelf = trending
+                        )
+                    }
+                }
         }
         viewModelScope.launch {
             settingsRepo.getAppSettings()

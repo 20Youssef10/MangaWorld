@@ -390,6 +390,55 @@ fun ReaderScreen(
             )
         }
 
+        // Audit 10.6: one-time reading-direction suggestion. Tied to the
+        // chrome (showControls) like the top/bottom bars; occupies only the
+        // card's bounds below the top bar, so page taps outside still land.
+        AnimatedVisibility(
+            visible = state.showControls && state.modeSuggestion != null,
+            enter = fadeIn() + slideInVertically(),
+            exit = fadeOut() + slideOutVertically(),
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(top = 72.dp, start = 16.dp, end = 16.dp)
+        ) {
+            state.modeSuggestion?.let { suggestion ->
+                NeonGlassPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    cornerRadius = 16.dp
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text(
+                            text = stringResource(R.string.reader_mode_suggest_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MangaColors.OnSurface
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (suggestion == ReaderMode.VERTICAL_SCROLL) R.string.reader_mode_suggest_webtoon
+                                else R.string.reader_mode_suggest_manga
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MangaColors.OnSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { viewModel.dismissModeSuggestion() }) {
+                                Text(stringResource(R.string.dismiss))
+                            }
+                            Button(onClick = { viewModel.applyModeSuggestion() }) {
+                                Text(stringResource(R.string.apply))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Bottom bar
         AnimatedVisibility(
             visible = state.showControls && state.pages.isNotEmpty(),

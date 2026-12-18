@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,30 +53,12 @@ fun LibraryScreen(
         }
 
         // Tabs
-        Row(
-            Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            LibraryTab.entries.forEach { tab ->
-                val active = state.activeTab == tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) MangaColors.Primary else MangaColors.SurfaceContainer)
-                        .selectable(selected = active, onClick = { viewModel.selectTab(tab) }, role = Role.Tab)
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        stringResource(tab.labelRes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                        color = if (active) Color.White else MangaColors.MutedLight
-                    )
-                }
-            }
-        }
+        AppTabs(
+            labels = LibraryTab.entries.map { stringResource(it.labelRes) },
+            selectedIndex = state.activeTab.ordinal,
+            onSelect = { viewModel.selectTab(LibraryTab.entries[it]) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
 
         Spacer(Modifier.height(12.dp))
 
@@ -145,7 +124,8 @@ private fun FavoritesContent(
             title = stringResource(R.string.library_empty_favorites),
             subtitle = stringResource(R.string.library_empty_favorites_hint),
             action = { GradientButton(stringResource(R.string.browse_manga), onBrowse) },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            illustrationRes = R.drawable.ic_empty_book
         )
         return
     }
@@ -188,7 +168,8 @@ private fun FavoritesContent(
                         onClick = { onStatusFilterChange(null) }
                     )
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                illustrationRes = R.drawable.ic_empty_book
             )
             return@Column
         }
@@ -288,7 +269,8 @@ private fun HistoryContent(
             title = stringResource(R.string.library_empty_history),
             subtitle = stringResource(R.string.start_reading_to_appear),
             action = { GradientButton(stringResource(R.string.browse_manga), onBrowse) },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            illustrationRes = R.drawable.ic_empty_book
         )
         return
     }

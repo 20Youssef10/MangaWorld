@@ -622,6 +622,9 @@ class LocalBackupManager @Inject constructor(
         settingsRepository.setImageCacheLimitMb(settings.imageCacheLimitMb)
         settingsRepository.setContentBlacklist(settings.contentBlacklist)
         settingsRepository.setSpoilerCollapseDefault(settings.spoilerCollapseDefault)
+        settingsRepository.setShowFeaturedShelf(settings.showFeaturedShelf)
+        settingsRepository.setShowSuggestedShelf(settings.showSuggestedShelf)
+        settingsRepository.setShowTrendingShelf(settings.showTrendingShelf)
         settingsRepository.setMutedUserIds(settings.mutedUserIds)
         settingsRepository.setOnboardingCompleted(settings.onboardingCompleted)
         settingsRepository.setReadingListStatus(settings.readingListStatus)
@@ -831,6 +834,7 @@ class LocalBackupManager @Inject constructor(
         put("imageCacheLimitMb", imageCacheLimitMb); put("contentBlacklist", JSONArray(contentBlacklist.toList())); put("spoilerCollapseDefault", spoilerCollapseDefault); put("mutedUserIds", JSONArray(mutedUserIds.toList()))
         put("readingListStatus", readingListStatus); put("favoriteGenres", JSONArray(favoriteGenres))
         put("showLibraryPublic", showLibraryPublic)
+        put("showFeaturedShelf", showFeaturedShelf); put("showSuggestedShelf", showSuggestedShelf); put("showTrendingShelf", showTrendingShelf)
         put("notifyComments", notifyComments); put("notifyLikes", notifyLikes); put("notifyFollowers", notifyFollowers)
         put("lastSourceId", lastSourceId)
     }
@@ -867,6 +871,9 @@ class LocalBackupManager @Inject constructor(
         readingListStatus = optString("readingListStatus").take(MAX_TEXT_SHORT).takeIf { it.isNotBlank() },
         favoriteGenres = optJSONArray("favoriteGenres")?.toStringList() ?: emptyList(),
         showLibraryPublic = optBoolean("showLibraryPublic", true),
+        showFeaturedShelf = optBoolean("showFeaturedShelf", true),
+        showSuggestedShelf = optBoolean("showSuggestedShelf", true),
+        showTrendingShelf = optBoolean("showTrendingShelf", true),
         notifyComments = optBoolean("notifyComments", true),
         notifyLikes = optBoolean("notifyLikes", true),
         notifyFollowers = optBoolean("notifyFollowers", true),

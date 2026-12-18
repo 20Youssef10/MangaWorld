@@ -103,6 +103,9 @@ interface SettingsRepository {
     suspend fun setMutedUserIds(values: Set<String>)
     suspend fun setReadingListStatus(status: String?)
     suspend fun setShowLibraryPublic(enabled: Boolean)
+    suspend fun setShowFeaturedShelf(enabled: Boolean)
+    suspend fun setShowSuggestedShelf(enabled: Boolean)
+    suspend fun setShowTrendingShelf(enabled: Boolean)
     suspend fun setLastSourceId(sourceId: String)
 
     fun getReaderSettings(): Flow<ReaderSettings>
@@ -125,6 +128,10 @@ interface SettingsRepository {
     suspend fun updateDoubleTapZoom(enabled: Boolean)
     suspend fun updateShowPageNumber(enabled: Boolean)
     suspend fun updateTapActions(left: TapAction, right: TapAction, middle: TapAction)
+
+    /** Audit 10.6: sources already shown the one-time reading-mode suggestion. */
+    fun getModeSuggestedSources(): Flow<Set<String>>
+    suspend fun markModeSuggested(sourceId: String)
 
     fun getCookies(domain: String): Flow<String?>
     suspend fun saveCookies(domain: String, cookies: String)

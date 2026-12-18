@@ -134,7 +134,7 @@ fun HomeScreen(
                 }
 
                 // Featured carousel
-                if (state.featured.isNotEmpty()) {
+                if (state.showFeaturedShelf && state.featured.isNotEmpty()) {
                     item {
                         FeaturedCarousel(
                             items = state.featured,
@@ -176,7 +176,7 @@ fun HomeScreen(
                     }
                 }
 
-                if (state.suggested.isNotEmpty()) {
+                if (state.showSuggestedShelf && state.suggested.isNotEmpty()) {
                     item {
                         Spacer(Modifier.height(8.dp))
                         // Suggested/Trending are horizontal shelves showing their
@@ -196,7 +196,7 @@ fun HomeScreen(
                 }
 
                 // Trending header (the one hardcoded layout: after suggested)
-                if (state.trending.isNotEmpty()) {
+                if (state.showTrendingShelf && state.trending.isNotEmpty()) {
                     item {
                         Spacer(Modifier.height(8.dp))
                         SectionHeader(

@@ -322,6 +322,9 @@ data class AppSettings(
     val readingListStatus: String? = null,
     val favoriteGenres: List<String> = emptyList(),
     val showLibraryPublic: Boolean = true,
+    val showFeaturedShelf: Boolean = true,
+    val showSuggestedShelf: Boolean = true,
+    val showTrendingShelf: Boolean = true,
     val appLanguage: String = "ar",
     /** Last source opened on Home — restored on launch instead of AZORA (item 10). */
     val lastSourceId: String = "azora"

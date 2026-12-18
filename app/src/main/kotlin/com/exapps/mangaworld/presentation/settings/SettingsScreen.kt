@@ -90,6 +90,27 @@ fun SettingsScreen(
                 checked = app.useDynamicColors,
                 onCheckedChange = viewModel::setDynamicColors
             )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            SwitchItem(
+                icon = Icons.Filled.Star,
+                title = stringResource(R.string.home_section_featured),
+                checked = app.showFeaturedShelf,
+                onCheckedChange = viewModel::setShowFeaturedShelf
+            )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            SwitchItem(
+                icon = Icons.Filled.AutoAwesome,
+                title = stringResource(R.string.home_suggested),
+                checked = app.showSuggestedShelf,
+                onCheckedChange = viewModel::setShowSuggestedShelf
+            )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            SwitchItem(
+                icon = Icons.Filled.Whatshot,
+                title = stringResource(R.string.home_trending),
+                checked = app.showTrendingShelf,
+                onCheckedChange = viewModel::setShowTrendingShelf
+            )
         }
 
         SettingsSection(stringResource(R.string.privacy_security)) {

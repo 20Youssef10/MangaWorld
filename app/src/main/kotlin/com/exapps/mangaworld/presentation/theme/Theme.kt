@@ -119,6 +119,74 @@ internal val LightThemeColors = ThemeColors(
 
 val LocalThemeColors = staticCompositionLocalOf { DarkThemeColors }
 
+// ─── Semantic Colors ──────────────────────────────────────────────────────────
+
+/**
+ * Semantic colour roles (audit §11) — intent-named aliases over the resolved
+ * [ThemeColors] + Material3 [androidx.compose.material3.ColorScheme].
+ *
+ * Feature code should prefer these names ("canvas", "textSecondary",
+ * "borderSubtle") over raw surface/text roles so a future palette change
+ * touches one mapping in [MangaWorldTheme]. Accent and status roles stay on
+ * the fixed brand values ([MangaColors]) except `link`/`statusError`, which
+ * follow the scheme so they remain accessible in light/dynamic themes.
+ */
+@Immutable
+data class SemanticColors(
+    val canvas: Color,
+    val surface: Color,
+    val surfaceRaised: Color,
+    val sheet: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textTertiary: Color,
+    val onAccent: Color,
+    val link: Color,
+    val borderSubtle: Color,
+    val borderAccent: Color,
+    val accentPrimary: Color,
+    val accentSecondary: Color,
+    val accentContainer: Color,
+    val onAccentContainer: Color,
+    val statusSuccess: Color,
+    val statusWarning: Color,
+    val statusError: Color,
+    val statusInfo: Color,
+    val scrim: Color,
+    val stateDisabled: Color,
+    val focusRing: Color
+)
+
+val LocalSemanticColors = staticCompositionLocalOf {
+    SemanticColors(
+        canvas = DarkThemeColors.Background, // #0F0F17
+        surface = DarkThemeColors.Surface, // #13131B
+        surfaceRaised = DarkThemeColors.SurfaceContainer, // #1A1A26
+        sheet = DarkThemeColors.Surface,
+        textPrimary = DarkThemeColors.OnSurface,
+        textSecondary = DarkThemeColors.OnSurfaceVariant,
+        textTertiary = DarkThemeColors.Muted,
+        onAccent = Color.White,
+        link = MangaColors.PrimaryLight,
+        borderSubtle = DarkThemeColors.OutlineVariant,
+        borderAccent = MangaColors.Primary,
+        accentPrimary = MangaColors.Primary,
+        accentSecondary = MangaColors.Cyan,
+        accentContainer = MangaColors.Primary,
+        onAccentContainer = Color.White,
+        statusSuccess = MangaColors.Green,
+        statusWarning = MangaColors.Yellow,
+        statusError = MangaColors.Error, // Color(0xFFCF6679)
+        statusInfo = MangaColors.Cyan,
+        scrim = Color(0x99000000),
+        stateDisabled = DarkThemeColors.Muted,
+        focusRing = MangaColors.Primary
+    )
+}
+
+@Composable
+fun semanticColors(): SemanticColors = LocalSemanticColors.current
+
 // ─── Material3 Color Scheme ───────────────────────────────────────────────────
 
 /**
@@ -203,9 +271,11 @@ private val LightColorScheme = lightColorScheme(
  * official Google Fonts repo — bundled (not GMS Downloadable Fonts) because the
  * app supports devices without Play Services.
  *
- * Cairo Bold was instanced from the variable font (slnt=0, wght=700).
+ * Cairo Bold (wght=700) and Cairo Medium (wght=500) are static instances
+ * instanced from the variable font at slnt=0.
  */
 val CairoFontFamily = FontFamily(
+    Font(R.font.cairo_medium, FontWeight.Medium),
     Font(R.font.cairo_bold, FontWeight.Bold)
 )
 
@@ -225,8 +295,8 @@ val MangaTypography = Typography(
     headlineMedium= TextStyle(fontFamily = CairoFontFamily, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp),
     headlineSmall = TextStyle(fontFamily = CairoFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp),
     titleLarge    = TextStyle(fontFamily = CairoFontFamily, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp),
-    titleMedium   = TextStyle(fontFamily = CairoFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold, lineHeight = 24.sp),
-    titleSmall    = TextStyle(fontFamily = CairoFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp),
+    titleMedium   = TextStyle(fontFamily = CairoFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 24.sp),
+    titleSmall    = TextStyle(fontFamily = CairoFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp),
     // IBM Plex Sans Arabic — body, labels, buttons, inputs
     bodyLarge     = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Normal, lineHeight = 24.sp),
     bodyMedium    = TextStyle(fontFamily = IbmPlexArabicFontFamily, fontSize = 14.sp, fontWeight = FontWeight.Normal, lineHeight = 20.sp),
@@ -349,6 +419,34 @@ fun MangaWorldTheme(
         else -> LightThemeColors
     }
 
+    // Semantic layer: surface/text roles follow the resolved themeColors;
+    // link/statusError follow the scheme (accessible in light/dynamic);
+    // accent/status rest stays on the fixed brand values.
+    val resolvedSemanticColors = SemanticColors(
+        canvas = themeColors.Background,
+        surface = themeColors.Surface,
+        surfaceRaised = themeColors.SurfaceContainer,
+        sheet = themeColors.Surface,
+        textPrimary = themeColors.OnSurface,
+        textSecondary = themeColors.OnSurfaceVariant,
+        textTertiary = themeColors.Muted,
+        onAccent = Color.White,
+        link = colorScheme.primary,
+        borderSubtle = themeColors.OutlineVariant,
+        borderAccent = MangaColors.Primary,
+        accentPrimary = MangaColors.Primary,
+        accentSecondary = MangaColors.Cyan,
+        accentContainer = MangaColors.Primary,
+        onAccentContainer = Color.White,
+        statusSuccess = MangaColors.Green,
+        statusWarning = MangaColors.Yellow,
+        statusError = colorScheme.error,
+        statusInfo = MangaColors.Cyan,
+        scrim = Color(0x99000000),
+        stateDisabled = themeColors.Muted,
+        focusRing = MangaColors.Primary
+    )
+
     CompositionLocalProvider(
         // Default font for every Text that does not set one explicitly: Text()
         // merges its style into LocalTextStyle, so ad-hoc TextStyle(fontSize=…)
@@ -362,7 +460,8 @@ fun MangaWorldTheme(
             fontFamily = IbmPlexArabicFontFamily,
             textDirection = androidx.compose.ui.text.style.TextDirection.Content
         ),
-        LocalThemeColors provides themeColors
+        LocalThemeColors provides themeColors,
+        LocalSemanticColors provides resolvedSemanticColors
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
