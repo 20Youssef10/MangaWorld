@@ -95,7 +95,7 @@ private fun boundWidgetBitmap(source: Bitmap): Bitmap {
     } else {
         source
     }
-    if (capped.config == Bitmap.Config.RGB_565 || capped.hasAlpha) return capped
+    if (capped.config == Bitmap.Config.RGB_565 || capped.hasAlpha()) return capped
     return runCatching { capped.copy(Bitmap.Config.RGB_565, false) }.getOrNull() ?: capped
 }
 
