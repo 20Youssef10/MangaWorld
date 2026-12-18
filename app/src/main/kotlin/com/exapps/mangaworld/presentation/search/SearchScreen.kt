@@ -35,6 +35,8 @@ import com.exapps.mangaworld.core.data.CookieCache
 import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.webview.WebViewSolverActivity
 
 @Composable
@@ -71,7 +73,7 @@ fun SearchScreen(
             onValueChange = viewModel::setQuery,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = Spacing.xl, vertical = Spacing.lg)
                 .focusRequester(focusRequester),
             placeholder = { Text(stringResource(R.string.search_hint), color = MangaColors.Muted) },
             leadingIcon = { Icon(Icons.Filled.Search, null, tint = MangaColors.Primary) },
@@ -105,7 +107,7 @@ fun SearchScreen(
 
         // ── Source filter ────────────────────────────────────────────────────
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -145,9 +147,9 @@ fun SearchScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .background(Color(0x22FFA500), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = Spacing.xl, vertical = Spacing.sm)
+                    .background(Color(0x22FFA500), RoundedCornerShape(MangaCorner.md))
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.md),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -199,9 +201,9 @@ private fun SearchHints(
     viewModel: SearchViewModel
 ) {
     val recentSearches by viewModel.searchHistory.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(Spacing.xl)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.lg),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -245,13 +247,13 @@ private fun RecentSearchChip(label: String, onClick: () -> Unit, onRemove: () ->
         Modifier
             .glassSurface(
                 cornerRadius = 100.dp,
-                shape = RoundedCornerShape(100.dp),
+                shape = RoundedCornerShape(MangaCorner.pill),
                 glowColors = listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant),
                 baseAlpha = 0.55f,
                 glowIntensity = 0.35f
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .padding(horizontal = Spacing.md, vertical = Spacing.md)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -285,7 +287,7 @@ private fun SearchResults(
     val enabledSources by viewModel.enabledSources.collectAsStateWithLifecycle()
 
     when (pagingItems.loadState.refresh) {
-        is LoadState.Loading -> MangaLoadingIndicator(Modifier.padding(32.dp))
+        is LoadState.Loading -> MangaLoadingIndicator(Modifier.padding(Spacing.huge))
         is LoadState.Error -> {
             val e = (pagingItems.loadState.refresh as LoadState.Error).error
             EmptyState(
@@ -328,7 +330,7 @@ private fun SearchResults(
                     )
                 }
                 if (pagingItems.loadState.append is LoadState.Loading) {
-                    item { MangaLoadingIndicator(Modifier.padding(12.dp)) }
+                    item { MangaLoadingIndicator(Modifier.padding(Spacing.lg)) }
                 }
             }
         }
@@ -350,19 +352,19 @@ private fun SearchResultItem(
         Modifier.fillMaxWidth()
             .glassSurface(
                 cornerRadius = 12.dp,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = MangaColors.GradientPurpleCyan,
                 baseAlpha = 0.6f,
                 glowIntensity = 0.5f
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         MangaCover(url = coverUrl, contentDescription = title,
-            modifier = Modifier.size(64.dp, 90.dp).clip(RoundedCornerShape(8.dp)))
+            modifier = Modifier.size(64.dp, 90.dp).clip(RoundedCornerShape(MangaCorner.md)))
         Column(Modifier.weight(1f)) {
             LocalizedText(title, style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold, color = MangaColors.OnSurface,

@@ -133,82 +133,89 @@ fun HomeScreen(
                     }
                 }
 
-                // Featured carousel
-                if (state.showFeaturedShelf && state.featured.isNotEmpty()) {
-                    item {
-                        FeaturedCarousel(
-                            items = state.featured,
-                            sourceNameOf = ::sourceNameOf,
-                            onMangaClick = { m -> onMangaClick(m.source.value, m.slug) },
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-                    }
-                }
-
-                // Latest chapters header
-                item {
-                    SectionHeader(
-                        title = stringResource(R.string.home_latest),
-                        onSeeAll = onSeeAllLatest,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                }
-
-                if (state.latestChapters.isEmpty()) {
-                    item {
-                        Text(
-                            stringResource(R.string.home_empty_chapters),
-                            color = MangaColors.OnSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                        )
-                    }
-                } else {
-                    item {
-                        LatestChapterGrid(
-                            sourceNameOf = ::sourceNameOf,
-                            items = state.latestChapters.take(12),
-                            favoriteIds = state.favoriteIds,
-                            onMangaClick = { item -> onMangaClick(item.source.value, item.mangaSlug) },
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onReadChapter = onReadChapter
-                        )
-                    }
-                }
-
-                if (state.showSuggestedShelf && state.suggested.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(8.dp))
-                        // Suggested/Trending are horizontal shelves showing their
-                        // full list; the old "see all" routed to Latest Updates
-                        // (a different destination) so the affordance is gone.
-                        SectionHeader(
-                            title = stringResource(R.string.home_suggested),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
-                    item {
-                        TrendingRow(
-                            items = state.suggested,
-                            onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
-                        )
-                    }
-                }
-
-                // Trending header (the one hardcoded layout: after suggested)
-                if (state.showTrendingShelf && state.trending.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(8.dp))
-                        SectionHeader(
-                            title = stringResource(R.string.home_trending),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
-                    item {
-                        TrendingRow(
-                            items = state.trending,
-                            onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
-                        )
+                // Personalised shelf order (Continue shelf above stays pinned first)
+                for (shelf in state.homeShelfOrder) {
+                    when (shelf) {
+                        HomeShelf.FEATURED -> {
+                            if (state.showFeaturedShelf && state.featured.isNotEmpty()) {
+                                item {
+                                    FeaturedCarousel(
+                                        items = state.featured,
+                                        sourceNameOf = ::sourceNameOf,
+                                        onMangaClick = { m -> onMangaClick(m.source.value, m.slug) },
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HomeShelf.LATEST -> {
+                            // Latest chapters header
+                            item {
+                                SectionHeader(
+                                    title = stringResource(R.string.home_latest),
+                                    onSeeAll = onSeeAllLatest,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            if (state.latestChapters.isEmpty()) {
+                                item {
+                                    Text(
+                                        stringResource(R.string.home_empty_chapters),
+                                        color = MangaColors.OnSurfaceVariant,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
+                            } else {
+                                item {
+                                    LatestChapterGrid(
+                                        sourceNameOf = ::sourceNameOf,
+                                        items = state.latestChapters.take(12),
+                                        favoriteIds = state.favoriteIds,
+                                        onMangaClick = { item -> onMangaClick(item.source.value, item.mangaSlug) },
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onReadChapter = onReadChapter
+                                    )
+                                }
+                            }
+                        }
+                        HomeShelf.SUGGESTED -> {
+                            if (state.showSuggestedShelf && state.suggested.isNotEmpty()) {
+                                item {
+                                    Spacer(Modifier.height(8.dp))
+                                    // Suggested/Trending are horizontal shelves showing their
+                                    // full list; the old "see all" routed to Latest Updates
+                                    // (a different destination) so the affordance is gone.
+                                    SectionHeader(
+                                        title = stringResource(R.string.home_suggested),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
+                                item {
+                                    TrendingRow(
+                                        items = state.suggested,
+                                        onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
+                                    )
+                                }
+                            }
+                        }
+                        HomeShelf.TRENDING -> {
+                            if (state.showTrendingShelf && state.trending.isNotEmpty()) {
+                                item {
+                                    Spacer(Modifier.height(8.dp))
+                                    SectionHeader(
+                                        title = stringResource(R.string.home_trending),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
+                                item {
+                                    TrendingRow(
+                                        items = state.trending,
+                                        onMangaClick = { m -> onMangaClick(m.source.value, m.slug) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

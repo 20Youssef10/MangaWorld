@@ -42,6 +42,9 @@ import com.exapps.mangaworld.domain.model.CloudRestorePreview
 import com.exapps.mangaworld.domain.model.CloudRestoreStrategy
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -350,7 +353,7 @@ fun CloudSyncScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(Modifier.height(4.dp))
@@ -359,7 +362,7 @@ fun CloudSyncScreen(
             AnimatedVisibility(visible = state.statusMessage != null || state.errorMessage != null) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(MangaCorner.xl),
                     colors = CardDefaults.cardColors(
                         containerColor = if (state.errorMessage != null)
                             MangaColors.Error.copy(alpha = 0.15f)
@@ -367,7 +370,7 @@ fun CloudSyncScreen(
                     )
                 ) {
                     Row(
-                        Modifier.padding(12.dp),
+                        Modifier.padding(Spacing.lg),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -387,13 +390,13 @@ fun CloudSyncScreen(
                         }
                         Text(
                             state.errorMessage ?: state.statusMessage ?: "",
-                            color = if (state.errorMessage != null) MangaColors.Error else MangaColors.OnSurface,
+                            color = if (state.errorMessage != null) semanticColors().statusError else MangaColors.OnSurface,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
                         if (state.errorMessage != null && !state.busy) {
                             TextButton(onClick = { viewModel.clearMessages() }) {
-                                Text(stringResource(R.string.close), color = MangaColors.Error, style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(R.string.close), color = semanticColors().statusError, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -475,10 +478,10 @@ private fun AccountCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(MangaCorner.xxxl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Header with status
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
@@ -511,7 +514,7 @@ private fun AccountCard(
                     onClick = onSignOut,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !isSigningIn,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(MangaCorner.lg),
                     border = ButtonDefaults.outlinedButtonBorder(enabled = !isSigningIn)
                 ) {
                     Icon(Icons.Filled.Logout, null, modifier = Modifier.size(18.dp))
@@ -525,19 +528,19 @@ private fun AccountCard(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.settings_email)) },
                     singleLine = true,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.lg)
                 )
                 OutlinedTextField(
                     value = password, onValueChange = onPasswordChange,
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.auth_password_hint)) },
                     singleLine = true,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.lg)
                 )
                 Button(
                     onClick = onEmailLogin,
                     modifier = Modifier.fillMaxWidth().height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(MangaCorner.lg),
                     enabled = email.isNotBlank() && password.isNotBlank() && !isSigningIn
                 ) {
                     Text(stringResource(R.string.auth_login))
@@ -546,7 +549,7 @@ private fun AccountCard(
                     OutlinedButton(
                         onClick = onGoogleLogin,
                         modifier = Modifier.fillMaxWidth().height(44.dp),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(MangaCorner.lg),
                         enabled = !isSigningIn
                     ) {
                         Text(stringResource(R.string.continue_google_alt))
@@ -571,10 +574,10 @@ private fun ProfileCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(MangaCorner.xxxl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).background(MangaColors.Cyan.copy(alpha = 0.15f)),
@@ -595,14 +598,14 @@ private fun ProfileCard(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text(stringResource(R.string.profile_username)) },
                 singleLine = true,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(MangaCorner.lg)
             )
             OutlinedTextField(
                 value = bio, onValueChange = onBioChange,
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text(stringResource(R.string.short_bio)) },
                 maxLines = 3,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(MangaCorner.lg)
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = isPublic, onCheckedChange = onPublicChange)
@@ -612,7 +615,7 @@ private fun ProfileCard(
             Button(
                 onClick = onSave,
                 modifier = Modifier.fillMaxWidth().height(44.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(MangaCorner.lg),
                 enabled = username.isNotBlank() && !isSaving
             ) {
                 Text(stringResource(R.string.profile_save))
@@ -637,10 +640,10 @@ private fun SyncActionsCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(MangaCorner.xxxl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).background(MangaColors.Primary.copy(alpha = 0.15f)),
@@ -655,7 +658,7 @@ private fun SyncActionsCard(
                 Button(
                     onClick = onPush,
                     modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(MangaCorner.lg),
                     enabled = isSignedIn && !isSyncing
                 ) {
                     Icon(Icons.Filled.CloudUpload, null, modifier = Modifier.size(18.dp))
@@ -665,7 +668,7 @@ private fun SyncActionsCard(
                 OutlinedButton(
                     onClick = onPull,
                     modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(MangaCorner.lg),
                     enabled = isSignedIn && !isSyncing
                 ) {
                     Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(18.dp))
@@ -708,7 +711,7 @@ private fun SyncActionsCard(
                                 CloudRestoreStrategy.REMOTE_OVERWRITE -> stringResource(R.string.str_002)
                                 CloudRestoreStrategy.KEEP_LOCAL -> stringResource(R.string.local_storage)
                             }, fontSize = 11.sp) },
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(MangaCorner.md)
                         )
                     }
                 }
@@ -719,7 +722,7 @@ private fun SyncActionsCard(
                 Button(
                     onClick = onRequestApply,
                     modifier = Modifier.fillMaxWidth().height(44.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(MangaCorner.lg),
                     enabled = !isSyncing && !applyBlocked
                 ) {
                     Text(stringResource(R.string.apply))
@@ -800,12 +803,12 @@ private fun RestoreConfirmDialog(
                 when (strategy) {
                     CloudRestoreStrategy.REMOTE_OVERWRITE -> Text(
                         stringResource(R.string.cloud_sync_restore_confirm_overwrite),
-                        color = MangaColors.Error,
+                        color = semanticColors().statusError,
                         style = MaterialTheme.typography.bodySmall
                     )
                     CloudRestoreStrategy.KEEP_LOCAL -> Text(
                         stringResource(R.string.cloud_sync_restore_confirm_keep_local),
-                        color = MangaColors.Error,
+                        color = semanticColors().statusError,
                         style = MaterialTheme.typography.bodySmall
                     )
                     CloudRestoreStrategy.MERGE -> Text(
@@ -858,10 +861,10 @@ private fun NotificationsCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(MangaCorner.xxxl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).background(MangaColors.Yellow.copy(alpha = 0.15f)),
@@ -875,12 +878,12 @@ private fun NotificationsCard(
             notifications.forEach { item ->
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { onMarkRead(item.id) },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(MangaCorner.lg),
                     colors = CardDefaults.cardColors(
                         containerColor = if (item.read) MangaColors.Surface else MangaColors.GlowPurple
                     )
                 ) {
-                    Column(Modifier.padding(12.dp)) {
+                    Column(Modifier.padding(Spacing.lg)) {
                         Text(item.title, color = MangaColors.OnSurface, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                         Text(item.body, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 2)
                     }

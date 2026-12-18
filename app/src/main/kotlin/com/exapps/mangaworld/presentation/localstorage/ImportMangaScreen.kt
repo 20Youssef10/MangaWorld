@@ -34,6 +34,9 @@ import coil.compose.AsyncImage
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -123,7 +126,7 @@ fun ImportMangaScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(vertical = 16.dp)
         ) {
@@ -132,10 +135,10 @@ fun ImportMangaScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(MangaCorner.xxxl)
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(Spacing.xl),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(stringResource(R.string.manga_folder), style = MaterialTheme.typography.titleMedium,
@@ -163,8 +166,8 @@ fun ImportMangaScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .background(MangaColors.SurfaceContainer, RoundedCornerShape(8.dp))
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            .background(MangaColors.SurfaceContainer, RoundedCornerShape(MangaCorner.md))
+                                            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(Icons.Filled.Article, null,
@@ -185,10 +188,10 @@ fun ImportMangaScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(MangaCorner.xxxl)
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(Spacing.xl),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(stringResource(R.string.manga_cover), style = MaterialTheme.typography.titleMedium,
@@ -210,7 +213,7 @@ fun ImportMangaScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(200.dp)
-                                    .clip(RoundedCornerShape(12.dp)),
+                                    .clip(RoundedCornerShape(MangaCorner.xl)),
                                 contentScale = ContentScale.Crop
                             )
                         }
@@ -223,10 +226,10 @@ fun ImportMangaScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(MangaCorner.xxxl)
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(Spacing.xl),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(stringResource(R.string.manga_info), style = MaterialTheme.typography.titleMedium,
@@ -265,14 +268,14 @@ fun ImportMangaScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(MangaCorner.xxxl)
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(Spacing.xl),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (progress.error != null) {
-                                Text(stringResource(R.string.fmt_073, progress.error), color = MangaColors.Error,
+                                Text(stringResource(R.string.fmt_073, progress.error), color = semanticColors().statusError,
                                     style = MaterialTheme.typography.bodySmall)
                             } else if (progress.isComplete) {
                                 Text(stringResource(R.string.str_239), color = MangaColors.Cyan,

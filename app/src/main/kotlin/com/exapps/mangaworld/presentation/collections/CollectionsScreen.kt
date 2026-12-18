@@ -27,6 +27,9 @@ import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.MangaCollection
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -107,7 +110,7 @@ fun CollectionsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = Spacing.xl),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 16.dp)
             ) {
@@ -146,12 +149,12 @@ private fun CollectionCard(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MangaCorner.xxxl)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(Spacing.xl),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -191,7 +194,7 @@ private fun CollectionCard(
                     onDelete()
                     showDeleteConfirm = false
                 }) {
-                    Text(stringResource(R.string.delete), color = MangaColors.Error)
+                    Text(stringResource(R.string.delete), color = semanticColors().statusError)
                 }
             },
             dismissButton = {

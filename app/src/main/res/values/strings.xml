@@ -569,6 +569,8 @@
     <string name="str_216">تحقق من بريدك الإلكتروني\nلقد أرسلنا رابطًا لإعادة تعيين كلمة المرور إلى %s</string>
     <string name="customize_app">تخصيص التطبيق</string>
     <string name="sort">ترتيب</string>
+    <string name="settings_move_up">نقل لأعلى</string>
+    <string name="settings_move_down">نقل لأسفل</string>
     <string name="user_rank">ترتيب المستخدم</string>
     <string name="export">تصدير</string>
     <string name="str_221">تصدير النسخة الاحتياطية</string>

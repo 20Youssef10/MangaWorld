@@ -62,6 +62,9 @@ import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.BuildConfig
 import com.exapps.mangaworld.presentation.auth.accountMergeMessage
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import com.exapps.mangaworld.presentation.auth.ensureSocialProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1050,15 +1053,14 @@ fun ProfileSettingsScreen(
             return@Scaffold
         }
 
-        Column(modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = Spacing.huge)) {
             ProfileHeroSection(profile, avatarUri) {
                 // A-16: guests get a sign-in prompt, not a doomed upload.
                 if (isGuest) viewModel.promptGuestSignIn() else avatarLauncher.launch("image/*")
             }
             Spacer(Modifier.height(20.dp))
 
-            Section(stringResource(R.string.more_profile), Icons.Filled.Person, MangaColors.Cyan, "profile", expandedSection, onToggle = { expandedSection = it }) {
-                // A-14: join date is the true creation time (updatedAt fallback
+            Section(stringResource(R.string.more_profile), Icons.Filled.Person, MangaColors.PrimaryLight, "profile", expandedSection, onToggle = { expandedSection = it }) {                // A-14: join date is the true creation time (updatedAt fallback
                 // for pre-v8.4.5 profiles that predate createdAt).
                 ProfileInfoSection(profile, formatJoinDate(context, profile?.createdAt?.takeIf { it > 0L } ?: profile?.updatedAt ?: 0L)) {
                     // A-16: guests get a sign-in prompt, not a doomed editor.
@@ -1068,8 +1070,7 @@ fun ProfileSettingsScreen(
             Section(stringResource(R.string.settings_account), Icons.Filled.AccountCircle, MangaColors.PrimaryLight, "account", expandedSection, onToggle = { expandedSection = it }) {
                 AccountInfoSection(userEmail, { showSignOutConfirm = true }, { showDeleteConfirm = true })
             }
-            Section(stringResource(R.string.settings_security), Icons.Filled.Security, MangaColors.Green, "security", expandedSection, onToggle = { expandedSection = it }) {
-                SecuritySection(
+            Section(stringResource(R.string.settings_security), Icons.Filled.Security, MangaColors.PrimaryLight, "security", expandedSection, onToggle = { expandedSection = it }) {                SecuritySection(
                     biometricEnabled = appSettings.biometricLockEnabled,
                     onToggleBiometric = viewModel::toggleBiometric,
                     loginCount = loginLogs.size,
@@ -1085,15 +1086,14 @@ fun ProfileSettingsScreen(
                 )
                 securityError?.let { message ->
                     Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 8.dp))
+                        modifier = Modifier.padding(top = Spacing.md))
                 }
                 passwordMessage?.let { message ->
                     Text(message, color = MangaColors.Green, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 8.dp))
+                        modifier = Modifier.padding(top = Spacing.md))
                 }
             }
-            Section(stringResource(R.string.settings_privacy), Icons.Filled.Visibility, MangaColors.Yellow, "privacy", expandedSection, onToggle = { expandedSection = it }) {
-                // PL-4: all four flags render from the CLOUD profile (single
+            Section(stringResource(R.string.settings_privacy), Icons.Filled.Visibility, MangaColors.PrimaryLight, "privacy", expandedSection, onToggle = { expandedSection = it }) {                // PL-4: all four flags render from the CLOUD profile (single
                 // source of truth). The local DataStore pref lies after
                 // reinstall (resets true) while the cloud flag may be false.
                 PrivacySection(profile?.isPublic ?: true, profile?.showListsPublic ?: true, profile?.showActivityPublic ?: true, profile?.showLibraryPublic ?: true, blockedUsers.size,
@@ -1105,11 +1105,9 @@ fun ProfileSettingsScreen(
                     onToggleShowLibraryPublic = { enabled -> viewModel.toggleShowLibraryPublic(enabled) },
                     onShowBlockedUsers = { showBlockedUsers = true })
             }
-            Section(stringResource(R.string.settings_library), Icons.Filled.LibraryBooks, MangaColors.Orange, "library", expandedSection, onToggle = { expandedSection = it }) {
-                LibrarySection(favoriteCount, readingCount, historyCount, readCount)
+            Section(stringResource(R.string.settings_library), Icons.Filled.LibraryBooks, MangaColors.PrimaryLight, "library", expandedSection, onToggle = { expandedSection = it }) {                LibrarySection(favoriteCount, readingCount, historyCount, readCount)
             }
-            Section(stringResource(R.string.settings_notifications), Icons.Filled.Notifications, MangaColors.Pink, "notif", expandedSection, onToggle = { expandedSection = it }) {
-                NotificationSection(
+            Section(stringResource(R.string.settings_notifications), Icons.Filled.Notifications, MangaColors.PrimaryLight, "notif", expandedSection, onToggle = { expandedSection = it }) {                NotificationSection(
                     masterEnabled = appSettings.enableNotifications,
                     onToggleMaster = viewModel::toggleNotifications,
                     commentsEnabled = appSettings.notifyComments,
@@ -1120,8 +1118,7 @@ fun ProfileSettingsScreen(
                     onToggleFollowers = viewModel::toggleNotifyFollowers
                 )
             }
-            Section(stringResource(R.string.settings_sync), Icons.Filled.CloudSync, MangaColors.Cyan, "sync", expandedSection, onToggle = { expandedSection = it }) {
-                SyncSection(
+            Section(stringResource(R.string.settings_sync), Icons.Filled.CloudSync, MangaColors.PrimaryLight, "sync", expandedSection, onToggle = { expandedSection = it }) {                SyncSection(
                     totalItems = favoriteCount + historyCount,
                     linkedProviderIds = linkedProviderIds,
                     providerLinkError = providerLinkError,
@@ -1143,16 +1140,14 @@ fun ProfileSettingsScreen(
                     }
                 )
             }
-            Section(stringResource(R.string.settings_sources), Icons.Filled.Tune, MangaColors.Green, "content", expandedSection, onToggle = { expandedSection = it }) {
-                ContentSection(appSettings.enabledSources.size, appSettings.contentBlacklist.size, onOpenSources)
+            Section(stringResource(R.string.settings_sources), Icons.Filled.Tune, MangaColors.PrimaryLight, "content", expandedSection, onToggle = { expandedSection = it }) {                ContentSection(appSettings.enabledSources.size, appSettings.contentBlacklist.size, onOpenSources)
             }
-            Section(stringResource(R.string.settings_social), Icons.Filled.People, MangaColors.Pink, "social", expandedSection, onToggle = { expandedSection = it }) {
-                SocialInteractionSection(followingCount, followersCount, commentsCount, reviewsCount,
+            Section(stringResource(R.string.settings_social), Icons.Filled.People, MangaColors.PrimaryLight, "social", expandedSection, onToggle = { expandedSection = it }) {                SocialInteractionSection(followingCount, followersCount, commentsCount, reviewsCount,
                     onShowFollowing = { showFollowingList = true },
                     onShowFollowers = { showFollowersList = true })
             }
             Spacer(Modifier.height(16.dp))
-            Text(stringResource(R.string.app_version_label, BuildConfig.VERSION_NAME), color = MangaColors.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = TextAlign.Center)
+            Text(stringResource(R.string.app_version_label, BuildConfig.VERSION_NAME), color = MangaColors.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth().padding(top = Spacing.md), textAlign = TextAlign.Center)
         }
     }
 
@@ -1254,7 +1249,7 @@ fun ProfileSettingsScreen(
 private fun ProfileHeroSection(profile: CommunityProfile?, avatarUri: Uri?, onAvatarClick: () -> Unit) {
     val roleText = profile?.role?.let { when(it) { "super-admin" -> stringResource(R.string.profile_role_admin); "moderator" -> stringResource(R.string.profile_role_moderator); else -> stringResource(R.string.profile_role_viewer) } } ?: stringResource(R.string.profile_role_viewer)
     val displayNameText = profile?.displayName?.takeIf { it.isNotBlank() } ?: profile?.username ?: stringResource(R.string.guest)
-    Column(modifier = Modifier.fillMaxWidth().background(MangaColors.Surface).padding(horizontal = 20.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier = Modifier.fillMaxWidth().background(MangaColors.Surface).padding(horizontal = Spacing.xxl, vertical = Spacing.xxxl), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(contentAlignment = Alignment.BottomEnd) {
             Box(modifier = Modifier.size(96.dp).clip(CircleShape).background(MangaColors.PrimaryLight.copy(alpha = 0.4f)), contentAlignment = Alignment.Center) {
                 Box(modifier = Modifier.size(88.dp).clip(CircleShape).background(MangaColors.Background), contentAlignment = Alignment.Center) {
@@ -1272,7 +1267,7 @@ private fun ProfileHeroSection(profile: CommunityProfile?, avatarUri: Uri?, onAv
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(displayNameText, color = MangaColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Content))
-            if (!profile?.badgeLabel.isNullOrBlank()) { Spacer(Modifier.width(8.dp)); Text(profile.badgeLabel, color = MangaColors.Cyan, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MangaColors.GlowCyan).padding(horizontal = 10.dp, vertical = 4.dp)) }
+            if (!profile?.badgeLabel.isNullOrBlank()) { Spacer(Modifier.width(8.dp)); Text(profile.badgeLabel, color = MangaColors.Cyan, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(MangaCorner.md)).background(MangaColors.GlowCyan).padding(horizontal = 10.dp, vertical = Spacing.sm)) }
         }
         if (profile?.username?.isNotBlank() == true && displayNameText != profile.username) {
             Spacer(Modifier.height(2.dp))
@@ -1289,15 +1284,15 @@ private fun ProfileHeroSection(profile: CommunityProfile?, avatarUri: Uri?, onAv
 @Composable
 private fun Section(title: String, icon: ImageVector, tint: Color, key: String, expanded: String?, onToggle: (String?) -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val isExpanded = expanded == key
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(MangaColors.SurfaceContainer)) {
-        Row(modifier = Modifier.fillMaxWidth().clickable { onToggle(if (isExpanded) null else key) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp)) }
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.sm).clip(RoundedCornerShape(MangaCorner.xxxl)).background(MangaColors.SurfaceContainer)) {
+        Row(modifier = Modifier.fillMaxWidth().clickable { onToggle(if (isExpanded) null else key) }.padding(Spacing.xl), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(MangaCorner.lg)).background(tint.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(12.dp))
             Text(title, color = MangaColors.OnSurface, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Icon(if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = MangaColors.Muted, modifier = Modifier.size(20.dp))
         }
         AnimatedVisibility(visible = isExpanded, enter = expandVertically(), exit = shrinkVertically()) {
-            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), content = content)
+            Column(modifier = Modifier.padding(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.xl), content = content)
         }
     }
 }
@@ -1309,23 +1304,23 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
     val displayNameText = profile?.displayName?.takeIf { it.isNotBlank() } ?: profile?.username ?: stringResource(R.string.guest)
     val birthdayText = profile?.birthday?.takeIf { it > 0L }?.let { formatJoinDate(androidx.compose.ui.platform.LocalContext.current, it) } ?: stringResource(R.string.profile_birthday_not_set)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Badge, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_display_name), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(displayNameText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.AlternateEmail, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_username), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile?.username ?: stringResource(R.string.unspecified), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Info, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_bio), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile?.bio?.ifBlank { stringResource(R.string.no_bio) } ?: stringResource(R.string.no_bio), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.LocationOn, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_location), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile?.location?.ifBlank { stringResource(R.string.profile_birthday_not_set) } ?: stringResource(R.string.profile_birthday_not_set), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Cake, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_birthday), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(birthdayText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.CalendarToday, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_join_date), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(joinDateText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.EmojiEvents, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_role), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(roleText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        if (!profile?.badgeLabel.isNullOrBlank()) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Star, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_badge), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile.badgeLabel, color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
-        OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().height(42.dp), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = MangaColors.Cyan)) { Text(stringResource(R.string.profile_edit), fontWeight = FontWeight.SemiBold) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Badge, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_display_name), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(displayNameText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.AlternateEmail, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_username), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile?.username ?: stringResource(R.string.unspecified), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Info, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_bio), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile?.bio?.ifBlank { stringResource(R.string.no_bio) } ?: stringResource(R.string.no_bio), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.LocationOn, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_location), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile?.location?.ifBlank { stringResource(R.string.profile_birthday_not_set) } ?: stringResource(R.string.profile_birthday_not_set), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Cake, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_birthday), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(birthdayText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.CalendarToday, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_join_date), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(joinDateText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.EmojiEvents, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_role), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(roleText, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        if (!profile?.badgeLabel.isNullOrBlank()) Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Star, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.profile_badge), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(profile.badgeLabel, color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
+        OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().height(42.dp), shape = RoundedCornerShape(MangaCorner.xl), colors = ButtonDefaults.outlinedButtonColors(contentColor = MangaColors.Cyan)) { Text(stringResource(R.string.profile_edit), fontWeight = FontWeight.SemiBold) }
     }
 }
 
 @Composable private fun AccountInfoSection(userEmail: String?, onSignOut: () -> Unit, onDeleteAccount: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Email, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_email), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(userEmail ?: stringResource(R.string.settings_unavailable), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onDeleteAccount).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Delete, null, tint = MangaColors.Error, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_delete_account), color = MangaColors.Error, style = MaterialTheme.typography.bodyMedium) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onSignOut).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Logout, null, tint = MangaColors.Error, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_sign_out), color = MangaColors.Error, style = MaterialTheme.typography.bodyMedium) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Email, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_email), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(userEmail ?: stringResource(R.string.settings_unavailable), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onDeleteAccount).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Delete, null, tint = MangaColors.Error, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_delete_account), color = semanticColors().statusError, style = MaterialTheme.typography.bodyMedium) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onSignOut).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Logout, null, tint = MangaColors.Error, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_sign_out), color = semanticColors().statusError, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -1345,17 +1340,17 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Fingerprint, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_biometric), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Switch(checked = biometricEnabled, onCheckedChange = onToggleBiometric, colors = SwitchDefaults.colors(checkedThumbColor = MangaColors.Cyan, checkedTrackColor = MangaColors.CyanDim, uncheckedThumbColor = MangaColors.Muted, uncheckedTrackColor = MangaColors.SurfaceHigh)) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenLoginLogs).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.History, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_login_history), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, loginCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenDevices).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Devices, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_devices), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, deviceCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSessions).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Security, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.manage_sessions), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, sessionCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenLoginLogs).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.History, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_login_history), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, loginCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenDevices).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Devices, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_devices), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, deviceCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSessions).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Security, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.manage_sessions), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, sessionCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
         // A-11: password users get in-app credential management (social-only
         // accounts have no password provider, so the row stays hidden).
         if (hasPasswordProvider) {
-            Row(Modifier.fillMaxWidth().clickable(onClick = onChangePassword).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Lock, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_password_change), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)) }
+            Row(Modifier.fillMaxWidth().clickable(onClick = onChangePassword).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Lock, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_password_change), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)) }
         }
-        Row(Modifier.fillMaxWidth().clickable(enabled = !busy, onClick = onSignOutAll).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable(enabled = !busy, onClick = onSignOutAll).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Logout, null, tint = MangaColors.Error, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp))
-            Text(stringResource(R.string.settings_security_sign_out_all), color = MangaColors.Error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.settings_security_sign_out_all), color = semanticColors().statusError, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             if (busy) CircularProgressIndicator(color = MangaColors.Error, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         }
     }
@@ -1373,7 +1368,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
         PrivacyToggleRow(Icons.Filled.List, stringResource(R.string.settings_show_lists_public), showLists, isGuest, onGuestTap, onToggleLists)
         PrivacyToggleRow(Icons.Filled.History, stringResource(R.string.settings_show_activity_public), showActivity, isGuest, onGuestTap, onToggleActivity)
         PrivacyToggleRow(Icons.Filled.LibraryBooks, stringResource(R.string.settings_show_library_public), showLibraryPublic, isGuest, onGuestTap, onToggleShowLibraryPublic)
-        Row(Modifier.fillMaxWidth().clickable(onClick = onShowBlockedUsers).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Block, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_block_users), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_023, blockedCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onShowBlockedUsers).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Block, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_block_users), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_023, blockedCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -1383,12 +1378,12 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
 
 @Composable private fun LibrarySection(favCount: Int, readingCount: Int, histCount: Int, readCount: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Favorite, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.favorite_manga), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, favCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Favorite, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.favorite_manga), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, favCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
         // A-15: this row shows the currently-reading count (readingStatus),
         // not a duplicate of the favorites total.
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.AutoStories, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.library_reading), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, readingCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.History, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.reading_history), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, histCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.MenuBook, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.read_chapters), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_017, readCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.AutoStories, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.library_reading), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, readingCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.History, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.reading_history), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, histCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.MenuBook, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.read_chapters), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_017, readCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -1429,11 +1424,11 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
     onUnlinkProvider: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenCloudSync).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Cloud, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_cloud_sync), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.open), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onExportLists).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Upload, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_export_lists), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, totalItems), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onImportLists).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Download, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_import_lists), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenCloudSync).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Cloud, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_cloud_sync), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.open), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onExportLists).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Upload, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_export_lists), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_034, totalItems), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onImportLists).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Download, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_import_lists), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)) }
         listsMessage?.let { message ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.CheckCircle, null, tint = MangaColors.Green, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(message, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -1457,7 +1452,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
             onUnlink = onUnlinkProvider
         )
         if ("password" in linkedProviderIds) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Email, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
                 Text(stringResource(R.string.settings_email), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -1465,7 +1460,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
             }
         } else {
             // M-1: social-only accounts can attach email/password login here.
-            Row(Modifier.fillMaxWidth().clickable(onClick = onAddPassword).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onAddPassword).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Password, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
                 Text(stringResource(R.string.settings_provider_add_password), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -1473,7 +1468,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
             }
         }
         providerLinkError?.let { message ->
-            Text(message, color = MangaColors.Pink, style = MaterialTheme.typography.bodySmall)
+            Text(message, color = semanticColors().statusError, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -1489,14 +1484,14 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
     Row(
         Modifier.fillMaxWidth()
             .clickable(enabled = !linked, onClick = onLink)
-            .padding(vertical = 8.dp),
+            .padding(vertical = Spacing.md),
         verticalAlignment = Alignment.CenterVertically
     ) {
             Icon(Icons.Filled.Link, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(12.dp))
             Text(label, color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             if (linked && canUnlink) {
-                TextButton(onClick = { onUnlink(providerId) }) { Text(stringResource(R.string.remove), color = MangaColors.Pink) }
+                TextButton(onClick = { onUnlink(providerId) }) { Text(stringResource(R.string.remove), color = semanticColors().statusError) }
             } else {
                 Text(if (linked) stringResource(R.string.settings_provider_linked) else stringResource(R.string.link), color = if (linked) MangaColors.Green else MangaColors.Cyan, style = MaterialTheme.typography.bodySmall)
             }
@@ -1505,17 +1500,17 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
 
 @Composable private fun ContentSection(srcCount: Int, blacklistCount: Int, onOpenSources: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSources).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Tune, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.favorite_translation_sources), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_019, srcCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Block, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Column(modifier = Modifier.weight(1f)) { Text(stringResource(R.string.content_filter_settings), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium); Text(stringResource(R.string.fmt_001, blacklistCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) } }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpenSources).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Tune, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.favorite_translation_sources), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.fmt_019, srcCount), color = MangaColors.Cyan, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Block, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Column(modifier = Modifier.weight(1f)) { Text(stringResource(R.string.content_filter_settings), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium); Text(stringResource(R.string.fmt_001, blacklistCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) } }
     }
 }
 
 @Composable private fun SocialInteractionSection(followingCount: Int, followersCount: Int, commentsCount: Int, reviewsCount: Int, onShowFollowing: () -> Unit, onShowFollowers: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onShowFollowing).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.PersonAdd, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_following), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, followingCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onShowFollowers).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.People, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_followers), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, followersCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Comment, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_comments_count), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, commentsCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.RateReview, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_reviews_count), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, reviewsCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onShowFollowing).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.PersonAdd, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_following), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, followingCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().clickable(onClick = onShowFollowers).padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.People, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_followers), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, followersCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Comment, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_comments_count), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, commentsCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.RateReview, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(12.dp)); Text(stringResource(R.string.settings_reviews_count), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Text(stringResource(R.string.settings_count_format, reviewsCount), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -1592,7 +1587,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
                 OutlinedButton(
                     onClick = ::openBirthdayPicker,
                     modifier = Modifier.weight(1f).height(56.dp),
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(MangaCorner.xs),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MangaColors.OnSurface)
                 ) {
                     Text(
@@ -1735,7 +1730,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
                 Text(stringResource(R.string.auth_error_passwords_mismatch), color = MangaColors.Yellow, style = MaterialTheme.typography.bodySmall)
             }
             linkError?.let { message ->
-                Text(message, color = MangaColors.Pink, style = MaterialTheme.typography.bodySmall)
+                Text(message, color = semanticColors().statusError, style = MaterialTheme.typography.bodySmall)
             }
         }},
         confirmButton = {
@@ -1763,14 +1758,14 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
         title = { Text(stringResource(R.string.settings_blocked_users_title), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
         text = {
             if (blockedUsers.isEmpty()) {
-                Text(stringResource(R.string.settings_blocked_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                Text(stringResource(R.string.settings_blocked_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xl))
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                     blockedUsers.forEach { uid ->
                         // A-17: resolved name when available, uid prefix only
                         // as a last resort for private/denied profiles.
                         val label = displayNames[uid] ?: (uid.take(16) + "...")
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Person, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(label, color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -1790,7 +1785,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
         title = { Text(title, color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
         text = {
             if (users.isEmpty()) {
-                Text(stringResource(R.string.dialog_no_users), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                Text(stringResource(R.string.dialog_no_users), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xl))
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                     users.forEach { user ->
@@ -1824,12 +1819,12 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
         title = { Text(stringResource(R.string.settings_login_history), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
         text = {
             if (logs.isEmpty()) {
-                Text(stringResource(R.string.settings_login_history_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                Text(stringResource(R.string.settings_login_history_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xl))
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    TextButton(onClick = onClear, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_security_clear_logs), color = MangaColors.Pink) }
+                    TextButton(onClick = onClear, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_security_clear_logs), color = semanticColors().statusError) }
                     logs.forEach { log ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Smartphone, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -1864,12 +1859,12 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
         title = { Text(stringResource(R.string.settings_devices), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
         text = {
             if (devices.isEmpty()) {
-                Text(stringResource(R.string.settings_security_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                Text(stringResource(R.string.settings_security_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xl))
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    TextButton(onClick = onSignOutAll, enabled = !busy, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_security_sign_out_all), color = MangaColors.Error) }
+                    TextButton(onClick = onSignOutAll, enabled = !busy, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_security_sign_out_all), color = semanticColors().statusError) }
                     devices.forEach { device ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Smartphone, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -1915,15 +1910,15 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
         title = { Text(stringResource(R.string.manage_sessions), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
         text = {
             if (sessions.isEmpty()) {
-                Text(stringResource(R.string.settings_security_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                Text(stringResource(R.string.settings_security_empty), color = MangaColors.OnSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xl))
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    TextButton(onClick = onSignOutAll, enabled = !busy, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_security_sign_out_all), color = MangaColors.Error) }
+                    TextButton(onClick = onSignOutAll, enabled = !busy, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_security_sign_out_all), color = semanticColors().statusError) }
                     // ACC-14: per-session revoke only cuts push delivery —
                     // say so where the button lives, not behind the label.
                     Text(stringResource(R.string.settings_security_revoke_note), color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                     sessions.forEach { session ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Security, null, tint = MangaColors.Muted, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -1943,7 +1938,7 @@ private fun Section(title: String, icon: ImageVector, tint: Color, key: String, 
                                 )
                             }
                             if (!session.revoked && !session.isCurrent) {
-                                TextButton(onClick = { onRevoke(session.id) }, enabled = !busy) { Text(stringResource(R.string.settings_security_revoke_push_only), color = MangaColors.Pink) }
+                                TextButton(onClick = { onRevoke(session.id) }, enabled = !busy) { Text(stringResource(R.string.settings_security_revoke_push_only), color = semanticColors().statusError) }
                             }
                         }
                     }

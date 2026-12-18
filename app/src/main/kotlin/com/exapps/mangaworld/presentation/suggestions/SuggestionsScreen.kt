@@ -35,6 +35,8 @@ import com.exapps.mangaworld.core.data.SuggestionsManager
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.domain.model.MangaItem
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -178,7 +180,7 @@ fun SuggestionsScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(32.dp),
+                            .padding(Spacing.huge),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -201,7 +203,7 @@ fun SuggestionsScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(32.dp),
+                            .padding(Spacing.huge),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -257,7 +259,7 @@ private fun SuggestionCard(
         glowIntensity = 0.5f
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(Spacing.lg),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -271,7 +273,7 @@ private fun SuggestionCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(80.dp, 110.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(MangaCorner.lg))
                     .background(MangaColors.SurfaceContainer)
             )
             Column(
@@ -294,8 +296,8 @@ private fun SuggestionCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MangaColors.Cyan,
                                 modifier = Modifier
-                                    .background(MangaColors.Cyan.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .background(MangaColors.Cyan.copy(alpha = 0.1f), RoundedCornerShape(MangaCorner.xs))
+                                    .padding(horizontal = 6.dp, vertical = Spacing.xs)
                             )
                         }
                     }

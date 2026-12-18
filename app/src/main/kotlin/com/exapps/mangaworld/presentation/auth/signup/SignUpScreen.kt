@@ -29,6 +29,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.exapps.mangaworld.presentation.auth.login.MangaTextField
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,7 +79,7 @@ fun SignUpScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = Spacing.huge),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(24.dp))
@@ -93,7 +96,7 @@ fun SignUpScreen(
             OutlinedButton(
                 onClick = onGoogleSignInClick,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = MangaColors.Surface)
             ) {
                 Icon(
@@ -111,7 +114,7 @@ fun SignUpScreen(
             OutlinedButton(
                 onClick = onFacebookLoginClick,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1877F2))
             ) {
                 Text("f", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
@@ -197,7 +200,7 @@ fun SignUpScreen(
 
             if (error != null) {
                 Spacer(Modifier.height(8.dp))
-                Text(error, color = MangaColors.Error, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                Text(error, color = semanticColors().statusError, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
 
             if (password.isNotBlank() && confirmPassword.isNotBlank() && password != confirmPassword) {
@@ -217,7 +220,7 @@ fun SignUpScreen(
                     onSignUp(email.trim(), password, displayName.trim(), normalizedUsername)
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Primary),
                 enabled = canSubmit
             ) {

@@ -37,6 +37,9 @@ import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,7 +110,7 @@ fun SourcesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = Spacing.lg)
         ) {
             // Section header
             Text(
@@ -115,7 +118,7 @@ fun SourcesScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = MangaColors.OnSurface,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 12.dp)
+                modifier = Modifier.padding(vertical = Spacing.lg)
             )
 
             // Hint
@@ -123,7 +126,7 @@ fun SourcesScreen(
                 stringResource(R.string.long_press_source_settings),
                 style = MaterialTheme.typography.bodySmall,
                 color = MangaColors.Muted,
-                modifier = Modifier.padding(bottom = 8.dp)
+                modifier = Modifier.padding(bottom = Spacing.md)
             )
 
             // Unified grid for ALL sources
@@ -189,12 +192,12 @@ private fun SourceGridCard(
                 onLongClick = onLongClick
             ),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MangaCorner.xxxl)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(8.dp),
+                .padding(Spacing.md),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -206,7 +209,7 @@ private fun SourceGridCard(
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(MangaCorner.xl))
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
@@ -226,7 +229,7 @@ private fun SourceGridCard(
                         contentDescription = source.name,
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(MangaCorner.md))
                             .then(if (!isEnabled) Modifier.background(Color.Black.copy(alpha = 0.3f)) else Modifier),
                         contentScale = ContentScale.Fit,
                         onState = { state ->
@@ -239,7 +242,7 @@ private fun SourceGridCard(
                         contentDescription = source.name,
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(MangaCorner.md))
                             .then(if (!isEnabled) Modifier.background(Color.Black.copy(alpha = 0.3f)) else Modifier),
                         contentScale = ContentScale.Fit
                     )
@@ -262,7 +265,7 @@ private fun SourceGridCard(
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(vertical = 4.dp)
+                modifier = Modifier.weight(1f).padding(vertical = Spacing.sm)
             )
 
             // Domain hint (descriptor-derived display host)
@@ -292,7 +295,7 @@ private fun SourceGridCard(
                 Text(
                     stringResource(R.string.disabled_alt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MangaColors.Error,
+                    color = semanticColors().statusError,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -309,7 +312,7 @@ private fun SourceGridCard(
                 PluginRowState.QUARANTINED -> Text(
                     stringResource(R.string.plugin_quarantined),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MangaColors.Error,
+                    color = semanticColors().statusError,
                     fontWeight = FontWeight.Bold
                 )
                 // v9.2.4: verified bytes the registry could not resume. The row
@@ -317,7 +320,7 @@ private fun SourceGridCard(
                 PluginRowState.UNRESOLVED -> Text(
                     stringResource(R.string.plugin_unresolved),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MangaColors.Error,
+                    color = semanticColors().statusError,
                     fontWeight = FontWeight.Bold
                 )
                 // v9.3.0 (audit O-16/B12): marker records that used to render no
@@ -338,7 +341,7 @@ private fun SourceGridCard(
                 PluginRowState.REVOKED -> Text(
                     stringResource(R.string.plugin_revoked),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MangaColors.Error,
+                    color = semanticColors().statusError,
                     fontWeight = FontWeight.Bold
                 )
                 PluginRowState.SERVING -> Unit

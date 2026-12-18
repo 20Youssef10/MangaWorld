@@ -38,6 +38,8 @@ import com.exapps.mangaworld.core.data.MangaCollection
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -113,7 +115,7 @@ fun CollectionDetailScreen(
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 104.dp),
-                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp),
+                modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = Spacing.lg),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)
@@ -157,7 +159,7 @@ private fun CollectionMangaCard(
                 val slug = cached?.slug ?: mangaId.substringAfter("_")
                 onMangaClick(sourceId to slug)
             },
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(MangaCorner.xl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface)
     ) {
         Column(
@@ -168,7 +170,7 @@ private fun CollectionMangaCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.7f)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(MangaCorner.md))
                     .background(MangaColors.SurfaceContainer),
                 contentAlignment = Alignment.Center
             ) {

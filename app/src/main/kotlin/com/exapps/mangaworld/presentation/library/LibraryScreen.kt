@@ -26,6 +26,8 @@ import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.components.glassSurface
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 
 @Composable
 fun LibraryScreen(
@@ -39,7 +41,7 @@ fun LibraryScreen(
     Column(Modifier.fillMaxSize().background(MangaColors.Background)) {
         // Header
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().padding(horizontal = Spacing.xxl, vertical = Spacing.xl),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -87,23 +89,16 @@ fun LibraryScreen(
     }
 
     if (showClearHistoryConfirm) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { showClearHistoryConfirm = false },
-            containerColor = MangaColors.Background,
-            title = { Text(stringResource(R.string.clear_history), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
-            text = { Text(stringResource(R.string.clear_history_confirm), color = MangaColors.OnSurfaceVariant) },
-            confirmButton = {
-                Button(onClick = { viewModel.clearHistory(); showClearHistoryConfirm = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Error)) {
-                    Text(stringResource(R.string.delete), color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearHistoryConfirm = false }) {
-                    Text(stringResource(R.string.cancel), color = MangaColors.Muted)
-                }
-            }
-        )
+            title = stringResource(R.string.clear_history),
+            confirmText = stringResource(R.string.delete),
+            onConfirm = { viewModel.clearHistory(); showClearHistoryConfirm = false },
+            confirmColor = MaterialTheme.colorScheme.error,
+            dismissText = stringResource(R.string.cancel)
+        ) {
+            Text(stringResource(R.string.clear_history_confirm), color = MangaColors.OnSurfaceVariant)
+        }
     }
 }
 
@@ -145,7 +140,7 @@ private fun FavoritesContent(
                     selected = statusFilter == null,
                     onClick = { onStatusFilterChange(null) },
                     label = { Text(stringResource(R.string.browse_all)) },
-                    shape = RoundedCornerShape(100.dp)
+                    shape = RoundedCornerShape(MangaCorner.pill)
                 )
             }
             items(ReadingListStatus.entries, key = { it.label }) { status ->
@@ -153,7 +148,7 @@ private fun FavoritesContent(
                     selected = statusFilter == status.label,
                     onClick = { onStatusFilterChange(status.label) },
                     label = { Text(stringResource(status.labelRes)) },
-                    shape = RoundedCornerShape(100.dp)
+                    shape = RoundedCornerShape(MangaCorner.pill)
                 )
             }
         }
@@ -206,13 +201,13 @@ private fun FavoriteCard(fav: FavoriteManga, onClick: () -> Unit, onRemove: () -
                 contentDescription = fav.title,
                 modifier = Modifier.fillMaxWidth().aspectRatio(0.67f)
             )
-            Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+            Box(Modifier.align(Alignment.TopEnd).padding(Spacing.sm)) {
                 // 48dp touch target with the original 28dp visual chip.
                 IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
                     Box(
                         Modifier
                             .size(28.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(MangaCorner.sm))
                             .background(Color(0x99000000)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -234,7 +229,7 @@ private fun FavoriteCard(fav: FavoriteManga, onClick: () -> Unit, onRemove: () -
                 }
             }
         }
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(horizontal = Spacing.md, vertical = 6.dp)) {
             LocalizedText(fav.title, style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold, color = MangaColors.OnSurface,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -294,19 +289,19 @@ private fun HistoryItem(item: ReadingHistoryItem, onClick: () -> Unit, onRemove:
         modifier = Modifier.fillMaxWidth()
             .glassSurface(
                 cornerRadius = 12.dp,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = listOf(MangaColors.PrimaryLight, MangaColors.PrimaryLight),
                 baseAlpha = 0.6f,
                 glowIntensity = 0.5f
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         MangaCover(url = item.coverUrl, contentDescription = item.title,
-            modifier = Modifier.size(60.dp, 84.dp).clip(RoundedCornerShape(8.dp)))
+            modifier = Modifier.size(60.dp, 84.dp).clip(RoundedCornerShape(MangaCorner.md)))
         Column(Modifier.weight(1f)) {
             LocalizedText(item.title, style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold, color = MangaColors.OnSurface,

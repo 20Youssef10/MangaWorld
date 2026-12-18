@@ -111,6 +111,62 @@ fun SettingsScreen(
                 checked = app.showTrendingShelf,
                 onCheckedChange = viewModel::setShowTrendingShelf
             )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            Text(
+                stringResource(R.string.sort),
+                style = MaterialTheme.typography.labelLarge,
+                color = MangaColors.Cyan,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+            )
+            app.homeShelfOrder.forEachIndexed { index, shelf ->
+                SettingsItem(
+                    icon = when (shelf) {
+                        HomeShelf.FEATURED -> Icons.Filled.Star
+                        HomeShelf.LATEST -> Icons.Filled.NewReleases
+                        HomeShelf.SUGGESTED -> Icons.Filled.AutoAwesome
+                        HomeShelf.TRENDING -> Icons.Filled.Whatshot
+                    },
+                    title = stringResource(shelf.labelRes)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = {
+                                val reordered = app.homeShelfOrder.toMutableList()
+                                val other = reordered[index - 1]
+                                reordered[index - 1] = shelf
+                                reordered[index] = other
+                                viewModel.setHomeShelfOrder(reordered)
+                            },
+                            enabled = index > 0
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.settings_move_up),
+                                tint = if (index > 0) MangaColors.PrimaryLight else MangaColors.Muted
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val reordered = app.homeShelfOrder.toMutableList()
+                                val other = reordered[index + 1]
+                                reordered[index + 1] = shelf
+                                reordered[index] = other
+                                viewModel.setHomeShelfOrder(reordered)
+                            },
+                            enabled = index < app.homeShelfOrder.lastIndex
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.settings_move_down),
+                                tint = if (index < app.homeShelfOrder.lastIndex) MangaColors.PrimaryLight else MangaColors.Muted
+                            )
+                        }
+                    }
+                }
+                if (index < app.homeShelfOrder.lastIndex) {
+                    GradientDivider(Modifier.padding(horizontal = 16.dp))
+                }
+            }
         }
 
         SettingsSection(stringResource(R.string.privacy_security)) {

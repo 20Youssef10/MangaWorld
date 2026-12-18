@@ -25,6 +25,8 @@ import com.exapps.mangaworld.domain.model.SortBy
 import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 
 @Composable
 fun BrowseScreen(
@@ -44,7 +46,7 @@ fun BrowseScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = Spacing.xl, vertical = 10.dp)
                 .height(52.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(MangaColors.SurfaceContainer)
@@ -52,7 +54,7 @@ fun BrowseScreen(
             contentAlignment = Alignment.CenterStart
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = Spacing.xl),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Filled.Search, null, tint = MangaColors.Primary)
@@ -128,7 +130,7 @@ fun BrowseScreen(
 
         // Filter/Sort row
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -221,7 +223,7 @@ fun BrowseScreen(
                     when {
                         loadState.append is LoadState.Loading -> {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                MangaLoadingIndicator(Modifier.padding(16.dp))
+                                MangaLoadingIndicator(Modifier.padding(Spacing.xl))
                             }
                         }
                         loadState.append is LoadState.Error -> {
@@ -236,7 +238,7 @@ fun BrowseScreen(
                             items(6, span = { GridItemSpan(1) }) {
                                 ShimmerBox(
                                     Modifier.fillMaxWidth().height(220.dp),
-                                    RoundedCornerShape(12.dp)
+                                    RoundedCornerShape(MangaCorner.xl)
                                 )
                             }
                         }
@@ -269,14 +271,14 @@ private fun BrowseListItem(
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable(onClick = onClick)
-            .background(MangaColors.CardBg, RoundedCornerShape(12.dp))
+            .background(MangaColors.CardBg, RoundedCornerShape(MangaCorner.xl))
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         MangaCover(
             url = manga.coverUrl,
             contentDescription = manga.title,
-            modifier = Modifier.size(70.dp, 98.dp).clip(RoundedCornerShape(8.dp))
+            modifier = Modifier.size(70.dp, 98.dp).clip(RoundedCornerShape(MangaCorner.md))
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -323,7 +325,7 @@ private fun FilterBottomSheet(
     com.exapps.mangaworld.presentation.components.GlassBottomSheet(
         onDismissRequest = onDismiss
     ) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+        Column(Modifier.padding(horizontal = Spacing.xxl).padding(bottom = Spacing.huge)) {
             Text(stringResource(R.string.filter_results), style = MaterialTheme.typography.titleMedium,
                 color = MangaColors.OnSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             Spacer(Modifier.height(16.dp))

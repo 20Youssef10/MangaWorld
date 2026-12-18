@@ -299,6 +299,14 @@ enum class AppTheme(@StringRes val labelRes: Int) {
     SYSTEM(R.string.theme_system)
 }
 
+/** Home shelves in display order (personalisation: visibility + ordering). */
+enum class HomeShelf(@StringRes val labelRes: Int) {
+    FEATURED(R.string.home_section_featured),
+    LATEST(R.string.home_latest),
+    SUGGESTED(R.string.home_suggested),
+    TRENDING(R.string.home_trending)
+}
+
 data class AppSettings(
     val theme: AppTheme = AppTheme.DARK,
     val downloadOnWifiOnly: Boolean = true,
@@ -325,6 +333,8 @@ data class AppSettings(
     val showFeaturedShelf: Boolean = true,
     val showSuggestedShelf: Boolean = true,
     val showTrendingShelf: Boolean = true,
+    /** Display order of the Home shelves; defaults to declaration order. */
+    val homeShelfOrder: List<HomeShelf> = HomeShelf.entries,
     val appLanguage: String = "ar",
     /** Last source opened on Home — restored on launch instead of AZORA (item 10). */
     val lastSourceId: String = "azora"

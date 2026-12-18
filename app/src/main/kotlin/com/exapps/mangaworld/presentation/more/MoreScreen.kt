@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -128,7 +129,7 @@ fun MoreScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(vertical = 16.dp)
@@ -143,7 +144,7 @@ fun MoreScreen(
                             color = MangaColors.OnSurface,
                             modifier = Modifier
                                 .semantics { heading() }
-                                .padding(top = 16.dp, bottom = 4.dp)
+                                .padding(top = Spacing.xl, bottom = Spacing.sm)
                         )
                     }
                 }
@@ -170,7 +171,7 @@ private fun MoreGridCard(item: MoreGridItem) {
             modifier = Modifier
                 .fillMaxSize()
                 .clickable { item.onClick() }
-                .padding(16.dp),
+                .padding(Spacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {

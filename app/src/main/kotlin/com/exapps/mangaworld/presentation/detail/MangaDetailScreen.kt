@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -162,12 +163,14 @@ fun MangaDetailScreen(
     }
 
     if (state.showAddToListDialog) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = viewModel::hideAddToListDialog,
-            title = { Text(stringResource(R.string.add_to_list), color = MangaColors.OnSurface) },
-            containerColor = MangaColors.Surface,
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            title = stringResource(R.string.add_to_list),
+            confirmText = stringResource(R.string.close),
+            onConfirm = viewModel::hideAddToListDialog,
+            confirmColor = MangaColors.Cyan
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // v8 (#9): explicit confirmation / failure feedback.
                     if (state.lastAddedListName.isNotBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,14 +261,7 @@ fun MangaDetailScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = viewModel::hideAddToListDialog) {
-                    Text(stringResource(R.string.close), color = MangaColors.Cyan)
-                }
-            },
-            dismissButton = {}
-        )
+            }
     }
 
     // Source comparison sheet
@@ -342,13 +338,21 @@ private fun DetailContent(
         hasCleanPerson(manga.artistName) || manga.alternativeTitles.isNotEmpty()
 
     val listState = rememberLazyListState()
+    // Measured height of the sticky chapter header (px). The scroll below
+    // offsets the target row by this much so it lands below the pinned
+    // header instead of underneath it. 0 until the header is first composed
+    // (it pins — and measures — once the initial jump scrolls past it); the
+    // effect then re-runs and corrects the position.
+    var stickyHeaderHeightPx by remember { mutableIntStateOf(0) }
     // On open (with reading progress), jump straight to the first-unread
     // chapter. The offset mirrors the LazyColumn item structure above the
     // chapter rows exactly: header (1) + actions LazyRow (1) + optional
     // genres / description / additional-info / related (1 each) + chapter
     // header/search (1). If items are added above the chapter list, this
     // offset MUST be updated to match or the scroll lands on the wrong row.
-    LaunchedEffect(nextChapter?.url, hasProgress) {
+    // The sticky header is still one item in that count; its height is
+    // compensated separately via scrollOffset below.
+    LaunchedEffect(nextChapter?.url, hasProgress, stickyHeaderHeightPx) {
         if (!hasProgress || chapterSearchQuery.isNotEmpty()) return@LaunchedEffect
         val target = nextChapter ?: return@LaunchedEffect
         val chapterIndex = filteredChapters.indexOfFirst { it.url == target.url && it.number == target.number }
@@ -362,7 +366,7 @@ private fun DetailContent(
         val targetIndex = offset + chapterIndex
         val totalItems = offset + filteredChapters.size + 1 // + trailing spacer item
         if (targetIndex in 0 until totalItems) {
-            listState.scrollToItem(targetIndex)
+            listState.scrollToItem(targetIndex, scrollOffset = stickyHeaderHeightPx)
         }
     }
 
@@ -632,7 +636,12 @@ private fun DetailContent(
 
         // ── Chapter list header ───────────────────────────────────────────────
         stickyHeader {
-            Column(Modifier.fillMaxWidth().background(MangaColors.Background)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MangaColors.Background)
+                    .onGloballyPositioned { stickyHeaderHeightPx = it.size.height }
+            ) {
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -894,29 +903,10 @@ private fun DownloadOptionsDialog(
     onDownloadUnread: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
-        containerColor = MangaColors.Surface,
-        title = {
-            Text(stringResource(R.string.download_options), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    stringResource(R.string.choose_chapters_for_offline),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MangaColors.OnSurfaceVariant
-                )
-                if (allCount == 0) {
-                    Text(
-                        stringResource(R.string.all_chapters_downloaded),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MangaColors.Primary
-                    )
-                }
-            }
-        },
-        confirmButton = {
+        title = stringResource(R.string.download_options),
+        buttons = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (allCount > 0) {
                     Button(
@@ -944,9 +934,23 @@ private fun DownloadOptionsDialog(
                     Text(stringResource(R.string.cancel), color = MangaColors.Muted)
                 }
             }
-        },
-        dismissButton = {}
-    )
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(R.string.choose_chapters_for_offline),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MangaColors.OnSurfaceVariant
+            )
+            if (allCount == 0) {
+                Text(
+                    stringResource(R.string.all_chapters_downloaded),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MangaColors.Primary
+                )
+            }
+        }
+    }
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

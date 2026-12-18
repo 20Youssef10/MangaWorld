@@ -35,6 +35,8 @@ import com.exapps.mangaworld.domain.model.CommunityNotificationType
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.presentation.community.MentionText
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -261,14 +263,14 @@ fun NotificationCenterScreen(
         ) {
             // Filter chips
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
                     selected = !unreadOnly,
                     onClick = { if (unreadOnly) viewModel.toggleUnreadOnly() },
                     label = { Text(stringResource(R.string.browse_all)) },
-                    shape = RoundedCornerShape(100.dp)
+                    shape = RoundedCornerShape(MangaCorner.pill)
                 )
                 FilterChip(
                     selected = unreadOnly,
@@ -287,7 +289,7 @@ fun NotificationCenterScreen(
                             }
                         }
                     },
-                    shape = RoundedCornerShape(100.dp)
+                    shape = RoundedCornerShape(MangaCorner.pill)
                 )
             }
 
@@ -382,7 +384,7 @@ private fun NotificationCard(
     if (notification.read) {
         Card(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(MangaCorner.xl),
             colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
         ) {
             NotificationCardRow(notification, typeIcon, typeColor, typeLabel, onMentionClick)
@@ -454,8 +456,8 @@ private fun NotificationCardRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    Modifier.background(typeColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                    Modifier.background(typeColor.copy(alpha = 0.1f), RoundedCornerShape(MangaCorner.xs))
+                        .padding(horizontal = 6.dp, vertical = Spacing.xs)
                 ) {
                     Text(typeLabel, color = typeColor, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                 }

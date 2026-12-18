@@ -51,6 +51,9 @@ import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 import com.exapps.mangaworld.presentation.theme.IbmPlexArabicFontFamily
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 
 @Composable
 fun LoginScreen(
@@ -86,7 +89,7 @@ fun LoginScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(scrollState)
-                .padding(horizontal = 40.dp, vertical = 24.dp),
+                .padding(horizontal = Spacing.jumbo, vertical = Spacing.xxxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.height(40.dp))
@@ -136,7 +139,7 @@ fun LoginScreen(
 
             if (errorMessage != null) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(errorMessage, color = MangaColors.Error, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                Text(errorMessage, color = semanticColors().statusError, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -159,7 +162,7 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Primary),
                 enabled = !isLoading
             ) {
@@ -186,7 +189,7 @@ fun LoginScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MangaCorner.xxl),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = MangaColors.Surface)
                 ) {
                     Icon(
@@ -207,7 +210,7 @@ fun LoginScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MangaCorner.xxl),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1877F2))
                 ) {
                     Text("f", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
@@ -302,10 +305,10 @@ fun MangaTextField(
             modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxl))
             .background(MangaColors.Surface)
-            .border(1.dp, MangaColors.SurfaceContainer, RoundedCornerShape(14.dp))
-            .padding(horizontal = 16.dp),
+            .border(1.dp, MangaColors.SurfaceContainer, RoundedCornerShape(MangaCorner.xxl))
+            .padding(horizontal = Spacing.xl),
             verticalAlignment = Alignment.CenterVertically
         ) {
         Icon(leadingIcon, contentDescription = null, tint = MangaColors.Primary, modifier = Modifier.size(20.dp))

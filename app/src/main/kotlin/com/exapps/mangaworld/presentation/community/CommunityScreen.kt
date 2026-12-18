@@ -89,6 +89,9 @@ import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.presentation.components.AppTabs
 import com.exapps.mangaworld.presentation.components.GlassCard
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -885,14 +888,14 @@ fun CommunityScreen(
                     stringResource(R.string.reader_sign_in_to_participate),
                     color = MangaColors.Muted,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.lg)
                 )
             }
             state.error?.let { message ->
                 // Prominent action banner — the old bottom-aligned caption was
                 // invisible in practice, which read as "nothing happened" (v8 #6).
                 GlassCard(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
                     glowColors = listOf(MangaColors.Error, MangaColors.Error),
                     glowIntensity = 0.5f
                 ) {
@@ -904,7 +907,7 @@ fun CommunityScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             message,
-                            color = MangaColors.Error,
+                            color = semanticColors().statusError,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
@@ -971,7 +974,7 @@ private fun CommunityTabs(
     onOpenChat: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // A11Y-06: real tab semantics (selectableGroup + Role.Tab) come from
@@ -992,7 +995,7 @@ private fun CommunityTabs(
             selected = false,
             onClick = onOpenChat,
             label = { Text(stringResource(R.string.live_chat), color = MangaColors.Cyan) },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(MangaCorner.xl),
             leadingIcon = {
                 Icon(Icons.Filled.Chat, stringResource(R.string.chat), tint = MangaColors.Cyan, modifier = Modifier.size(16.dp))
             }
@@ -1084,7 +1087,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ReviewsContent(
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable(onClick = addReview),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MangaCorner.xxl),
                     colors = CardDefaults.cardColors(containerColor = MangaColors.Cyan.copy(alpha = 0.10f))
                 ) {
                     Row(
@@ -1328,15 +1331,15 @@ private fun CommunityAuthorHeader(
                     if (isAuthor) {
                         Text(
                             stringResource(R.string.edit),
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).clickable {
+                            modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.lg).clickable {
                                 onEdit()
                                 onDismissOverflow()
                             }
                         )
                         Text(
                             stringResource(R.string.delete),
-                            color = MangaColors.Error,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).clickable {
+                            color = semanticColors().statusError,
+                            modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.lg).clickable {
                                 onDelete()
                                 onDismissOverflow()
                             }
@@ -1345,7 +1348,7 @@ private fun CommunityAuthorHeader(
                         Text(
                             stringResource(R.string.community_report),
                             color = MangaColors.Yellow,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).clickable {
+                            modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.lg).clickable {
                                 onReport()
                                 onDismissOverflow()
                             }
@@ -1353,7 +1356,7 @@ private fun CommunityAuthorHeader(
                         Text(
                             stringResource(R.string.community_mute),
                             color = MangaColors.Muted,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).clickable {
+                            modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.lg).clickable {
                                 onMute()
                                 onDismissOverflow()
                             }
@@ -1423,8 +1426,8 @@ internal fun CommunityComposer(
     sending: Boolean = false
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
+        shape = RoundedCornerShape(MangaCorner.xxl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1433,7 +1436,7 @@ internal fun CommunityComposer(
                 onValueChange = onValueChange,
                 modifier = Modifier.weight(1f),
                 placeholder = { Text(placeholder) },
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(MangaCorner.lg),
                 maxLines = 4,
                 enabled = !sending
             )
@@ -1446,7 +1449,7 @@ internal fun CommunityComposer(
             }
             if (sending) {
                 androidx.compose.material3.CircularProgressIndicator(
-                    modifier = Modifier.size(48.dp).padding(12.dp),
+                    modifier = Modifier.size(48.dp).padding(Spacing.lg),
                     color = MangaColors.Cyan,
                     strokeWidth = 3.dp
                 )
@@ -1480,7 +1483,7 @@ internal fun CommentEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.community_add_comment)) },
                     minLines = 3,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.lg)
                 )
                 FilterChip(
                     selected = spoiler,
@@ -1525,7 +1528,7 @@ internal fun ReviewEditorDialog(
                     onValueChange = { title = it },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.community_review_title_hint)) },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.lg)
                 )
                 OutlinedTextField(
                     value = body,
@@ -1533,7 +1536,7 @@ internal fun ReviewEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.review_details)) },
                     minLines = 4,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.lg)
                 )
                 Text(stringResource(R.string.rating), color = MangaColors.OnSurface, style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1542,7 +1545,7 @@ internal fun ReviewEditorDialog(
                             selected = rating == star,
                             onClick = { rating = star },
                             label = { Text(star.toString()) },
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(MangaCorner.md)
                         )
                     }
                 }
@@ -1577,7 +1580,7 @@ internal fun ReportContentDialog(
                     onValueChange = { reason = it },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(stringResource(R.string.community_report_reason)) },
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(MangaCorner.lg)
                 )
             }
         },

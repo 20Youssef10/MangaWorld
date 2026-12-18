@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,7 +64,7 @@ fun ReadingStatsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = Spacing.xl),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(vertical = 16.dp)
         ) {
@@ -141,20 +143,20 @@ fun ReadingStatsScreen(
                 // Toggle between pages and reading time
                 item {
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        Modifier.fillMaxWidth().padding(vertical = Spacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
                             selected = !showReadingTimeChart,
                             onClick = { showReadingTimeChart = false },
                             label = { Text(stringResource(R.string.total_pages), style = MaterialTheme.typography.labelSmall) },
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(MangaCorner.lg)
                         )
                         FilterChip(
                             selected = showReadingTimeChart,
                             onClick = { showReadingTimeChart = true },
                             label = { Text(stringResource(R.string.reading_time), style = MaterialTheme.typography.labelSmall) },
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(MangaCorner.lg)
                         )
                     }
                 }
@@ -199,10 +201,10 @@ private fun StatCard(
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MangaCorner.xxxl)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(Spacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -229,12 +231,12 @@ private fun StreakCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(MangaCorner.xxxl)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(Spacing.xl),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -280,9 +282,9 @@ private fun SimpleBarChart(
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .background(MangaColors.Surface)
-            .padding(12.dp),
+            .padding(Spacing.lg),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom
     ) {
@@ -308,12 +310,12 @@ private fun DailyStatRow(stat: com.exapps.mangaworld.core.data.DailyStat) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(MangaCorner.xl)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(Spacing.lg),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

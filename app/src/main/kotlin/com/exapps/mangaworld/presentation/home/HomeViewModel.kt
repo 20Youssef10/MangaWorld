@@ -48,6 +48,7 @@ data class HomeUiState(
     val showFeaturedShelf: Boolean = true,
     val showSuggestedShelf: Boolean = true,
     val showTrendingShelf: Boolean = true,
+    val homeShelfOrder: List<HomeShelf> = HomeShelf.entries,
     val error: String? = null
 )
 
@@ -99,14 +100,19 @@ class HomeViewModel @Inject constructor(
         // blacklist / row ids) — toggling a shelf must never reload Home.
         viewModelScope.launch {
             settingsRepo.getAppSettings()
-                .map { Triple(it.showFeaturedShelf, it.showSuggestedShelf, it.showTrendingShelf) }
-                .distinctUntilChanged()
-                .collect { (featured, suggested, trending) ->
+                .distinctUntilChanged { old, new ->
+                    old.showFeaturedShelf == new.showFeaturedShelf &&
+                        old.showSuggestedShelf == new.showSuggestedShelf &&
+                        old.showTrendingShelf == new.showTrendingShelf &&
+                        old.homeShelfOrder == new.homeShelfOrder
+                }
+                .collect { settings ->
                     _state.update {
                         it.copy(
-                            showFeaturedShelf = featured,
-                            showSuggestedShelf = suggested,
-                            showTrendingShelf = trending
+                            showFeaturedShelf = settings.showFeaturedShelf,
+                            showSuggestedShelf = settings.showSuggestedShelf,
+                            showTrendingShelf = settings.showTrendingShelf,
+                            homeShelfOrder = settings.homeShelfOrder
                         )
                     }
                 }

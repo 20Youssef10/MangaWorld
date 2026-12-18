@@ -30,6 +30,8 @@ import com.exapps.mangaworld.core.data.local.dao.DownloadedMangaDao
 import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
 import java.io.File
@@ -130,7 +132,7 @@ fun LocalMangaDetailScreen(
                                     model = coverFile,
                                     contentDescription = manga.title,
                                     modifier = Modifier.size(120.dp, 180.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
+                                        .clip(RoundedCornerShape(MangaCorner.xl)),
                                     contentScale = ContentScale.Crop
                                 )
                             }
@@ -175,7 +177,7 @@ fun LocalMangaDetailScreen(
                             stringResource(R.string.downloads_empty),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MangaColors.Muted,
-                            modifier = Modifier.padding(16.dp)
+                            modifier = Modifier.padding(Spacing.xl)
                         )
                     }
                 } else {
@@ -187,11 +189,11 @@ fun LocalMangaDetailScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(MangaCorner.xl)
                         ) {
                             Row(
                                 Modifier.fillMaxWidth().clickable { onReadChapter(mangaId, name) }
-                                    .padding(12.dp),
+                                    .padding(Spacing.lg),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Filled.Article, null, tint = MangaColors.Primary)

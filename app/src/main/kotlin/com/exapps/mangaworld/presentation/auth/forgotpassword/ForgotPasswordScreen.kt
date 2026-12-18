@@ -27,6 +27,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.exapps.mangaworld.presentation.auth.login.MangaTextField
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,7 +62,7 @@ fun ForgotPasswordScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = Spacing.huge),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(48.dp))
@@ -94,7 +97,7 @@ fun ForgotPasswordScreen(
             Spacer(Modifier.height(16.dp))
 
             if (error != null) {
-                Text(error, color = MangaColors.Error, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                Text(error, color = semanticColors().statusError, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
                 Spacer(Modifier.height(8.dp))
             }
 
@@ -106,7 +109,7 @@ fun ForgotPasswordScreen(
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Primary),
                 enabled = !isLoading && email.isNotBlank()
             ) {
@@ -121,13 +124,13 @@ fun ForgotPasswordScreen(
                 Spacer(Modifier.height(24.dp))
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(MangaCorner.xl),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onDismissSuccess() }
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(Spacing.xl),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(

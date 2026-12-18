@@ -59,6 +59,7 @@ class AppPreferences @Inject constructor(
         val KEY_SHOW_FEATURED_SHELF = booleanPreferencesKey("show_featured_shelf")
         val KEY_SHOW_SUGGESTED_SHELF = booleanPreferencesKey("show_suggested_shelf")
         val KEY_SHOW_TRENDING_SHELF = booleanPreferencesKey("show_trending_shelf")
+        val KEY_HOME_SHELF_ORDER = stringPreferencesKey("home_shelf_order")
         val KEY_LAST_SOURCE_ID = stringPreferencesKey("last_source_id")
         // U-10: timestamp guard for cloud settings apply (FirebaseSyncManager).
         val KEY_SETTINGS_APPLIED_AT = longPreferencesKey("settings_applied_at_ms")
@@ -96,7 +97,8 @@ class AppPreferences @Inject constructor(
         val KEY_TAP_RIGHT_ACTION = stringPreferencesKey("reader_tap_right_action")
         val KEY_TAP_MIDDLE_ACTION = stringPreferencesKey("reader_tap_middle_action")
         // Audit 10.6: sources already shown the one-time reading-direction
-        // suggestion (device-local prompt-once state, never synced/backed up).
+        // suggestion (device-local prompt-once state, never synced; carried
+        // by local backup only).
         val KEY_MODE_SUGGESTED_SOURCES = stringSetPreferencesKey("reader_mode_suggested_sources")
 
         // Normalized: "Example.COM" and "example.com" are one host and must
@@ -167,6 +169,13 @@ class AppPreferences @Inject constructor(
                 showFeaturedShelf = prefs[KEY_SHOW_FEATURED_SHELF] ?: true,
                 showSuggestedShelf = prefs[KEY_SHOW_SUGGESTED_SHELF] ?: true,
                 showTrendingShelf = prefs[KEY_SHOW_TRENDING_SHELF] ?: true,
+                homeShelfOrder = prefs[KEY_HOME_SHELF_ORDER]
+                    ?.split(",")
+                    ?.mapNotNull { part -> HomeShelf.entries.firstOrNull { it.name == part.trim() } }
+                    ?.takeIf { parsed ->
+                        parsed.size == HomeShelf.entries.size && parsed.toSet().size == parsed.size
+                    }
+                    ?: HomeShelf.entries,
                 lastSourceId = prefs[KEY_LAST_SOURCE_ID] ?: "azora"
             )
         }
@@ -225,6 +234,13 @@ class AppPreferences @Inject constructor(
             if (sourceId !in current) prefs[KEY_MODE_SUGGESTED_SOURCES] = current + sourceId
         }
     }
+
+    /** Replace the suggested-seen set wholesale (local-backup restore). */
+    suspend fun setModeSuggestedSources(values: Set<String>) =
+        dataStore.edit { prefs ->
+            prefs[KEY_MODE_SUGGESTED_SOURCES] =
+                values.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        }
 
     suspend fun setTheme(theme: AppTheme) =
         dataStore.edit { it[KEY_THEME] = theme.name }
@@ -317,6 +333,9 @@ class AppPreferences @Inject constructor(
 
     suspend fun setShowTrendingShelf(enabled: Boolean) =
         dataStore.edit { it[KEY_SHOW_TRENDING_SHELF] = enabled }
+
+    suspend fun setHomeShelfOrder(order: List<HomeShelf>) =
+        dataStore.edit { it[KEY_HOME_SHELF_ORDER] = order.joinToString(",") { shelf -> shelf.name } }
 
     suspend fun setLastSourceId(sourceId: String) =
         dataStore.edit { it[KEY_LAST_SOURCE_ID] = sourceId.take(64) }
@@ -452,8 +471,9 @@ class AppPreferences @Inject constructor(
      * new account's doc restores it before any push. Also preserved
      * by omission: onboarding, download/notification toggles sync never
      * carries, tap actions, `reading_list_status`, `favorite_genres`,
-     * `last_source_id`, the home-shelf toggles (`show_*_shelf`, device-local
-     * display prefs sync never carries) and `notif_source_*` toggles (all
+     * `last_source_id`, the home-shelf toggles (`show_*_shelf`) and order
+     * (`home_shelf_order`, device-local display prefs sync never carries)
+     * and `notif_source_*` toggles (all
      * device-local state, see the remove list).
      *
      * ACC-06: every `cookie_*` key IS removed (it was previously

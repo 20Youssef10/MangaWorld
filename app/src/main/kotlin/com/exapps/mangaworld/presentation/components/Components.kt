@@ -183,6 +183,7 @@ fun MangaCover(
             .build(),
         imageLoader = ctx.imageLoader,
         contentDescription = contentDescription,
+        error = painterResource(R.drawable.ic_empty_book),
         contentScale = ContentScale.Crop,
         modifier = modifier.background(MangaColors.SurfaceContainer)
     )

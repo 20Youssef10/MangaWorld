@@ -106,6 +106,7 @@ interface SettingsRepository {
     suspend fun setShowFeaturedShelf(enabled: Boolean)
     suspend fun setShowSuggestedShelf(enabled: Boolean)
     suspend fun setShowTrendingShelf(enabled: Boolean)
+    suspend fun setHomeShelfOrder(order: List<HomeShelf>)
     suspend fun setLastSourceId(sourceId: String)
 
     fun getReaderSettings(): Flow<ReaderSettings>
@@ -132,6 +133,7 @@ interface SettingsRepository {
     /** Audit 10.6: sources already shown the one-time reading-mode suggestion. */
     fun getModeSuggestedSources(): Flow<Set<String>>
     suspend fun markModeSuggested(sourceId: String)
+    suspend fun setModeSuggestedSources(values: Set<String>)
 
     fun getCookies(domain: String): Flow<String?>
     suspend fun saveCookies(domain: String, cookies: String)

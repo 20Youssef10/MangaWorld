@@ -57,6 +57,8 @@ import com.exapps.mangaworld.presentation.components.EmptyState
 import com.exapps.mangaworld.presentation.components.GradientButton
 import com.exapps.mangaworld.presentation.components.MangaCover
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.utils.filterLatestUpdates
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
@@ -189,7 +191,7 @@ fun LatestUpdatesScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 16.dp),
+                .padding(horizontal = Spacing.lg, vertical = Spacing.xl),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -211,7 +213,7 @@ fun LatestUpdatesScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = Spacing.xl),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -283,11 +285,11 @@ fun LatestUpdatesScreen(
                                 url = item.coverUrl,
                                 contentDescription = item.mangaTitle,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(MangaCorner.md))
                                     .width(60.dp)
                                     .height(84.dp)
                             )
-                            Column(modifier = Modifier.padding(end = 4.dp)) {
+                            Column(modifier = Modifier.padding(end = Spacing.sm)) {
                                 Text(
                                     text = item.mangaTitle,
                                     style = MaterialTheme.typography.bodyMedium,
