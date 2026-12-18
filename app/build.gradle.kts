@@ -17,8 +17,13 @@ plugins {
 // KSP outputs must not be cache-skipped: room.schemaLocation is an
 // out-of-build-dir sidecar, so a FROM-CACHE hit restores classes but never
 // regenerates schemas (proven by empty room-schemas artifacts on CI).
-tasks.withType<com.google.devtools.ksp.gradle.KspTask>().configureEach {
-    outputs.cacheIf { false }
+// Name-based (not class-based): KSP 2.3 removed the KspTask type this
+// used to reference; task names (ksp<Variant>Kotlin) are stable across
+// KSP1/KSP2, and the class-name check covers any renamed task type.
+tasks.configureEach {
+    if (name.startsWith("ksp") || javaClass.name.contains("Ksp")) {
+        outputs.cacheIf { false }
+    }
 }
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
