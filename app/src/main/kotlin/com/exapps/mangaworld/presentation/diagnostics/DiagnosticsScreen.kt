@@ -427,7 +427,7 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
     val brandColors = remember(diagPrimaryLight, diagCyan, diagPink, diagOrange, diagGreen) {
         listOf(diagPrimaryLight, diagCyan, diagPink, diagOrange, diagGreen)
     }
-    val brandColor = remember(status.source.id) {
+    val brandColor = remember(status.source.id, brandColors) {
         brandColors[status.source.id.hashCode().and(0x7FFFFFFF) % brandColors.size]
     }
 

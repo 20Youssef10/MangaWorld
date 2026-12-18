@@ -114,7 +114,6 @@ fun MangaThemeProvider(
         ),
         LocalThemeColors provides config.themeColors,
         LocalAccentColors provides config.accents,
-        LocalThemeConfig provides config,
         LocalThemeScaling provides ThemeScaling(
             shapeScale = config.shapeScale,
             spacingScale = config.spacingScale

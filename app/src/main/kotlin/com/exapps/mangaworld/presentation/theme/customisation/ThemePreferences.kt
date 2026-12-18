@@ -12,7 +12,9 @@ import com.exapps.mangaworld.domain.model.ThemeShapePreference
  * Device-local by construction: [selectedThemeId], [customAccentArgb],
  * [shape] and [density] are never Firestore-synced (no push-map or rules
  * change) and ride along in local backups only. [mode] and
- * [useDynamicColors] remain the (synced) [AppSettings] fields they map from.
+ * [useDynamicColors] are the (synced) [AppSettings] fields they map from,
+ * but [ThemeViewModel] writes them locally only — the change reaches
+ * Firestore on the next snapshot push (deferred, not immediate).
  */
 @Immutable
 data class ThemePreferences(

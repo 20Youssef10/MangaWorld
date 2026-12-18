@@ -193,7 +193,7 @@ private fun MangaApp(
         settings.themeShape,
         settings.themeDensity
     )
-    val useLegacyDynamic = settings.themePresetId == "dark_core" &&
+    val useLegacyDynamic = themeConfig.id == "dark_core" &&
         settings.useDynamicColors &&
         settings.customAccentArgb == null &&
         settings.themeShape == ThemeShapePreference.DEFAULT &&

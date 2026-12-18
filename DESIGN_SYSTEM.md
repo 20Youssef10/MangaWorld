@@ -151,7 +151,7 @@ untracked by convention).
   surface roles). Never read them outside composition — use
   `accentColors()` captured in-body, and `BrandPalette` (plain vals, exact
   baseline hexes) from non-composable contexts (schemes, tests, widgets).
-  `Spacing`/`MangaCorner` likewise scale via `LocalThemeConfig`
+  `Spacing`/`MangaCorner` likewise scale via `LocalThemeScaling`
   (`themeDensity`/`themeShape` preferences; `pill` unscaled).
 - **Resolution:** `ThemeRegistry.resolve(presetId, mode, systemDark,
   customAccentArgb, shape, density)` is pure/JVM-testable. `dark_core`

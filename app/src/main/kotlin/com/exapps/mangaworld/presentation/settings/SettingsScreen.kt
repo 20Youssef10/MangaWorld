@@ -75,6 +75,14 @@ fun SettingsScreen(
                 ThemeRegistry.presets.any { it.id == themePrefs.selectedThemeId }
             }
             val explicitPreset = presetKnown && themePrefs.usesExplicitPreset
+            // Dynamic colours need one predicate in this screen and in
+            // MainActivity: the *resolved* preset (unknown ids fall back to
+            // DarkCore) plus no custom accent and default shape/density.
+            val resolvedPresetId = ThemeRegistry.presets.firstOrNull { it.id == themePrefs.selectedThemeId }?.id ?: "dark_core"
+            val dynamicAvailable = resolvedPresetId == "dark_core" &&
+                themePrefs.customAccentArgb == null &&
+                themePrefs.shape == ThemeShapePreference.DEFAULT &&
+                themePrefs.density == ThemeDensityPreference.STANDARD
             // Preset picker (theme engine): the four catalogue presets as
             // swatch cards. An explicit preset fixes dark/light, so the mode
             // dropdown and dynamic colours below only apply to DarkCore.
@@ -185,11 +193,11 @@ fun SettingsScreen(
             SwitchItem(
                 icon = Icons.Filled.ColorLens,
                 title = stringResource(R.string.settings_dynamic_colors),
-                subtitle = if (explicitPreset) stringResource(R.string.theme_dynamic_preset_note)
-                else stringResource(R.string.system_color_match),
+                subtitle = if (dynamicAvailable) stringResource(R.string.system_color_match)
+                else stringResource(R.string.theme_dynamic_preset_note),
                 checked = themePrefs.useDynamicColors,
                 onCheckedChange = themeViewModel::setDynamicColors,
-                enabled = !explicitPreset
+                enabled = dynamicAvailable
             )
             GradientDivider(Modifier.padding(horizontal = Spacing.xl))
             // Custom accent: "Default" (preset accent) + six curated swatches.

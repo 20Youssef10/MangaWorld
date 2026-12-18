@@ -50,54 +50,54 @@ data class AppThemeConfig(
      *   5% steps — capped at 20 iterations — until its WCAG contrast
      *   against [themeColors.Background] reaches 4.5:1. Secondary and
      *   tertiary accents are unchanged.
-     * - The scheme's `primary` and `primaryContainer` become the chosen
-     *   colour; `onPrimary` / `onPrimaryContainer` become
-     *   [accessibleOnColor] of it (white preferred, black when white
-     *   would fail AA on a light custom accent). For any background,
-     *   white or black always reaches ≥ 4.5:1 (the worst case is
-     *   ≈ 4.58:1 at the crossover luminance), so the
-     *   darken/lighten-container fallback below is belt-and-braces and
-     *   unreachable in practice — it guarantees `primaryContainer` vs
-     *   `onPrimary` ≥ 4.5:1 even if the accessible-colour proof is
-     *   ever broken by a future edit.
+     * - The scheme mirrors the DarkCore pattern: `primary` becomes the
+     *   derived light colour (readable as foreground text on the frame
+     *   background — the raw chosen colour can fail AA there), while
+     *   `primaryContainer` stays the chosen colour; `onPrimary` /
+     *   `onPrimaryContainer` become [accessibleOnColor] of `primary` /
+     *   `primaryContainer` respectively (white preferred, black when
+     *   white would fail AA). For any background, white or black
+     *   always reaches ≥ 4.5:1 (the worst case is ≈ 4.58:1 at the
+     *   crossover luminance), so the darken/lighten-container fallback
+     *   below is belt-and-braces and unreachable in practice — it
+     *   guarantees `primaryContainer` vs `onPrimaryContainer` ≥ 4.5:1
+     *   even if the accessible-colour proof is ever broken by a future
+     *   edit.
      *
-     * [customAccentArgb] is a packed ARGB long (e.g. `0xFF3366CC`). An
-     * alpha byte of `0x00` is normalised to opaque `0xFF`.
+     * [customAccentArgb] is a packed ARGB long (e.g. `0xFF3366CC`). The
+     * alpha byte is normalised to opaque `0xFF` unconditionally.
      */
     fun withCustomAccent(customAccentArgb: Long?): AppThemeConfig {
         if (customAccentArgb == null) return this
-        val alphaByte = (customAccentArgb ushr 24) and 0xFFL
-        val argb = if (alphaByte == 0L) customAccentArgb or 0xFF000000L else customAccentArgb
+        val argb = (customAccentArgb and 0x00FFFFFFL) or 0xFF000000L
         val chosen = Color(argb)
 
         val derivedLight = derivePrimaryLight(chosen, themeColors.Background)
         val newAccents = accents.copy(primary = chosen, primaryLight = derivedLight)
 
         var container = chosen
-        var onPrimary = accessibleOnColor(container)
-        var onContainer = accessibleOnColor(container)
+        var onPrimaryContainer = accessibleOnColor(container)
         // Fallback required by the engine contract: if neither white nor
         // black were readable on the container, blend the container toward
         // black/white until white passes and use white text. (See KDoc:
         // unreachable for the white/black pair, kept so the invariant
-        // "scheme primaryContainer vs onPrimary ≥ 4.5" holds by
+        // "scheme primaryContainer vs onPrimaryContainer ≥ 4.5" holds by
         // construction rather than by proof.)
-        if (contrastRatio(onPrimary, container) < MIN_CONTRAST_AA) {
+        if (contrastRatio(onPrimaryContainer, container) < MIN_CONTRAST_AA) {
             val target = if (relativeLuminance(themeColors.Background) < 0.5) Color.White else Color.Black
             var steps = 0
             while (contrastRatio(Color.White, container) < MIN_CONTRAST_AA && steps < MAX_MIX_STEPS) {
                 container = mixColor(container, target, 0.05f * (steps + 1))
                 steps++
             }
-            onPrimary = Color.White
-            onContainer = Color.White
+            onPrimaryContainer = Color.White
         }
 
         val newScheme = colorScheme.copy(
-            primary = chosen,
-            onPrimary = onPrimary,
+            primary = derivedLight,
+            onPrimary = accessibleOnColor(derivedLight),
             primaryContainer = container,
-            onPrimaryContainer = onContainer
+            onPrimaryContainer = onPrimaryContainer
         )
         return copy(accents = newAccents, colorScheme = newScheme)
     }
@@ -119,15 +119,6 @@ data class ThemeScaling(
 )
 
 val LocalThemeScaling = staticCompositionLocalOf { ThemeScaling() }
-
-/**
- * Active resolved config. The default lambda is evaluated lazily on first
- * read without a provider, so referencing DarkCore here cannot create an
- * initialisation cycle with `presets/DarkCore.kt`.
- */
-val LocalThemeConfig = staticCompositionLocalOf {
-    com.exapps.mangaworld.presentation.theme.presets.DarkCoreConfig
-}
 
 // ─── Pure contrast helpers (no Android APIs; JVM-unit-testable) ──────────────
 

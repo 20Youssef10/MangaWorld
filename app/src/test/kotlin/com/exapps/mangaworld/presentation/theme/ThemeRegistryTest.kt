@@ -1,8 +1,11 @@
 package com.exapps.mangaworld.presentation.theme
 
+import androidx.compose.ui.graphics.Color
 import com.exapps.mangaworld.domain.model.AppTheme
 import com.exapps.mangaworld.domain.model.ThemeDensityPreference
 import com.exapps.mangaworld.domain.model.ThemeShapePreference
+import com.exapps.mangaworld.presentation.theme.presets.DarkCoreConfig
+import com.exapps.mangaworld.presentation.theme.presets.LegacyLightConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -96,6 +99,23 @@ class ThemeRegistryTest {
         // Object-member delegates agree with the top-level functions.
         assertEquals(1.3f, ThemeRegistry.shapeScaleFor(ThemeShapePreference.ROUNDED), 0f)
         assertEquals(0.85f, ThemeRegistry.spacingScaleFor(ThemeDensityPreference.COMPACT), 0f)
+    }
+
+    @Test
+    fun darkCoreFramesMatchBaselineHexes() {
+        // Byte-identity pin (L-6): literal hexes, not BrandPalette references,
+        // so a BrandPalette edit fails here instead of silently repainting
+        // the legacy DarkCore frames.
+        assertEquals(Color(0xFF7C4DFF), DarkCoreConfig.accents.primary)
+        assertEquals(Color(0xFFCDBDFF), DarkCoreConfig.accents.primaryLight)
+        assertEquals(Color(0xFF00E5FF), DarkCoreConfig.accents.secondary)
+        assertEquals(Color(0xFFFF4081), DarkCoreConfig.accents.tertiary)
+        assertEquals(Color(0xFF0F0F17), DarkCoreConfig.themeColors.Background)
+        assertEquals(Color(0xFF13131B), DarkCoreConfig.themeColors.Surface)
+        assertEquals(Color(0xFF8E8EAA), DarkCoreConfig.themeColors.Muted)
+        assertEquals(Color(0xFF6B6480), DarkCoreConfig.themeColors.OutlineVariant)
+        assertEquals(Color(0xFFFBF8FF), LegacyLightConfig.themeColors.Background)
+        assertEquals(Color(0xFFFBF8FF), LegacyLightConfig.colorScheme.background)
     }
 
     @Test

@@ -46,7 +46,13 @@ class CustomAccentTest {
         val custom = base.withCustomAccent(argb)
 
         assertEquals("accent primary is the chosen colour", chosen, custom.accents.primary)
-        assertEquals("scheme primary is the chosen colour", chosen, custom.colorScheme.primary)
+        // DarkCore-pattern contract: scheme primary is the *derived* light
+        // colour (the raw chosen colour can fail AA as foreground), while
+        // primaryContainer stays the chosen colour.
+        assertEquals(
+            "scheme primary is the derived primaryLight",
+            custom.accents.primaryLight, custom.colorScheme.primary
+        )
         assertEquals("scheme primaryContainer is the chosen colour", chosen, custom.colorScheme.primaryContainer)
 
         // Secondary/tertiary accents are untouched by a custom primary.
@@ -58,15 +64,16 @@ class CustomAccentTest {
             "derived primaryLight on Background",
             custom.accents.primaryLight, custom.themeColors.Background, 4.5
         )
+        // Scheme primary (the same derived colour) must also pass as
+        // foreground on the frame background.
+        assertContrast(
+            "scheme primary on Background",
+            custom.colorScheme.primary, custom.themeColors.Background, 4.5
+        )
 
         // Whatever onPrimary was chosen (white or black), it is readable on
-        // both primary and primaryContainer, and onPrimaryContainer is
-        // readable on primaryContainer.
+        // primary, and onPrimaryContainer is readable on primaryContainer.
         assertContrast("onPrimary on primary", custom.colorScheme.onPrimary, custom.colorScheme.primary, 4.5)
-        assertContrast(
-            "onPrimary on primaryContainer",
-            custom.colorScheme.onPrimary, custom.colorScheme.primaryContainer, 4.5
-        )
         assertContrast(
             "onPrimaryContainer on primaryContainer",
             custom.colorScheme.onPrimaryContainer, custom.colorScheme.primaryContainer, 4.5
@@ -111,6 +118,14 @@ class CustomAccentTest {
         // AA against the light background.
         assertCustomAccentInvariants(PaperConfig, 0xFFFFFF00)
         assertCustomAccentInvariants(PaperConfig, 0xFF000080)
+    }
+
+    @Test
+    fun translucentAlphaIsNormalisedToOpaque() {
+        // L-3: the alpha byte is forced to 0xFF unconditionally, so a
+        // translucent pick can never ship a transparent accent.
+        val custom = DarkCoreConfig.withCustomAccent(0x003366CC)
+        assertEquals(Color(0xFF3366CC), custom.accents.primary)
     }
 
     @Test
