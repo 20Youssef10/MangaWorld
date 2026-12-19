@@ -181,8 +181,8 @@ class AzoraWasmTest {
         assertEquals("a-fortune-telling-princess", actual.latestChapters.first().mangaSlug)
         assertEquals(184f, actual.latestChapters.first().chapterNumber)
         assertTrue(
-            actual.latestChapters.first().coverUrl.startsWith("https://storage.azorafly.com/"),
-            actual.latestChapters.first().coverUrl
+            actual.latestChapters.first().coverUrl,
+            actual.latestChapters.first().coverUrl.startsWith("https://storage.azorafly.com/")
         )
     }
 
