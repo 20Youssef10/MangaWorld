@@ -88,6 +88,9 @@ android {
     // AGP 9.1.1+ is the minimum line whose max API covers 37; the train
     // pins AGP 9.5.3 (see gradle/libs.versions.toml).
     compileSdk = 37
+    // Compose BOM 2026.12 libs are built against API 37.1 (checkDebugAarMetadata);
+    // targetSdk stays 37 — minor level only raises the compile floor.
+    compileSdkMinor = 1
 
     // Train A slice 7: WAMR JNI backend (libmangaworld_wasm). NDK 27 pinned
     // for the verified 16 KB alignment fix (ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES,
