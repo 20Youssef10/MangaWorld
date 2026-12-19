@@ -381,7 +381,7 @@ private fun MangaApp(
                         onClick = { showPostOnboardingLogin = false },
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp)
                     ) {
-                        Text(LocalContext.current.getString(R.string.skip_guest_login), color = MangaColors.Muted, fontSize = 14.sp)
+                        Text(stringResource(R.string.skip_guest_login), color = MangaColors.Muted, fontSize = 14.sp)
                     }
                 }
                 !settings.onboardingCompleted -> {
@@ -724,6 +724,8 @@ private fun MangaNavigationRail(
 private fun BiometricLockOverlay(onUnlocked: () -> Unit) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity ?: return
+    val biometricPromptTitle = stringResource(R.string.open_mangaworld)
+    val biometricPromptSubtitle = stringResource(R.string.use_biometric_continue)
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     fun launchPrompt() {
@@ -747,8 +749,8 @@ private fun BiometricLockOverlay(onUnlocked: () -> Unit) {
         )
 
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(context.getString(R.string.open_mangaworld))
-            .setSubtitle(context.getString(R.string.use_biometric_continue))
+            .setTitle(biometricPromptTitle)
+            .setSubtitle(biometricPromptSubtitle)
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -772,9 +774,9 @@ private fun BiometricLockOverlay(onUnlocked: () -> Unit) {
                 horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text(context.getString(R.string.app_locked), style = MaterialTheme.typography.titleLarge, color = MangaColors.OnSurface)
+                Text(stringResource(R.string.app_locked), style = MaterialTheme.typography.titleLarge, color = MangaColors.OnSurface)
                 Text(
-                    errorMessage ?: context.getString(R.string.unlock_app_biometric),
+                    errorMessage ?: stringResource(R.string.unlock_app_biometric),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MangaColors.OnSurfaceVariant
                 )

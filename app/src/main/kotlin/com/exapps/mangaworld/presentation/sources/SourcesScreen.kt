@@ -56,18 +56,36 @@ fun SourcesScreen(
     val busyId by viewModel.busyId.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val context = LocalContext.current
 
-    // One-shot result notices (approve / re-check outcomes).
+    // One-shot result notices (approve / re-check outcomes). The raw notice is
+    // collected into state and formatted in composition: a dynamic resId cannot
+    // be hoisted as a fixed stringResource val ahead of the collect, and
+    // stringResource is configuration-aware. The sequence number makes
+    // consecutive identical notices re-show instead of being de-duplicated.
+    var pendingNotice by remember { mutableStateOf<Pair<SourceNotice, Long>?>(null) }
     LaunchedEffect(Unit) {
+        var seq = 0L
         viewModel.notice.collect { notice ->
-            // v9.3.1 (audit B14): format with the engine's reason when present.
-            val text = notice.reason
-                ?.takeIf { it.isNotBlank() }
-                ?.let { runCatching { context.getString(notice.resId, it) }.getOrNull() }
-                ?: context.getString(notice.resId)
-            suspendRunCatching { snackbar.showSnackbar(text) }
+            seq++
+            pendingNotice = notice to seq
         }
+    }
+    val pendingNoticeText = pendingNotice?.let { pending ->
+        val notice = pending.first
+        val reason = notice.reason?.takeIf { it.isNotBlank() }
+        if (reason != null) {
+            try {
+                stringResource(notice.resId, reason)
+            } catch (_: Exception) {
+                stringResource(notice.resId)
+            }
+        } else {
+            stringResource(notice.resId)
+        }
+    }
+    LaunchedEffect(pendingNotice) {
+        val text = pendingNoticeText ?: return@LaunchedEffect
+        suspendRunCatching { snackbar.showSnackbar(text) }
     }
 
     Scaffold(

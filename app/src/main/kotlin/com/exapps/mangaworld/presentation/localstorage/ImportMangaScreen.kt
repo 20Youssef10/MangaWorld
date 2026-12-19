@@ -84,6 +84,9 @@ fun ImportMangaScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val enterMangaNameMessage = stringResource(R.string.enter_manga_name)
+    val chooseMangaFolderMessage = stringResource(R.string.choose_manga_folder)
+    val noChaptersFoundMessage = stringResource(R.string.no_chapters_found)
     var mangaName by remember { mutableStateOf("") }
     var mangaDescription by remember { mutableStateOf("") }
     var mangaGenres by remember { mutableStateOf("") }
@@ -316,15 +319,15 @@ fun ImportMangaScreen(
                 Button(
                     onClick = {
                         if (mangaName.isBlank()) {
-                            Toast.makeText(context, context.getString(R.string.enter_manga_name), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, enterMangaNameMessage, Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         if (folderUri == null) {
-                            Toast.makeText(context, context.getString(R.string.choose_manga_folder), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, chooseMangaFolderMessage, Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         if (chapters.isEmpty()) {
-                            Toast.makeText(context, context.getString(R.string.no_chapters_found), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, noChaptersFoundMessage, Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         isProcessing = true
@@ -386,12 +389,11 @@ private fun getFolderDisplayName(context: Context, uri: Uri): String {
  */
 @Composable
 private fun extractDisplayNameFromTreeId(uri: Uri): String {
-    val context = LocalContext.current
     return try {
         val treeDocId = android.provider.DocumentsContract.getTreeDocumentId(uri)
-        treeDocId.substringAfterLast('/').takeIf { it.isNotBlank() } ?: context.getString(R.string.folder)
+        treeDocId.substringAfterLast('/').takeIf { it.isNotBlank() } ?: stringResource(R.string.folder)
     } catch (_: Exception) {
-        context.getString(R.string.folder)
+        stringResource(R.string.folder)
     }
 }
 

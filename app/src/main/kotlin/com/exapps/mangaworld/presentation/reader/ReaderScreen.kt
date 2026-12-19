@@ -100,6 +100,7 @@ fun ReaderScreen(
     val haptics = LocalHapticFeedback.current
     val activity = ctx as? Activity
     val readerView = androidx.compose.ui.platform.LocalView.current
+    val genericErrorMessage = stringResource(R.string.error_generic)
 
     // Foldable posture (AND-04): track HALF_OPENED hinges so tabletop posture
     // can keep pages off the hinge (see the ReaderContent wrap below).
@@ -154,10 +155,12 @@ fun ReaderScreen(
         }
     }
 
-    // Announce page changes to TalkBack users (per-chapter position).
+    // Announce page changes to TalkBack users (per-chapter position). The
+    // formatted counter is resolved in composition so the effect only speaks it.
+    val pageCounterText = stringResource(R.string.reader_page_counter, "${state.pageInChapter + 1}", "${state.chapterPageCount}")
     LaunchedEffect(state.pageInChapter, state.chapterPageCount, state.chapterUrl) {
         if (state.pageInChapter >= 0 && state.chapterPageCount > 0) {
-            ctx.announceForAccessibility(ctx.getString(R.string.reader_page_counter, "${state.pageInChapter + 1}", "${state.chapterPageCount}"))
+            ctx.announceForAccessibility(pageCounterText)
         }
     }
     var noteDialog by rememberSaveable { mutableStateOf(false) }
@@ -283,7 +286,7 @@ fun ReaderScreen(
             state.error != null -> {
                 // Announce error to TalkBack users
                 LaunchedEffect(state.error) {
-                    ctx.announceForAccessibility(ctx.getString(R.string.error_generic))
+                    ctx.announceForAccessibility(genericErrorMessage)
                 }
                 // U-36: branch on the sealed type, never on message text.
                 when (val loadError = state.error) {
@@ -373,8 +376,8 @@ fun ReaderScreen(
                 totalPages = maxOf(1, state.chapterPageCount),
                 chapterLabel = state.chapterNumber?.let { num ->
                     val n = if (num == num.toInt().toFloat()) num.toInt().toString() else num.toString()
-                    if (state.chapterTitle.isNullOrBlank()) ctx.getString(R.string.fmt_059, n)
-                    else ctx.getString(R.string.fmt_055, n, state.chapterTitle!!)
+                    if (state.chapterTitle.isNullOrBlank()) stringResource(R.string.fmt_059, n)
+                    else stringResource(R.string.fmt_055, n, state.chapterTitle!!)
                 },
                 onBack = onBack,
                 onRetryDownload = viewModel::retryCurrentChapterDownload,

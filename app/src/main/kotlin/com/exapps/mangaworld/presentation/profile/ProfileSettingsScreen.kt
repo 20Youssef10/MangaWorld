@@ -951,6 +951,10 @@ fun ProfileSettingsScreen(
         uri?.let { viewModel.uploadAvatar(it) }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val providerLinkErrorFormat = stringResource(R.string.fmt_078)
+    val unknownErrorMessage = stringResource(R.string.unknown_error)
+    val listsExportedMessage = stringResource(R.string.settings_lists_exported)
+    val listsImportFailedMessage = stringResource(R.string.settings_lists_import_failed)
     val googleLinkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         try {
             val account = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(result.data).result
@@ -959,7 +963,7 @@ fun ProfileSettingsScreen(
                 viewModel.linkGoogle(idToken)
             }
         } catch (e: Exception) {
-            viewModel.onProviderLinkError(context.getString(R.string.fmt_078, e.localizedMessage ?: context.getString(R.string.unknown_error)))
+            viewModel.onProviderLinkError(providerLinkErrorFormat.format(e.localizedMessage ?: unknownErrorMessage))
         }
     }
     // Wave-2B: fresh interactive Google sign-in for deletion re-auth
@@ -1016,9 +1020,9 @@ fun ProfileSettingsScreen(
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray())
                     } ?: error("no stream")
-                    viewModel.setListsMessage(context.getString(R.string.settings_lists_exported))
+                    viewModel.setListsMessage(listsExportedMessage)
                 }.onFailure {
-                    viewModel.setListsMessage(context.getString(R.string.settings_lists_import_failed))
+                    viewModel.setListsMessage(listsImportFailedMessage)
                 }
             }
         }
@@ -1031,9 +1035,9 @@ fun ProfileSettingsScreen(
                 }
             }.onSuccess { raw ->
                 if (raw != null) viewModel.importListsJson(raw)
-                else viewModel.setListsMessage(context.getString(R.string.settings_lists_import_failed))
+                else viewModel.setListsMessage(listsImportFailedMessage)
             }.onFailure {
-                viewModel.setListsMessage(context.getString(R.string.settings_lists_import_failed))
+                viewModel.setListsMessage(listsImportFailedMessage)
             }
         }
     }

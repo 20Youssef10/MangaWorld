@@ -1,7 +1,6 @@
 package com.exapps.mangaworld.presentation.community
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.util.suspendRunCatching
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.background
@@ -142,7 +141,8 @@ fun CommunityChatScreen(
     onOpenProfile: (String) -> Unit = {},
     viewModel: CommunityChatViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
+    val signInRequiredMessage = stringResource(R.string.community_error_sign_in)
+    val mentionUnknownMessage = stringResource(R.string.community_mention_unknown)
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -183,12 +183,12 @@ fun CommunityChatScreen(
                     onMentionClick = { name ->
                         scope.launch {
                             if (!isSignedIn) {
-                                snackbar.showSnackbar(context.getString(R.string.community_error_sign_in))
+                                snackbar.showSnackbar(signInRequiredMessage)
                             } else {
                                 val uid = viewModel.resolveMention(name)
                                 if (uid != null) onOpenProfile(uid)
                                 else snackbar.showSnackbar(
-                                    context.getString(R.string.community_mention_unknown)
+                                    mentionUnknownMessage
                                 )
                             }
                         }
