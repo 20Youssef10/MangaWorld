@@ -21,6 +21,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlin.coroutines.CoroutineContext
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -534,13 +535,25 @@ class DownloadEngineTest {
         mangaRepository = mockk(relaxed = true)
         coEvery { mangaRepository.getChapterPages(any(), any()) } returns Result.success(emptyList())
 
-        // Room 2.6.1's `withTransaction` dispatches on
-        // `RoomDatabase.transactionExecutor` (the Java executor);
-        // `transactionDispatcher` only exists from Room 2.7 — and a relaxed
-        // mock's executor is a no-op, so the transaction body would never
-        // run. A direct executor executes it inline.
+        // Room 2.8.5 withTransaction hands the block to transactionExecutor
+        // and resumes the caller from a nested runBlocking inside that task,
+        // in a context built from suspendingTransactionContext plus
+        // begin/setSuccessful/endTransaction. The Room 2.6-era direct-
+        // executor stub hangs that hand-off under an outer runBlocking
+        // (CI run 50433899417), and a relaxed mock's ThreadLocal is a child
+        // mock — pin every member Room touches: a real async executor
+        // (daemon, so pools cannot block JVM exit), a real ThreadLocal, and
+        // explicit no-op transaction calls.
         val database = mockk<MangaDatabase>(relaxed = true)
-        every { database.transactionExecutor } returns java.util.concurrent.Executor { it.run() }
+        every { database.transactionExecutor } returns
+            java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+                Thread(task).apply { isDaemon = true }
+            }
+        every { database.suspendingTransactionContext } returns ThreadLocal<CoroutineContext>()
+        every { database.beginTransaction() } returns Unit
+        every { database.setTransactionSuccessful() } returns Unit
+        every { database.endTransaction() } returns Unit
+        every { database.inTransaction() } returns false
 
         manager = DownloadQueueManager(
             app = app,
