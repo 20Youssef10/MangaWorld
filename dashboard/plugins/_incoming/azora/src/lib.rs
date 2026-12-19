@@ -17,6 +17,10 @@
 //! stays host-side via `mw_parse`/`mw_select_*`, mirroring the migrated
 //! Next.js site the static path was written for (detail verified live
 //! 2026-12-11: zero islands, RSC flight payload for the chapter list).
+//! Home is API-first since the v4 guest (2026-12-19): the live site has
+//! had zero astro-islands since the migration, so featured/trending/latest
+//! come from `/api/query` orderings (entries.rs), with the island parse
+//! retained only as a per-shelf fallback.
 //!
 //! Entry ids (freeze §1.2): 0=home, 1=detail, 2=pages, 3=search, 4=browse,
 //! 5=genres — the entries AzoraScraper implements (getPopularManga has no
@@ -35,8 +39,8 @@ mod detail;
 mod entries;
 mod frag;
 mod helpers;
-mod items;
 mod host;
+mod items;
 mod json;
 mod wire;
 
@@ -61,8 +65,13 @@ extern "C" {
     ) -> i64;
     pub(crate) fn mw_parse(html_ptr: i32, html_len: i32, base_ptr: i32, base_len: i32) -> i32;
     pub(crate) fn mw_select_text(handle: i32, sel_ptr: i32, sel_len: i32) -> i64;
-    pub(crate) fn mw_select_attr(handle: i32, sel_ptr: i32, sel_len: i32, attr_ptr: i32, attr_len: i32)
-        -> i64;
+    pub(crate) fn mw_select_attr(
+        handle: i32,
+        sel_ptr: i32,
+        sel_len: i32,
+        attr_ptr: i32,
+        attr_len: i32,
+    ) -> i64;
     pub(crate) fn mw_select_html(handle: i32, sel_ptr: i32, sel_len: i32) -> i64;
     pub(crate) fn mw_resolve_url(handle: i32, href_ptr: i32, href_len: i32) -> i64;
     pub(crate) fn mw_log(level_ptr: i32, level_len: i32, msg_ptr: i32, msg_len: i32) -> i32;

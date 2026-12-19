@@ -1,4 +1,5 @@
-// List-like entries: home (islands), pages, search (API), browse, genres.
+// List-like entries: home (API-first, island fallback), pages, search
+// (API), browse, genres.
 // Ported entry-for-entry from AzoraScraper.kt; see README for the scoped
 // -selector approximations (the host select surface has no per-element
 // scoping, so card-adjacent fields use aligned parallel lists/fragments).
@@ -82,109 +83,352 @@ fn write_island_item(
     );
 }
 
-pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
-    let base = ctx.base();
-    let headers =
-        "{\"Accept\":\"text/html,application/xhtml+xml\",\"Accept-Language\":\"ar,en;q=0.9\"}";
-    let raw = match fetch_opt_headers(base, headers) {
-        Some(b) if !str_of(b).trim().is_empty() => b,
-        // Guest degradation (Issue 3): a failed/blank home fetch yields an
-        // empty home DTO instead of trapping (builtin errors on blank;
-        // the guest surface prefers empty-list degradation for list-like
-        // entries — detail/pages still surface).
-        _ => {
-            let mut w = Writer::new(64);
-            w.s("{\"featured\":[],\"latest\":[],\"trending\":[]}");
-            return w.packed();
-        }
-    };
+// ─── REST API posts (search + API home, live-probed 2026-12-19) ─────────────
+//
+// The live site is no longer Astro (zero <astro-island> elements since the
+// vcomics/Next migration), so the island home below returns empty live.
+// The same-origin catalogue API the site itself uses is the live source:
+//   GET api.azorafly.com/api/query?orderBy=totalViews&orderDirection=desc
+//       &perPage=30&page=1   (bundle-proven `aX` query builder; trending)
+//   GET api.azorafly.com/api/query?orderBy=latest&orderDirection=desc
+//       &perPage=30&page=1   (observed newest-chapter-first ordering)
+// Response shape (both): {"posts":[{slug, postTitle, featuredImage,
+// seriesType, seriesStatus, genres:[{name}], chapters:[{number, title,
+// slug, createdAt}], averageRating}], "totalCount":N} — identical to the
+// search response entry_search already parses.
 
-    // Latest chapters <- ChapterUpdatesSectionIsland.items
-    let mut latest_w = Writer::new(16 * 1024);
-    latest_w.push(b'[');
-    let mut latest_first = true;
-    if let Some(props) = extract_island_props(raw, "ChapterUpdatesSectionIsland", true) {
-        let top = decode(props, range_of(props));
-        let items = dec_field(props, &top, "items");
-        for i in 0..dec_list_len(props, &items) {
-            let Some(obj) = dec_list_elem(props, &items, i) else {
+fn api_headers(base: &str) -> &'static str {
+    arena_concat(&[
+        "{\"Accept\":\"application/json\",\"Referer\":\"",
+        base,
+        "/\"}",
+    ])
+}
+
+/// Fetch a /api/query document; None on fetch failure or a non-object body
+/// (the fake/empty case), so list entries degrade to the next source.
+fn api_posts_fetch(url: &str, base: &str) -> Option<&'static [u8]> {
+    let body = fetch_opt_headers(url, api_headers(base))?;
+    let text = str_of(body);
+    if text.trim().is_empty() || !text.trim_start().starts_with('{') {
+        return None;
+    }
+    Some(body)
+}
+
+/// One /api/query post as a MangaItem (the entry_search mapping). Returns
+/// false when the post carries no slug (skipped, as entry_search did).
+fn write_api_post_item(
+    w: &mut Writer,
+    first: &mut bool,
+    body: &'static [u8],
+    pr: Range,
+    base: &str,
+    with_genres: bool,
+) -> bool {
+    let slug = obj_get(body, pr, "slug")
+        .map(|r| plain_str(body, r))
+        .unwrap_or("");
+    if slug.is_empty() {
+        return false;
+    }
+    let title = obj_get(body, pr, "postTitle")
+        .map(|r| plain_str(body, r))
+        .unwrap_or(slug);
+    let cover = obj_get(body, pr, "featuredImage")
+        .map(|r| plain_str(body, r))
+        .unwrap_or("");
+    let status = obj_get(body, pr, "seriesStatus").map(|r| plain_str(body, r));
+    let type_ = obj_get(body, pr, "seriesType").map(|r| plain_str(body, r));
+    let rating_tok = obj_get(body, pr, "averageRating")
+        .and_then(|r| plain_f64(body, r))
+        .filter(|v| *v > 0.0)
+        .map(f64_token);
+    let mut genres_owned = StrList::new(16);
+    let genres_ref = if with_genres {
+        if let Some(gr) = obj_get(body, pr, "genres") {
+            for i in 0..arr_count(body, gr) {
+                let Some(ge) = arr_elem(body, gr, i) else {
+                    continue;
+                };
+                let name = clean_text(
+                    obj_get(body, ge, "name")
+                        .map(|r| plain_str(body, r))
+                        .unwrap_or(""),
+                );
+                if !name.is_empty() {
+                    genres_owned.push(arena_copy(name.as_bytes()));
+                }
+            }
+        }
+        Some(&genres_owned)
+    } else {
+        None
+    };
+    let id = arena_concat(&["azora_", slug]);
+    let item_url = arena_concat(&[base, "/series/", slug]);
+    write_item(
+        w,
+        first,
+        &ItemFields {
+            id,
+            slug,
+            title,
+            cover,
+            genres: genres_ref,
+            status,
+            type_,
+            rating_tok,
+            latest: None,
+            url: item_url,
+        },
+        base,
+    );
+    true
+}
+
+/// The /api/query `posts` array as a MangaItem JSON array (created empty +
+/// count 0 when no usable post is present).
+fn api_items_array(body: &'static [u8], base: &str, with_genres: bool) -> (Writer, usize) {
+    let mut w = Writer::new(16 * 1024);
+    w.push(b'[');
+    let mut first = true;
+    let mut count = 0usize;
+    if let Some(posts) = obj_get(body, range_of(body), "posts") {
+        for i in 0..arr_count(body, posts) {
+            let Some(pr) = arr_elem(body, posts, i) else {
                 continue;
             };
-            let series_slug = dec_str(props, &dec_field(props, &obj, "seriesSlug"));
-            if series_slug.is_empty() {
+            if write_api_post_item(&mut w, &mut first, body, pr, base, with_genres) {
+                count += 1;
+            }
+        }
+    }
+    w.push(b']');
+    (w, count)
+}
+
+/// Latest-chapter rows from a /api/query document: each post's first
+/// (newest) chapter, in the ChapterUpdatesSectionIsland item shape.
+fn api_latest_array(body: &'static [u8], base: &str) -> (Writer, usize) {
+    let mut w = Writer::new(16 * 1024);
+    w.push(b'[');
+    let mut first = true;
+    let mut count = 0usize;
+    if let Some(posts) = obj_get(body, range_of(body), "posts") {
+        for i in 0..arr_count(body, posts) {
+            let Some(pr) = arr_elem(body, posts, i) else {
+                continue;
+            };
+            let slug = obj_get(body, pr, "slug")
+                .map(|r| plain_str(body, r))
+                .unwrap_or("");
+            if slug.is_empty() {
                 continue;
             }
-            let chapter_num =
-                dec_f64(props, &dec_field(props, &obj, "chapterNumber")).unwrap_or(0.0);
-            let cslug_raw = dec_str(props, &dec_field(props, &obj, "chapterSlug"));
+            let Some(chapters) = obj_get(body, pr, "chapters") else {
+                continue;
+            };
+            let Some(ch) = arr_elem(body, chapters, 0) else {
+                continue;
+            };
+            let plain_get = |key: &str| -> &'static str {
+                obj_get(body, ch, key)
+                    .map(|r| plain_str(body, r))
+                    .unwrap_or("")
+            };
+            let chapter_num = obj_get(body, ch, "number")
+                .and_then(|r| plain_f64(body, r))
+                .unwrap_or(0.0);
+            let cslug_raw = plain_get("slug");
             let cslug = if cslug_raw.is_empty() {
                 arena_concat(&["chapter-", &int_token(chapter_num as i64)])
             } else {
                 cslug_raw
             };
-            let created_at = dec_str(props, &dec_field(props, &obj, "createdAt"));
-            let date_long = crate::dates::parse_date_ms(created_at);
-            if !latest_first {
-                latest_w.push(b',');
+            let created_at = plain_get("createdAt");
+            let title = obj_get(body, pr, "postTitle")
+                .map(|r| plain_str(body, r))
+                .unwrap_or(slug);
+            let cover = obj_get(body, pr, "featuredImage")
+                .map(|r| plain_str(body, r))
+                .unwrap_or("");
+            if !first {
+                w.push(b',');
             }
-            latest_first = false;
-            latest_w.s("{\"mangaId\":");
-            latest_w.quoted(arena_concat(&["azora_", series_slug]));
-            latest_w.s(",\"mangaSlug\":");
-            latest_w.quoted(series_slug);
-            latest_w.s(",\"mangaTitle\":");
-            latest_w.quoted(dec_str(props, &dec_field(props, &obj, "seriesTitle")));
-            latest_w.s(",\"coverUrl\":");
-            latest_w.quoted(dec_str(props, &dec_field(props, &obj, "seriesImage")));
-            latest_w.s(",\"chapterNumber\":");
-            latest_w.num_f64(chapter_num);
-            let ctitle = dec_str(props, &dec_field(props, &obj, "chapterTitle"));
+            first = false;
+            count += 1;
+            w.s("{\"mangaId\":");
+            w.quoted(arena_concat(&["azora_", slug]));
+            w.s(",\"mangaSlug\":");
+            w.quoted(slug);
+            w.s(",\"mangaTitle\":");
+            w.quoted(title);
+            w.s(",\"coverUrl\":");
+            w.quoted(cover);
+            w.s(",\"chapterNumber\":");
+            w.num_f64(chapter_num);
+            let ctitle = plain_get("title");
             if !ctitle.is_empty() {
-                latest_w.s(",\"chapterTitle\":");
-                latest_w.quoted(ctitle);
+                w.s(",\"chapterTitle\":");
+                w.quoted(ctitle);
             }
-            latest_w.s(",\"chapterUrl\":");
-            latest_w.quoted(arena_concat(&[base, "/series/", series_slug, "/", cslug]));
-            latest_w.s(",\"timeAgo\":");
-            latest_w.quoted(take_chars(created_at, 10));
-            if let Some(ms) = date_long {
-                latest_w.s(",\"publishedAt\":");
-                latest_w.num_i64(ms);
+            w.s(",\"chapterUrl\":");
+            w.quoted(arena_concat(&[base, "/series/", slug, "/", cslug]));
+            w.s(",\"timeAgo\":");
+            w.quoted(take_chars(created_at, 10));
+            if let Some(ms) = crate::dates::parse_date_ms(created_at) {
+                w.s(",\"publishedAt\":");
+                w.num_i64(ms);
             }
-            // isNew is not emitted: the guest has no clock, so the 24h
-            // freshness flag the builtin computes stays false here (the
-            // validator default). Documented in README.
-            latest_w.push(b'}');
+            w.push(b'}');
         }
     }
-    latest_w.push(b']');
+    w.push(b']');
+    (w, count)
+}
+
+pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
+    let base = ctx.base();
+
+    // API-first shelves: featured+trending <- totalViews ordering (the
+    // bundle-proven popular query; there is no curated-slider API, so
+    // featured mirrors trending exactly as the builtin's trending->featured
+    // fallback did), latest <- newest-chapter ordering.
+    let mut featured_w = Writer::new(2);
+    featured_w.s("[]");
+    let mut latest_w = Writer::new(2);
+    latest_w.s("[]");
+    let mut have_featured = false;
+    let mut have_latest = false;
+    let views_url = arena_concat(&[
+        "https://api.azorafly.com/api/query?orderBy=totalViews&orderDirection=desc&perPage=30&page=1",
+    ]);
+    if let Some(body) = api_posts_fetch(views_url, base) {
+        let (w, count) = api_items_array(body, base, true);
+        if count > 0 {
+            featured_w = w;
+            have_featured = true;
+        }
+    }
+    let latest_url = arena_concat(&[
+        "https://api.azorafly.com/api/query?orderBy=latest&orderDirection=desc&perPage=30&page=1",
+    ]);
+    if let Some(body) = api_posts_fetch(latest_url, base) {
+        let (w, count) = api_latest_array(body, base);
+        if count > 0 {
+            latest_w = w;
+            have_latest = true;
+        }
+    }
+
+    // Island fallback per empty shelf (the pre-migration Astro home): the
+    // homepage HTML is fetched only when an API shelf came back empty.
+    let mut raw: &'static [u8] = &[];
+    if !have_featured || !have_latest {
+        let headers =
+            "{\"Accept\":\"text/html,application/xhtml+xml\",\"Accept-Language\":\"ar,en;q=0.9\"}";
+        if let Some(b) = fetch_opt_headers(base, headers) {
+            if !str_of(b).trim().is_empty() {
+                raw = b;
+            }
+        }
+    }
+
+    // Latest chapters <- ChapterUpdatesSectionIsland.items
+    let mut latest_first = true;
+    if !have_latest {
+        latest_w = Writer::new(16 * 1024);
+        latest_w.push(b'[');
+        if let Some(props) = extract_island_props(raw, "ChapterUpdatesSectionIsland", true) {
+            let top = decode(props, range_of(props));
+            let items = dec_field(props, &top, "items");
+            for i in 0..dec_list_len(props, &items) {
+                let Some(obj) = dec_list_elem(props, &items, i) else {
+                    continue;
+                };
+                let series_slug = dec_str(props, &dec_field(props, &obj, "seriesSlug"));
+                if series_slug.is_empty() {
+                    continue;
+                }
+                let chapter_num =
+                    dec_f64(props, &dec_field(props, &obj, "chapterNumber")).unwrap_or(0.0);
+                let cslug_raw = dec_str(props, &dec_field(props, &obj, "chapterSlug"));
+                let cslug = if cslug_raw.is_empty() {
+                    arena_concat(&["chapter-", &int_token(chapter_num as i64)])
+                } else {
+                    cslug_raw
+                };
+                let created_at = dec_str(props, &dec_field(props, &obj, "createdAt"));
+                let date_long = crate::dates::parse_date_ms(created_at);
+                if !latest_first {
+                    latest_w.push(b',');
+                }
+                latest_first = false;
+                latest_w.s("{\"mangaId\":");
+                latest_w.quoted(arena_concat(&["azora_", series_slug]));
+                latest_w.s(",\"mangaSlug\":");
+                latest_w.quoted(series_slug);
+                latest_w.s(",\"mangaTitle\":");
+                latest_w.quoted(dec_str(props, &dec_field(props, &obj, "seriesTitle")));
+                latest_w.s(",\"coverUrl\":");
+                latest_w.quoted(dec_str(props, &dec_field(props, &obj, "seriesImage")));
+                latest_w.s(",\"chapterNumber\":");
+                latest_w.num_f64(chapter_num);
+                let ctitle = dec_str(props, &dec_field(props, &obj, "chapterTitle"));
+                if !ctitle.is_empty() {
+                    latest_w.s(",\"chapterTitle\":");
+                    latest_w.quoted(ctitle);
+                }
+                latest_w.s(",\"chapterUrl\":");
+                latest_w.quoted(arena_concat(&[base, "/series/", series_slug, "/", cslug]));
+                latest_w.s(",\"timeAgo\":");
+                latest_w.quoted(take_chars(created_at, 10));
+                if let Some(ms) = date_long {
+                    latest_w.s(",\"publishedAt\":");
+                    latest_w.num_i64(ms);
+                }
+                // isNew is not emitted: the guest has no clock, so the 24h
+                // freshness flag the builtin computes stays false here (the
+                // validator default). Documented in README.
+                latest_w.push(b'}');
+            }
+        }
+        latest_w.push(b']');
+    }
 
     // Featured <- HomepageMainSliderIsland.sliderPosts
-    let mut featured_w = Writer::new(16 * 1024);
-    featured_w.push(b'[');
     let mut featured_first = true;
-    if let Some(props) = extract_island_props(raw, "HomepageMainSliderIsland", true) {
-        let top = decode(props, range_of(props));
-        let posts = dec_field(props, &top, "sliderPosts");
-        for i in 0..dec_list_len(props, &posts) {
-            let Some(obj) = dec_list_elem(props, &posts, i) else {
-                continue;
-            };
-            let slug = dec_str(props, &dec_field(props, &obj, "slug"));
-            if slug.is_empty() {
-                continue;
+    if !have_featured {
+        featured_w = Writer::new(16 * 1024);
+        featured_w.push(b'[');
+    }
+    if !have_featured {
+        if let Some(props) = extract_island_props(raw, "HomepageMainSliderIsland", true) {
+            let top = decode(props, range_of(props));
+            let posts = dec_field(props, &top, "sliderPosts");
+            for i in 0..dec_list_len(props, &posts) {
+                let Some(obj) = dec_list_elem(props, &posts, i) else {
+                    continue;
+                };
+                let slug = dec_str(props, &dec_field(props, &obj, "slug"));
+                if slug.is_empty() {
+                    continue;
+                }
+                write_island_item(
+                    &mut featured_w,
+                    &mut featured_first,
+                    props,
+                    &obj,
+                    slug,
+                    base,
+                );
             }
-            write_island_item(
-                &mut featured_w,
-                &mut featured_first,
-                props,
-                &obj,
-                slug,
-                base,
-            );
+        }
+        if !have_featured {
+            featured_w.push(b']');
         }
     }
-    featured_w.push(b']');
 
     // Trending <- HomepageSharedSliderIsland.posts (fallback: featured)
     let mut trending_w = Writer::new(16 * 1024);
@@ -415,57 +659,7 @@ pub(crate) fn entry_search(ctx: &Ctx) -> i64 {
     if text.trim().is_empty() || !text.trim_start().starts_with('{') {
         trap(); // builtin: error("Azora API unavailable")
     }
-    let root = range_of(body);
-    let posts_r = obj_get(body, root, "posts");
-    let mut w = Writer::new(16 * 1024);
-    w.push(b'[');
-    let mut first = true;
-    if let Some(posts) = posts_r {
-        for i in 0..arr_count(body, posts) {
-            let Some(pr) = arr_elem(body, posts, i) else {
-                continue;
-            };
-            let plain_get = |key: &str| -> Option<Range> { obj_get(body, pr, key) };
-            let slug_r = plain_get("slug");
-            let slug = slug_r.map(|r| plain_str(body, r)).unwrap_or("");
-            if slug.is_empty() {
-                continue;
-            }
-            let title = plain_get("postTitle")
-                .map(|r| plain_str(body, r))
-                .unwrap_or(slug);
-            let cover = plain_get("featuredImage")
-                .map(|r| plain_str(body, r))
-                .unwrap_or("");
-            let status = plain_get("seriesStatus").map(|r| plain_str(body, r));
-            let type_ = plain_get("seriesType").map(|r| plain_str(body, r));
-            let rating = plain_get("averageRating").and_then(|r| plain_f64(body, r));
-            let rating_tok = match rating {
-                Some(v) if v > 0.0 => Some(f64_token(v)),
-                _ => None,
-            };
-            let id = arena_concat(&["azora_", slug]);
-            let item_url = arena_concat(&[base, "/series/", slug]);
-            write_item(
-                &mut w,
-                &mut first,
-                &ItemFields {
-                    id,
-                    slug,
-                    title,
-                    cover,
-                    genres: None,
-                    status,
-                    type_,
-                    rating_tok,
-                    latest: None,
-                    url: item_url,
-                },
-                base,
-            );
-        }
-    }
-    w.push(b']');
+    let (w, _) = api_items_array(body, base, false);
     w.packed()
 }
 
