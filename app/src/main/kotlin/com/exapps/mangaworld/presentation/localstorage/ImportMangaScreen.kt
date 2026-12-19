@@ -389,11 +389,12 @@ private fun getFolderDisplayName(context: Context, uri: Uri): String {
  */
 @Composable
 private fun extractDisplayNameFromTreeId(uri: Uri): String {
+    val fallback = stringResource(R.string.folder)
     return try {
         val treeDocId = android.provider.DocumentsContract.getTreeDocumentId(uri)
-        treeDocId.substringAfterLast('/').takeIf { it.isNotBlank() } ?: stringResource(R.string.folder)
+        treeDocId.substringAfterLast('/').takeIf { it.isNotBlank() } ?: fallback
     } catch (_: Exception) {
-        stringResource(R.string.folder)
+        fallback
     }
 }
 

@@ -26,7 +26,7 @@ import kotlin.math.max
  * Input bitmaps are decode-capped upstream (`ReaderImageConfig`, 4096px
  * max side) so the scan never sees multi-megapixel webtoon strips.
  */
-class SmartCropTransformation : Transformation {
+class SmartCropTransformation : Transformation() {
     override val cacheKey: String = "smart_crop_v1"
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap = withContext(Dispatchers.Default) {

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import com.exapps.mangaworld.core.source.plugins.PluginRowState
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
@@ -70,17 +71,18 @@ fun SourcesScreen(
             pendingNotice = notice to seq
         }
     }
+    val resources = LocalResources.current
     val pendingNoticeText = pendingNotice?.let { pending ->
         val notice = pending.first
         val reason = notice.reason?.takeIf { it.isNotBlank() }
         if (reason != null) {
             try {
-                stringResource(notice.resId, reason)
+                resources.getString(notice.resId, reason)
             } catch (_: Exception) {
-                stringResource(notice.resId)
+                resources.getString(notice.resId)
             }
         } else {
-            stringResource(notice.resId)
+            resources.getString(notice.resId)
         }
     }
     LaunchedEffect(pendingNotice) {
