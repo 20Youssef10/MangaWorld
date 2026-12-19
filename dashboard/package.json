@@ -17,16 +17,16 @@
     "firebase-admin": "^12.0.0",
     "lucide-react": "^0.400.0",
     "next": "^15.5.29",
-    "otplib": "^12.0.1",
+    "otplib": "^13.6.0",
     "qrcode": "^1.5.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "recharts": "^2.12.7"
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.2",
     "@tailwindcss/postcss": "^4.0.0",
-    "@types/node": "^20.0.0",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -34,6 +34,6 @@
     "eslint-config-next": "^15.5.29",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.0.0",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.2"
   }
 }
