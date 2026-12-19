@@ -39,6 +39,10 @@ android {
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Benchmark 1.5 promotes EMULATOR from warning to error. This gate
+        // runs on a GitHub-hosted emulator BY POLICY (non-blocking, indicative
+        // numbers only — see benchmark/README.md), so suppress EMULATOR.
+        testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] = "EMULATOR"
     }
 
     // MacrobenchmarkRule refuses a harness that instruments the app under
