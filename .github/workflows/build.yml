@@ -58,7 +58,7 @@ jobs:
       GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # CI-01: prove the committed gradle-wrapper.jar is a genuine Gradle
       # release jar before anything builds with it. Pinned at v6, NOT the v4
@@ -293,7 +293,7 @@ jobs:
           STUB
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
@@ -341,7 +341,7 @@ jobs:
 
       - name: Upload Lint Results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lint-results
           path: app/build/reports/lint-results-debug.html
@@ -349,7 +349,7 @@ jobs:
 
       - name: Upload Unit Test Results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unit-test-results
           path: |
@@ -437,7 +437,7 @@ jobs:
 
       - name: Upload Room Schemas
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: room-schemas
           path: app/schemas/**/*.json
@@ -457,12 +457,12 @@ jobs:
     if: "github.event_name != 'schedule'"
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
 
@@ -502,17 +502,17 @@ jobs:
     if: "github.event_name != 'schedule'"
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
 
       - name: Set up JDK 21 (Firestore emulator requirement)
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -553,7 +553,7 @@ jobs:
       PLUGIN_INDEX_URL: https://mangaworld-admin.vercel.app/plugins/index.json
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -593,7 +593,7 @@ jobs:
         # The exact bytes that were served, so a promotion that shipped something
         # else cannot hide behind a green re-run.
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: deployed-plugins-mirror
           path: ${{ env.PLUGIN_MIRROR }}
@@ -636,7 +636,7 @@ jobs:
       github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Create google-services.json from secret
         # The Google Services plugin refuses to run without it, so the debug
@@ -672,13 +672,13 @@ jobs:
           STUB
 
       - name: Set up JDK 17
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5 (normalized from v4)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Gradle cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.gradle/caches
@@ -782,7 +782,7 @@ jobs:
 
       - name: Upload on-device test reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: testlab-results
           path: testlab/
@@ -835,7 +835,7 @@ jobs:
       BENCH_AVD_IMAGE: system-images;android-30;google_apis;x86_64
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Create google-services.json from secret
         # U-05: gate the consuming step — PR code must never materialize the secret.
@@ -872,7 +872,7 @@ jobs:
           STUB
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
@@ -905,7 +905,7 @@ jobs:
         # the device phase never even reached the boot probe. The image
         # never changes -> cache it (the AVD itself is cheap to create and
         # is deliberately NOT cached).
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             /usr/local/lib/android/sdk/system-images
@@ -1340,7 +1340,7 @@ jobs:
 
       - name: Upload the benchmark artifacts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: benchmark-metrics
           path: |
@@ -1366,7 +1366,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.build_type == 'debug' || github.event.inputs.build_type == 'both'))
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Create google-services.json from secret
         # U-05: PR code must never materialize the real secret; stub below.
@@ -1403,7 +1403,7 @@ jobs:
           STUB
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
@@ -1469,7 +1469,7 @@ jobs:
         if: github.event_name == 'push' && env.FIREBASE_SERVICE_ACCOUNT != ''
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install Firebase CLI
         if: github.event_name == 'push' && env.FIREBASE_SERVICE_ACCOUNT != ''
@@ -1503,7 +1503,7 @@ jobs:
         run: find app/build/outputs/apk -name "*.apk" -type f
 
       - name: Upload arm64-v8a Debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-debug-arm64-v8a
           path: app/build/outputs/apk/debug/*arm64-v8a*.apk
@@ -1511,7 +1511,7 @@ jobs:
           retention-days: 14
 
       - name: Upload armeabi-v7a Debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-debug-armeabi-v7a
           path: app/build/outputs/apk/debug/*armeabi-v7a*.apk
@@ -1519,7 +1519,7 @@ jobs:
           retention-days: 14
 
       - name: Upload x86_64 Debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-debug-x86_64
           path: app/build/outputs/apk/debug/*x86_64*.apk
@@ -1527,7 +1527,7 @@ jobs:
           retention-days: 14
 
       - name: Upload x86 Debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-debug-x86
           path: |
@@ -1537,7 +1537,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Universal Debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-debug-universal
           path: app/build/outputs/apk/debug/*universal*.apk
@@ -1545,7 +1545,7 @@ jobs:
           retention-days: 14
 
       - name: Upload AndroidTest APK (FTL instrumentation)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-debug-androidTest
           path: app/build/outputs/apk/androidTest/debug/*.apk
@@ -1581,7 +1581,7 @@ jobs:
       GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Create google-services.json from secret
         if: env.GOOGLE_SERVICES_JSON != ''
@@ -1590,7 +1590,7 @@ jobs:
         run: echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: 'temurin'
@@ -1665,7 +1665,7 @@ jobs:
         if: github.event_name == 'push' && steps.signing.outputs.signed == 'true' && env.FIREBASE_SERVICE_ACCOUNT != ''
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install Firebase CLI
         if: github.event_name == 'push' && steps.signing.outputs.signed == 'true' && env.FIREBASE_SERVICE_ACCOUNT != ''
@@ -1750,7 +1750,7 @@ jobs:
 
       # ── Upload APKs per ABI ─────────────────────────────────────────────────
       - name: Upload arm64-v8a Release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-release-arm64-v8a
           path: app/build/outputs/apk/release/*arm64-v8a*.apk
@@ -1758,7 +1758,7 @@ jobs:
           retention-days: 90
 
       - name: Upload armeabi-v7a Release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-release-armeabi-v7a
           path: app/build/outputs/apk/release/*armeabi-v7a*.apk
@@ -1766,7 +1766,7 @@ jobs:
           retention-days: 90
 
       - name: Upload x86 Release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-release-x86
           path: |
@@ -1776,7 +1776,7 @@ jobs:
           retention-days: 90
 
       - name: Upload x86_64 Release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-release-x86_64
           path: app/build/outputs/apk/release/*x86_64*.apk
@@ -1784,7 +1784,7 @@ jobs:
           retention-days: 90
 
       - name: Upload Universal Release APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-release-universal
           path: app/build/outputs/apk/release/*universal*.apk
@@ -1794,7 +1794,7 @@ jobs:
       # v9.1.5: R8 mapping for deobfuscating fleet logcat stacks (the minified
       # `sync manonga -> p` dead end). Never shipped in-app; CI artifact only.
       - name: Upload R8 mapping
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: MangaWorld-release-mapping
           path: app/build/outputs/mapping/release/mapping.txt
@@ -1819,7 +1819,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Require signed build for publication
         run: |
@@ -1830,7 +1830,7 @@ jobs:
 
       - name: Download all APK artifacts
         if: env.SKIP_PUBLISH != 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: MangaWorld-release-*
           merge-multiple: false
@@ -1908,7 +1908,7 @@ jobs:
     if: always() && needs.build-debug.result == 'success'
     steps:
       - name: Download debug artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: MangaWorld-debug-*
           merge-multiple: true
@@ -1932,7 +1932,7 @@ jobs:
     if: always() && needs.build-release.result == 'success'
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: MangaWorld-release-*
           merge-multiple: true
