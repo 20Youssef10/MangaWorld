@@ -33,7 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
+import coil3.imageLoader
 import com.exapps.mangaworld.domain.model.MangaItem
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.presentation.theme.MangaColors
@@ -94,6 +95,7 @@ fun SourceBrowseScreen(
                         // nothing) instead of leaving a blank slot.
                         var logoFailed by remember(uiState.sourceEntry?.logoUrl) { mutableStateOf(false) }
                         AsyncImage(
+                            imageLoader = LocalContext.current.imageLoader,
                             model = if (logoFailed) {
                                 uiState.sourceEntry?.logoRes ?: 0
                             } else {
@@ -103,7 +105,7 @@ fun SourceBrowseScreen(
                             modifier = Modifier.size(28.dp).clip(RoundedCornerShape(MangaCorner.sm)),
                             contentScale = ContentScale.Crop,
                             onState = { state ->
-                                if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                                if (state is coil3.compose.AsyncImagePainter.State.Error) logoFailed = true
                             }
                         )
                         Spacer(modifier = Modifier.width(10.dp))

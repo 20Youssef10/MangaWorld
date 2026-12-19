@@ -352,7 +352,7 @@ dependencies {
 
     // Image Loading
     implementation(libs.coil.compose)
-    implementation(libs.coil.okhttp)
+    implementation(libs.coil.network.okhttp)
 
     // Widgets / Glance
     implementation(libs.glance.appwidget)

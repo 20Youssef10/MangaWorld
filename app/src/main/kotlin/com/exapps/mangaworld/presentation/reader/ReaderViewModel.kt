@@ -1,6 +1,11 @@
 package com.exapps.mangaworld.presentation.reader
 
 import android.content.Context
+import coil3.asDrawable
+import coil3.network.httpHeaders
+import coil3.network.NetworkHeaders
+import coil3.request.allowHardware
+import coil3.request.SuccessResult
 import com.exapps.mangaworld.R
 
 import androidx.work.Data
@@ -169,7 +174,7 @@ class ReaderViewModel @Inject constructor(
     private val widgetShortcutCoordinator: WidgetShortcutCoordinator,
     private val analyticsManager: FirebaseAnalyticsManager,
     private val positionSyncManager: ReadingPositionSyncManager,
-    private val imageLoader: coil.ImageLoader,
+    private val imageLoader: coil3.ImageLoader,
     // Injected (not hardcoded) so tests run fully virtual — no real IO/Default
     // threads for polling helpers to race (#1 follow-up).
     @com.exapps.mangaworld.core.di.IoDispatcher private val ioDispatcher: CoroutineDispatcher,
@@ -946,16 +951,20 @@ class ReaderViewModel @Inject constructor(
                 // 256px box, software bitmap, page headers applied. Coil
                 // preserves aspect within the box, so intrinsic w/h ratio
                 // is the page's true aspect (rounded, good enough at 2.0/0.8).
-                val drawable = imageLoader.execute(
-                    coil.request.ImageRequest.Builder(appContext)
+                val image = (imageLoader.execute(
+                    coil3.request.ImageRequest.Builder(appContext)
                         .data(firstPage.url)
                         .size(256, 256)
                         .allowHardware(false)
-                        .apply { firstPage.headers.forEach { (k, v) -> addHeader(k, v) } }
+                        .httpHeaders(
+                            NetworkHeaders.Builder().apply {
+                                firstPage.headers.forEach { (k, v) -> add(k, v) }
+                            }.build()
+                        )
                         .build()
-                ).drawable
-                val w = drawable?.intrinsicWidth ?: 0
-                val h = drawable?.intrinsicHeight ?: 0
+                ) as? SuccessResult)?.image
+                val w = image?.width ?: 0
+                val h = image?.height ?: 0
                 if (w <= 0 || h <= 0) return@launch
                 // Ownership: chapter changed while fetching — the new load's
                 // own detection owns the decision; spend nothing here.
@@ -1311,12 +1320,12 @@ class ReaderViewModel @Inject constructor(
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             val ok = if (!writeGranted) false else withContext(ioDispatcher) {
                 try {
-                    val bitmap = imageLoader.execute(
-                        coil.request.ImageRequest.Builder(appContext)
+                    val bitmap = (imageLoader.execute(
+                        coil3.request.ImageRequest.Builder(appContext)
                             .data(page.url)
                             .allowHardware(false)
                             .build()
-                    ).drawable?.let { drawable ->
+                    ) as? SuccessResult)?.image?.asDrawable(appContext.resources)?.let { drawable ->
                         val bmp = android.graphics.Bitmap.createBitmap(drawable.intrinsicWidth, drawable.intrinsicHeight, android.graphics.Bitmap.Config.ARGB_8888)
                         val canvas = android.graphics.Canvas(bmp)
                         drawable.setBounds(0, 0, canvas.width, canvas.height)

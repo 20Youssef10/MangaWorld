@@ -21,7 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import coil.compose.AsyncImage
+import coil3.asDrawable
+import coil3.compose.AsyncImage
+import coil3.imageLoader
+import coil3.request.SuccessResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,11 +76,12 @@ fun SourceSettingsSheet(
                 if (source.logoUrl != null && !logoFailed) {
                     AsyncImage(
                         model = source.logoUrl,
+                        imageLoader = LocalContext.current.imageLoader,
                         contentDescription = source.name,
                         modifier = Modifier.size(36.dp).padding(end = Spacing.lg),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         onState = { state ->
-                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                            if (state is coil3.compose.AsyncImagePainter.State.Error) logoFailed = true
                         }
                     )
                 } else if (source.logoRes != 0) {
@@ -411,11 +415,12 @@ private fun createSourceShortcut(context: Context, source: SourceUiEntry) {
     // falls back to the resource/generic icon. Silent by design (best-effort).
     CoroutineScope(Dispatchers.IO).launch {
         val bitmap = try {
-            val request = coil.request.ImageRequest.Builder(context)
+            val request = coil3.request.ImageRequest.Builder(context)
                 .data(logoUrl)
                 .size(192)
                 .build()
-            val drawable = app.sharedImageLoader.execute(request).drawable
+            val drawable = (app.sharedImageLoader.execute(request) as? SuccessResult)?.image
+                ?.asDrawable(context.resources)
             drawable?.toBitmap()
         } catch (_: Exception) {
             null

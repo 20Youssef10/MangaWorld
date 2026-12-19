@@ -28,10 +28,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.size.Precision
+import coil3.compose.AsyncImage
+import coil3.imageLoader
+import coil3.network.httpHeaders
+import coil3.network.NetworkHeaders
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.theme.LocalComponentTokens
@@ -181,7 +184,11 @@ fun MangaCover(
             // path banded cover art and was the lowest-fidelity image in the app).
             .precision(Precision.INEXACT)
             .withFirebaseTrace("manga_cover")
-            .apply { headers.forEach { (k, v) -> addHeader(k, v) } }
+            .httpHeaders(
+                NetworkHeaders.Builder().apply {
+                    headers.forEach { (k, v) -> add(k, v) }
+                }.build()
+            )
             .build(),
         imageLoader = ctx.imageLoader,
         contentDescription = contentDescription,

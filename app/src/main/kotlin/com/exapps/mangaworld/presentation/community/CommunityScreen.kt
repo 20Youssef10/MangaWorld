@@ -77,7 +77,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.firebase.filterMutedComments
 import com.exapps.mangaworld.domain.model.AppSettings

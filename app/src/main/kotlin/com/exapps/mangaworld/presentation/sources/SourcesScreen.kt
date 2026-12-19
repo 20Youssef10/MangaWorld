@@ -4,7 +4,8 @@ import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
+import coil3.imageLoader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -226,6 +227,7 @@ private fun SourceGridCard(
                     // drawable/letter fallback below. Host-gate NOT widened.
                     AsyncImage(
                         model = source.logoUrl,
+                        imageLoader = LocalContext.current.imageLoader,
                         contentDescription = source.name,
                         modifier = Modifier
                             .size(40.dp)
@@ -233,7 +235,7 @@ private fun SourceGridCard(
                             .then(if (!isEnabled) Modifier.background(Color.Black.copy(alpha = 0.3f)) else Modifier),
                         contentScale = ContentScale.Fit,
                         onState = { state ->
-                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                            if (state is coil3.compose.AsyncImagePainter.State.Error) logoFailed = true
                         }
                     )
                 } else if (source.logoRes != 0) {

@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.presentation.diagnostics
 import com.exapps.mangaworld.R
+import coil3.imageLoader
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 
@@ -503,15 +504,16 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
                 contentAlignment = Alignment.Center
             ) {
                 if (status.source.logoUrl != null && !logoFailed) {
-                    coil.compose.AsyncImage(
+                    coil3.compose.AsyncImage(
                         model = status.source.logoUrl,
+                        imageLoader = LocalContext.current.imageLoader,
                         contentDescription = status.source.name,
                         modifier = Modifier
                             .size(32.dp)
                             .clip(RoundedCornerShape(MangaCorner.md)),
                         contentScale = ContentScale.Fit,
                         onState = { state ->
-                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                            if (state is coil3.compose.AsyncImagePainter.State.Error) logoFailed = true
                         }
                     )
                 } else if (status.source.logoRes != 0) {

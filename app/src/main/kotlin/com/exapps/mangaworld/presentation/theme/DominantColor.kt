@@ -12,8 +12,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
-import coil.imageLoader
-import coil.request.ImageRequest
+import coil3.asDrawable
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.SuccessResult
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,7 +38,8 @@ fun rememberDominantColor(data: Any?): Color? {
                             .size(300, 300)
                             .build()
                     )
-                    val bitmap = result.drawable?.toBitmap(width = 300, height = 300) ?: return@suspendRunCatching null
+                    val bitmap = (result as? SuccessResult)?.image?.asDrawable(context.resources)
+                        ?.toBitmap(width = 300, height = 300) ?: return@suspendRunCatching null
                     bitmap.extractDominantColor()
                 }.getOrNull()
             }

@@ -1,10 +1,16 @@
 package com.exapps.mangaworld.core.data
 
 import android.content.Context
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import coil.size.Precision
-import coil.size.Size
+import coil3.network.httpHeaders
+import coil3.network.NetworkHeaders
+import coil3.request.allowHardware
+import coil3.request.CachePolicy
+import coil3.request.crossfade
+import coil3.request.ImageRequest
+import coil3.request.transformations
+import coil3.size.Dimension
+import coil3.size.Precision
+import coil3.size.Size
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
@@ -31,7 +37,8 @@ object ReaderImageConfig {
     /** Long-side cap for reader-page decodes (Coil `Size` box; aspect preserved). */
     const val DECODE_MAX_SIDE_PX = 4096
 
-    fun readerPageSize(): Size = Size(DECODE_MAX_SIDE_PX, DECODE_MAX_SIDE_PX)
+    fun readerPageSize(): Size =
+        Size(Dimension(DECODE_MAX_SIDE_PX), Dimension(DECODE_MAX_SIDE_PX))
 
     /** Software decode is required iff a transformation reads pixels. */
     fun needsSoftwareBitmap(imageFilter: ReaderImageFilter): Boolean =
@@ -66,7 +73,11 @@ object ReaderImageRequest {
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .withFirebaseTrace(trace)
-            .apply { page.headers.forEach { (k, v) -> addHeader(k, v) } }
+            .httpHeaders(
+                NetworkHeaders.Builder().apply {
+                    page.headers.forEach { (k, v) -> add(k, v) }
+                }.build()
+            )
             .build()
     }
 }

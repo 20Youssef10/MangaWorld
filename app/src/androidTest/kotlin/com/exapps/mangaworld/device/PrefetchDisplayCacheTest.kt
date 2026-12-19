@@ -3,8 +3,10 @@ package com.exapps.mangaworld.device
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import coil.ImageLoader
-import coil.memory.MemoryCache
+import coil3.ImageLoader
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.SuccessResult
 import com.exapps.mangaworld.core.data.ReaderImageRequest
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
@@ -53,9 +55,11 @@ class PrefetchDisplayCacheTest {
             .build()
 
         val loader = ImageLoader.Builder(context)
-            .okHttpClient(client)
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = client))
+            }
             .memoryCache {
-                MemoryCache.Builder(context)
+                MemoryCache.Builder()
                     .maxSizeBytes(8 * 1024 * 1024)
                     .build()
             }
@@ -79,7 +83,7 @@ class PrefetchDisplayCacheTest {
                     imageFilter = ReaderImageFilter.NONE, trace = "reader_page",
                     crossfadeMs = 200,
                 ),
-            ).drawable != null
+            ) is SuccessResult
             assertTrue(displayed)
         }
         assertEquals("display re-fetched the page instead of hitting memory cache", 1, networkCalls.get())

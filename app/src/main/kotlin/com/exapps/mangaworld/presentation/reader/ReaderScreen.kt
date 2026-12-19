@@ -56,8 +56,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
-import coil.compose.AsyncImage
-import coil.imageLoader
+import coil3.compose.AsyncImage
+import coil3.imageLoader
 import com.exapps.mangaworld.core.data.ReaderImageRequest
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.components.*
@@ -1226,9 +1226,8 @@ private fun MangaPageImage(
                 onLoading = { isLoading = true; isError = false },
                 onSuccess = { result ->
                     isLoading = false; isError = false
-                    val drawable = result.result.drawable
-                    val w = drawable.intrinsicWidth
-                    val h = drawable.intrinsicHeight
+                    val w = result.result.image.width
+                    val h = result.result.image.height
                     if (w > 0 && h > 0) {
                         val ratio = w.toFloat() / h.toFloat()
                         PageAspectCache.put(pageUrl, ratio)
