@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { authenticator } from "otplib";
+import { generateSecret, generateSync } from "otplib";
 import { POST } from "./route";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { createMfaGrant, setMfaGrantCookie } from "@/lib/auth";
@@ -41,7 +41,7 @@ vi.mock("@/lib/security", async (importOriginal) => {
   };
 });
 
-const SECRET = authenticator.generateSecret(20);
+const SECRET = generateSecret({ length: 20 });
 
 function fakeDb(docData: Record<string, unknown> | undefined) {
   return {
@@ -65,7 +65,7 @@ beforeEach(() => {
 
 describe("POST /api/auth/2fa/validate", () => {
   it("accepts a valid TOTP and mints the grant", async () => {
-    const token = authenticator.generate(SECRET);
+    const token = generateSync({ secret: SECRET });
     vi.mocked(getAdminDb).mockReturnValue(fakeDb({ secret: SECRET, enabled: true }) as never);
 
     const res = await POST(req({ token }));
@@ -115,7 +115,7 @@ describe("POST /api/auth/2fa/validate", () => {
   });
 
   it("refuses a replayed TOTP with 400", async () => {
-    const token = authenticator.generate(SECRET);
+    const token = generateSync({ secret: SECRET });
     vi.mocked(consumeUsedToken).mockResolvedValue(false);
     vi.mocked(getAdminDb).mockReturnValue(fakeDb({ secret: SECRET, enabled: true }) as never);
 
@@ -139,7 +139,7 @@ describe("POST /api/auth/2fa/validate", () => {
     vi.mocked(getAdminDb).mockReturnValue(
       fakeDb({ secret: SECRET, enabled: false }) as never
     );
-    expect((await POST(req({ token: authenticator.generate(SECRET) }))).status).toBe(400);
+    expect((await POST(req({ token: generateSync({ secret: SECRET }) }))).status).toBe(400);
   });
 
   it("rejects a missing or non-string token with 400", async () => {
