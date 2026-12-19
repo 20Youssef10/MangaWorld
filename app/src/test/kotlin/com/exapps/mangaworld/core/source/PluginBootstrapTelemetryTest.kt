@@ -16,6 +16,8 @@ import com.exapps.mangaworld.core.source.plugins.PluginTrust
 import com.exapps.mangaworld.core.source.plugins.PluginTrustKeys
 import com.exapps.mangaworld.core.source.plugins.PluginUpgradeReconciler
 import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
+import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
+import okhttp3.OkHttpClient
 import com.exapps.mangaworld.core.source.plugins.PrefsAppVersionStore
 import io.mockk.every
 import io.mockk.mockk
@@ -100,16 +102,23 @@ class PluginBootstrapTelemetryTest {
         val trustKeys: PluginTrustKeys = mockk {
             every { current() } returns (keys ?: PluginTrust.pinnedKeys())
         }
-        // Wasm floor ids smoke through createWasm, whose Result return the
-        // relaxed mock does not answer deterministically — stub it the way
-        // PluginSyncEngineTest.scrapingRunners() pairs descriptor runners, so the
-        // aggregate expectations below hinge on loader logic, not mockk
-        // relaxed-Result internals. Descriptor smoke keeps the relaxed
-        // child-mock answer the pilots already rely on.
-        val runnerFactory: PluginRunnerFactory = mockk(relaxed = true) {
-            every { createWasm(any(), any()) } returns
+        // Wasm floor ids smoke through createWasm — a REAL factory over a
+        // stubbed loader, not a MockK stub of createWasm itself: MockK
+        // 1.14.x unboxes nullable `Result<T>?` stub answers before the
+        // caller casts back to kotlin.Result (mockk/mockk#1696; upstream
+        // fix PR #1697 merged 2026-12-18 but is unreleased — 1.14.13 is
+        // still the latest). The loader's non-null Result stubs
+        // correctly and the real factory boxes it, so every id's outcome
+        // hinges on loader logic, not MockK Result internals.
+        val wasmLoader = mockk<WasmPluginLoader> {
+            every { load(any(), any(), any(), any(), any()) } returns
                 Result.success(mockk<MangaScraper>(relaxed = true))
         }
+        val runnerFactory = PluginRunnerFactory(
+            client = OkHttpClient(),
+            settingsRepo = mockk(relaxed = true),
+            wasmLoader = wasmLoader
+        )
         return BundledPluginLoader(
             context = context,
             registry = registry,

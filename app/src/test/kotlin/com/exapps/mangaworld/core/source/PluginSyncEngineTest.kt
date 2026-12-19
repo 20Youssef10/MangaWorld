@@ -19,6 +19,8 @@ import kotlinx.coroutines.test.runTest
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import java.security.MessageDigest
 import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
+import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
+import okhttp3.OkHttpClient
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.domain.model.HomeData
 import io.mockk.coEvery
@@ -168,15 +170,34 @@ class PluginSyncEngineTest {
     }
 
     /**
-     * A factory that CAN pair a runner — needed by every path that builds one from
-     * bytes. Relaxed, because install also reads `remoteDisplay()`; a strict mock
-     * fails with "no answer found" instead of testing the path under test.
+     * Real factory over a stubbed loader. MockK 1.14.x cannot stub
+     * `createWasm` directly: it returns nullable `Result<MangaScraper>?`,
+     * and MockK unboxes the stubbed success value before the caller casts
+     * it back to `kotlin.Result` (mockk/mockk#1696 — every 1.14.x;
+     * upstream fix PR #1697 merged 2026-12-18 but unreleased, 1.14.13 is
+     * still the latest release). The loader's non-null
+     * `Result<MangaScraper>` stubs correctly, and the real factory boxes
+     * it into the nullable return its callers expect.
+     */
+    private fun factoryReturning(scraper: MangaScraper): PluginRunnerFactory {
+        val loader = mockk<WasmPluginLoader> {
+            every { load(any(), any(), any(), any(), any()) } returns
+                Result.success(scraper)
+        }
+        return PluginRunnerFactory(
+            client = OkHttpClient(),
+            settingsRepo = silentSettings(),
+            wasmLoader = loader
+        )
+    }
+
+    /**
+     * A factory that CAN pair a runner — needed by every path that builds
+     * one from bytes. The paired scraper is relaxed because install paths
+     * read scraper surface the drills do not stub.
      */
     private fun scrapingRunners(): PluginRunnerFactory =
-        mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
-        every { factory.createWasm(any(), any()) } returns
-            Result.success(mockk<MangaScraper>(relaxed = true))
-    }
+        factoryReturning(mockk<MangaScraper>(relaxed = true))
 
     private fun silentSettings(): SettingsRepository = mockk(relaxed = true)
 
@@ -349,12 +370,10 @@ class PluginSyncEngineTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans", engines = mapOf("hijala" to SourceEngine.WASM))
         val store = PluginStore(index, kotlinx.coroutines.Dispatchers.Unconfined)
         val fetcher = FakeFetcher(bodies)
-        // Mock factory pairing the wasm candidate (createWasm stub):
+        // Real factory pairing the wasm candidate (see factoryReturning):
         // the SERVING runner is the paired candidate instance.
         val fakeScraper = mockk<MangaScraper>(relaxed = true)
-        val runners = mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
-            every { factory.createWasm(any(), any()) } returns Result.success(fakeScraper)
-        }
+        val runners = factoryReturning(fakeScraper)
         val engine = PluginSyncEngine(
             index, store, registry, fetcher, FakeEtag(), runners, silentSettings(), RecordingPluginTelemetry(), kotlinx.coroutines.Dispatchers.Unconfined
         )
@@ -390,9 +409,7 @@ class PluginSyncEngineTest {
         val scraper = mockk<com.exapps.mangaworld.core.data.remote.scraper.MangaScraper> {
             coEvery { getHomeData() } returns home
         }
-        return mockk<PluginRunnerFactory>(relaxed = true).also { factory ->
-            every { factory.createWasm(any(), any()) } returns Result.success(scraper)
-        }
+        return factoryReturning(scraper)
     }
 
     @Test
