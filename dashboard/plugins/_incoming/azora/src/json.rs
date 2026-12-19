@@ -120,7 +120,8 @@ impl Writer {
         // else 0 (the host finite check would reject anything else anyway).
         let b = tok.as_bytes();
         let ok = !b.is_empty()
-            && b.iter().all(|c| matches!(c, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'));
+            && b.iter()
+                .all(|c| matches!(c, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'));
         if ok {
             self.s(tok);
         } else {
@@ -548,4 +549,3 @@ pub(crate) fn parse_string_array(input: &'static [u8]) -> StrList {
     }
     list
 }
-

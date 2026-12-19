@@ -175,4 +175,3 @@ pub(crate) fn arabic_date_to_epoch_ms(s: &str) -> Option<i64> {
 pub(crate) fn parse_date_ms(s: &str) -> Option<i64> {
     iso_to_epoch_ms(s).or_else(|| arabic_date_to_epoch_ms(s))
 }
-

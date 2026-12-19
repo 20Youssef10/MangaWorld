@@ -50,7 +50,11 @@ pub(crate) fn fetch_opt(url: &str) -> Option<&'static [u8]> {
     let body_ptr = core::ptr::addr_of!(EMPTY) as usize as i32;
     let v = unsafe { mw_fetch(mp, ml, up, ul, body_ptr, 0, hp, hl) };
     let (p, l) = unpack(v);
-    if p == 0 { None } else { Some(slice_static(p, l)) }
+    if p == 0 {
+        None
+    } else {
+        Some(slice_static(p, l))
+    }
 }
 
 pub(crate) fn fetch_opt_headers(url: &str, headers_json: &str) -> Option<&'static [u8]> {
@@ -60,7 +64,11 @@ pub(crate) fn fetch_opt_headers(url: &str, headers_json: &str) -> Option<&'stati
     let body_ptr = core::ptr::addr_of!(EMPTY) as usize as i32;
     let v = unsafe { mw_fetch(mp, ml, up, ul, body_ptr, 0, hp, hl) };
     let (p, l) = unpack(v);
-    if p == 0 { None } else { Some(slice_static(p, l)) }
+    if p == 0 {
+        None
+    } else {
+        Some(slice_static(p, l))
+    }
 }
 
 pub(crate) fn parse_doc(html: &'static [u8], base: Option<&str>) -> i32 {

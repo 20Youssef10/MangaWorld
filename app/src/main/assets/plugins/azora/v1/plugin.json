@@ -10,8 +10,8 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "azora",
-  "issuedAt": "2026-12-11T00:00:00Z",
-  "logo": "azora/v1/logo.png",
+  "issuedAt": "2026-12-19T18:50:20Z",
+  "logo": "azora/v4/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -21,8 +21,8 @@
   "requiresPermission": false,
   "requiresVerification": false,
   "timeoutMs": 30000,
-  "version": 1,
+  "version": 4,
   "wasmApi": 1,
-  "wasmSha256": "961bbdd735b3188734744f6df79a2e46fda620db3c9b1b11c8925bab06f1d65e",
-  "signature": "ed25519:official-1:OZo8VWgDX/uosJ08YCZk7lBMqUqlyL5s0KjrJHu6SFXalM6YLhTTEXbPXtlgb15x4vzSyN8UjOcbuRb54yrDBA=="
+  "wasmSha256": "0fbc8b7b88cef138e025bdab921ff0c518e990cb5619a1af77d128867d827b92",
+  "signature": "ed25519:official-1:1wql2rYdrbHKWzRQDGwtIjjfNP10IUoaKuqEDM5Mudbijp8xYy7AHKuG+Uw1U/aPZh1yVq5UGjTWJQulmtkEAw=="
 }

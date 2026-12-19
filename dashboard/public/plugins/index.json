@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-19T17:57:40Z",
+  "updatedAt": "2026-12-19T18:51:07Z",
   "entries": [
     {
       "id": "hijala",
@@ -95,10 +95,10 @@
     },
     {
       "id": "azora",
-      "version": 3,
+      "version": 4,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/azora/v3/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/azora/v4/plugin.json"
     },
     {
       "id": "mangasid",
