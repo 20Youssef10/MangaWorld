@@ -1161,12 +1161,16 @@ jobs:
           # pipefail the failing pipeline aborts the step before `$?`/
           # PIPESTATUS could be read.
           status=0
+          # benchmark 1.5: EMULATOR is an error unless suppressed; passed
+          # explicitly here (the manifest runner-arg alone did not reach
+          # the runner under `am instrument` in run 50497467508).
           # Every -e is a NAME/VALUE PAIR: `am` consumes the next two
           # arguments, so the mixed "-e name=value" form made it swallow
           # "additionalTestOutputDir" as a VALUE and then fail with
           # "No instrumentation found for: additionalTestOutputDir".
           timeout 900 adb shell am instrument -w -r \
             -e androidx.benchmark.output.enable true \
+            -e androidx.benchmark.suppressErrors EMULATOR \
             -e additionalTestOutputDir "/sdcard/Android/data/$harness/files" \
             -e class com.exapps.mangaworld.benchmark.ReaderPerfBenchmarks \
             "$harness/androidx.test.runner.AndroidJUnitRunner" | tee instrumentation.log || status=${PIPESTATUS[0]}
@@ -1214,6 +1218,7 @@ jobs:
             | grep -E '^com\.exapps\.mangaworld\.benchmark' | head -n 1 || true)
           status=0
           timeout 900 adb shell am instrument -w -r \
+            -e androidx.benchmark.suppressErrors EMULATOR \
             -e class com.exapps.mangaworld.benchmark.BrowseRequestBudgetTest \
             "$harness/androidx.test.runner.AndroidJUnitRunner" | tee instrumentation-debug.log || status=${PIPESTATUS[0]}
           echo "BENCH_DEBUG_EXIT_CODE=$status" >> "$GITHUB_ENV"
