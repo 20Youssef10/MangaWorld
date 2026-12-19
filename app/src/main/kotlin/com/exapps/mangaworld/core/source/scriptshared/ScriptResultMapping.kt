@@ -33,7 +33,24 @@ internal object ScriptResultMapping {
     const val MAX_DEPTH = 25
     const val MAX_ARRAY = 10_000
     const val MAX_KEY_CHARS = 128
-    const val MAX_ITEMS = 500
+
+    /**
+     * Per-list item cap applied by every list mapper below: manga lists
+     * (search/browse/popular), home sections (featured/latest/trending),
+     * detail chapters + related manga, and chapter pages. Raised
+     * 500 → 4,096 (2026-12-19): live sizing evidence is olympus
+     * `martial-peak` with 3,858 chapters in one detail result (97 pages
+     * at 40/page; the olympus guest merges into 4,096-entry arena lists),
+     * which the old cap silently truncated to the first 500. 4,096 is
+     * still memory-trivial for every list it bounds — chapter/page
+     * entries are a few hundred bytes expanded, so even the worst list
+     * is ~1–2 MB — and total work stays bounded upstream by the result
+     * byte cap (16 MiB guest copy-out), [MAX_ARRAY] and the 200k-node
+     * decode budget. Guests are signed official payloads; this cap is
+     * defence-in-depth. Residual ceiling: a guest list longer than
+     * 4,096 truncates to its first 4,096 entries in guest order.
+     */
+    const val MAX_ITEMS = 4096
     const val MAX_ID = 256
     const val MAX_TITLE = 500
     const val MAX_URL = 2_048

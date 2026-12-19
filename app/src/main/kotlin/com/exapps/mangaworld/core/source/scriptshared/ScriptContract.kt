@@ -105,8 +105,22 @@ object ScriptContract {
      */
     const val MAX_DOCS_PER_CALL = 100
 
-    /** Bridge `fetch` calls per script call (pagination stays far below this). */
-    const val MAX_FETCHES_PER_CALL = 25
+    /**
+     * Bridge `fetch` calls per script call, charged after a successful body
+     * only. Raised 25 → 100 (2026-12-19): live sizing evidence is olympus
+     * `martial-peak`, whose detail chapter list paginates over 97 pages
+     * (3,858 chapters at 40/page) — the old cap cut the guest off at 25
+     * pages and probing guests silently emitted a truncated list. 100
+     * aligns with [MAX_DOCS_PER_CALL] (paginated guests parse one document
+     * per fetched page, so the two quotas now bind together rather than
+     * the fetch cap binding four times earlier). Guests are signed
+     * official payloads, so this quota is defence-in-depth, not the
+     * primary bound: each response stays capped by the manifest's
+     * `maxResponseMb` (coerced to ≤ 50 MiB host-side), cumulative fetched
+     * bytes stay capped by [MAX_CALL_BYTES], and the per-call wall-clock
+     * timeout still bounds total work.
+     */
+    const val MAX_FETCHES_PER_CALL = 100
 
     /** Cumulative fetched bytes per script call across all fetches. */
     const val MAX_CALL_BYTES = 100L * 1024 * 1024

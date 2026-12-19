@@ -243,17 +243,25 @@ class WasmBridgeSessionTest {
     // ─── per-call quotas (charge-after-success semantics) ────────────────────
 
     @Test
-    fun fetchQuotaFiresOn25PlusFirstFetch() {
+    fun fetchQuotaAllowsFortyFetchesAndFiresOn101st() {
         val fetcher = WasmTestSupport.FakeWasmFetcher(
             bodies = mutableMapOf("https://wasm.example/a" to "x".toByteArray())
         )
         val session = WasmTestSupport.session(fetcher = fetcher)
-        repeat(WasmContract.MAX_FETCHES_PER_CALL) {
+        // Regression (2026-12-19): the old cap of 25 truncated guests that
+        // paginate a detail chapter list (olympus martial-peak needs 97
+        // fetches: 3,858 chapters over 97 pages at 40/page). 40 fetches —
+        // past the old cap — must succeed; the cap now aligns with the
+        // 100-document quota and the 101st fetch trips it.
+        repeat(40) {
+            session.fetch("GET", "https://wasm.example/a", null, emptyMap())
+        }
+        repeat(WasmContract.MAX_FETCHES_PER_CALL - 40) {
             session.fetch("GET", "https://wasm.example/a", null, emptyMap())
         }
         expectQuota { session.fetch("GET", "https://wasm.example/a", null, emptyMap()) }
         // Charge happens after the body is in hand (freeze §1.3 order), so
-        // the fetcher DID serve the 26th body before the refusal.
+        // the fetcher DID serve the 101st body before the refusal.
         assertEquals(WasmContract.MAX_FETCHES_PER_CALL + 1, fetcher.seen.size)
     }
 

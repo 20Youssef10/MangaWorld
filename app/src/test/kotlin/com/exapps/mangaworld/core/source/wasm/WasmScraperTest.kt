@@ -8,6 +8,7 @@ import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
 import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
+import com.exapps.mangaworld.core.source.scriptshared.ScriptResultMapping
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.MangaType
 import com.exapps.mangaworld.domain.model.SortBy
@@ -98,6 +99,43 @@ class WasmScraperTest {
         val ctx = ctxOf(call)
         assertEquals("https://wasm.example", ctx.get("baseUrl")?.asText())
         assertEquals("a", ctx.get("slug")?.asText())
+    }
+
+    private fun detailJsonWithChapterCount(count: Int): String {
+        val chapters = (1..count).joinToString(
+            prefix = "[", postfix = "]", separator = ","
+        ) { n ->
+            """{"number":$n,"url":"https://wasm.example/manga/a/$n"}"""
+        }
+        return """{"id":"a","slug":"a","title":"Alpha","chapters":$chapters}"""
+    }
+
+    @Test
+    fun detailChapterListAboveOld500CapSurvivesMapping() = runBlocking {
+        // Regression (2026-12-19): ScriptResultMapping.MAX_ITEMS was 500,
+        // silently truncating long series (olympus martial-peak carries
+        // 3,858 chapters in one guest detail result). A 1,500-chapter
+        // result must map intact — first and last chapter, guest order.
+        val invoker = FakeInvoker { _, _ -> detailJsonWithChapterCount(1500) }
+        val detail = scraper(invoker).getMangaDetail("a").getOrThrow()
+
+        assertEquals(1500, detail.chapters.size)
+        assertEquals(1f, detail.chapters.first().number)
+        assertEquals(1500f, detail.chapters.last().number)
+    }
+
+    @Test
+    fun detailChapterListCapsAtMaxItems() = runBlocking {
+        // Residual ceiling: a guest chapter list longer than MAX_ITEMS
+        // (4,096) truncates to its first MAX_ITEMS entries in guest
+        // order — pinned so the ceiling is a tested contract, not prose.
+        val invoker = FakeInvoker { _, _ ->
+            detailJsonWithChapterCount(ScriptResultMapping.MAX_ITEMS + 1)
+        }
+        val detail = scraper(invoker).getMangaDetail("a").getOrThrow()
+
+        assertEquals(ScriptResultMapping.MAX_ITEMS, detail.chapters.size)
+        assertEquals(ScriptResultMapping.MAX_ITEMS.toFloat(), detail.chapters.last().number)
     }
 
     @Test
