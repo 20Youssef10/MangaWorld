@@ -17,9 +17,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import kotlin.coroutines.CoroutineContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -41,25 +42,12 @@ class BackupMilliChapterTest {
         val settings: SettingsRepository = mockk(relaxed = true)
         every { settings.getAppSettings() } returns flowOf(AppSettings())
         coEvery { settings.getStoredEnabledSources() } returns emptySet()
-        val database: MangaDatabase = mockk(relaxed = true)
-        // Room 2.8.5 withTransaction hands the block to transactionExecutor
-        // and resumes the caller from a nested runBlocking inside that task,
-        // in a context built from suspendingTransactionContext plus
-        // begin/setSuccessful/endTransaction. The Room 2.6-era direct-
-        // executor stub hangs that hand-off under an outer runBlocking
-        // (CI run 50433899417), and a relaxed mock's ThreadLocal is a child
-        // mock — pin every member Room touches: a real async executor
-        // (daemon, so pools cannot block JVM exit), a real ThreadLocal, and
-        // explicit no-op transaction calls.
-        every { database.transactionExecutor } returns
-            java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-                Thread(task).apply { isDaemon = true }
-            }
-        every { database.suspendingTransactionContext } returns ThreadLocal<CoroutineContext>()
-        every { database.beginTransaction() } returns Unit
-        every { database.setTransactionSuccessful() } returns Unit
-        every { database.endTransaction() } returns Unit
-        every { database.inTransaction() } returns false
+        // Real-object database, not a MockK mock: Room 2.8.5 withTransaction
+        // reads the FINAL suspendingTransactionContext getter (RoomDatabase
+        // constructor-initialised ThreadLocal) plus transactionExecutor and
+        // begin/setSuccessful/endTransaction — MockK pinning of those members
+        // still hung CI (50433899417, 50439804592). See FakeMangaDatabase.
+        val database: MangaDatabase = FakeMangaDatabase()
         return LocalBackupManager(
             context = mockk(relaxed = true),
             database = database,
@@ -92,17 +80,8 @@ class BackupMilliChapterTest {
         every { resolver.openInputStream(any()) } answers { ByteArrayInputStream(bytes) }
         val context: Context = mockk(relaxed = true)
         every { context.contentResolver } returns resolver
-        val database: MangaDatabase = mockk(relaxed = true)
-        // Room 2.8.5 withTransaction pinning — see newManager().
-        every { database.transactionExecutor } returns
-            java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-                Thread(task).apply { isDaemon = true }
-            }
-        every { database.suspendingTransactionContext } returns ThreadLocal<CoroutineContext>()
-        every { database.beginTransaction() } returns Unit
-        every { database.setTransactionSuccessful() } returns Unit
-        every { database.endTransaction() } returns Unit
-        every { database.inTransaction() } returns false
+        // Real-object database — see newManager()/FakeMangaDatabase.
+        val database: MangaDatabase = FakeMangaDatabase()
         val manager = LocalBackupManager(
             context = context,
             database = database,
@@ -120,7 +99,17 @@ class BackupMilliChapterTest {
             downloadTaskDao = mockk<DownloadTaskDao>(relaxed = true),
             pluginStore = mockk(relaxed = true)
         )
-        Triple(manager.importFrom(mockk<Uri>(relaxed = true)), readChapterDao, progressDao)
+        // Entry-point hardening alongside FakeMangaDatabase: Room 2.8.5
+        // resumes the withTransaction caller from its executor thread via
+        // the caller's dispatcher. Running importFrom on Dispatchers.Default
+        // (awaited from runBlocking) keeps that resume off the outer
+        // runBlocking event loop entirely, so the hand-off cannot deadlock
+        // against it (CI 50433899417 / 50439804592 hung here even with the
+        // executor/ThreadLocal members pinned through MockK).
+        val result = async(Dispatchers.Default) {
+            manager.importFrom(mockk<Uri>(relaxed = true))
+        }.await()
+        Triple(result, readChapterDao, progressDao)
     }
 
     // ---- Parser precedence: milli wins, float-only converts ----

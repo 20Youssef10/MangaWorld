@@ -18,9 +18,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import kotlin.coroutines.CoroutineContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -34,9 +35,10 @@ import java.io.ByteArrayInputStream
  * no SIZE (relaxed query returns no row/cursor, so the size fast-path reads
  * -1) — exactly the cloud-SAF case that used to fall through to an
  * unbounded readText(). Room 2.8.5's withTransaction runs its block on
- * transactionExecutor and resumes the caller from there — the database
- * mock pins every member that path touches (async executor, real
- * ThreadLocal, explicit transaction calls); see the stub site below.
+ * transactionExecutor and resumes the caller from there — the harness
+ * uses the real-object FakeMangaDatabase (see that file) and runs
+ * importFrom on Dispatchers.Default so Room's resume never targets the
+ * outer runBlocking event loop.
  */
 class LocalBackupManagerImportTest {
 
@@ -67,25 +69,10 @@ class LocalBackupManagerImportTest {
         val context: Context = mockk(relaxed = true)
         every { context.contentResolver } returns resolver
 
-        val database: MangaDatabase = mockk(relaxed = true)
-        // Room 2.8.5 withTransaction hands the block to transactionExecutor
-        // and resumes the caller from a nested runBlocking inside that task,
-        // in a context built from suspendingTransactionContext plus
-        // begin/setSuccessful/endTransaction. The Room 2.6-era direct-
-        // executor stub hangs that hand-off under an outer runBlocking
-        // (CI run 50433899417), and a relaxed mock's ThreadLocal is a child
-        // mock — pin every member Room touches: a real async executor
-        // (daemon, so pools cannot block JVM exit), a real ThreadLocal, and
-        // explicit no-op transaction calls.
-        every { database.transactionExecutor } returns
-            java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-                Thread(task).apply { isDaemon = true }
-            }
-        every { database.suspendingTransactionContext } returns ThreadLocal<CoroutineContext>()
-        every { database.beginTransaction() } returns Unit
-        every { database.setTransactionSuccessful() } returns Unit
-        every { database.endTransaction() } returns Unit
-        every { database.inTransaction() } returns false
+        // Real-object database, not a MockK mock — see FakeMangaDatabase
+        // (MockK pinning of Room 2.8.5's transaction members still hung CI
+        // runs 50433899417/50439804592 at the first withTransaction test).
+        val database: MangaDatabase = FakeMangaDatabase()
 
         val manager = LocalBackupManager(
             context = context,
@@ -104,7 +91,15 @@ class LocalBackupManagerImportTest {
             downloadTaskDao = mockk(relaxed = true),
             pluginStore = mockk(relaxed = true)
         )
-        Harness(manager.importFrom(mockk<Uri>(relaxed = true)), settings, favoriteDao)
+        // Entry-point hardening alongside FakeMangaDatabase: Room 2.8.5
+        // resumes the withTransaction caller from its executor thread via
+        // the caller's dispatcher. Running importFrom on Dispatchers.Default
+        // (awaited from runBlocking) keeps that resume off the outer
+        // runBlocking event loop entirely.
+        val result = async(Dispatchers.Default) {
+            manager.importFrom(mockk<Uri>(relaxed = true))
+        }.await()
+        Harness(result, settings, favoriteDao)
     }
 
     private fun fixtureJson(includeSecurityKeys: Boolean): String {
@@ -266,7 +261,7 @@ class LocalBackupManagerImportTest {
         coEvery { favoriteDao.getAllLibraryEntries() } returns emptyList()
         val manager = LocalBackupManager(
             context = mockk(relaxed = true),
-            database = mockk(relaxed = true),
+            database = FakeMangaDatabase(),
             favoriteDao = favoriteDao,
             historyDao = mockk(relaxed = true),
             readChapterDao = mockk(relaxed = true),

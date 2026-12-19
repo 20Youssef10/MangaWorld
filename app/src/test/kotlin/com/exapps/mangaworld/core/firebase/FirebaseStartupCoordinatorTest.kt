@@ -3,6 +3,7 @@ package com.exapps.mangaworld.core.firebase
 import android.content.Context
 import android.content.SharedPreferences
 import com.exapps.mangaworld.core.data.CacheManager
+import com.exapps.mangaworld.core.data.FakeMangaDatabase
 import com.exapps.mangaworld.core.data.ReadingGoalsStore
 import com.exapps.mangaworld.core.data.BookmarkManager
 import com.exapps.mangaworld.core.data.CollectionManager
@@ -35,7 +36,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import kotlin.coroutines.CoroutineContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -131,27 +131,13 @@ class FirebaseStartupCoordinatorTest {
 
         val prefs = appPreferences
         val downloadTaskDao = mockk<DownloadTaskDao>(relaxed = true)
-        // Room 2.8.5 withTransaction hands the block to transactionExecutor
-        // and resumes the caller from a nested runBlocking inside that task,
-        // in a context built from suspendingTransactionContext plus
-        // begin/setSuccessful/endTransaction. The Room 2.6-era direct-
-        // executor stub hangs that hand-off under an outer runBlocking
-        // (CI run 50433899417), and a relaxed mock's ThreadLocal is a child
-        // mock — pin every member Room touches: a real async executor
-        // (daemon, so pools cannot block JVM exit), a real ThreadLocal, and
-        // explicit no-op transaction calls. The async executor resumes on a
-        // worker thread, so tests pump via pumpUntilIdle() below instead of
-        // relying on advanceUntilIdle() alone.
-        val database = mockk<MangaDatabase>(relaxed = true)
-        every { database.transactionExecutor } returns
-            java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-                Thread(task).apply { isDaemon = true }
-            }
-        every { database.suspendingTransactionContext } returns ThreadLocal<CoroutineContext>()
-        every { database.beginTransaction() } returns Unit
-        every { database.setTransactionSuccessful() } returns Unit
-        every { database.endTransaction() } returns Unit
-        every { database.inTransaction() } returns false
+        // Real-object database, not a MockK mock — see FakeMangaDatabase
+        // (MockK pinning of Room 2.8.5's transaction members still hung CI
+        // runs 50433899417/50439804592 at the first withTransaction test).
+        // The fake's executor still resumes the wipe coroutine from a worker
+        // thread, so tests pump via pumpUntilIdle() below instead of relying
+        // on advanceUntilIdle() alone.
+        val database: MangaDatabase = FakeMangaDatabase()
 
         val suggestionsManager = mockk<SuggestionsManager>(relaxed = true)
         val communityWriteOutbox = mockk<CommunityWriteOutbox>(relaxed = true)

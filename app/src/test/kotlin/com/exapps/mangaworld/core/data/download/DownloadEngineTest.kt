@@ -1,6 +1,7 @@
 package com.exapps.mangaworld.core.data.download
 
 import android.app.Application
+import com.exapps.mangaworld.core.data.FakeMangaDatabase
 import com.exapps.mangaworld.core.data.local.MangaDatabase
 import com.exapps.mangaworld.core.data.local.dao.DownloadBatchDao
 import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
@@ -16,12 +17,12 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
-import kotlin.coroutines.CoroutineContext
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -535,25 +536,14 @@ class DownloadEngineTest {
         mangaRepository = mockk(relaxed = true)
         coEvery { mangaRepository.getChapterPages(any(), any()) } returns Result.success(emptyList())
 
-        // Room 2.8.5 withTransaction hands the block to transactionExecutor
-        // and resumes the caller from a nested runBlocking inside that task,
-        // in a context built from suspendingTransactionContext plus
-        // begin/setSuccessful/endTransaction. The Room 2.6-era direct-
-        // executor stub hangs that hand-off under an outer runBlocking
-        // (CI run 50433899417), and a relaxed mock's ThreadLocal is a child
-        // mock — pin every member Room touches: a real async executor
-        // (daemon, so pools cannot block JVM exit), a real ThreadLocal, and
-        // explicit no-op transaction calls.
-        val database = mockk<MangaDatabase>(relaxed = true)
-        every { database.transactionExecutor } returns
-            java.util.concurrent.Executors.newSingleThreadExecutor { task ->
-                Thread(task).apply { isDaemon = true }
-            }
-        every { database.suspendingTransactionContext } returns ThreadLocal<CoroutineContext>()
-        every { database.beginTransaction() } returns Unit
-        every { database.setTransactionSuccessful() } returns Unit
-        every { database.endTransaction() } returns Unit
-        every { database.inTransaction() } returns false
+        // Real-object database, not a MockK mock — see FakeMangaDatabase
+        // (MockK pinning of Room 2.8.5's transaction members still hung CI
+        // runs 50433899417/50439804592 at the first withTransaction test).
+        // Entry-point hardening alongside it: tests run under
+        // runBlocking(Dispatchers.Default) so Room's executor-thread resume
+        // of the withTransaction caller never targets an outer runBlocking
+        // event loop.
+        val database: MangaDatabase = FakeMangaDatabase()
 
         manager = DownloadQueueManager(
             app = app,
@@ -704,7 +694,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `batch GC deletes only notified rows past the cutoff`() = runBlocking {
+    fun `batch GC deletes only notified rows past the cutoff`() = runBlocking(Dispatchers.Default) {
         val now = System.currentTimeMillis()
         batchDao.upsert(DownloadBatchEntity(
             id = "old-notified", mangaId = "azora_solo", mangaTitle = "Solo",
@@ -738,7 +728,7 @@ class DownloadEngineTest {
     // never be admitted.
 
     @Test
-    fun `enqueueAndRun rejects empty page lists`() = runBlocking {
+    fun `enqueueAndRun rejects empty page lists`() = runBlocking(Dispatchers.Default) {
         val enqueued = manager.enqueueAndRun(
             taskId = "t1", mangaId = "azora_solo", mangaTitle = "Solo",
             chapterUrl = "https://x.com/solo/12", chapterTitle = "Ch 12",
@@ -749,7 +739,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `enqueueAndRun rejects a chapter that is already on disk`() = runBlocking {
+    fun `enqueueAndRun rejects a chapter that is already on disk`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         completedChapterDir("azora_solo", url, listOf("1.jpg"))
         val enqueued = manager.enqueueAndRun(
@@ -762,7 +752,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `enqueueAndRun rejects a second request for a pending chapter`() = runBlocking {
+    fun `enqueueAndRun rejects a second request for a pending chapter`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         taskDao.upsert(task(id = "t1", chapterUrl = url, status = "queued"))
         assertEquals("t1", manager.pendingTaskId("azora_solo", url))
@@ -777,7 +767,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `enqueueAndRun racing duplicates admit exactly one durable row`() = runBlocking {
+    fun `enqueueAndRun racing duplicates admit exactly one durable row`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         val pages = listOf(ChapterPage(0, "https://cdn.x.com/p1.jpg"))
         // Both callers race check-then-insert. queueMutex must serialize
@@ -803,7 +793,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `enqueueBatch with nothing new enqueues zero and creates no batch`() = runBlocking {
+    fun `enqueueBatch with nothing new enqueues zero and creates no batch`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         completedChapterDir("azora_solo", url, listOf("1.jpg"))
         val n = manager.enqueueBatch(
@@ -822,7 +812,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `clearCompleted honors the notified-only predicate`() = runBlocking {
+    fun `clearCompleted honors the notified-only predicate`() = runBlocking(Dispatchers.Default) {
         // Single-task terminal rows clear when: completed → always;
         // failed/cancelled → only after the failure was notified.
         taskDao.upsert(task(id = "c1", chapterUrl = "https://x.com/a", status = "completed"))
@@ -844,7 +834,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `clearCompleted keeps batch rows until the batch is notified`() = runBlocking {
+    fun `clearCompleted keeps batch rows until the batch is notified`() = runBlocking(Dispatchers.Default) {
         val batchId = "batch_1"
         batchDao.upsert(
             DownloadBatchEntity(
@@ -868,7 +858,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `dismissTasks deletes only terminal rows`() = runBlocking {
+    fun `dismissTasks deletes only terminal rows`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "q1", chapterUrl = "https://x.com/a", status = "queued"))
         taskDao.upsert(task(id = "r1", chapterUrl = "https://x.com/b", status = "running"))
         taskDao.upsert(task(id = "c1", chapterUrl = "https://x.com/c", status = "completed"))
@@ -885,7 +875,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `dismissTasks with empty list is a no-op`() = runBlocking {
+    fun `dismissTasks with empty list is a no-op`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "c1", chapterUrl = "https://x.com/a", status = "completed"))
         manager.dismissTasks(emptyList())
         assertNotNull(taskDao.getById("c1"))
@@ -898,7 +888,7 @@ class DownloadEngineTest {
     // dir reads as absent, not torn).
 
     @Test
-    fun `delete chapter dir hides pages immediately and updates the count`() = runBlocking {
+    fun `delete chapter dir hides pages immediately and updates the count`() = runBlocking(Dispatchers.Default) {
         val url12 = "https://x.com/solo/12"
         val url13 = "https://x.com/solo/13"
         completedChapterDir("azora_solo", url12, listOf("1.jpg", "2.jpg"))
@@ -924,7 +914,7 @@ class DownloadEngineTest {
     // the plain-mangaId root and the title root too — deleting only the
     // canonical dir let dual-read resurrect the chapter on next read.
     @Test
-    fun `delete chapter dir removes legacy plain and title root copies`() = runBlocking {
+    fun `delete chapter dir removes legacy plain and title root copies`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         completedChapterDir("azora_solo", url, listOf("1.jpg"))
         val plainCopy = File(downloadsRoot(), "azora_solo/12").apply {
@@ -950,7 +940,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `delete chapter dir for an absent chapter is a harmless no-op`() = runBlocking {
+    fun `delete chapter dir for an absent chapter is a harmless no-op`() = runBlocking(Dispatchers.Default) {
         manager.deleteDownloadedChapterDir("azora_solo", "https://x.com/solo/99")
         assertEquals(0, manager.countDownloadedChapters("azora_solo"))
     }
@@ -958,7 +948,7 @@ class DownloadEngineTest {
     // ─── Orphan recovery: filesystem ⇄ database reconciliation ────────────
 
     @Test
-    fun `syncFileSystemWithDatabase restores rows for orphaned manga dirs`() = runBlocking {
+    fun `syncFileSystemWithDatabase restores rows for orphaned manga dirs`() = runBlocking(Dispatchers.Default) {
         val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         completedChapterDir("azora_solo", "https://x.com/solo/13", listOf("1.jpg", "2.jpg"))
@@ -975,7 +965,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `syncFileSystemWithDatabase is idempotent and skips malformed metadata`() = runBlocking {
+    fun `syncFileSystemWithDatabase is idempotent and skips malformed metadata`() = runBlocking(Dispatchers.Default) {
         val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         writeMetadata(mangaDir, "azora_solo")
@@ -996,7 +986,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `syncFileSystemWithDatabase rejects oversized metadata files`() = runBlocking {
+    fun `syncFileSystemWithDatabase rejects oversized metadata files`() = runBlocking(Dispatchers.Default) {
         // F-L1: a planted metadata.json past the 1 MiB cap is skipped
         // (length pre-check / capped stream), never read whole.
         val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
@@ -1010,7 +1000,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `syncFileSystemWithDatabase never overwrites existing rows`() = runBlocking {
+    fun `syncFileSystemWithDatabase never overwrites existing rows`() = runBlocking(Dispatchers.Default) {
         val mangaDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         writeMetadata(mangaDir, "azora_solo")
@@ -1024,7 +1014,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `syncFileSystemWithDatabase skips pending-delete dirs`() = runBlocking {
+    fun `syncFileSystemWithDatabase skips pending-delete dirs`() = runBlocking(Dispatchers.Default) {
         // A coordinator-captured pre-wipe dir awaiting boot-lane deletion
         // must not resurrect this session; a non-pending orphan still does.
         val pendingDir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
@@ -1052,7 +1042,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `countDownloadedChapters unions canonical and legacy dirs`() = runBlocking {
+    fun `countDownloadedChapters unions canonical and legacy dirs`() = runBlocking(Dispatchers.Default) {
         // Canonical chapter.
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         // Legacy title-based dir (pre-migration) with its own chapter.
@@ -1069,7 +1059,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `getDownloadedChapterDir resolves the legacy title fallback`() = runBlocking {
+    fun `getDownloadedChapterDir resolves the legacy title fallback`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         val legacyChapter = File(File(downloadsRoot(), "Solo Leveling"), "12")
         legacyChapter.mkdirs()
@@ -1088,7 +1078,7 @@ class DownloadEngineTest {
     private val coverUrl = "https://cdn.x.com/cover.jpg"
 
     @Test
-    fun `saveCoverAndMetadata writes a real image cover and metadata`() = runBlocking {
+    fun `saveCoverAndMetadata writes a real image cover and metadata`() = runBlocking(Dispatchers.Default) {
         httpResponses[coverUrl] = 200 to jpegBytes
         val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
@@ -1121,7 +1111,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `poisoned cover self heals on the next save`() = runBlocking {
+    fun `poisoned cover self heals on the next save`() = runBlocking(Dispatchers.Default) {
         httpResponses[coverUrl] = 200 to jpegBytes
         val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         dir.mkdirs()
@@ -1136,7 +1126,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `failed cover leaves no part file and still writes metadata`() = runBlocking {
+    fun `failed cover leaves no part file and still writes metadata`() = runBlocking(Dispatchers.Default) {
         httpResponses[coverUrl] = 404 to htmlBytes
         val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         val metadata = mangaRow().copy(coverUrl = coverUrl, downloadedChapters = 0)
@@ -1152,7 +1142,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `blank cover URL writes only metadata`() = runBlocking {
+    fun `blank cover URL writes only metadata`() = runBlocking(Dispatchers.Default) {
         val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
         val metadata = mangaRow().copy(coverUrl = "", downloadedChapters = 0)
         mangaDao.upsert(metadata)
@@ -1169,7 +1159,7 @@ class DownloadEngineTest {
     // now, so the re-schedule is asserted too.
 
     @Test
-    fun `recoverOrphanTasks resets stranded running rows to queued first`() = runBlocking {
+    fun `recoverOrphanTasks resets stranded running rows to queued first`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "r1", chapterUrl = "https://x.com/a", status = "running"))
         taskDao.upsert(task(id = "q1", chapterUrl = "https://x.com/b", status = "queued"))
         taskDao.upsert(task(id = "c1", chapterUrl = "https://x.com/c", status = "completed"))
@@ -1190,7 +1180,7 @@ class DownloadEngineTest {
     // rest on a verified foundation. They fail if the fake drifts from Daos.kt.
 
     @Test
-    fun `fake dao claim is single owner and only from queued`() = runBlocking {
+    fun `fake dao claim is single owner and only from queued`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "t1", status = "queued"))
         assertEquals(1, taskDao.claimRunningIfQueued("t1", 5, 1L))
         assertEquals(0, taskDao.claimRunningIfQueued("t1", 5, 2L)) // second claimant loses
@@ -1204,7 +1194,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `fake dao active guards reject terminal rows`() = runBlocking {
+    fun `fake dao active guards reject terminal rows`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "c1", status = "completed"))
         assertEquals(0, taskDao.updateStateIfActive("c1", "running", 0.5f, 1, 2, 1L, null))
         assertEquals(0, taskDao.updateFailureStateIfActive("c1", "failed", 1, "download_error", 1L))
@@ -1219,14 +1209,14 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `fake dao markFailureNotified is once only`() = runBlocking {
+    fun `fake dao markFailureNotified is once only`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "f1", status = "failed"))
         assertEquals(1, taskDao.markFailureNotified("f1"))
         assertEquals(0, taskDao.markFailureNotified("f1"))
     }
 
     @Test
-    fun `batch claim notifies exactly once when the total is reached`() = runBlocking {        batchDao.upsert(
+    fun `batch claim notifies exactly once when the total is reached`() = runBlocking(Dispatchers.Default) {        batchDao.upsert(
             DownloadBatchEntity(
                 id = "b1", mangaId = "azora_solo", mangaTitle = "Solo",
                 totalChapters = 2, completedChapters = 1, failedChapters = 1
@@ -1249,7 +1239,7 @@ class DownloadEngineTest {
     // against the REAL DownloadQueueManager with a recording scheduler.
 
     @Test
-    fun `enqueueAndRun persists the row, the metadata and schedules the chapter`() = runBlocking {
+    fun `enqueueAndRun persists the row, the metadata and schedules the chapter`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         val enqueued = manager.enqueueAndRun(
             taskId = "t1", mangaId = "azora_solo", mangaTitle = "Solo",
@@ -1273,7 +1263,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `enqueueBatch persists the batch, its tasks and one ordered chain`() = runBlocking {
+    fun `enqueueBatch persists the batch, its tasks and one ordered chain`() = runBlocking(Dispatchers.Default) {
         val n = manager.enqueueBatch(
             mangaId = "azora_solo", mangaTitle = "Solo", mangaSlug = "solo",
             sourceId = "azora",
@@ -1318,7 +1308,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `retryTask re-queues the task and schedules a standalone retry chain`() = runBlocking {
+    fun `retryTask re-queues the task and schedules a standalone retry chain`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "failed"))
         taskDao.upsert(task(id = "t2", chapterUrl = "https://x.com/solo/13", status = "failed"))
 
@@ -1337,7 +1327,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `pauseTask parks the task, cancels the work and re-queues the rest`() = runBlocking {
+    fun `pauseTask parks the task, cancels the work and re-queues the rest`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "running"))
         taskDao.upsert(task(id = "t2", chapterUrl = "https://x.com/solo/13", status = "queued"))
 
@@ -1354,7 +1344,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `resumeTask re-queues a paused task and schedules it again`() = runBlocking {
+    fun `resumeTask re-queues a paused task and schedules it again`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "paused"))
 
         manager.resumeTask("t1")
@@ -1364,7 +1354,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `cancelTask cancels the row, the work and the chapter directory`() = runBlocking {
+    fun `cancelTask cancels the row, the work and the chapter directory`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         completedChapterDir("azora_solo", url, listOf("1.jpg"))
         taskDao.upsert(task(id = "t1", chapterUrl = url, status = "queued"))
@@ -1380,7 +1370,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `deleteDownloadedManga tears down files, rows and scheduled work`() = runBlocking {
+    fun `deleteDownloadedManga tears down files, rows and scheduled work`() = runBlocking(Dispatchers.Default) {
         completedChapterDir("azora_solo", "https://x.com/solo/12", listOf("1.jpg"))
         taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "completed"))
         batchDao.upsert(
@@ -1402,7 +1392,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `reconcileBatchCompletion publishes exactly one terminal summary`() = runBlocking {
+    fun `reconcileBatchCompletion publishes exactly one terminal summary`() = runBlocking(Dispatchers.Default) {
         val batchId = "b1"
         batchDao.upsert(
             DownloadBatchEntity(
@@ -1428,7 +1418,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `reconcileBatchCompletion stays silent while the batch is not terminal`() = runBlocking {
+    fun `reconcileBatchCompletion stays silent while the batch is not terminal`() = runBlocking(Dispatchers.Default) {
         val batchId = "b1"
         batchDao.upsert(
             DownloadBatchEntity(
@@ -1446,7 +1436,7 @@ class DownloadEngineTest {
     // ─── DL fix round: H-4 GC stranding, H-3 stale snapshots, M-5 token ────
 
     @Test
-    fun `clearCompleted clears terminal tasks whose batch row was GC deleted`() = runBlocking {
+    fun `clearCompleted clears terminal tasks whose batch row was GC deleted`() = runBlocking(Dispatchers.Default) {
         // Rows stranded by the pre-fix GC: batch parent gone, children remain.
         taskDao.upsert(task(id = "c1", chapterUrl = "https://x.com/a", status = "completed", batchId = "gc_gone"))
         taskDao.upsert(task(id = "f1", chapterUrl = "https://x.com/b", status = "failed", batchId = "gc_gone_2"))
@@ -1460,7 +1450,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `batch GC removes terminal child tasks in the same transaction`() = runBlocking {
+    fun `batch GC removes terminal child tasks in the same transaction`() = runBlocking(Dispatchers.Default) {
         val now = System.currentTimeMillis()
         val oldBatch = "gc_batch"
         batchDao.upsert(
@@ -1494,7 +1484,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `retryTask honours a cancel that lands during page resolution`() = runBlocking {
+    fun `retryTask honours a cancel that lands during page resolution`() = runBlocking(Dispatchers.Default) {
         val url = "https://x.com/solo/12"
         taskDao.upsert(task(id = "t1", chapterUrl = url, status = "failed"))
         // A partial file on disk must survive: the wipe is gated on the
@@ -1520,7 +1510,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `a second retry after the first re-queued is a no-op`() = runBlocking {
+    fun `a second retry after the first re-queued is a no-op`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "failed"))
 
         manager.retryTask("t1")
@@ -1536,7 +1526,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `failed batch rows persist the stable token verbatim`() = runBlocking {
+    fun `failed batch rows persist the stable token verbatim`() = runBlocking(Dispatchers.Default) {
         // M-5 producer-side regression: the value reaching the DAO must be
         // the language-neutral token, never a localised string.
         val n = manager.enqueueBatch(
@@ -1559,7 +1549,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `enqueueBatch stamps createdAt in chapter order for deterministic requeue`() = runBlocking {
+    fun `enqueueBatch stamps createdAt in chapter order for deterministic requeue`() = runBlocking(Dispatchers.Default) {
         val urls = listOf("https://x.com/solo/12", "https://x.com/solo/13", "https://x.com/solo/14")
         manager.enqueueBatch(
             mangaId = "azora_solo", mangaTitle = "Solo", mangaSlug = "solo",
@@ -1580,7 +1570,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `pauseTask can park a queued chapter`() = runBlocking {
+    fun `pauseTask can park a queued chapter`() = runBlocking(Dispatchers.Default) {
         taskDao.upsert(task(id = "t1", chapterUrl = "https://x.com/solo/12", status = "queued"))
         taskDao.upsert(task(id = "t2", chapterUrl = "https://x.com/solo/13", status = "queued"))
 
@@ -1593,7 +1583,7 @@ class DownloadEngineTest {
     }
 
     @Test
-    fun `deleteAllDownloads and hasDownloadData span all download tables`() = runBlocking {
+    fun `deleteAllDownloads and hasDownloadData span all download tables`() = runBlocking(Dispatchers.Default) {
         assertFalse(taskDao.hasDownloadData())
 
         batchDao.upsert(
