@@ -4,16 +4,17 @@
     "starz.starzmanga.com",
     "starzmanga.org",
     "starz.starzmanga.org",
-    "tempmanhwa.starzmanga.org"
+    "tempmanhwa.starzmanga.org",
+    "starzmanga.net"
   ],
-  "baseUrl": "https://starzmanga.com",
+  "baseUrl": "https://starzmanga.org",
   "config": {},
   "enabledByDefault": true,
   "engine": "wasm",
   "engineApi": 1,
   "id": "starz",
-  "issuedAt": "2026-12-11T00:00:00Z",
-  "logo": "starz/v1/logo.png",
+  "issuedAt": "2026-12-19T17:17:41Z",
+  "logo": "starz/v4/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -23,8 +24,8 @@
   "requiresPermission": false,
   "requiresVerification": true,
   "timeoutMs": 30000,
-  "version": 1,
+  "version": 4,
   "wasmApi": 1,
-  "wasmSha256": "3a403db4d97aa652c8c359eec9a6b218f0d837daf32ba15c8fb2aad48043b6f3",
-  "signature": "ed25519:official-1:YKFBXOpP5g3HLpjaeJum+XIBTbOd2a7vPLzgKKpGF4SRA98n/V0+DJEGaCnnkJ2kU+Ixzsd1Ll43mStjpBgMCQ=="
+  "wasmSha256": "4a80b82bdb843b9529f3be36bdbf585006485ab5f85b98e0b9eca2389cec27b5",
+  "signature": "ed25519:official-1:o6b7lmBwDZ3aQLU0cwB6t3kdOAaY2A4u3PcJzLNz45iI2Fy2b8GjLd26OCQea7yV7hElIQYrkXeVixVQ7KWcCg=="
 }
