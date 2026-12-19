@@ -208,8 +208,9 @@ class MangaSidWasmTest {
 
         assertEquals(unlocked, actual.map { it.url })
         // The guest must POST the island unlock fields; proof is a 64-char
-        // lowercase-hex SHA-256 (its value is pinned by the live 2026-12-12
-        // capture, not re-derived here — the fixture token is dated).
+        // lowercase-hex SHA-256 re-derived independently below from the
+        // live-rotated bundle prefix (re-captured 2026-12-19: the old
+        // prefix now 403s) and the fixture's sent token/chapterId.
         val post = fetcher.seen.single { it.method == "POST" && it.url == unlockUrl }
         val sent = String(post.body!!, Charsets.UTF_8)
         assertTrue(sent.contains("\"chapterId\":332440"))
@@ -218,6 +219,16 @@ class MangaSidWasmTest {
         assertTrue(sent.contains("\"token\":\""))
         val proof = Regex("\"proof\":\"([0-9a-f]{64})\"").find(sent)?.groupValues?.get(1)
         assertTrue("proof missing or not 64-hex", proof != null)
+        val sentToken = Regex("\"token\":\"([^\"]+)\"").find(sent)?.groupValues?.get(1)
+        assertTrue("token missing from unlock POST", sentToken != null)
+        val expectedProof = sha256Hex(
+            "8619fa8765cbc834b1ddf001c8557fd27ae41d3e7742472d|$sentToken|332440"
+                .toByteArray(Charsets.UTF_8)
+        )
+        assertEquals(
+            "proof must pin the rotated 2026-12-19 bundle prefix",
+            expectedProof, proof
+        )
     }
 
     @Test
