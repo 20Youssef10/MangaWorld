@@ -102,8 +102,15 @@ fn collect_chapters(doc: i32, chapters: &mut Chapters) -> (usize, usize) {
         if i >= hrefs.len() {
             continue;
         }
-        raw += 1;
         let href = hrefs.get_str(i);
+        // Locked/paid card (live fareeqx.com 2026-12-19): the buy-modal
+        // anchor is href="#" (host absolutises it to "<series-url>#"),
+        // which would otherwise emit the series page itself as a bogus
+        // chapter URL. Skip fragment-only hrefs entirely.
+        if href == "#" || href.ends_with('#') {
+            continue;
+        }
+        raw += 1;
         if chapters.has_url(href) {
             continue;
         }

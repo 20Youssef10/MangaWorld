@@ -1,6 +1,8 @@
 // Manga-grid parsing shared by search/browse (the builtin's
 // `parseMangaGrid`): the `.listupd .bsx` branch first; only when it yields
-// nothing, the home-box branch merged with the series-list branch.
+// nothing, the home-box branch merged with the series-list branch; when
+// those also yield nothing, the `.tx-card` search-results branch (live
+// fareeqx.com 2026-12-19 — /search renders tx-cards, not bsx/box markup).
 // Per-card fields come from doc-wide parallel lists aligned by index
 // (see README.md "Alignment" — the host select surface has no scoping).
 
@@ -310,5 +312,53 @@ pub(crate) fn parse_grid(doc: i32) -> GridItems {
             "",
         );
     }
-    dedup_by_url(&merged)
+    let merged = dedup_by_url(&merged);
+    if merged.len() > 0 {
+        return merged;
+    }
+
+    // ── Branch C: tx-card search results (live fareeqx.com 2026-12-19,
+    // keyword=one: 24 cards, server-rendered). /search now renders
+    // `.tx-grid` cards — the anchor ITSELF is the card (href="#{series}",
+    // .tx-card-poster img, .tx-card-title h3, .tx-type span, .tx-badge
+    // chapter-count) — so branches A/B find nothing and search returned
+    // [] while browse (/series, still .listupd .bsx) kept working. The
+    // .tx-badge count is deliberately not mapped (branch A leaves
+    // latestChapter empty too); status is absent from the card.
+    let tx_links = select_attr(doc, "a.tx-card[href*='/series/']", "href");
+    let tx_titles = select_text(doc, "a.tx-card .tx-card-title");
+    let tx_srcs = select_attr(doc, "a.tx-card .tx-card-poster img", "src");
+    let tx_alts = select_attr(doc, "a.tx-card .tx-card-poster img", "alt");
+    let tx_types = select_text(doc, "a.tx-card .tx-type");
+    let mut tx = GridItems::new(tx_links.len());
+    for i in 0..tx_links.len() {
+        let href = tx_links.get_str(i);
+        let slug = slug_after_series(href);
+        if slug.is_empty() {
+            continue;
+        }
+        let (title_raw, from_alt) = if i < tx_titles.len() {
+            (tx_titles.get_str(i), false)
+        } else if i < tx_alts.len() {
+            (tx_alts.get_str(i), true)
+        } else {
+            continue;
+        };
+        let title = clean_text(title_raw);
+        if from_alt && title.is_empty() {
+            continue;
+        }
+        let cover = if i < tx_srcs.len() {
+            encode_for_url(replace_all(tx_srcs.get_str(i), "thumbnail_", ""))
+        } else {
+            ""
+        };
+        let type_ = if i < tx_types.len() {
+            clean_text(tx_types.get_str(i))
+        } else {
+            ""
+        };
+        tx.push(slug, title, cover, href, "", type_, "");
+    }
+    dedup_by_url(&tx)
 }

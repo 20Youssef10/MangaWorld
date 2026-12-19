@@ -120,8 +120,19 @@ confine out every cover/page/chapter URL. The base URL stays
 - **`isPaid` not ported:** locked chapter cards (`.fa-lock`) have no
   field in the frozen result validator (`ScriptResultMapping.mapChapter`
   never sets it), so the lock badge cannot cross on either sandboxed
-  engine. The live detail fixtures contain no locked cards (verified
-  2026-12-11); parity tests are unaffected.
+  engine. The 2026-12-11 live detail fixtures contain no locked cards;
+  the 2026-12-19 fareeqx.com capture does (chapter 36: `href="#"` +
+  buy-modal trigger) — `collect_chapters` now skips fragment-only
+  hrefs instead of emitting the absolutised series URL as a chapter
+  (pinned by `OlympusWasmTest.detailSkipsLockedHashChapter`).
+- **Search results markup (2026-12-19):** `/search` now renders
+  `.tx-grid` cards (`a.tx-card` — poster img, `.tx-card-title`,
+  `.tx-type`, `.tx-badge` chapter count), which neither the
+  `.listupd .bsx` branch nor the home-box branch matches, so search
+  silently returned `[]` while browse (`/series`, still bsx) worked.
+  `parse_grid` Branch C reads tx-cards when A/B yield nothing
+  (pinned by `OlympusWasmTest.searchTxGridParity`); the badge count
+  is not mapped (Branch A leaves `latestChapter` empty too).
 - **Chapter-count truncation (host):** the shared validator emits at
   most 500 chapters; the guest merges up to 4,096 rows (then traps
   rather than truncating silently) but the host keeps the first 500 of
