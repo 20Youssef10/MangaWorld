@@ -17,12 +17,40 @@ plugins {
 // KSP outputs must not be cache-skipped: room.schemaLocation is an
 // out-of-build-dir sidecar, so a FROM-CACHE hit restores classes but never
 // regenerates schemas (proven by empty room-schemas artifacts on CI).
-tasks.withType<com.google.devtools.ksp.gradle.KspTask>().configureEach {
-    outputs.cacheIf { false }
+// Name-based (not class-based): KSP 2.3 removed the KspTask type this
+// used to reference; task names (ksp<Variant>Kotlin) are stable across
+// KSP1/KSP2, and the class-name check covers any renamed task type.
+tasks.configureEach {
+    if (name.startsWith("ksp") || javaClass.name.contains("Ksp")) {
+        outputs.cacheIf { false }
+    }
 }
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
     arg("room.incremental", "true")
+}
+
+// Kotlin 2.5.0 emits metadata v2.5.0, but the Hilt processor classpath
+// resolves kotlin-metadata-jvm 2.3.21 (dagger-compiler 2.61's POM;
+// room-compiler-processing wants 2.2.0), whose reader caps at metadata
+// 2.4.0 — CI run 50404322233 failed at :app:hiltJavaCompileDebug with
+// "Provided Metadata instance has version 2.5.0, while maximum supported
+// version is 2.4.0" (Dagger's shaded Room processing calls
+// KotlinClassMetadata.readStrict). kotlin-metadata-jvm 2.5.0 exists on
+// Maven Central (2026-12-02) and reads 2.5.0 metadata; Dagger has no
+// release newer than 2.61 yet (re-verified 2026-12-19). Force it on the
+// processor configurations ONLY (never the runtime/compile classpath):
+// the Hilt plugin's hiltAnnotationProcessor<Variant> configurations —
+// the annotationProcessorPath of hiltJavaCompile<Variant> — extendsFrom
+// both the main `ksp` config and the per-variant `ksp<Variant>` config
+// (which does not extend `ksp`; google/ksp#1433), so each resolving
+// config gets the force instead of relying on extendsFrom inheritance.
+// Remove this block when a Dagger release bundles a >=2.5-capable
+// kotlin-metadata-jvm (check dagger-compiler's POM on each Hilt bump).
+configurations.matching {
+    it.name.startsWith("ksp") || it.name.startsWith("hiltAnnotationProcessor")
+}.configureEach {
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
 }
 
 // ─── Signing from environment variables or Gradle properties ─────────────────
@@ -56,9 +84,13 @@ val canSign = resolvedKeystoreFile != null && keystorePassword.isNotBlank() &&
 
 android {
     namespace  = "com.exapps.mangaworld"
-    // API 36 (Android 16): Play requires target 36 for updates from Aug 2026.
-    // AGP 8.10+ is the minimum line whose documented max API covers 36.
-    compileSdk = 36
+    // API 37 (Android 17): compile/target 37 (S3 of the deps train).
+    // AGP 9.1.1+ is the minimum line whose max API covers 37; the train
+    // pins AGP 9.5.3 (see gradle/libs.versions.toml).
+    compileSdk = 37
+    // Compose BOM 2026.12 libs are built against API 37.1 (checkDebugAarMetadata);
+    // targetSdk stays 37 — minor level only raises the compile floor.
+    compileSdkMinor = 1
 
     // Train A slice 7: WAMR JNI backend (libmangaworld_wasm). NDK 27 pinned
     // for the verified 16 KB alignment fix (ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES,
@@ -68,7 +100,7 @@ android {
     defaultConfig {
         applicationId = "com.exapps.mangaworld"
         minSdk        = 26
-        targetSdk     = 36
+        targetSdk     = 37
         versionCode   = 284
         versionName   = "9.9.2"
 
@@ -320,7 +352,7 @@ dependencies {
 
     // Image Loading
     implementation(libs.coil.compose)
-    implementation(libs.coil.okhttp)
+    implementation(libs.coil.network.okhttp)
 
     // Widgets / Glance
     implementation(libs.glance.appwidget)

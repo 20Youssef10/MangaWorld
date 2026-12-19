@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.os.Build
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Constraints
@@ -14,10 +15,13 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.BackoffPolicy
 import androidx.work.NetworkType
-import coil.disk.DiskCache
-import coil.ImageLoader
-import coil.ImageLoaderFactory
-import coil.memory.MemoryCache
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.ImageLoader
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.crossfade
+import coil3.SingletonImageLoader
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.exapps.mangaworld.core.firebase.FirebaseStartupCoordinator
 import com.exapps.mangaworld.core.firebase.FirebaseSyncWorker
@@ -38,7 +42,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltAndroidApp
-class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory {
+class MangaWorldApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
 
     @Inject lateinit var workerFactory: HiltWorkerFactory
     @Inject lateinit var widgetRefreshScheduler: WidgetRefreshScheduler
@@ -68,13 +72,15 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
      * Coil builder; injected consumers (Hilt `provideImageLoader` in
      * Modules.kt) resolve to this same instance via [sharedImageLoader],
      * so prefetch/widget/save paths share the browser — and the cache —
-     * of Compose screens. Memoization is ours on purpose: Coil 2.7 ships
-     * no `coil.SingletonImageLoader` class, so delegation must not rely
-     * on it.
+     * of Compose screens. Coil 3 replaced Coil 2's `ImageLoaderFactory`
+     * with `SingletonImageLoader.Factory`: implementing it on the
+     * Application makes Coil's singleton (`context.imageLoader`) resolve
+     * to this same memoized instance — memoization stays ours on
+     * purpose, so there is exactly one builder and one cache.
      */
     val sharedImageLoader: ImageLoader by lazy { buildSharedImageLoader() }
 
-    override fun newImageLoader(): ImageLoader = sharedImageLoader
+    override fun newImageLoader(context: Context): ImageLoader = sharedImageLoader
 
     private fun buildSharedImageLoader(): ImageLoader {
         // U-26 (single ImageLoader): this factory is the ONLY ImageLoader
@@ -111,7 +117,9 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
             }
             .build()
         return ImageLoader.Builder(this)
-            .okHttpClient(imageClient)
+            .components {
+                add(OkHttpNetworkFetcherFactory(callFactory = imageClient))
+            }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "coil_image_cache"))
@@ -123,8 +131,8 @@ class MangaWorldApp : Application(), Configuration.Provider, ImageLoaderFactory 
                     .build()
             }
             .memoryCache {
-                coil.memory.MemoryCache.Builder(this)
-                    .maxSizePercent(0.30) // Use 30% of app memory for image cache
+                MemoryCache.Builder()
+                    .maxSizePercent(this@MangaWorldApp, 0.30) // Use 30% of app memory for image cache
                     .build()
             }
             .crossfade(true)

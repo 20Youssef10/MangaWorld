@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.data
 
 import android.content.Context
-import coil.imageLoader
+import coil3.imageLoader
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers

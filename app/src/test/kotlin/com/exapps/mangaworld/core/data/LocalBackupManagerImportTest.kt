@@ -20,6 +20,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlin.coroutines.CoroutineContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -32,8 +33,10 @@ import java.io.ByteArrayInputStream
  * M-2/M-2b/B-M5 importFrom integration tests. The provider double reports
  * no SIZE (relaxed query returns no row/cursor, so the size fast-path reads
  * -1) — exactly the cloud-SAF case that used to fall through to an
- * unbounded readText(). Room's withTransaction runs inline via a direct
- * transactionExecutor, mirroring DownloadEngineTest's 2.6.1 pattern.
+ * unbounded readText(). Room 2.8.5's withTransaction runs its block on
+ * transactionExecutor and resumes the caller from there — the database
+ * mock pins every member that path touches (async executor, real
+ * ThreadLocal, explicit transaction calls); see the stub site below.
  */
 class LocalBackupManagerImportTest {
 
@@ -65,7 +68,24 @@ class LocalBackupManagerImportTest {
         every { context.contentResolver } returns resolver
 
         val database: MangaDatabase = mockk(relaxed = true)
-        every { database.transactionExecutor } returns java.util.concurrent.Executor { it.run() }
+        // Room 2.8.5 withTransaction hands the block to transactionExecutor
+        // and resumes the caller from a nested runBlocking inside that task,
+        // in a context built from suspendingTransactionContext plus
+        // begin/setSuccessful/endTransaction. The Room 2.6-era direct-
+        // executor stub hangs that hand-off under an outer runBlocking
+        // (CI run 50433899417), and a relaxed mock's ThreadLocal is a child
+        // mock — pin every member Room touches: a real async executor
+        // (daemon, so pools cannot block JVM exit), a real ThreadLocal, and
+        // explicit no-op transaction calls.
+        every { database.transactionExecutor } returns
+            java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+                Thread(task).apply { isDaemon = true }
+            }
+        every { database.suspendingTransactionContext } returns ThreadLocal<CoroutineContext>()
+        every { database.beginTransaction() } returns Unit
+        every { database.setTransactionSuccessful() } returns Unit
+        every { database.endTransaction() } returns Unit
+        every { database.inTransaction() } returns false
 
         val manager = LocalBackupManager(
             context = context,

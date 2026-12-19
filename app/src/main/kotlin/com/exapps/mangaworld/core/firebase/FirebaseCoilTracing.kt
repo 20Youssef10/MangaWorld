@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.firebase
 
 import android.util.Log
-import coil.request.ImageRequest
+import coil3.request.ImageRequest
 import com.google.firebase.perf.FirebasePerformance
 
 private const val TAG = "CoilTracing"
@@ -43,9 +43,9 @@ fun ImageRequest.Builder.withFirebaseTrace(surface: String): ImageRequest.Builde
             trace.incrementMetric("success_count", 1)
             runCatching { trace.stop() }
         },
-        onError = { _, throwable ->
+        onError = { _, result ->
             trace.incrementMetric("failure_count", 1)
-            Log.w(TAG, "Image load failed: ${throwable.toString()}")
+            Log.w(TAG, "Image load failed: ${result.throwable}")
             runCatching { trace.stop() }
         },
         onCancel = { _ ->

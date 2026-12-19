@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { authenticator } from "otplib";
+import { generateSecret, generateSync } from "otplib";
 import { POST, GET } from "./route";
 import { getAdminDb } from "@/lib/firebase-admin";
 import {
@@ -36,7 +36,7 @@ vi.mock("@/lib/security", async (importOriginal) => {
   };
 });
 
-const SECRET = authenticator.generateSecret(20);
+const SECRET = generateSecret({ length: 20 });
 
 function fakeDb(docData: Record<string, unknown> | undefined) {
   const sets: Array<Record<string, unknown>> = [];
@@ -68,7 +68,7 @@ describe("POST /api/auth/2fa/disable", () => {
   it("disables 2FA on a valid TOTP proof and wipes the seed", async () => {
     const { db, sets } = fakeDb({ secret: SECRET, enabled: true, backupCodeHashes: ["h1"] });
     vi.mocked(getAdminDb).mockReturnValue(db as never);
-    const proof = authenticator.generate(SECRET);
+    const proof = generateSync({ secret: SECRET });
 
     const res = await POST(req({ proof }));
     expect(res.status).toBe(200);
@@ -149,7 +149,7 @@ describe("POST /api/auth/2fa/disable", () => {
   it("returns 400 when 2FA is not enabled", async () => {
     const { db } = fakeDb({ secret: SECRET, enabled: false });
     vi.mocked(getAdminDb).mockReturnValue(db as never);
-    const res = await POST(req({ proof: authenticator.generate(SECRET) }));
+    const res = await POST(req({ proof: generateSync({ secret: SECRET }) }));
     expect(res.status).toBe(400);
   });
 

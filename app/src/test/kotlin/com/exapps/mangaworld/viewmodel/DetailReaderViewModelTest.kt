@@ -68,7 +68,7 @@ import org.junit.Test
  *   filesystem), loadOtherSourceMatches ranking beyond the empty-stub,
  *   source-comparison network fan-out, Cloudflare WebView round-trip.
  * - ReaderViewModel has no unmockable constructor deps (concrete collaborators
- *   are all mockk-relaxed, including final coil.ImageLoader); tests avoid the
+ *   are all mockk-relaxed, including final coil3.ImageLoader); tests avoid the
  *   static WorkManager entry point only.
  * - Reader pure-seam TODOs (U-33 test-net, 2026-11-09 — all reachable only
  *   behind loadChapter-populated state, so they stay device-covered until
@@ -119,7 +119,7 @@ class DetailReaderViewModelTest {
     private val achievementReporter = mockk<AchievementEventReporter>(relaxed = true)
     private val imagePrefetcher = mockk<ImagePrefetcher>(relaxed = true)
     private val positionSyncManager = mockk<ReadingPositionSyncManager>(relaxed = true)
-    private val imageLoader = mockk<coil.ImageLoader>(relaxed = true)
+    private val imageLoader = mockk<coil3.ImageLoader>(relaxed = true)
 
     @After
     fun tearDown() {

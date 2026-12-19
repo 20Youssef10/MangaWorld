@@ -60,7 +60,6 @@
             "fieldPath": "readingStatus",
             "columnName": "readingStatus",
             "affinity": "TEXT",
-            "notNull": false,
             "defaultValue": "NULL"
           },
           {
@@ -96,8 +95,7 @@
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_favorites_addedAt` ON `${TABLE_NAME}` (`addedAt`)"
           }
-        ],
-        "foreignKeys": []
+        ]
       },
       {
         "tableName": "reading_history",
@@ -196,8 +194,7 @@
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_reading_history_mangaId` ON `${TABLE_NAME}` (`mangaId`)"
           }
-        ],
-        "foreignKeys": []
+        ]
       },
       {
         "tableName": "read_chapters",
@@ -248,8 +245,7 @@
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_read_chapters_readAt` ON `${TABLE_NAME}` (`readAt`)"
           }
-        ],
-        "foreignKeys": []
+        ]
       },
       {
         "tableName": "reading_progress",
@@ -303,8 +299,7 @@
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_reading_progress_mangaId` ON `${TABLE_NAME}` (`mangaId`)"
           }
-        ],
-        "foreignKeys": []
+        ]
       },
       {
         "tableName": "reader_annotations",
@@ -354,9 +349,7 @@
             "chapterUrl",
             "pageIndex"
           ]
-        },
-        "indices": [],
-        "foreignKeys": []
+        }
       },
       {
         "tableName": "manga_cache",
@@ -413,20 +406,17 @@
           {
             "fieldPath": "rating",
             "columnName": "rating",
-            "affinity": "REAL",
-            "notNull": false
+            "affinity": "REAL"
           },
           {
             "fieldPath": "latestChapter",
             "columnName": "latestChapter",
-            "affinity": "INTEGER",
-            "notNull": false
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "totalChapters",
             "columnName": "totalChapters",
-            "affinity": "INTEGER",
-            "notNull": false
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "description",
@@ -478,8 +468,7 @@
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_manga_cache_cachedAt` ON `${TABLE_NAME}` (`cachedAt`)"
           }
-        ],
-        "foreignKeys": []
+        ]
       },
       {
         "tableName": "download_tasks",
@@ -500,8 +489,7 @@
           {
             "fieldPath": "mangaTitle",
             "columnName": "mangaTitle",
-            "affinity": "TEXT",
-            "notNull": false
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "chapterUrl",
@@ -512,8 +500,7 @@
           {
             "fieldPath": "chapterTitle",
             "columnName": "chapterTitle",
-            "affinity": "TEXT",
-            "notNull": false
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "sourceId",
@@ -533,7 +520,6 @@
             "fieldPath": "batchId",
             "columnName": "batchId",
             "affinity": "TEXT",
-            "notNull": false,
             "defaultValue": "NULL"
           },
           {
@@ -601,8 +587,7 @@
           {
             "fieldPath": "errorMessage",
             "columnName": "errorMessage",
-            "affinity": "TEXT",
-            "notNull": false
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "createdAt",
@@ -669,8 +654,7 @@
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_download_tasks_updatedAt` ON `${TABLE_NAME}` (`updatedAt`)"
           }
-        ],
-        "foreignKeys": []
+        ]
       },
       {
         "tableName": "download_batches",
@@ -756,8 +740,7 @@
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_download_batches_updatedAt` ON `${TABLE_NAME}` (`updatedAt`)"
           }
-        ],
-        "foreignKeys": []
+        ]
       },
       {
         "tableName": "downloaded_manga",
@@ -790,8 +773,7 @@
           {
             "fieldPath": "localCoverPath",
             "columnName": "localCoverPath",
-            "affinity": "TEXT",
-            "notNull": false
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "sourceId",
@@ -853,9 +835,7 @@
           "columnNames": [
             "mangaId"
           ]
-        },
-        "indices": [],
-        "foreignKeys": []
+        }
       },
       {
         "tableName": "home_cache",
@@ -885,9 +865,7 @@
           "columnNames": [
             "sourceId"
           ]
-        },
-        "indices": [],
-        "foreignKeys": []
+        }
       },
       {
         "tableName": "plugin_index",
@@ -902,14 +880,12 @@
           {
             "fieldPath": "activeVersion",
             "columnName": "activeVersion",
-            "affinity": "INTEGER",
-            "notNull": false
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "previousVersion",
             "columnName": "previousVersion",
-            "affinity": "INTEGER",
-            "notNull": false
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "origin",
@@ -926,8 +902,7 @@
           {
             "fieldPath": "manifestJson",
             "columnName": "manifestJson",
-            "affinity": "TEXT",
-            "notNull": false
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "updatedAt",
@@ -941,12 +916,9 @@
           "columnNames": [
             "id"
           ]
-        },
-        "indices": [],
-        "foreignKeys": []
+        }
       }
     ],
-    "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
       "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2c037b93cbab7223385419bbcee9dd58')"

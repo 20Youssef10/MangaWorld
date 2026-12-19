@@ -4,7 +4,8 @@ import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
+import coil3.imageLoader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import com.exapps.mangaworld.core.source.plugins.PluginRowState
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
@@ -55,18 +57,37 @@ fun SourcesScreen(
     val busyId by viewModel.busyId.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    val context = LocalContext.current
 
-    // One-shot result notices (approve / re-check outcomes).
+    // One-shot result notices (approve / re-check outcomes). The raw notice is
+    // collected into state and formatted in composition: a dynamic resId cannot
+    // be hoisted as a fixed stringResource val ahead of the collect, and
+    // stringResource is configuration-aware. The sequence number makes
+    // consecutive identical notices re-show instead of being de-duplicated.
+    var pendingNotice by remember { mutableStateOf<Pair<SourceNotice, Long>?>(null) }
     LaunchedEffect(Unit) {
+        var seq = 0L
         viewModel.notice.collect { notice ->
-            // v9.3.1 (audit B14): format with the engine's reason when present.
-            val text = notice.reason
-                ?.takeIf { it.isNotBlank() }
-                ?.let { runCatching { context.getString(notice.resId, it) }.getOrNull() }
-                ?: context.getString(notice.resId)
-            suspendRunCatching { snackbar.showSnackbar(text) }
+            seq++
+            pendingNotice = notice to seq
         }
+    }
+    val resources = LocalResources.current
+    val pendingNoticeText = pendingNotice?.let { pending ->
+        val notice = pending.first
+        val reason = notice.reason?.takeIf { it.isNotBlank() }
+        if (reason != null) {
+            try {
+                resources.getString(notice.resId, reason)
+            } catch (_: Exception) {
+                resources.getString(notice.resId)
+            }
+        } else {
+            resources.getString(notice.resId)
+        }
+    }
+    LaunchedEffect(pendingNotice) {
+        val text = pendingNoticeText ?: return@LaunchedEffect
+        suspendRunCatching { snackbar.showSnackbar(text) }
     }
 
     Scaffold(
@@ -226,6 +247,7 @@ private fun SourceGridCard(
                     // drawable/letter fallback below. Host-gate NOT widened.
                     AsyncImage(
                         model = source.logoUrl,
+                        imageLoader = LocalContext.current.imageLoader,
                         contentDescription = source.name,
                         modifier = Modifier
                             .size(40.dp)
@@ -233,7 +255,7 @@ private fun SourceGridCard(
                             .then(if (!isEnabled) Modifier.background(Color.Black.copy(alpha = 0.3f)) else Modifier),
                         contentScale = ContentScale.Fit,
                         onState = { state ->
-                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                            if (state is coil3.compose.AsyncImagePainter.State.Error) logoFailed = true
                         }
                     )
                 } else if (source.logoRes != 0) {

@@ -1,8 +1,8 @@
 package com.exapps.mangaworld.core.data
 
 import android.content.Context
-import coil.ImageLoader
-import coil.request.Disposable
+import coil3.ImageLoader
+import coil3.request.Disposable
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
 import dagger.Lazy

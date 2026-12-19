@@ -1,4 +1,4 @@
-import { authenticator } from "otplib";
+import { generateSecret, generateSync } from "otplib";
 import { describe, expect, it } from "vitest";
 import {
   decryptSecret,
@@ -18,21 +18,21 @@ import {
 
 describe("verifyTotpConstantTime", () => {
   it("accepts a live otplib token for the same secret", () => {
-    const secret = authenticator.generateSecret(20);
-    const token = authenticator.generate(secret);
+    const secret = generateSecret({ length: 20 });
+    const token = generateSync({ secret: secret });
     expect(verifyTotpConstantTime(secret, token)).toBe(true);
   });
 
   it("rejects malformed tokens without throwing", () => {
-    const secret = authenticator.generateSecret(20);
+    const secret = generateSecret({ length: 20 });
     for (const bad of ["", "12345", "1234567", "abcdef", "12 34", "------", null, undefined]) {
       expect(verifyTotpConstantTime(secret, bad as unknown as string)).toBe(false);
     }
   });
 
   it("rejects a token from a different secret", () => {
-    const token = authenticator.generate(authenticator.generateSecret(20));
-    expect(verifyTotpConstantTime(authenticator.generateSecret(20), token)).toBe(false);
+    const token = generateSync({ secret: generateSecret({ length: 20 }) });
+    expect(verifyTotpConstantTime(generateSecret({ length: 20 }), token)).toBe(false);
   });
 
   it("rejects an invalid secret without throwing", () => {
@@ -41,8 +41,8 @@ describe("verifyTotpConstantTime", () => {
   });
 
   it("tolerates surrounding whitespace in the token", () => {
-    const secret = authenticator.generateSecret(20);
-    const token = authenticator.generate(secret);
+    const secret = generateSecret({ length: 20 });
+    const token = generateSync({ secret: secret });
     expect(verifyTotpConstantTime(secret, ` ${token} `)).toBe(true);
   });
 });
@@ -50,7 +50,7 @@ describe("verifyTotpConstantTime", () => {
 describe("secret encryption at rest", () => {
   it("round-trips through AES-256-GCM", () => {
     process.env.MFA_SESSION_SECRET = "test-secret-for-vitest-only";
-    const plain = authenticator.generateSecret(20);
+    const plain = generateSecret({ length: 20 });
     const enc = encryptSecret(plain);
     expect(enc.v).toBe(1);
     expect(decryptSecret(enc)).toBe(plain);
@@ -58,7 +58,7 @@ describe("secret encryption at rest", () => {
 
   it("resolveTotpSecret prefers the encrypted form and falls back to legacy", () => {
     process.env.MFA_SESSION_SECRET = "test-secret-for-vitest-only";
-    const plain = authenticator.generateSecret(20);
+    const plain = generateSecret({ length: 20 });
     expect(resolveTotpSecret({ secretEncrypted: encryptSecret(plain) })).toBe(plain);
     expect(resolveTotpSecret({ secret: "legacy-plain" })).toBe("legacy-plain");
     expect(resolveTotpSecret(undefined)).toBeNull();
