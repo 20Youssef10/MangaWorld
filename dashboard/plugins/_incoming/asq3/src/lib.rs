@@ -48,7 +48,7 @@ mod helpers;
 mod text;
 
 pub(crate) use guest_common::arena::{
-    arena_alloc, arena_concat, arena_copy, ptr_len, slice_static, str_of, trap, unpack, EMPTY,
+    arena_alloc, arena_concat, arena_copy, slice_static, str_of, trap,
 };
 pub(crate) use guest_common::host;
 pub(crate) use guest_common::json;
