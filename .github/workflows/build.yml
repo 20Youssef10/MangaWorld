@@ -292,43 +292,12 @@ jobs:
           }
           STUB
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+      - name: Set up Android toolchain
+        uses: ./.github/actions/setup-android
         with:
           java-version: ${{ env.JAVA_VERSION }}
-          distribution: 'temurin'
-
-      - name: Configure Android SDK path
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [[ -z "$SDK_DIR" ]]; then
-            for CANDIDATE in /usr/local/lib/android/sdk /opt/android-sdk /opt/hostedtoolcache/Android/Sdk; do
-              if [[ -d "$CANDIDATE" ]]; then
-                SDK_DIR="$CANDIDATE"
-                break
-              fi
-            done
-          fi
-          if [[ -z "$SDK_DIR" ]]; then
-            echo "Android SDK directory could not be determined." >&2
-            exit 1
-          fi
-          echo "Using Android SDK at: $SDK_DIR"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "sdk.dir=$SDK_DIR" > local.properties
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          gradle-version: wrapper
           # U-05: PR runs must not write to the shared Gradle cache.
-          cache-read-only: true
-
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+          cache-read-only: 'true'
 
       - name: Run Lint
         run: ./gradlew :app:lintDebug --stacktrace
@@ -1413,43 +1382,12 @@ jobs:
           }
           STUB
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+      - name: Set up Android toolchain
+        uses: ./.github/actions/setup-android
         with:
           java-version: ${{ env.JAVA_VERSION }}
-          distribution: 'temurin'
-
-      - name: Configure Android SDK path
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [[ -z "$SDK_DIR" ]]; then
-            for CANDIDATE in /usr/local/lib/android/sdk /opt/android-sdk /opt/hostedtoolcache/Android/Sdk; do
-              if [[ -d "$CANDIDATE" ]]; then
-                SDK_DIR="$CANDIDATE"
-                break
-              fi
-            done
-          fi
-          if [[ -z "$SDK_DIR" ]]; then
-            echo "Android SDK directory could not be determined." >&2
-            exit 1
-          fi
-          echo "Using Android SDK at: $SDK_DIR"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "sdk.dir=$SDK_DIR" > local.properties
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          gradle-version: wrapper
           # U-05: PR runs must not write to the shared Gradle cache.
-          cache-read-only: true
-
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+          cache-read-only: 'true'
 
       - name: Build Debug APKs
         run: ./gradlew :app:assembleDebug --stacktrace
@@ -1600,41 +1538,12 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+      - name: Set up Android toolchain
+        uses: ./.github/actions/setup-android
         with:
           java-version: ${{ env.JAVA_VERSION }}
-          distribution: 'temurin'
-
-      - name: Configure Android SDK path
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [[ -z "$SDK_DIR" ]]; then
-            for CANDIDATE in /usr/local/lib/android/sdk /opt/android-sdk /opt/hostedtoolcache/Android/Sdk; do
-              if [[ -d "$CANDIDATE" ]]; then
-                SDK_DIR="$CANDIDATE"
-                break
-              fi
-            done
-          fi
-          if [[ -z "$SDK_DIR" ]]; then
-            echo "Android SDK directory could not be determined." >&2
-            exit 1
-          fi
-          echo "Using Android SDK at: $SDK_DIR"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "sdk.dir=$SDK_DIR" > local.properties
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          gradle-version: wrapper
-
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+          # cache-read-only omitted: the composite default ('false') matches
+          # setup-gradle's own default, as this site had before.
 
       # ── Keystore setup ──────────────────────────────────────────────────────
       - name: Determine release signing status
