@@ -69,6 +69,7 @@ import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 
 // =====================================================================================
 // ViewModel & State — business logic is unchanged from the original implementation.

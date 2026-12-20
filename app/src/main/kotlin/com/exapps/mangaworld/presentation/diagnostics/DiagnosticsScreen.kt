@@ -67,6 +67,8 @@ import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.semanticColors
 import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 // =====================================================================================
 // Data model & ViewModel — business logic is unchanged from the original implementation.

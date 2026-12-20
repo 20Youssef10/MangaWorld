@@ -47,6 +47,7 @@ import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import kotlinx.coroutines.flow.update
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 
 @Stable
 data class LatestUpdatesUiState(
