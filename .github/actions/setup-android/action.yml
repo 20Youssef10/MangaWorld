@@ -9,7 +9,7 @@ description: >-
 
 inputs:
   java-version:
-    description: 'JDK version (callers pass ${{ env.JAVA_VERSION }})'
+    description: 'JDK version (callers pass the workflow JAVA_VERSION env value)'
     required: true
   distribution:
     description: 'JDK distribution'
