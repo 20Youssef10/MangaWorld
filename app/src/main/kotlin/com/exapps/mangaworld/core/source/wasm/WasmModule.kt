@@ -2,9 +2,9 @@ package com.exapps.mangaworld.core.source.wasm
 
 import android.util.Log
 import com.exapps.mangaworld.core.di.IoDispatcher
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCookieJar
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.SettingsScriptCookieJar
+import com.exapps.mangaworld.core.source.guesthost.ScriptCookieJar
+import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.SettingsScriptCookieJar
 import com.exapps.mangaworld.core.source.sync.PluginSyncClient
 import dagger.Module
 import dagger.Provides

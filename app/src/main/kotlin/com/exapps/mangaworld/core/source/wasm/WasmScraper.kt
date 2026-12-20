@@ -7,9 +7,9 @@ import com.exapps.mangaworld.core.source.plugins.PluginConfigKeys
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.RunnerCloser
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultMapping
+import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.ScriptResultException
+import com.exapps.mangaworld.core.source.guesthost.ScriptResultMapping
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.model.HomeData
 import com.exapps.mangaworld.domain.model.MangaDetail
@@ -321,7 +321,7 @@ class WasmScraper(
         return when {
             node.isTextual -> {
                 val text = node.asText()
-                if (text.length > com.exapps.mangaworld.core.source.scriptshared.ScriptContract.MAX_RESULT_STRING_CHARS) {
+                if (text.length > com.exapps.mangaworld.core.source.guesthost.ScriptContract.MAX_RESULT_STRING_CHARS) {
                     throw ScriptResultException("result string too large")
                 }
                 text

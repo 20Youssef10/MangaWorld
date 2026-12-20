@@ -1,6 +1,6 @@
 package com.exapps.mangaworld.scrapers
 
-import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
 import com.exapps.mangaworld.core.source.wasm.WasmTestSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

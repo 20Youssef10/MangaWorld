@@ -5,8 +5,8 @@ import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.ScriptException
+import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
 import javax.inject.Inject
 import javax.inject.Singleton
 import okhttp3.OkHttpClient

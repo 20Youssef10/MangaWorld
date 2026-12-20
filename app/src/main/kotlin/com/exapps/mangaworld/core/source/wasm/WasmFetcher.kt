@@ -2,8 +2,8 @@ package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.CappedBytes
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
-import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException
+import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext

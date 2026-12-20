@@ -3,11 +3,11 @@ package com.exapps.mangaworld.core.source.wasm
 import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException
+import com.exapps.mangaworld.core.source.guesthost.ScriptException
+import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.ScriptQuotaExceededException
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.databind.ObjectMapper

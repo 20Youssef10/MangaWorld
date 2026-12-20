@@ -1,20 +1,31 @@
-package com.exapps.mangaworld.core.source.scriptshared
+package com.exapps.mangaworld.core.source.guesthost
 
 import kotlinx.coroutines.CancellationException
 
 /**
- * Phase 3 script-plugin contract (bridge API v1).
+ * Guest-host contract types (bridge API v1 vocabulary, retained names).
  *
- * A script plugin is a signed `plugin.json` (`engine: "script"`) plus a `source.js`
- * executed in a Rhino sandbox. The ONLY globals a script may touch are the bridge
- * functions installed per call by [ScriptBridge]; standard JS built-ins (Object,
- * Array, String, JSON, …) stay, but every Java-host escape hatch (`Packages`,
- * `java`, `org`, `JavaAdapter`, `JavaImporter`) is deleted from the scope before
- * the script runs. Values crossing the boundary are primitives/strings/arrays of
- * those — a Java object (notably any DOM node) can never reach script code, and
- * any `NativeJavaObject` leaking back is a hard failure, never silent coercion.
+ * These types were extracted from the Phase 3 Rhino script sandbox, and now
+ * serve the WASM guest host ONLY: Rhino execution was deleted at the 10.0.0
+ * cutover, so no `source.js` script runs in-process any more. Their sole
+ * consumers are the WASM bridge/runner/scraper under `core/source/wasm/`
+ * (plus `PluginStore`/`PluginSyncEngine` for the `SCRIPT_MAX_BYTES` cap and
+ * the characterisation tests). The [ScriptResultMapping] validator in this
+ * package is the engine-owned boundary check for guest results: a guest may
+ * only hand back a plain-data tree (maps/lists/strings/numbers/booleans/null),
+ * result URLs must be https and confined to the manifest allow-list, and
+ * credential/transport page headers are denied — a Java object can never
+ * cross from guest code into the host, and a malformed result is a hard
+ * [ScriptResultException], never silent coercion.
  *
- * Pure JVM-safe (no Android imports) so the whole sandbox executes on plain JVM CI.
+ * The `Script*` class names are retained deliberately in this slice: renaming
+ * the package `scriptshared` → `guesthost` already moves every import, and
+ * `WasmContract` reuses both the `ScriptException` hierarchy and the entry
+ * names below, so a class rename (e.g. to `Guest*`) would churn those seams
+ * and their tests for no behaviour gain. It remains a follow-up option.
+ *
+ * Pure JVM-safe (no Android imports) so the whole guest host executes on
+ * plain JVM CI.
  */
 object ScriptContract {
 

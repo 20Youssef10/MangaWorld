@@ -5,7 +5,7 @@ import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
 import com.exapps.mangaworld.domain.model.SortBy
 import java.net.URLEncoder
 import java.security.MessageDigest

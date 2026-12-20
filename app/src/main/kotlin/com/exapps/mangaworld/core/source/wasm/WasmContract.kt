@@ -1,12 +1,12 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptContract
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
+import com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException
+import com.exapps.mangaworld.core.source.guesthost.ScriptCompileException
+import com.exapps.mangaworld.core.source.guesthost.ScriptContract
+import com.exapps.mangaworld.core.source.guesthost.ScriptException
+import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.ScriptResultException
 
 /**
  * Train A (9.9.0 foundation) Wasm guest contract — the frozen ABI of

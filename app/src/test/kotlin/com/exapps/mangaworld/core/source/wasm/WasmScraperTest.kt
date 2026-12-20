@@ -6,9 +6,9 @@ import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultMapping
+import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.ScriptResultException
+import com.exapps.mangaworld.core.source.guesthost.ScriptResultMapping
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.MangaType
 import com.exapps.mangaworld.domain.model.SortBy

@@ -1,8 +1,8 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.ScriptCompileException
+import com.exapps.mangaworld.core.source.guesthost.ScriptException
+import com.exapps.mangaworld.core.source.guesthost.ScriptQuotaExceededException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
@@ -246,7 +246,7 @@ class WasmRunnerTest {
         try {
             runner.invoke(99, "{}", 5_000)
             fail("expected ScriptBridgeException")
-        } catch (e: com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException) {
+        } catch (e: com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException) {
             assertTrue((e.message ?: "").contains("unknown wasm entry"))
         }
     }

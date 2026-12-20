@@ -3,7 +3,7 @@ package com.exapps.mangaworld.core.source
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
 
 /**
  * Shared manifest scaffolding for plugin-contract tests. (The Rhino sandbox

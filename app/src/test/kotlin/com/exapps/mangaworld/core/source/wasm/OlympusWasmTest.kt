@@ -329,7 +329,7 @@ class OlympusWasmTest {
             timeoutMs: Int,
             allowedHosts: Set<String>
         ): WasmFetcher.Response =
-            throw com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException("fetch failed (simulated)")
+            throw com.exapps.mangaworld.core.source.guesthost.ScriptHttpException("fetch failed (simulated)")
     }
 
     @Test

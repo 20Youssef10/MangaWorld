@@ -21,7 +21,7 @@ import com.exapps.mangaworld.core.source.plugins.PluginStore
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourcePlugin
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
-import com.exapps.mangaworld.core.source.scriptshared.ScriptContract
+import com.exapps.mangaworld.core.source.guesthost.ScriptContract
 import com.exapps.mangaworld.core.source.wasm.WasmContract
 import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
 import com.exapps.mangaworld.core.util.guarded

@@ -1,4 +1,4 @@
-package com.exapps.mangaworld.core.source.scriptshared
+package com.exapps.mangaworld.core.source.guesthost
 
 import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
