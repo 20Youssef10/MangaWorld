@@ -51,79 +51,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.exapps.mangaworld.core.firebase.CloudinaryUploader
-import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.CustomUserList
 import com.exapps.mangaworld.domain.model.CustomUserListItem
-import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.roundToInt
-import javax.inject.Inject
 
 // =====================================================================================
 // ViewModel — business logic is unchanged from the original implementation.
 // =====================================================================================
-
-@HiltViewModel
-class UserListsViewModel @Inject constructor(
-    private val communityRepository: CommunityRepository,
-    private val cloudinaryUploader: CloudinaryUploader
-) : ViewModel() {
-    private val _selectedListId = MutableStateFlow<String?>(null)
-    val lists = communityRepository.observeUserLists().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val selectedListId: StateFlow<String?> = _selectedListId.asStateFlow()
-    val items = _selectedListId.flatMapLatest { id ->
-        if (id == null) kotlinx.coroutines.flow.flowOf(emptyList()) else communityRepository.observeListItems(id)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
-    fun selectList(id: String?) { _selectedListId.value = id }
-    fun saveList(listId: String?, name: String, description: String, coverUrl: String, rating: Float, genres: List<String>, isPublic: Boolean) {
-        viewModelScope.launch {
-            val existing = listId?.let { id -> lists.value.find { it.id == id } }
-            val createdId = suspendRunCatching {
-                communityRepository.createOrUpdateList(listId, name, description, coverUrl, rating, genres, isPublic)
-            }.getOrNull() ?: return@launch
-            if (existing != null && existing.coverUrl != coverUrl && existing.coverUrl.isNotBlank()) {
-                cloudinaryUploader.extractPublicId(existing.coverUrl)?.let { id -> cloudinaryUploader.deleteImage(id) }
-            }
-            _selectedListId.value = createdId
-        }
-    }
-    fun deleteList(id: String) {
-        viewModelScope.launch {
-            val list = lists.value.find { it.id == id }
-            if (suspendRunCatching { communityRepository.deleteList(id) }.isSuccess) {
-                list?.coverUrl?.takeIf { it.isNotBlank() }
-                    ?.let { url -> cloudinaryUploader.extractPublicId(url) }
-                    ?.let { id -> cloudinaryUploader.deleteImage(id) }
-            }
-        }
-    }
-    fun removeManga(listId: String, mangaId: String) { viewModelScope.launch { suspendRunCatching { communityRepository.removeMangaFromList(listId, mangaId) } } }
-
-    suspend fun uploadCover(uri: Uri): CloudinaryUploader.UploadResult? {
-        return cloudinaryUploader.uploadImage(uri, assetType = "list-cover")
-    }
-}
 
 // =====================================================================================
 // Screen

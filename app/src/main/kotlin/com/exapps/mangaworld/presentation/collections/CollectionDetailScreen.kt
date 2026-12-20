@@ -1,6 +1,5 @@
 package com.exapps.mangaworld.presentation.collections
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,18 +9,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,49 +29,10 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
-import com.exapps.mangaworld.core.data.CollectionManager
-import com.exapps.mangaworld.core.data.MangaCollection
-import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import javax.inject.Inject
-
-@HiltViewModel
-class CollectionDetailViewModel @Inject constructor(
-    private val collectionManager: CollectionManager,
-    private val mangaCacheDao: MangaCacheDao
-) : ViewModel() {
-
-    private val _collection = MutableStateFlow<MangaCollection?>(null)
-    val collection: StateFlow<MangaCollection?> = _collection.asStateFlow()
-
-    fun loadCollection(collectionId: String) {
-        viewModelScope.launch {
-            collectionManager.collections.collect { collections ->
-                _collection.value = collections.find { it.id == collectionId }
-            }
-        }
-    }
-
-    fun removeMangaFromCollection(collectionId: String, mangaId: String) {
-        viewModelScope.launch {
-            collectionManager.removeMangaFromCollection(collectionId, mangaId)
-        }
-    }
-
-    suspend fun getCachedManga(mangaId: String): com.exapps.mangaworld.core.data.local.entity.MangaCacheEntity? {
-        return mangaCacheDao.get(mangaId)
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

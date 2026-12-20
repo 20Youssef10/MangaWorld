@@ -5,11 +5,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,14 +44,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,32 +58,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
-import com.exapps.mangaworld.core.data.CacheManager
-import com.exapps.mangaworld.core.data.WidgetSnapshotStore
-import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.SourceUiEntry
-import com.exapps.mangaworld.core.source.plugins.SourceUiMapper
 import com.exapps.mangaworld.domain.model.AppSettings
-import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.semanticColors
 import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.Stable
-import javax.inject.Inject
 
 // =====================================================================================
 // Data model & ViewModel — business logic is unchanged from the original implementation.
@@ -111,57 +89,6 @@ data class DiagnosticsUiState(
     val sources: List<SourceDiagnosticStatus> = emptyList(),
     val error: String? = null
 )
-
-@HiltViewModel
-class DiagnosticsViewModel @Inject constructor(
-    private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
-    private val settingsRepository: SettingsRepository,
-    private val widgetSnapshotStore: WidgetSnapshotStore,
-    private val cacheManager: CacheManager,
-    private val sourceUiMapper: SourceUiMapper
-) : ViewModel() {
-    private val _state = MutableStateFlow(DiagnosticsUiState())
-    val state: StateFlow<DiagnosticsUiState> = _state.asStateFlow()
-
-    init { refresh() }
-
-    fun refresh() {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(isLoading = true, error = null)
-            val settings = settingsRepository.getAppSettings().first()
-            val widgetUpdated = widgetSnapshotStore.lastUpdatedAt()
-            val cacheSize = cacheManager.getImageCacheSizeBytes()
-            val statuses = coroutineScope {
-                registry.all().map { plugin ->
-                    async {
-                        val descriptor = plugin.descriptor
-                        val entry = sourceUiMapper.entry(descriptor.id.value)
-                            ?: return@async null
-                        val scraper = plugin.scraper
-                        val home = scraper.getHomeData()
-                        val search = scraper.searchManga("solo", 1)
-                        SourceDiagnosticStatus(
-                            source = entry,
-                            homeOk = home.isSuccess,
-                            searchResults = search.getOrDefault(emptyList()).size,
-                            hasCookie = settingsRepository.getCookies(
-                                HostPolicy.hostOf(descriptor.baseUrl)
-                            ).first()?.isNotBlank() == true,
-                            error = home.exceptionOrNull()?.message ?: search.exceptionOrNull()?.message
-                        )
-                    }
-                }.awaitAll().filterNotNull()
-            }
-            _state.value = DiagnosticsUiState(
-                isLoading = false,
-                appSettings = settings,
-                imageCacheSizeBytes = cacheSize,
-                widgetSnapshotUpdatedAt = widgetUpdated,
-                sources = statuses.sortedBy { it.source.id }
-            )
-        }
-    }
-}
 
 // =====================================================================================
 // Screen
