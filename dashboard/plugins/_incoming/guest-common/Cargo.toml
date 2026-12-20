@@ -1,0 +1,14 @@
+[package]
+name = "guest-common"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "guest_common"
+path = "src/lib.rs"
+
+# Guard table (plan §2.3a spike item): marks this crate its own workspace
+# root so a future workspace at _incoming/ cannot silently absorb it (and
+# move guests' target/ dirs). Path-dependency consumers build this package
+# under their own workspace root unchanged.
+[workspace]

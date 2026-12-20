@@ -1,18 +1,25 @@
+// JSON reading/writing helpers — guest-common superset (Phase 0b spike).
+// Base = Madara/MangaReader shared body (asq3 copy verbatim, incl. the
+// fixed 1,000-item StrList header in parse_string_array and the
+// trap-on-overflow StrList::push), plus the azora-line additive blocks
+// (Writer::num_token/num_i64/num_f64, StrList::set) which asq3 never
+// calls. See guest-common README.md for the per-function audit.
+
 // JSON reading/writing helpers (moved verbatim from the former
 // single-file guest; see README.md module map).
 
-use crate::{arena_alloc, str_of, trap, EMPTY};
+use crate::arena::{arena_alloc, str_of, trap, EMPTY};
 
 // ─── Growable JSON writer (arena-backed, never silently truncates) ──────────
 
-pub(crate) struct Writer {
-    pub(crate) ptr: *mut u8,
-    pub(crate) len: usize,
-    pub(crate) cap: usize,
+pub struct Writer {
+    pub ptr: *mut u8,
+    pub len: usize,
+    pub cap: usize,
 }
 
 impl Writer {
-    pub(crate) fn new(cap: usize) -> Self {
+    pub fn new(cap: usize) -> Self {
         let p = arena_alloc(cap);
         Writer {
             ptr: p,
@@ -37,7 +44,7 @@ impl Writer {
         self.cap = new_cap;
     }
 
-    pub(crate) fn push(&mut self, b: u8) {
+    pub fn push(&mut self, b: u8) {
         self.ensure(1);
         unsafe {
             *self.ptr.add(self.len) = b;
@@ -45,7 +52,7 @@ impl Writer {
         self.len += 1;
     }
 
-    pub(crate) fn bytes(&mut self, bs: &[u8]) {
+    pub fn bytes(&mut self, bs: &[u8]) {
         self.ensure(bs.len());
         unsafe {
             core::ptr::copy_nonoverlapping(bs.as_ptr(), self.ptr.add(self.len), bs.len());
@@ -53,11 +60,11 @@ impl Writer {
         self.len += bs.len();
     }
 
-    pub(crate) fn s(&mut self, s: &str) {
+    pub fn s(&mut self, s: &str) {
         self.bytes(s.as_bytes());
     }
 
-    pub(crate) fn escaped(&mut self, bs: &[u8]) {
+    pub fn escaped(&mut self, bs: &[u8]) {
         for &b in bs {
             match b {
                 b'"' => self.bytes(b"\\\""),
@@ -73,13 +80,13 @@ impl Writer {
         }
     }
 
-    pub(crate) fn quoted(&mut self, s: &str) {
+    pub fn quoted(&mut self, s: &str) {
         self.push(b'"');
         self.escaped(s.as_bytes());
         self.push(b'"');
     }
 
-    pub(crate) fn num_u64(&mut self, mut v: u64) {
+    pub fn num_u64(&mut self, mut v: u64) {
         if v == 0 {
             self.push(b'0');
             return;
@@ -97,7 +104,7 @@ impl Writer {
     /// Normalised JSON number from digit parts (JS `Number` semantics for the
     /// magnitudes chapter/page numbers take: no leading zeros, no trailing
     /// fraction zeros, no exponent — the host only needs the finite value).
-    pub(crate) fn number_parts(&mut self, neg: bool, int_part: &str, frac_part: Option<&str>) {
+    pub fn number_parts(&mut self, neg: bool, int_part: &str, frac_part: Option<&str>) {
         let int_trim = int_part.trim_start_matches('0');
         let int_out = if int_trim.is_empty() { "0" } else { int_trim };
         let frac_out = match frac_part {
@@ -115,7 +122,67 @@ impl Writer {
         }
     }
 
-    pub(crate) fn packed(&self) -> i64 {
+    pub fn num_token(&mut self, tok: &str) {
+        // Emits a raw JSON-number token verbatim when it is number-shaped,
+        // else 0 (the host finite check would reject anything else anyway).
+        let b = tok.as_bytes();
+        let ok = !b.is_empty()
+            && b.iter()
+                .all(|c| matches!(c, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'));
+        if ok {
+            self.s(tok);
+        } else {
+            self.push(b'0');
+        }
+    }
+
+    pub fn num_i64(&mut self, v: i64) {
+        if v < 0 {
+            self.push(b'-');
+            self.num_u64((v as i128).unsigned_abs() as u64);
+        } else {
+            self.num_u64(v as u64);
+        }
+    }
+
+    /// Minimal decimal for in-range f64 values (ratings/dates are small):
+    /// integer part plus up to 10 fraction digits, no exponent.
+    pub fn num_f64(&mut self, v: f64) {
+        if !v.is_finite() || v == 0.0 {
+            self.push(b'0');
+            return;
+        }
+        if v < 0.0 {
+            self.push(b'-');
+        }
+        let a = v.abs();
+        // Core float->int casts truncate toward zero (f64::trunc is
+        // std-only and unavailable in this no_std guest).
+        let int_part = a as u64;
+        if int_part > 9_000_000_000_000_000 {
+            self.num_u64(u64::MAX);
+            return;
+        }
+        self.num_u64(int_part);
+        let mut frac = a - int_part as f64;
+        if frac > 0.0 {
+            self.push(b'.');
+            let mut digits = 0;
+            while frac > 1e-12 && digits < 10 {
+                frac *= 10.0;
+                let db = frac as u32; // trunc toward zero (core cast)
+                let d = db as f64;
+                if db > 9 {
+                    break;
+                }
+                self.push(b'0' + db as u8);
+                frac -= d;
+                digits += 1;
+            }
+        }
+    }
+
+    pub fn packed(&self) -> i64 {
         ((self.len as i64) << 32) | (self.ptr as usize as i64 & 0xffff_ffff)
     }
 }
@@ -123,19 +190,19 @@ impl Writer {
 // ─── String lists (arena-backed; host caps select results at 1,000) ─────────
 
 #[derive(Clone, Copy)]
-pub(crate) struct Item {
-    pub(crate) ptr: *mut u8,
-    pub(crate) len: u32,
+pub struct Item {
+    pub ptr: *mut u8,
+    pub len: u32,
 }
 
-pub(crate) struct StrList {
-    pub(crate) items: *mut Item,
-    pub(crate) count: usize,
-    pub(crate) cap: usize,
+pub struct StrList {
+    pub items: *mut Item,
+    pub count: usize,
+    pub cap: usize,
 }
 
 impl StrList {
-    pub(crate) fn new(cap: usize) -> Self {
+    pub fn new(cap: usize) -> Self {
         let cap = if cap == 0 { 1 } else { cap };
         let p = arena_alloc(cap * core::mem::size_of::<Item>()) as *mut Item;
         // Bump memory is zero-initialised today, but never rely on it.
@@ -157,7 +224,7 @@ impl StrList {
         }
     }
 
-    pub(crate) fn push(&mut self, bytes: &'static [u8]) {
+    pub fn push(&mut self, bytes: &'static [u8]) {
         if self.count >= self.cap {
             trap();
         }
@@ -172,15 +239,33 @@ impl StrList {
         self.count += 1;
     }
 
-    pub(crate) fn len(&self) -> usize {
+    /// Overwrites item `i` (insertion-sort support); grows count if needed.
+    pub fn set(&mut self, i: usize, bytes: &'static [u8]) {
+        if i >= self.cap {
+            trap();
+        }
+        let (ptr, len) = if bytes.is_empty() {
+            (core::ptr::addr_of!(EMPTY) as *mut u8, 0u32)
+        } else {
+            (bytes.as_ptr() as *mut u8, bytes.len() as u32)
+        };
+        unsafe {
+            core::ptr::write(self.items.add(i), Item { ptr, len });
+        }
+        if i >= self.count {
+            self.count = i + 1;
+        }
+    }
+
+    pub fn len(&self) -> usize {
         self.count
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.count == 0
     }
 
-    pub(crate) fn get_bytes(&self, i: usize) -> &'static [u8] {
+    pub fn get_bytes(&self, i: usize) -> &'static [u8] {
         if i >= self.count {
             return &[];
         }
@@ -191,14 +276,14 @@ impl StrList {
         unsafe { core::slice::from_raw_parts(it.ptr, it.len as usize) }
     }
 
-    pub(crate) fn get_str(&self, i: usize) -> &'static str {
+    pub fn get_str(&self, i: usize) -> &'static str {
         str_of(self.get_bytes(i))
     }
 }
 
 // ─── Minimal JSON reading (host JSON is valid; decode escapes properly) ─────
 
-pub(crate) fn skip_ws(input: &[u8], mut pos: usize) -> usize {
+pub fn skip_ws(input: &[u8], mut pos: usize) -> usize {
     while pos < input.len() && matches!(input[pos], b' ' | b'\t' | b'\n' | b'\r') {
         pos += 1;
     }
@@ -277,7 +362,7 @@ fn push_utf8(out: *mut u8, mut pos: usize, cp: u32) -> usize {
 
 /// Decodes the JSON string token at `start` into arena memory.
 /// Returns (decoded bytes, position just past the closing quote).
-pub(crate) fn decode_string(input: &[u8], start: usize) -> Option<(&'static [u8], usize)> {
+pub fn decode_string(input: &[u8], start: usize) -> Option<(&'static [u8], usize)> {
     let end = scan_string_end(input, start)?;
     // Decoded output never exceeds the raw token length (every escape is
     // shorter than its source spelling; a surrogate pair is 12 -> 4 bytes).
@@ -388,7 +473,7 @@ pub(crate) fn decode_string(input: &[u8], start: usize) -> Option<(&'static [u8]
 }
 
 /// Skips one JSON value starting at/after `pos` (whitespace tolerant).
-pub(crate) fn skip_value(input: &[u8], pos: usize) -> usize {
+pub fn skip_value(input: &[u8], pos: usize) -> usize {
     let mut i = skip_ws(input, pos);
     if i >= input.len() {
         return i;
@@ -428,7 +513,7 @@ pub(crate) fn skip_value(input: &[u8], pos: usize) -> usize {
 }
 
 /// Parses a host `mw_select_*` result: JSON array of strings, decoded.
-pub(crate) fn parse_string_array(input: &'static [u8]) -> StrList {
+pub fn parse_string_array(input: &'static [u8]) -> StrList {
     let mut list = StrList::new(1000);
     let mut pos = skip_ws(input, 0);
     if pos >= input.len() || input[pos] != b'[' {
