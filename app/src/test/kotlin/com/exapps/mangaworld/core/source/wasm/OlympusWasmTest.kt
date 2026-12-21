@@ -262,6 +262,44 @@ class OlympusWasmTest {
     }
 
     @Test
+    fun homeTxCardFallback() = runBlocking {
+        // Home-markup hardening: the live /search tx-card capture served
+        // as the home page body. The direct BOX/popular selectors yield
+        // nothing on tx markup, so entry_home falls back to parse_grid
+        // (Branch C) for featured/trending. Unreachable on the live home
+        // fixture (homeParity above pins the primary selectors).
+        val bodiesMap = mutableMapOf(
+            base to fixtureBytes("olympus_search_tx_live.html"),
+            "$base/" to fixtureBytes("olympus_search_tx_live.html")
+        )
+        val (wasm, _) = wasmScraper(bodiesMap)
+        val actual = wasm.getHomeData().getOrThrow()
+
+        val expectedSlugs = listOf(
+            "one-hundred-thousand-years-of-tribulation-by-heavenly-thunder",
+            "one-hundred-million-inspirations",
+            "one-skeleton-per-second-i-unleashed-an-undead-calamity-during-the-college-entrance-exam"
+        )
+        assertEquals(expectedSlugs, actual.featured.map { it.slug })
+        assertEquals(expectedSlugs, actual.trending.map { it.slug })
+        assertEquals(
+            "One Hundred Thousand Years of Tribulation by Heavenly Thunder",
+            actual.featured.first().title
+        )
+        // Poster src loses its thumbnail_ prefix, branch-C style.
+        assertEquals(
+            "https://cdn.fareeqx.com/images/manga/12697811831143998906.jpg",
+            actual.featured.first().coverUrl
+        )
+        // tx-cards carry no chapter href: latest stays empty
+        // (it is box-derived only; the fallback fills featured/trending).
+        assertTrue(
+            "expected empty latest on tx home, got ${actual.latestChapters.size}",
+            actual.latestChapters.isEmpty()
+        )
+    }
+
+    @Test
     fun browseParity() = runBlocking {
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.browseManga(

@@ -29,8 +29,8 @@ the binary under test is `app/src/test/resources/wasm/olympus/source.wasm`
   `extractViews`), `MangaStatus.from`/`MangaType.from`,
   `preferredImageUrl`, `encodeForUrl`, Java `URLEncoder` form-encoding,
   `encodeForHeader` approximation, Kotlin `Float.toString()` id spelling.
-- `grid.rs` (313) — `parseMangaGrid` (search/browse): `.listupd` branch,
-  then the home-box + series-list fallback merge.
+- `grid.rs` (313) — `parseMangaGrid` (search/browse, home fallback):
+  `.listupd` branch, then the home-box + series-list fallback merge.
 - `entries.rs` (535) — home (latest boxes + popular), search, browse
   (state= param, type filter, `applyBrowseSort`), pages, genres.
 - `detail.rs` (502) — detail with the bounded `?page=N` chapter merge.
@@ -133,10 +133,26 @@ confine out every cover/page/chapter URL. The base URL stays
   `parse_grid` Branch C reads tx-cards when A/B yield nothing
   (pinned by `OlympusWasmTest.searchTxGridParity`); the badge count
   is not mapped (Branch A leaves `latestChapter` empty too).
-- **Chapter-count truncation (host):** the shared validator emits at
-  most 500 chapters; the guest merges up to 4,096 rows (then traps
-  rather than truncating silently) but the host keeps the first 500 of
-  the sorted list. The builtin returns every chapter.
+- **Home tx-card fallback (2026-12-21):** `entry_home` keeps its direct
+  BOX/popular selectors primary (portal-verified live markup: `.box`×40,
+  popular×10). Only when popular yields zero — featured and trending
+  both empty — does it fall back to `parse_grid` (Branch C tx-card when
+  A/B yield nothing) for featured (first 5) / trending, reusing
+  `write_item`; latest keeps the box-derived list (tx-cards carry no
+  chapter href, so latest stays empty on a pure tx home). Unreachable
+  while current home markup lives (pinned by
+  `OlympusWasmTest.homeTxCardFallback`; `homeParity` unchanged).
+- **Chapter-count truncation (host):** the shared validator
+  (`ScriptResultMapping.MAX_ITEMS = 4096`, applied via `take(MAX_ITEMS)`)
+  emits at most 4,096 chapters; the guest arena is also 4,096
+  (`Chapters::new(4096)`), and its ≤100-page budget at the live
+  40-cards/page contract (p1/p2 fixtures: 40 cards each) pushes at most
+  4,000 distinct rows — inside the arena, so no trap below the host
+  ceiling under the contract (`collect_chapters` also stops at the cap
+  rather than trapping if a server ever returns more per page). The host
+  keeps the first 4,096 of the sorted list; delivering >4,096 chapters
+  would need a host `MAX_ITEMS` raise (separate decision — it affects
+  every guest). The builtin returns every chapter.
 - **Popular (adapter):** `WasmScraper.getPopularManga` reuses home
   `featured` (freeze/ScriptScraper shape); the builtin re-fetches home
   and re-selects without the take(5)/take(10) caps. Parity is asserted

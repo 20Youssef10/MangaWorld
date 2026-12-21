@@ -1,4 +1,4 @@
-// Manga-grid parsing shared by search/browse (the builtin's
+// Manga-grid parsing shared by search/browse and the home fallback (the builtin's
 // `parseMangaGrid`): the `.listupd .bsx` branch first; only when it yields
 // nothing, the home-box branch merged with the series-list branch; when
 // those also yield nothing, the `.tx-card` search-results branch (live

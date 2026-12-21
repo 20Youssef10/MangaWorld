@@ -114,6 +114,14 @@ fn collect_chapters(doc: i32, chapters: &mut Chapters) -> (usize, usize) {
         if chapters.has_url(href) {
             continue;
         }
+        // Cap guard: never push past the arena — StrList::push traps on
+        // overflow, which would lose the whole detail call. Reaching this
+        // means the server returned more distinct cards/page than the
+        // live 40/page contract across the <=100-page budget; the host
+        // ceiling is 4,096 anyway (see the Chapters::new note below).
+        if chapters.len() >= chapters.urls.cap {
+            break;
+        }
         let has_title = i < titles.len();
         let title: &'static str = if has_title {
             clean_text(titles.get_str(i))
@@ -288,8 +296,12 @@ pub(crate) fn entry_detail(ctx: &Ctx) -> i64 {
             ""
         };
 
-    // Guest merge bound: 4,096 chapters (the validator emits at most 500;
-    // pushing past the StrList cap traps rather than silently dropping).
+    // Guest merge bound: arena 4,096 = the host ceiling
+    // (ScriptResultMapping MAX_ITEMS = 4,096, applied via take(MAX_ITEMS)).
+    // Under the live 40-chapters/page contract (p1/p2 fixtures: 40 cards
+    // each) the <=100-page budget below pushes at most 4,000 distinct
+    // rows — inside the arena; collect_chapters stops at the cap instead
+    // of trapping if a server ever deviates from that contract.
     let mut chapters = Chapters::new(4096);
     collect_chapters(doc, &mut chapters);
 
