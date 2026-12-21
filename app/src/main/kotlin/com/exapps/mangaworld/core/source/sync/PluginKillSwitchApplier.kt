@@ -84,7 +84,7 @@ internal class PluginKillSwitchApplier(
      * Health quarantine is the one exception with its own rule
      * (decline REVOKED only) and lives in SourceHealthMonitor.
      */
-    private suspend fun flipStatusGuarded(id: String, status: PluginStatus): Boolean {
+    internal suspend fun flipStatusGuarded(id: String, status: PluginStatus): Boolean {
         var applied = false
         pluginStore.mutateRecord(id) { current ->
             if (current != null && current.status !in SAFETY_STATUSES) {
