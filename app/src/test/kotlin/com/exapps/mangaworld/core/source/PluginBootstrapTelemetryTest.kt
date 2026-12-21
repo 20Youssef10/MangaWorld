@@ -363,15 +363,15 @@ class PluginBootstrapTelemetryTest {
     /**
      * Mangaleknet floor bump (addendum): a v1-serving record (the fleet
      * strand shape — a newer candidate smoke-failed/rolled back, pointer
-     * at v1, candidate facts retained) must activate the bundled v5 asset
-     * on cold start: the loader reads the manifest version field (5) from
+     * at v1, candidate facts retained) must activate the bundled v6 asset
+     * on cold start: the loader reads the manifest version field (6) from
      * the fixed `v1/` asset path, the never-backwards guard compares
-     * 1 < 5 (upgrade, not downgrade), and persist lands the v5 wasm
+     * 1 < 6 (upgrade, not downgrade), and persist lands the v6 wasm
      * manifest + guest payload. This is the deterministic un-strand for
      * devices whose newer smoke keeps failing.
      */
     @Test
-    fun bootstrapActivatesBumpedMangalekoV5FloorOverV1Record() = runTest {
+    fun bootstrapActivatesBumpedMangalekoV6FloorOverV1Record() = runTest {
         val telemetry = RecordingPluginTelemetry()
         val index = FakeIndex()
         index.put(
@@ -386,16 +386,16 @@ class PluginBootstrapTelemetryTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index, registry = registry).bootstrap()
         assertTrue(
-            "bundled mangaleko v5 must activate over the v1 record: $outcomes",
+            "bundled mangaleko v6 must activate over the v1 record: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Activated && it.id == "mangaleko"
             }
         )
         val record = index.get("mangaleko")!!
-        assertEquals(5, record.activeVersion)
+        assertEquals(6, record.activeVersion)
         assertEquals(1, record.previousVersion)
         assertTrue(
-            java.io.File(tmp.root, "plugins/mangaleko/versions/5/source.wasm").isFile
+            java.io.File(tmp.root, "plugins/mangaleko/versions/6/source.wasm").isFile
         )
         assertEquals(
             "https://mangaleknet.com",
