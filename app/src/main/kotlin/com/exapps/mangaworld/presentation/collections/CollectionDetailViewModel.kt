@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.exapps.mangaworld.core.data.CollectionManager
-import com.exapps.mangaworld.core.data.MangaCollection
+import com.exapps.mangaworld.domain.model.MangaCollection
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope

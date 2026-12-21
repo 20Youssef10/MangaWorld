@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.data
 
+import com.exapps.mangaworld.domain.model.MangaCollection
 import io.mockk.mockk
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

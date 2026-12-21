@@ -2,7 +2,7 @@ package com.exapps.mangaworld.presentation.stats
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.exapps.mangaworld.core.data.DailyStat
+import com.exapps.mangaworld.domain.model.DailyStat
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*

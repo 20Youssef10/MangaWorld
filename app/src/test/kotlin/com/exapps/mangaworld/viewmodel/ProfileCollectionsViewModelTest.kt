@@ -26,7 +26,7 @@ import com.exapps.mangaworld.core.source.plugins.SourceId
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
-import com.exapps.mangaworld.core.data.DailyStat
+import com.exapps.mangaworld.domain.model.DailyStat
 import com.exapps.mangaworld.core.data.ReadingGoalsStore
 import com.exapps.mangaworld.core.firebase.AchievementDefinition
 import com.exapps.mangaworld.core.firebase.AchievementMetrics
@@ -35,7 +35,7 @@ import com.exapps.mangaworld.core.firebase.UserAchievementProgress
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.GoalPeriod
 import com.exapps.mangaworld.core.data.GoalType
-import com.exapps.mangaworld.core.data.MangaCollection
+import com.exapps.mangaworld.domain.model.MangaCollection
 import com.exapps.mangaworld.core.data.ReadingGoal
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao

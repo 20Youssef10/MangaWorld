@@ -625,3 +625,47 @@ enum class CloudRestoreStrategy {
     REMOTE_OVERWRITE,
     KEEP_LOCAL
 }
+
+// ─── Reading stats / collections / content filters (moved from core.data — U-36 census) ───
+
+data class DailyStat(
+    val date: String,
+    val pagesRead: Int,
+    val readingTimeMs: Long
+) {
+    val readingTimeMinutes: Int get() = (readingTimeMs / 60_000).toInt()
+    val displayDate: String get() {
+        val parts = date.split("-")
+        return if (parts.size == 3) "${parts[1]}/${parts[2]}" else date
+    }
+}
+
+data class MangaCollection(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val mangaIds: List<String> = emptyList(),
+    val isPublic: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+private fun normalizeFilterText(value: String): String = value.lowercase().trim()
+
+fun MangaItem.isBlockedBy(keywords: Set<String>): Boolean {
+    if (keywords.isEmpty()) return false
+    val haystack = buildString {
+        append(title)
+        append(' ')
+        append(genres.joinToString(" "))
+        append(' ')
+        append(url)
+    }.lowercase()
+    return keywords.any { keyword -> keyword.isNotBlank() && haystack.contains(normalizeFilterText(keyword)) }
+}
+
+fun LatestChapterItem.isBlockedBy(keywords: Set<String>): Boolean {
+    if (keywords.isEmpty()) return false
+    val haystack = "$mangaTitle ${chapterTitle.orEmpty()} $mangaSlug".lowercase()
+    return keywords.any { keyword -> keyword.isNotBlank() && haystack.contains(normalizeFilterText(keyword)) }
+}

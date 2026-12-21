@@ -11,8 +11,8 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "olympus",
-  "issuedAt": "2026-12-21T18:38:39Z",
-  "logo": "olympus/v5/logo.png",
+  "issuedAt": "2026-12-21T19:55:09Z",
+  "logo": "olympus/v6/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -22,8 +22,8 @@
   "requiresPermission": false,
   "requiresVerification": false,
   "timeoutMs": 30000,
-  "version": 5,
+  "version": 6,
   "wasmApi": 1,
-  "wasmSha256": "dbcbec7e3a637a9f14851a8042b155471efdb4eea0ba48a90507baf52ce554f7",
-  "signature": "ed25519:official-1:ZHOfvyCpx6EXWS58zEXcX7l2pGQnnoCceq0PH2t+ZR6L8Dfv5o9KttBPyMZ9lc+jm72T/RxwHDGx2CI1q6mvDw=="
+  "wasmSha256": "adf168b37e1ffde65043549b7910479dbc9b643caf1d1c17484f44c4242f219a",
+  "signature": "ed25519:official-1:T8fHtIJzHUKuGTEKfd/Zyd2wdrNocaNJL1axcQnuKR7T+DiqJjSiDcOI1fvO22DtY5nTAs5lYjxwjOnXTiPsBA=="
 }

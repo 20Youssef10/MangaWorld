@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.exapps.mangaworld.core.data.local.catchCorruptionToEmpty
+import com.exapps.mangaworld.domain.model.DailyStat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -464,16 +465,4 @@ internal fun MutablePreferences.removeReadingStats() {
     remove(ReadingStatsStore.currentStreakKey)
     remove(ReadingStatsStore.longestStreakKey)
     remove(ReadingStatsStore.totalMangaReadKey)
-}
-
-data class DailyStat(
-    val date: String,
-    val pagesRead: Int,
-    val readingTimeMs: Long
-) {
-    val readingTimeMinutes: Int get() = (readingTimeMs / 60_000).toInt()
-    val displayDate: String get() {
-        val parts = date.split("-")
-        return if (parts.size == 3) "${parts[1]}/${parts[2]}" else date
-    }
 }

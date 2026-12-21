@@ -4,7 +4,7 @@ import com.exapps.mangaworld.R
 import androidx.compose.foundation.lazy.items
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.exapps.mangaworld.core.data.isBlockedBy
+import com.exapps.mangaworld.domain.model.isBlockedBy
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.core.widget.WidgetShortcutCoordinator
 import com.exapps.mangaworld.domain.model.LatestChapterItem

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-21T18:39:23Z",
+  "updatedAt": "2026-12-21T19:56:30Z",
   "entries": [
     {
       "id": "hijala",
@@ -81,10 +81,10 @@
     },
     {
       "id": "olympus",
-      "version": 5,
+      "version": 6,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/olympus/v5/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/olympus/v6/plugin.json"
     },
     {
       "id": "areascans",

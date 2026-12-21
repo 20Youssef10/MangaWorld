@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.exapps.mangaworld.core.data.local.catchCorruptionToEmpty
+import com.exapps.mangaworld.domain.model.MangaCollection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -17,16 +18,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.collectionsDataStore by preferencesDataStore(name = "manga_collections")
-
-data class MangaCollection(
-    val id: String,
-    val name: String,
-    val description: String = "",
-    val mangaIds: List<String> = emptyList(),
-    val isPublic: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
-)
 
 @Singleton
 class CollectionManager @Inject constructor(
