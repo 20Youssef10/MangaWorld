@@ -6,44 +6,44 @@
 // reads entries through `Ctx::cfg_get`.
 
 use crate::json::{decode_string, skip_value, skip_ws, StrList};
-use crate::str_of;
+use crate::arena::str_of;
 
 // ─── ctx (freeze §1.5; fields ScriptScraper/WasmScraper build) ──────────────
 
-pub(crate) struct PageNum {
-    pub(crate) neg: bool,
-    pub(crate) int_part: &'static str,
-    pub(crate) frac_part: Option<&'static str>,
-    pub(crate) value: f64,
+pub struct PageNum {
+    pub neg: bool,
+    pub int_part: &'static str,
+    pub frac_part: Option<&'static str>,
+    pub value: f64,
 }
 
-pub(crate) struct Ctx {
-    pub(crate) base_url: Option<&'static str>,
-    pub(crate) slug: Option<&'static str>,
-    pub(crate) chapter_url: Option<&'static str>,
-    pub(crate) query: Option<&'static str>,
-    pub(crate) genre: Option<&'static str>,
-    pub(crate) status: Option<&'static str>,
-    pub(crate) type_: Option<&'static str>,
-    pub(crate) sort: Option<&'static str>,
-    pub(crate) page: Option<PageNum>,
+pub struct Ctx {
+    pub base_url: Option<&'static str>,
+    pub slug: Option<&'static str>,
+    pub chapter_url: Option<&'static str>,
+    pub query: Option<&'static str>,
+    pub genre: Option<&'static str>,
+    pub status: Option<&'static str>,
+    pub type_: Option<&'static str>,
+    pub sort: Option<&'static str>,
+    pub page: Option<PageNum>,
     /// Parallel manifest-config key/value lists (additive `"config"`).
-    pub(crate) cfg_keys: StrList,
-    pub(crate) cfg_vals: StrList,
+    pub cfg_keys: StrList,
+    pub cfg_vals: StrList,
 }
 
 impl Ctx {
-    pub(crate) fn base(&self) -> &'static str {
+    pub fn base(&self) -> &'static str {
         self.base_url.unwrap_or("")
     }
-    pub(crate) fn slug(&self) -> &'static str {
+    pub fn slug(&self) -> &'static str {
         self.slug.unwrap_or("")
     }
-    pub(crate) fn chapter_url(&self) -> &'static str {
+    pub fn chapter_url(&self) -> &'static str {
         self.chapter_url.unwrap_or("")
     }
     /// JS `ctx.page && ctx.page > 0 ? ctx.page : 1` (browse).
-    pub(crate) fn page_value(&self) -> (bool, &'static str, Option<&'static str>) {
+    pub fn page_value(&self) -> (bool, &'static str, Option<&'static str>) {
         match &self.page {
             Some(p) if p.value > 0.0 => (p.neg, p.int_part, p.frac_part),
             _ => (false, "1", None),
@@ -54,7 +54,7 @@ impl Ctx {
     /// what `WasmScraper`'s callers always send anyway (page >= 1).
     /// One manifest-config entry by literal key (`PluginConfigKeys` names),
     /// first occurrence wins (host ctx is a strict duplicate-free object).
-    pub(crate) fn cfg_get(&self, key: &str) -> Option<&'static str> {
+    pub fn cfg_get(&self, key: &str) -> Option<&'static str> {
         for i in 0..self.cfg_keys.len() {
             if self.cfg_keys.get_str(i) == key {
                 return Some(self.cfg_vals.get_str(i));
@@ -62,7 +62,7 @@ impl Ctx {
         }
         None
     }
-    pub(crate) fn page_i64(&self) -> i64 {
+    pub fn page_i64(&self) -> i64 {
         match &self.page {
             Some(p) if p.value > 0.0 => p.value as i64,
             _ => 1,
@@ -194,7 +194,7 @@ fn parse_config_object(
     }
 }
 
-pub(crate) fn parse_ctx(ctx: &'static [u8]) -> Ctx {
+pub fn parse_ctx(ctx: &'static [u8]) -> Ctx {
     let mut out = Ctx {
         base_url: None,
         slug: None,

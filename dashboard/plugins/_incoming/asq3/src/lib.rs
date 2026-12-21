@@ -40,7 +40,6 @@
 mod ajax;
 mod chapters;
 mod cfg;
-mod ctx;
 mod detail;
 mod entries;
 mod grid;
@@ -50,6 +49,7 @@ mod text;
 pub(crate) use guest_common::arena::{
     arena_alloc, arena_concat, arena_copy, slice_static, str_of, trap,
 };
+pub(crate) use guest_common::ctx;
 pub(crate) use guest_common::host;
 pub(crate) use guest_common::json;
 

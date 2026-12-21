@@ -12,5 +12,6 @@
 #![no_std]
 
 pub mod arena;
+pub mod ctx;
 pub mod host;
 pub mod json;
