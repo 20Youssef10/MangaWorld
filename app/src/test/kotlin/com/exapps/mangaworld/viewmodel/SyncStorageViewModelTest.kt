@@ -1,7 +1,8 @@
 package com.exapps.mangaworld.viewmodel
 
 // Coverage gaps (deliberate — pure-JVM constraint, no device paths / Play Services):
-// - CloudSyncViewModel.googleSignInIntent()/hasGoogleClientId() need Play Services;
+// - CloudSyncViewModel.hasGoogleClientId() needs Play Services resources (the
+//   Credential Manager Google token fetch is device-only, screen-side);
 //   profile/notification pass-through flows need a live Firestore backend.
 // - LocalStorageViewModel.downloadedMangas uses SharingStarted.WhileSubscribed, so it
 //   stays empty without an active collector (Turbine would cover it); the always-on

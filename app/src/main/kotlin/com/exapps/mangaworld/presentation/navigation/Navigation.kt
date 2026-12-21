@@ -59,8 +59,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.activity.compose.rememberLauncherForActivityResult
-import com.google.android.gms.auth.api.signin.GoogleSignInClient
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.exapps.mangaworld.presentation.auth.getGoogleIdToken
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 sealed class Screen(val route: String) {
     object Home        : Screen("home")
@@ -152,7 +155,6 @@ val bottomNavItems: List<Triple<Screen, Int, ImageVector>> = listOf(
 @Composable
 fun MangaNavGraph(
     navController: NavHostController,
-    googleSignInClient: GoogleSignInClient,
     setFacebookCallbackManager: (com.facebook.CallbackManager) -> Unit,
     isSignedIn: Boolean
 ) {
@@ -462,7 +464,6 @@ fun MangaNavGraph(
             // Shared Google/Facebook wiring — was duplicated between login & sign-up.
             val launchGoogleSignIn = SocialAuthEffects(
                 viewModel = viewModel,
-                googleSignInClient = googleSignInClient,
                 setFacebookCallbackManager = setFacebookCallbackManager
             ) {
                 navController.navigate(Screen.Home.route) {
@@ -491,7 +492,6 @@ fun MangaNavGraph(
 
             val launchGoogleSignIn = SocialAuthEffects(
                 viewModel = viewModel,
-                googleSignInClient = googleSignInClient,
                 setFacebookCallbackManager = setFacebookCallbackManager
             ) {
                 navController.navigate(Screen.Home.route) {
@@ -712,39 +712,18 @@ fun MangaNavGraph(
 // ─── Shared social-auth wiring (login & sign-up) ─────────────────────────────
 
 /**
- * Registers the Google result launcher and Facebook callback for an auth
- * destination and auto-navigates via [onSignedIn] once the VM reports success.
- * Returns a lambda that launches the Google sign-in intent.
+ * Registers the Facebook callback for an auth destination and auto-navigates
+ * via [onSignedIn] once the VM reports success. Returns a lambda that runs
+ * the Credential Manager Google sign-in flow.
  */
 @Composable
 private fun SocialAuthEffects(
     viewModel: com.exapps.mangaworld.presentation.auth.LoginViewModel,
-    googleSignInClient: com.google.android.gms.auth.api.signin.GoogleSignInClient,
     setFacebookCallbackManager: (com.facebook.CallbackManager) -> Unit,
     onSignedIn: () -> Unit
 ): () -> Unit {
-    val googleLauncher = rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        try {
-            val task = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(result.data)
-            val idToken = task.result?.idToken
-            if (idToken != null) {
-                viewModel.signInWithGoogleIdToken(idToken)
-            } else {
-                viewModel.onSocialSignInFailed()
-            }
-        } catch (e: Exception) {
-            // User-cancelled sign-in stays silent; real failures surface.
-            if (e is com.google.android.gms.common.api.ApiException &&
-                e.statusCode == com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED
-            ) {
-                viewModel.clearError()
-            } else {
-                viewModel.onSocialSignInFailed()
-            }
-        }
-    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(state.isSignedIn) {
@@ -759,7 +738,25 @@ private fun SocialAuthEffects(
         setFacebookCallbackManager = setFacebookCallbackManager
     )
 
-    return { googleLauncher.launch(googleSignInClient.signInIntent) }
+    return {
+        scope.launch {
+            try {
+                val idToken = getGoogleIdToken(context)
+                if (idToken != null) {
+                    viewModel.signInWithGoogleIdToken(idToken)
+                } else {
+                    viewModel.onSocialSignInFailed()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GetCredentialCancellationException) {
+                // User-cancelled sign-in stays silent; real failures surface.
+                viewModel.clearError()
+            } catch (e: Exception) {
+                viewModel.onSocialSignInFailed()
+            }
+        }
+    }
 }
 
 private fun launchFacebookLogin(context: android.content.Context) {

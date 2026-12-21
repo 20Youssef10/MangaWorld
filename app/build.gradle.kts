@@ -373,7 +373,15 @@ dependencies {
     implementation("com.google.firebase:firebase-appcheck-playintegrity")
     // Debug provider must never ship in release builds (attestation-bypass path).
     debugImplementation("com.google.firebase:firebase-appcheck-debug")
-    implementation(libs.play.services.auth)
+    // Credential Manager Google sign-in (replaces the legacy
+    // com.google.android.gms:play-services-auth GoogleSignIn intent flow,
+    // whose classes 22.0.0 removed). googleid must be explicit: it is a
+    // runtime-only transitive of credentials-play-services-auth in its
+    // module metadata, but GetGoogleIdOption/GoogleIdTokenCredential are
+    // compile-time imports (see libs.versions.toml).
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     // Facebook SDK (version catalogued in libs.versions.toml; AutoLog and

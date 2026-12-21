@@ -2,7 +2,6 @@ package com.exapps.mangaworld.presentation.cloud
 
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.presentation.auth.ensureSocialProfile
-import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -56,7 +55,6 @@ class CloudSyncViewModel @Inject constructor(
     val notifications = communityRepository.observeNotifications()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun googleSignInIntent(): Intent = sessionManager.googleSignInClient().signInIntent
     fun hasGoogleSignIn(): Boolean = sessionManager.hasGoogleClientId()
 
     /**

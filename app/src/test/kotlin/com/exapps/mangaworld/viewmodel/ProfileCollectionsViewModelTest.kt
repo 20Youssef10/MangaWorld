@@ -10,8 +10,9 @@ package com.exapps.mangaworld.viewmodel
 //   mocked Uri proves nothing about the real upload/delete-old-image path.
 // - UserListsViewModel.uploadCover: same Uri + Cloudinary reason as above.
 // - ProfileSettingsViewModel firestore aggregate counts (comments/reviews) and
-//   googleSignInIntent/linkGoogle/linkFacebook/unlinkProvider: they await real
-//   Firebase Task objects / GoogleSignIn clients, which are unmockable here.
+//   linkGoogle/linkFacebook/unlinkProvider: they await real Firebase Task
+//   objects, which are unmockable here (the Credential Manager token fetch
+//   itself is device-only and lives in the screen, not the VM).
 //   signOut/deleteAccount happy paths are covered via sessionManager/auth mocks.
 // - PublicProfileViewModel own-profile readingLists: same loading loop as
 //   UserProfileViewModel (covered there); here the foreign-profile path is used.

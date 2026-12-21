@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
@@ -53,9 +52,11 @@ import com.exapps.mangaworld.presentation.dialog.UpdateGateHost
 import com.exapps.mangaworld.presentation.navigation.*
 import com.exapps.mangaworld.presentation.onboarding.OnboardingScreen
 import com.exapps.mangaworld.presentation.theme.*
-import com.google.android.gms.auth.api.signin.GoogleSignInClient
+import com.exapps.mangaworld.presentation.auth.getGoogleIdToken
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import dagger.hilt.android.AndroidEntryPoint
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -218,7 +219,6 @@ private fun MangaApp(
         initialValue = sessionManager.currentUser()
     )
     val userIsLoggedIn = firebaseUser?.isAnonymous == false
-    val googleSignInClient = remember(sessionManager) { sessionManager.googleSignInClient() }
 
     // Show login screen on first launch if not logged in — and again after an
     // in-app sign-out (A-19): the old key (onboardingCompleted only) never
@@ -279,24 +279,22 @@ private fun MangaApp(
                         }
                     }
 
-                    val googleLauncher = rememberLauncherForActivityResult(
-                        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-                    ) { result ->
-                        try {
-                            val task = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(result.data)
-                            val idToken = task.result?.idToken
-                            if (idToken != null) {
-                                loginViewModel.signInWithGoogleIdToken(idToken)
-                            } else {
-                                loginViewModel.onSocialSignInFailed()
-                            }
-                        } catch (e: Exception) {
-                            // User-cancelled sign-in stays silent; real failures surface.
-                            if (e is com.google.android.gms.common.api.ApiException &&
-                                e.statusCode == com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED
-                            ) {
+                    // Credential Manager Google sign-in (shared by the login
+                    // and signup sub-screens below); user cancel stays silent.
+                    val onGoogleSignInClick: () -> Unit = {
+                        scope.launch {
+                            try {
+                                val idToken = getGoogleIdToken(context)
+                                if (idToken != null) {
+                                    loginViewModel.signInWithGoogleIdToken(idToken)
+                                } else {
+                                    loginViewModel.onSocialSignInFailed()
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: GetCredentialCancellationException) {
                                 loginViewModel.clearError()
-                            } else {
+                            } catch (e: Exception) {
                                 loginViewModel.onSocialSignInFailed()
                             }
                         }
@@ -319,7 +317,7 @@ private fun MangaApp(
                             com.exapps.mangaworld.presentation.auth.signup.SignUpScreen(
                                 onBack = { postOnboardingScreen = "login" },
                                 onSignUp = loginViewModel::signUpWithEmail,
-                                onGoogleSignInClick = { googleLauncher.launch(googleSignInClient.signInIntent) },
+                                onGoogleSignInClick = onGoogleSignInClick,
                                 onFacebookLoginClick = {
                                     val activity = context as? android.app.Activity
                                     if (activity != null) {
@@ -359,9 +357,7 @@ private fun MangaApp(
                                 onEmailChanged = loginViewModel::onEmailChanged,
                                 onPasswordChanged = loginViewModel::onPasswordChanged,
                                 onLoginClick = loginViewModel::signInWithEmail,
-                                onGoogleSignInClick = {
-                                    googleLauncher.launch(googleSignInClient.signInIntent)
-                                },
+                                onGoogleSignInClick = onGoogleSignInClick,
                                 onFacebookLoginClick = {
                                     val activity = context as? android.app.Activity
                                     if (activity != null) {
@@ -398,7 +394,6 @@ private fun MangaApp(
                     MangaWorldContent(
                         launchIntent = launchIntent,
                         deepLinkIntents = deepLinkIntents,
-                        googleSignInClient = googleSignInClient,
                         setFacebookCallbackManager = setFacebookCallbackManager,
                         isDark = themeConfig.isDark,
                         isSignedIn = userIsLoggedIn
@@ -456,7 +451,6 @@ private fun MangaApp(
 private fun MangaWorldContent(
     launchIntent: Intent?,
     deepLinkIntents: kotlinx.coroutines.flow.Flow<Intent>,
-    googleSignInClient: GoogleSignInClient,
     setFacebookCallbackManager: (com.facebook.CallbackManager) -> Unit,
     isDark: Boolean,
     isSignedIn: Boolean = false
@@ -563,7 +557,6 @@ private fun MangaWorldContent(
                     ) {
                         MangaNavGraph(
                             navController = navController,
-                            googleSignInClient = googleSignInClient,
                             setFacebookCallbackManager = setFacebookCallbackManager,
                             isSignedIn = isSignedIn
                         )
@@ -581,7 +574,6 @@ private fun MangaWorldContent(
                 ) {
                     MangaNavGraph(
                         navController = navController,
-                        googleSignInClient = googleSignInClient,
                         setFacebookCallbackManager = setFacebookCallbackManager,
                         isSignedIn = isSignedIn
                     )

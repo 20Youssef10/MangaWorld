@@ -32,13 +32,23 @@ biometric = "1.4.0"
 palette = "1.0.0"
 firebase-bom = "35.3.0"
 google-services-plugin = "4.6.0"
-# play-services-auth is HELD at 21.6.0, the last 21.x: 22.0.0 REMOVED the
-# legacy GoogleSignIn surfaces this app uses (GoogleSignIn, GoogleSignInClient,
-# GoogleSignInStatusCodes in the auth AAR; GoogleSignInAccount/Options live in
-# play-services-base and survive in 18.11.1). Verified by AAR class listing
-# 2026-12-19 (S8). Bumping past 21.6.0 requires migrating Google sign-in to
-# Credential Manager — follow-up, out of scope for the deps train.
-play-services-auth = "21.6.0"
+# Credential Manager replaces legacy GoogleSignIn (play-services-auth 22.0.0
+# REMOVED GoogleSignIn/GoogleSignInClient/GoogleSignInStatusCodes — AAR-verified
+# 2026-12-19 S8; the auth/api/identity surfaces survive in 22.0.0). The direct
+# com.google.android.gms:play-services-auth dependency is REMOVED: after the
+# migration nothing in main referenced it (grep-verified), and
+# credentials-play-services-auth 1.6.0 pulls play-services-auth 21.1.1
+# transitively at runtime. Follow-up: pin that transitive to 22.0.0 (identity
+# classes present in the 22.0.0 AAR and no auth/api/signin refs in the
+# credentials/googleid AARs — checked 2026-12-21; device smoke still required).
+# googleid is declared EXPLICITLY although credentials-play-services-auth
+# requires it: in its Gradle module metadata googleid is a RUNTIME-only
+# dependency (the api variant exposes only credentials + kotlin-stdlib), so
+# GetGoogleIdOption/GoogleIdTokenCredential imports need it on the compile
+# classpath. 1.1.0 is the version paired with credentials 1.6.0 (javap-verified
+# against the published AARs); 1.1.1/1.2.x exist but are not the pinned pair.
+androidx-credentials = "1.6.0"
+googleid = "1.1.0"
 # Facebook SDK (login kept deliberately per owner decision D6). 19.0.1 is the
 # latest stable on Maven Central (metadata lastUpdated 2026-11-04); its AARs
 # declare minSdk 15 and retain every symbol this app uses (LoginManager in
@@ -142,7 +152,10 @@ facebook-login = { group = "com.facebook.android", name = "facebook-login", vers
 
 # Firebase (non-KTX artifacts — KTX merged into main artifacts)
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }
-play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "play-services-auth" }
+# Credential Manager (Google sign-in without the legacy GoogleSignIn intent API)
+androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "androidx-credentials" }
+androidx-credentials-play-services-auth = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "androidx-credentials" }
+googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 
 # Testing
 junit = { group = "junit", name = "junit", version = "4.13.2" }

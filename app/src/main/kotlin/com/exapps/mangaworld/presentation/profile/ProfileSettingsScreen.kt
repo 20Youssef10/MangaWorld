@@ -47,6 +47,8 @@ import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.semanticColors
+import com.exapps.mangaworld.presentation.auth.getGoogleIdToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -140,26 +142,39 @@ fun ProfileSettingsScreen(
     val unknownErrorMessage = stringResource(R.string.unknown_error)
     val listsExportedMessage = stringResource(R.string.settings_lists_exported)
     val listsImportFailedMessage = stringResource(R.string.settings_lists_import_failed)
-    val googleLinkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        try {
-            val account = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(result.data).result
-            val idToken = account?.idToken
-            if (idToken != null) {
-                viewModel.linkGoogle(idToken)
+    val scope = rememberCoroutineScope()
+    // Credential Manager replaces the legacy GoogleSignIn intent launchers.
+    // Error mapping is preserved exactly: link failures (including user
+    // cancel, which the legacy intent parse surfaced as an ApiException)
+    // go to the provider-link error row; a null token stays silent here.
+    val onLinkGoogle: () -> Unit = {
+        scope.launch {
+            try {
+                val idToken = getGoogleIdToken(context)
+                if (idToken != null) {
+                    viewModel.linkGoogle(idToken)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                viewModel.onProviderLinkError(providerLinkErrorFormat.format(e.localizedMessage ?: unknownErrorMessage))
             }
-        } catch (e: Exception) {
-            viewModel.onProviderLinkError(providerLinkErrorFormat.format(e.localizedMessage ?: unknownErrorMessage))
         }
     }
     // Wave-2B: fresh interactive Google sign-in for deletion re-auth
     // (reauthenticate with the Google credential — never a fake skip).
-    val googleDeleteReauthLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            val task = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(result.data)
-            val account = runCatching { task.getResult(java.lang.Exception::class.java) }.getOrNull()
-            viewModel.deleteAccountWithGoogleIdToken(account?.idToken, onDeleted = { showDeleteConfirm = false; onSignedOut() })
-        } else {
-            viewModel.reportDeleteReauthFailed()
+    // Any Credential Manager failure (cancel included) reports the same
+    // delete-reauth failure the legacy RESULT_CANCELED branch produced.
+    val onDeleteWithGoogle: () -> Unit = {
+        scope.launch {
+            try {
+                val idToken = getGoogleIdToken(context)
+                viewModel.deleteAccountWithGoogleIdToken(idToken, onDeleted = { showDeleteConfirm = false; onSignedOut() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                viewModel.reportDeleteReauthFailed()
+            }
         }
     }
     val facebookCallbackManager = remember { com.facebook.CallbackManager.Factory.create() }
@@ -196,7 +211,6 @@ fun ProfileSettingsScreen(
     }
 
     // Lists export/import via Storage Access Framework (no storage permission).
-    val scope = rememberCoroutineScope()
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             scope.launch {
@@ -316,7 +330,7 @@ fun ProfileSettingsScreen(
                     onExportLists = { exportLauncher.launch("mangaworld-lists.json") },
                     onImportLists = { importLauncher.launch(arrayOf("application/json")) },
                     onDismissListsMessage = viewModel::clearListsMessage,
-                    onLinkGoogle = { googleLinkLauncher.launch(viewModel.googleSignInIntent()) },
+                    onLinkGoogle = onLinkGoogle,
                     onUnlinkProvider = viewModel::unlinkProvider,
                     onAddPassword = { showAddPassword = true },
                     onLinkFacebook = {
@@ -352,7 +366,7 @@ fun ProfileSettingsScreen(
         {
             when (viewModel.deleteReauthMethod()) {
                 DeleteReauthMethod.PASSWORD -> showDeletePassword = true
-                DeleteReauthMethod.GOOGLE -> googleDeleteReauthLauncher.launch(viewModel.googleSignInIntent())
+                DeleteReauthMethod.GOOGLE -> onDeleteWithGoogle()
                 DeleteReauthMethod.FACEBOOK -> {
                     facebookReauthPending = true
                     (context as? android.app.Activity)?.let { activity ->

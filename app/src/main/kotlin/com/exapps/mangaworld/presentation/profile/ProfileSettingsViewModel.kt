@@ -763,8 +763,6 @@ class ProfileSettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setFavoriteGenres(genres) }
     }
 
-    fun googleSignInIntent() = sessionManager.googleSignInClient().signInIntent
-
     fun linkGoogle(idToken: String) {
         viewModelScope.launch { linkProvider { sessionManager.linkGoogle(idToken) } }
     }

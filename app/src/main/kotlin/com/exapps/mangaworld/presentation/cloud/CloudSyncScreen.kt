@@ -2,9 +2,6 @@ package com.exapps.mangaworld.presentation.cloud
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 
-import android.app.Activity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,7 +31,10 @@ import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.semanticColors
-import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.exapps.mangaworld.presentation.auth.getGoogleIdToken
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Stable
@@ -65,13 +65,8 @@ fun CloudSyncScreen(
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
     var isPublic by remember(profile?.isPublic) { mutableStateOf(profile?.isPublic ?: true) }
 
-    val googleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-            val account = runCatching { task.getResult(java.lang.Exception::class.java) }.getOrNull()
-            viewModel.signInWithGoogleIdToken(account?.idToken)
-        }
-    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { viewModel.onScreenViewed(); viewModel.refreshProfile() }
 
@@ -158,7 +153,23 @@ fun CloudSyncScreen(
                 onEmailChange = { email = it },
                 onPasswordChange = { password = it },
                 onEmailLogin = { viewModel.signInWithEmail(email, password) },
-                onGoogleLogin = { googleLauncher.launch(viewModel.googleSignInIntent()) },
+                onGoogleLogin = {
+                    scope.launch {
+                        try {
+                            viewModel.signInWithGoogleIdToken(getGoogleIdToken(context))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: GetCredentialCancellationException) {
+                            // User-cancelled: silent — parity with the legacy
+                            // RESULT_CANCELED branch (no VM call, no error).
+                        } catch (e: Exception) {
+                            // No credential / no provider / unparseable: the
+                            // legacy RESULT_OK-with-bad-intent path handed the
+                            // VM a null token, surfacing its no-token error.
+                            viewModel.signInWithGoogleIdToken(null)
+                        }
+                    }
+                },
                 hasGoogleSignIn = viewModel.hasGoogleSignIn(),
                 onSignOut = { viewModel.signOut(); onSignedOut() }
             )
