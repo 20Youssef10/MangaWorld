@@ -13,8 +13,8 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "starz",
-  "issuedAt": "2026-12-19T17:17:41Z",
-  "logo": "starz/v4/logo.png",
+  "issuedAt": "2026-12-21T18:38:39Z",
+  "logo": "starz/v5/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -24,8 +24,8 @@
   "requiresPermission": false,
   "requiresVerification": true,
   "timeoutMs": 30000,
-  "version": 4,
+  "version": 5,
   "wasmApi": 1,
-  "wasmSha256": "4a80b82bdb843b9529f3be36bdbf585006485ab5f85b98e0b9eca2389cec27b5",
-  "signature": "ed25519:official-1:o6b7lmBwDZ3aQLU0cwB6t3kdOAaY2A4u3PcJzLNz45iI2Fy2b8GjLd26OCQea7yV7hElIQYrkXeVixVQ7KWcCg=="
+  "wasmSha256": "99c6039ef8dd69c8356dc5a3e1acffc4bc22f90c3f7bd00a28f738a432aa5dc4",
+  "signature": "ed25519:official-1:3cg0dScBbYvpByMazqnPBrPVfbHNJjkQwO3Qpb0ImVEYbqj/3melMDY889iidPC9SKLFIqdwDoIzvJ7JYoTbDg=="
 }

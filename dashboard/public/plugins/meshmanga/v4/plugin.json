@@ -9,8 +9,8 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "meshmanga",
-  "issuedAt": "2026-12-19T19:06:55Z",
-  "logo": "meshmanga/v3/logo.png",
+  "issuedAt": "2026-12-21T18:38:39Z",
+  "logo": "meshmanga/v4/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -20,8 +20,8 @@
   "requiresPermission": false,
   "requiresVerification": false,
   "timeoutMs": 30000,
-  "version": 3,
+  "version": 4,
   "wasmApi": 1,
-  "wasmSha256": "3763a2bbaf3a8b1ec59ceae8f3178e8bc7ce8a9c45ed7ca2f46a0162bd3782fa",
-  "signature": "ed25519:official-1:Kf5Xt6V7gHVVs2xOr1UB66FQvktOiNuNM+ssC1Mufkr/MbmIO7GopnN72VzRNOT4EBFE2EwB4euzE8m+hKYxAw=="
+  "wasmSha256": "6e3bda4b703d4585d45f5fd1a2028510eb398138948636d25decee5dafd4d152",
+  "signature": "ed25519:official-1:CHaFoFQwPiX4YUViSsqQlOF3l4QqBBTQq79uOiGGmmLMZ+ExcsHEvnagdmmd+U3RMTEHcjRflgJM2012sLVvAA=="
 }
