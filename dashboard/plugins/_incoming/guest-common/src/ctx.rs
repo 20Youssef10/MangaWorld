@@ -54,6 +54,11 @@ impl Ctx {
     pub fn chapter_url(&self) -> &'static str {
         self.chapter_url.unwrap_or("")
     }
+    /// azora/mangasid-line accessor (Phase 3, distinct from the field-direct
+    /// reads other guests use): the query string or "" when absent.
+    pub fn query(&self) -> &'static str {
+        self.query.unwrap_or("")
+    }
     /// JS `ctx.page && ctx.page > 0 ? ctx.page : 1` (browse).
     pub fn page_value(&self) -> (bool, &'static str, Option<&'static str>) {
         match &self.page {
@@ -78,6 +83,16 @@ impl Ctx {
         match &self.page {
             Some(p) if p.value > 0.0 => p.value as i64,
             _ => 1,
+        }
+    }
+    /// azora/mangasid-line page accessor (Phase 3): DISTINCT from
+    /// `page_i64` above — no positivity guard, so page 0 / negative pages
+    /// pass through as 0 / negative (their entries interpolate the raw
+    /// value into API queries); only an absent page collapses to 1.
+    pub fn page_int(&self) -> i64 {
+        match &self.page {
+            Some(p) => p.value as i64,
+            None => 1,
         }
     }
     /// `DescriptorScraper.listPath()` validation, replicated exactly:

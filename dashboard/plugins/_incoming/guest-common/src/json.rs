@@ -617,3 +617,149 @@ pub fn parse_string_array_exact(input: &'static [u8]) -> StrList {
     }
     list
 }
+
+// ─── Grow-on-overflow string list (azora-line variant, Phase 3) ─────────────
+//
+// DISTINCT type kept alongside `StrList` on purpose (precedent:
+// `parse_string_array_exact`): the azora/mangasid/starz line grows its lists
+// on overflow (doubling, min 4) instead of trapping, and that difference is
+// host-reachable in those guests (fixed-cap lists such as the 16-entry
+// alt-titles list and 8/16-entry genre lists overflow on ordinary large
+// pages). Unifying the two `push` semantics in either direction would change
+// trap->success (or success->trap) outcomes, so the grow line reads this type
+// through a guest-local `json` shim (`StrList` alias + `parse_string_array`
+// delegating to the grow parser below). `set` keeps the common trap-on-
+// out-of-cap semantics (the azora-line `set` body was verified identical).
+// Contents are identical to `StrList` for every input that does not overflow.
+
+pub struct GrowStrList {
+    pub items: *mut Item,
+    pub count: usize,
+    pub cap: usize,
+}
+
+impl GrowStrList {
+    pub fn new(cap: usize) -> Self {
+        let cap = if cap == 0 { 1 } else { cap };
+        let p = arena_alloc(cap * core::mem::size_of::<Item>()) as *mut Item;
+        for i in 0..cap {
+            unsafe {
+                core::ptr::write(
+                    p.add(i),
+                    Item {
+                        ptr: core::ptr::null_mut(),
+                        len: 0,
+                    },
+                );
+            }
+        }
+        GrowStrList {
+            items: p,
+            count: 0,
+            cap,
+        }
+    }
+
+    pub fn push(&mut self, bytes: &'static [u8]) {
+        if self.count >= self.cap {
+            let new_cap = (self.cap * 2).max(4);
+            let p = arena_alloc(new_cap * core::mem::size_of::<Item>()) as *mut Item;
+            if self.count > 0 {
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        self.items,
+                        p,
+                        self.count * core::mem::size_of::<Item>(),
+                    );
+                }
+            }
+            self.items = p;
+            self.cap = new_cap;
+        }
+        let (ptr, len) = if bytes.is_empty() {
+            (core::ptr::addr_of!(EMPTY) as *mut u8, 0u32)
+        } else {
+            (bytes.as_ptr() as *mut u8, bytes.len() as u32)
+        };
+        unsafe {
+            core::ptr::write(self.items.add(self.count), Item { ptr, len });
+        }
+        self.count += 1;
+    }
+
+    pub fn set(&mut self, i: usize, bytes: &'static [u8]) {
+        if i >= self.cap {
+            trap();
+        }
+        let (ptr, len) = if bytes.is_empty() {
+            (core::ptr::addr_of!(EMPTY) as *mut u8, 0u32)
+        } else {
+            (bytes.as_ptr() as *mut u8, bytes.len() as u32)
+        };
+        unsafe {
+            core::ptr::write(self.items.add(i), Item { ptr, len });
+        }
+        if i >= self.count {
+            self.count = i + 1;
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn get_bytes(&self, i: usize) -> &'static [u8] {
+        if i >= self.count {
+            return &[];
+        }
+        let it = unsafe { core::ptr::read(self.items.add(i)) };
+        if it.ptr.is_null() || it.len == 0 {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(it.ptr, it.len as usize) }
+    }
+
+    pub fn get_str(&self, i: usize) -> &'static str {
+        str_of(self.get_bytes(i))
+    }
+}
+
+/// Grow-line `parse_string_array`: identical tokenisation/trap behaviour to
+/// `parse_string_array` (fixed 1,000-item header), except the list is a
+/// `GrowStrList`, so a >1,000-element host result grows instead of trapping
+/// inside the decode loop (host-reachable only via a host select result
+/// larger than the documented 1,000 cap; kept for source fidelity).
+pub fn parse_string_array_grow(input: &'static [u8]) -> GrowStrList {
+    let mut list = GrowStrList::new(1000);
+    let mut pos = skip_ws(input, 0);
+    if pos >= input.len() || input[pos] != b'[' {
+        trap();
+    }
+    pos += 1;
+    pos = skip_ws(input, pos);
+    if pos < input.len() && input[pos] == b']' {
+        return list;
+    }
+    loop {
+        pos = skip_ws(input, pos);
+        let (bytes, next) = match decode_string(input, pos) {
+            Some(v) => v,
+            None => trap(),
+        };
+        list.push(bytes);
+        pos = skip_ws(input, next);
+        if pos < input.len() && input[pos] == b',' {
+            pos += 1;
+            continue;
+        }
+        if pos < input.len() && input[pos] == b']' {
+            break;
+        }
+        trap();
+    }
+    list
+}

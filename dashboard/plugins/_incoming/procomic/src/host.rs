@@ -1,54 +1,18 @@
-// Host import wrappers (mw_*). Adapted from the manonga guest's host.rs:
-// procomic adds a non-trapping fetch variant because the builtin catches
-// generic API failures at most entries and falls back to SSR HTML (while
-// Cloudflare detection still traps — see api.rs).
+// Host import wrappers (mw_*) — procomic-local thin variant (Phase 3).
+//
+// The fetch wrappers (and resolve/log where this guest lines used them)
+// are re-exported from `guest_common::host` (bodies identical to the
+// former local ones). parse_doc keeps the procomic-line no-guard semantics (blank/whitespace bodies reach `mw_parse` and trap there, as today); guest-common's Madara whitespace guard is NOT adopted. select_text/select_attr keep the fixed-1,000 `parse_string_array`; there is still no select_html/resolve_url wrapper.
 
-use crate::json::{parse_string_array, StrList, Writer};
-use crate::{
-    mw_fetch, mw_log, mw_parse, mw_select_attr, mw_select_text, ptr_len, slice_static, trap,
-    unpack, EMPTY,
-};
 
-/// Builds the `headers_json` object for `mw_fetch` from name/value pairs.
-pub(crate) fn json_headers(pairs: &[(&str, &str)]) -> &'static str {
-    let mut w = Writer::new(256);
-    w.push(b'{');
-    for (i, (k, v)) in pairs.iter().enumerate() {
-        if i > 0 {
-            w.push(b',');
-        }
-        w.quoted(k);
-        w.push(b':');
-        w.quoted(v);
-    }
-    w.push(b'}');
-    crate::str_of(unsafe { core::slice::from_raw_parts(w.ptr, w.len) })
-}
+pub(crate) use guest_common::host::{fetch_get_h, fetch_opt_h, json_headers, log_line};
 
-/// Non-trapping GET: `None` exactly when the host reports an error sentinel
-/// (non-2xx, transport failure, off-allowlist host, quota) — the guest-side
-/// equivalent of the builtin's caught generic `Exception`.
-pub(crate) fn fetch_opt_h(url: &str, headers_json: &str) -> Option<&'static [u8]> {
-    let (mp, ml) = ptr_len("GET");
-    let (up, ul) = ptr_len(url);
-    let (hp, hl) = ptr_len(headers_json);
-    let body_ptr = core::ptr::addr_of!(EMPTY) as usize as i32;
-    let v = unsafe { mw_fetch(mp, ml, up, ul, body_ptr, 0, hp, hl) };
-    let (p, l) = unpack(v);
-    if p == 0 {
-        None
-    } else {
-        Some(slice_static(p, l))
-    }
-}
 
-/// Trapping GET: the builtin lets the failure escape the entry.
-pub(crate) fn fetch_get_h(url: &str, headers_json: &str) -> &'static [u8] {
-    match fetch_opt_h(url, headers_json) {
-        Some(b) => b,
-        None => trap(),
-    }
-}
+use guest_common::arena::{ptr_len, slice_static, trap, unpack};
+
+use guest_common::host::{mw_parse, mw_select_attr, mw_select_text};
+
+use crate::json::{parse_string_array, StrList};
 
 pub(crate) fn parse_doc(html: &'static [u8], base: Option<&str>) -> i32 {
     let (bp, bl) = match base {
@@ -81,10 +45,4 @@ pub(crate) fn select_attr(handle: i32, selector: &str, attr: &str) -> StrList {
         trap();
     }
     parse_string_array(slice_static(p, l))
-}
-
-pub(crate) fn log_line(level: &str, msg: &str) {
-    let (lp, ll) = ptr_len(level);
-    let (mp, ml) = ptr_len(msg);
-    let _ = unsafe { mw_log(lp, ll, mp, ml) };
 }

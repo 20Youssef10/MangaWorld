@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "areascans-wasm-guest"
 version = "0.1.0"
+dependencies = [
+ "guest-common",
+]
+
+[[package]]
+name = "guest-common"
+version = "0.1.0"

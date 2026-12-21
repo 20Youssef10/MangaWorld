@@ -1,3 +1,7 @@
+// JSON navigation helpers (jsonx) — moved verbatim from the
+// meshmanga/procomic pair (byte-identical files; Phase 3). Only the
+// crate paths changed (`crate::str_of` -> `crate::arena::str_of`).
+
 // Minimal JSON navigation for API response bodies, with org.json `opt*`
 // coercion semantics matching the Kotlin builtins:
 //   - `optString` coerces numbers/booleans to their token text and a JSON
@@ -12,10 +16,10 @@
 // token must be decoded (`decode_string`, arena-backed).
 
 use crate::json::{decode_string, skip_value, skip_ws};
-use crate::str_of;
+use crate::arena::str_of;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Missing,
     Null,
     Bool,
@@ -26,29 +30,29 @@ pub(crate) enum Kind {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Val {
-    pub(crate) kind: Kind,
+pub struct Val {
+    pub kind: Kind,
     /// Byte offset of the value's first byte (for `Str`, the opening quote).
-    pub(crate) start: usize,
+    pub start: usize,
     /// Byte offset just past the value.
-    pub(crate) end: usize,
+    pub end: usize,
 }
 
 impl Val {
-    pub(crate) fn missing(len: usize) -> Self {
+    pub fn missing(len: usize) -> Self {
         Val {
             kind: Kind::Missing,
             start: len,
             end: len,
         }
     }
-    pub(crate) fn is_missing(&self) -> bool {
+    pub fn is_missing(&self) -> bool {
         self.kind == Kind::Missing
     }
 }
 
 /// Classifies the JSON value at/after `pos` (whitespace tolerant).
-pub(crate) fn classify(body: &'static [u8], pos: usize) -> Val {
+pub fn classify(body: &'static [u8], pos: usize) -> Val {
     let i = skip_ws(body, pos);
     if i >= body.len() {
         return Val::missing(body.len());
@@ -70,7 +74,7 @@ pub(crate) fn classify(body: &'static [u8], pos: usize) -> Val {
 
 /// First non-whitespace byte of a body, or 0 when blank. The builtins gate
 /// object bodies on `trimStart().startsWith("{")`.
-pub(crate) fn first_non_ws(body: &'static [u8]) -> u8 {
+pub fn first_non_ws(body: &'static [u8]) -> u8 {
     let i = skip_ws(body, 0);
     if i < body.len() {
         body[i]
@@ -80,7 +84,7 @@ pub(crate) fn first_non_ws(body: &'static [u8]) -> u8 {
 }
 
 /// Looks up `key` in the object whose `{` is at `obj_start`.
-pub(crate) fn obj_get(body: &'static [u8], obj_start: usize, key: &str) -> Val {
+pub fn obj_get(body: &'static [u8], obj_start: usize, key: &str) -> Val {
     let mut pos = skip_ws(body, obj_start);
     if pos >= body.len() || body[pos] != b'{' {
         return Val::missing(body.len());
@@ -120,7 +124,7 @@ pub(crate) fn obj_get(body: &'static [u8], obj_start: usize, key: &str) -> Val {
 
 /// Number of elements in the array whose `[` is at `arr_start` (0 if not
 /// an array).
-pub(crate) fn arr_len(body: &'static [u8], arr_start: usize) -> usize {
+pub fn arr_len(body: &'static [u8], arr_start: usize) -> usize {
     let mut pos = skip_ws(body, arr_start);
     if pos >= body.len() || body[pos] != b'[' {
         return 0;
@@ -144,7 +148,7 @@ pub(crate) fn arr_len(body: &'static [u8], arr_start: usize) -> usize {
 }
 
 /// The `idx`-th element of the array at `arr_start` (missing when absent).
-pub(crate) fn arr_elem(body: &'static [u8], arr_start: usize, idx: usize) -> Val {
+pub fn arr_elem(body: &'static [u8], arr_start: usize, idx: usize) -> Val {
     let mut pos = skip_ws(body, arr_start);
     if pos >= body.len() || body[pos] != b'[' {
         return Val::missing(body.len());
@@ -171,7 +175,7 @@ pub(crate) fn arr_elem(body: &'static [u8], arr_start: usize, idx: usize) -> Val
 }
 
 /// org.json `optString` coercion of a value (see module doc).
-pub(crate) fn val_str(body: &'static [u8], v: Val) -> &'static str {
+pub fn val_str(body: &'static [u8], v: Val) -> &'static str {
     match v.kind {
         Kind::Missing => "",
         Kind::Null => "null",
@@ -191,12 +195,12 @@ pub(crate) fn val_str(body: &'static [u8], v: Val) -> &'static str {
     }
 }
 
-pub(crate) fn obj_str(body: &'static [u8], obj: usize, key: &str) -> &'static str {
+pub fn obj_str(body: &'static [u8], obj: usize, key: &str) -> &'static str {
     val_str(body, obj_get(body, obj, key))
 }
 
 /// `optString(key, default)`: default only when the key is absent.
-pub(crate) fn obj_str_def(
+pub fn obj_str_def(
     body: &'static [u8],
     obj: usize,
     key: &str,
@@ -212,7 +216,7 @@ pub(crate) fn obj_str_def(
 
 /// Strict decimal parse (Kotlin `toFloatOrNull` shape, minus NaN/Infinity
 /// literals which the live APIs never emit for the fields parsed here).
-pub(crate) fn parse_decimal(tok: &str) -> Option<f64> {
+pub fn parse_decimal(tok: &str) -> Option<f64> {
     let s = tok.trim();
     let b = s.as_bytes();
     if b.is_empty() {
@@ -289,7 +293,7 @@ fn token_i64(tok: &str) -> Option<i64> {
 }
 
 /// org.json `optLong`/`optInt` coercion of a value.
-pub(crate) fn val_i64(body: &'static [u8], v: Val, def: i64) -> i64 {
+pub fn val_i64(body: &'static [u8], v: Val, def: i64) -> i64 {
     match v.kind {
         Kind::Num => str_of(&body[v.start..v.end])
             .trim()
@@ -302,6 +306,6 @@ pub(crate) fn val_i64(body: &'static [u8], v: Val, def: i64) -> i64 {
     }
 }
 
-pub(crate) fn obj_i64(body: &'static [u8], obj: usize, key: &str, def: i64) -> i64 {
+pub fn obj_i64(body: &'static [u8], obj: usize, key: &str, def: i64) -> i64 {
     val_i64(body, obj_get(body, obj, key), def)
 }

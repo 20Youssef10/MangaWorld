@@ -1,3 +1,7 @@
+// Date parsing ports — moved verbatim from the azora/mangasid pair
+// (code-identical files; Phase 3). starz keeps its local strict-parse
+// variant (see starz/src/dates.rs).
+
 // Date parsing ports: Instant.parse ?: ScraperText.parseArabicDate
 // (AzoraScraper / MangaSidScraper chapter and latest-chapter dates).
 
@@ -30,7 +34,7 @@ fn digits_at(s: &str, start: usize, count: usize) -> Option<i64> {
 }
 
 /// java.time.Instant.parse subset: YYYY-MM-DDTHH:MM:SS(.fff)?(Z|±HH:MM).
-pub(crate) fn iso_to_epoch_ms(s: &str) -> Option<i64> {
+pub fn iso_to_epoch_ms(s: &str) -> Option<i64> {
     let t = s.trim();
     let b = t.as_bytes();
     if b.len() < 19 {
@@ -128,7 +132,7 @@ const ARABIC_MONTHS: &[(&str, i64)] = &[
 
 /// ScraperText.parseArabicDate: "d MMM yyyy" after Arabic-month replacement,
 /// at UTC midnight.
-pub(crate) fn arabic_date_to_epoch_ms(s: &str) -> Option<i64> {
+pub fn arabic_date_to_epoch_ms(s: &str) -> Option<i64> {
     let t = s.trim();
     if t.is_empty() {
         return None;
@@ -172,7 +176,6 @@ pub(crate) fn arabic_date_to_epoch_ms(s: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86_400_000)
 }
 
-pub(crate) fn parse_date_ms(s: &str) -> Option<i64> {
+pub fn parse_date_ms(s: &str) -> Option<i64> {
     iso_to_epoch_ms(s).or_else(|| arabic_date_to_epoch_ms(s))
 }
-

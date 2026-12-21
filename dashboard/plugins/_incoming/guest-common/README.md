@@ -101,3 +101,52 @@ call sites already depend on.
 Historical (spike + Phase 1): asq3 only, then the Madara family. Phase 2
 above extends adoption to the MangaReader three (which keep a local
 thin `host`).
+
+## Phase 3 addendum (custom guests: olympus/areascans/starz/azora/mangasid/meshmanga/procomic/manonga)
+
+- `json::GrowStrList` + `json::parse_string_array_grow` added as DISTINCT
+  types/functions (azora-line grow-on-overflow `push`, body verbatim from
+  azora's json.rs; `set` keeps the common trap-on-out-of-cap semantics —
+  verified identical in the azora line). starz/azora/mangasid keep a
+  guest-local `json` shim aliasing `StrList = GrowStrList` so their
+  fixed-cap lists (16-entry alt-titles, 8/16-entry genre lists) keep
+  grow-on-overflow outcomes; every other guest uses the common trap
+  `StrList` unchanged. `parse_string_array` (fixed-1,000) is unchanged
+  for trap guests; the grow parser differs only in the list type.
+- `ctx` gains two azora/mangasid-line accessors as DISTINCT methods:
+  `query()` (field-dot accessor) and `page_int()` (no positivity guard —
+  page 0/negative pass through; only absent collapses to 1), distinct
+  from `page_i64()` (Madara-line, <=0 collapses to 1). All eight custom
+  manifests carry empty `config`, so the union `config` parsing stays
+  dormant for them (WasmScraper threads `config` only when non-empty);
+  the parsed status/type/sort fields map 1:1 where the guest ctx had
+  them and are dormant extras for manonga (which had none).
+- New `jsonx` module: the meshmanga/procomic pair was byte-identical;
+  moved verbatim (only `crate::str_of` -> `crate::arena::str_of`).
+- New `dates` module: the azora/mangasid pair was code-identical
+  (trailing blank line only); moved verbatim from azora's file.
+  starz's dates variant (strict Arabic-date parse) stays guest-local.
+- No custom guest adopts this crate's `host::parse_doc`: every custom
+  line's `parse_doc` has NO blank-body guard (blank/whitespace bodies
+  reach `mw_parse` and trap there today), so each keeps a thin local
+  host (fetch wrappers re-exported from here; `parse_doc`/`select_*`
+  local with the guest's `parse_string_array` variant) — the hijala
+  Phase 2 pattern. Adopting the Madara whitespace guard would flip
+  trap outcomes to empty documents at probing call sites.
+- Helpers: olympus/areascans/starz share a 21–22-fn body-identical core
+  with `helpers` here (plus `float_id_str`, and `absolute_url_base` for
+  areascans — path-only differences); those fns now re-export from here
+  and the guest-local variants (`fix_cover` without percent-decoding;
+  starz's `absolute_url_base` http-upgrade variant and its GrowStrList-
+  typed `preferred_at`) stay local. azora/mangasid/meshmanga/procomic/
+  manonga helpers have no body-identical core with `helpers` here (all
+  overlapping bodies differ) and stay guest-local whole. `frag`/`wire`/
+  `items` stay guest-local: frag returns the grow `StrList` and uses the
+  azora-line `byte_find`; wire depends on guest-local frag + helpers
+  variants; items differs semantically (azora `fix_cover(base, cover)`
+  + base param vs mangasid raw cover).
+- Import surface: meshmanga (2 imports), procomic (5), manonga (6)
+  previously declared subsets of the `mw_*` externs; guest-common
+  declares all 7. Unused imports are DCE-eligible and the host check is
+  an allow-list superset (`WasmContract.ALLOWED_IMPORTS`), so either
+  outcome loads (plan §2.3a/§4).
