@@ -338,7 +338,7 @@ class PluginBootstrapTelemetryTest {
         val index = FakeIndex()
         index.put(
             PluginIndexRecord(
-                "hijala", 7, 6,
+                "hijala", 8, 6,
                 com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL,
                 com.exapps.mangaworld.core.source.plugins.PluginStatus.ENABLED, null
             )
@@ -346,7 +346,7 @@ class PluginBootstrapTelemetryTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index).bootstrap()
         assertTrue(
-            "bundled v6 must not overwrite a synced v7: $outcomes",
+            "bundled v7 must not overwrite a synced v8: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Skipped &&
                     it.id == "hijala" && it.reason.contains("newer than bundled")
@@ -356,7 +356,7 @@ class PluginBootstrapTelemetryTest {
         // and Kotlin will not implicitly widen Int to the (long, long, String) form.
         assertEquals(
             "pointer must stay at the synced version",
-            7L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
+            8L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
         )
     }
 
