@@ -62,8 +62,42 @@ Host core = the Madara variant verbatim, including the blank-body
 `parse_doc` guard (whitespace-only → `"<html></html>"`), which asq3's
 call sites already depend on.
 
+
+## Phase 2 addendum (MangaReader family: hijala/lavascans/stellarsaber)
+
+- `ctx` is now the union: the generic bounded `cfg_keys`/`cfg_vals` +
+  `cfg_get` (Madara semantics, first-wins) plus the MangaReader typed
+  fields `cfg_list_path`/`cfg_ownership_prefix`/`cfg_stellar_flavour`
+  with `list_path()`/`ownership_enabled()`/`stellar_flavour()`/
+  `source_prefix()`. Typed population in `parse_config_object` is
+  unbounded + last-wins (the MangaReader parser's semantics),
+  independent of the generic-list bounds; absent keys leave all fields
+  at None. Madara guests were not rebuilt for this change (their pin
+  `38570a8f…` serves untouched); on a future Madara rebuild the typed
+  fields are written-but-unread and DCE-eligible.
+- `json::parse_string_array_exact` added as a distinct function (the
+  MangaReader exact-count variant). The fixed-1,000
+  `parse_string_array` is unchanged for Madara. Contents are identical
+  for every host-reachable input (host caps selects at 1,000,
+  `ScriptContract.MAX_SELECT_RESULTS`); the variants differ only in
+  per-select arena footprint — which is load-bearing for the
+  MangaReader fragment extraction (~15 selects × ~79 fragments ×
+  16 KiB fixed header > 16 MiB arena), so the families keep their own.
+- MangaReader `host` is NOT adopted wholesale: it stays guest-local as
+  a thin module (fetch wrappers re-exported from here; `parse_doc` +
+  `select_*` local). Evidence: a whitespace-only 200 body traps today
+  at every probing MangaReader call site (the bridge refuses blank
+  `mw_parse` input), whereas this crate's Madara `parse_doc` substitutes
+  an empty document — adopting it would change trap→empty/fallback
+  outcomes in detail/browse/search/home/genres/pages. The empty-body
+  guard (both variants substitute a stub) is preserved either way.
+- `helpers` module = the MangaReader `helpers.rs` (byte-identical
+  across hijala/lavascans/stellarsaber; only visibility + arena paths
+  adjusted). Madara guests keep their local `helpers.rs` variant until
+  a Phase 3 identical-core extraction.
+
 ## Spike scope
 
-asq3 only. No manifest, pin, staging or floor-asset changes. The other
-six Madara crates are untouched and keep their inline copies until a
-Phase 1 wave.
+Historical (spike + Phase 1): asq3 only, then the Madara family. Phase 2
+above extends adoption to the MangaReader three (which keep a local
+thin `host`).

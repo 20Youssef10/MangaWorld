@@ -18,3 +18,6 @@ lto = true
 codegen-units = 1
 strip = true
 incremental = false
+
+[dependencies]
+guest-common = { path = "../../guest-common" }

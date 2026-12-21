@@ -4,6 +4,13 @@
 // predate the key skip its object value via `skip_value` (verified in the
 // areascans/meshmanga/manonga parsers' unknown-key handling); this guest
 // reads entries through `Ctx::cfg_get`.
+// Phase 2 union: the MangaReader typed fields (`listPath` /
+// `chapterOwnershipPrefix` / `stellarFlavourReader`) ride alongside the
+// generic bounded key/value lists. Typed population is unbounded with
+// last-wins assignment (the MangaReader parser's semantics); the generic
+// lists keep their bounds and first-wins `cfg_get` (the Madara parser's
+// semantics). Madara callers never read the typed fields (DCE); absent
+// keys leave every field at its None/empty default.
 
 use crate::json::{decode_string, skip_value, skip_ws, StrList};
 use crate::arena::str_of;
@@ -30,6 +37,11 @@ pub struct Ctx {
     /// Parallel manifest-config key/value lists (additive `"config"`).
     pub cfg_keys: StrList,
     pub cfg_vals: StrList,
+    /// MangaReader-family typed config values (PluginConfigKeys literals),
+    /// populated unbounded + last-wins from the same `"config"` object.
+    pub cfg_list_path: Option<&'static str>,
+    pub cfg_ownership_prefix: Option<&'static str>,
+    pub cfg_stellar_flavour: Option<&'static str>,
 }
 
 impl Ctx {
@@ -66,6 +78,58 @@ impl Ctx {
         match &self.page {
             Some(p) if p.value > 0.0 => p.value as i64,
             _ => 1,
+        }
+    }
+    /// `DescriptorScraper.listPath()` validation, replicated exactly:
+    /// strict `/.../` shape, length <= 64, no whitespace; anything else
+    /// (or absent) falls back to the theme default `/manga/`.
+    pub fn list_path(&self) -> &'static str {
+        match self.cfg_list_path {
+            Some(raw)
+                if raw.starts_with('/')
+                    && raw.ends_with('/')
+                    && raw.len() <= 64
+                    && !raw
+                        .bytes()
+                        .any(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C)) =>
+            {
+                raw
+            }
+            _ => "/manga/",
+        }
+    }
+    /// `DescriptorScraper.chapterOwnershipEnabled()`: key presence with a
+    /// non-blank value enables the hijala ownership rule; the value itself
+    /// is not interpreted beyond presence.
+    pub fn ownership_enabled(&self) -> bool {
+        match self.cfg_ownership_prefix {
+            Some(v) => !v.trim().is_empty(),
+            None => false,
+        }
+    }
+    /// `DescriptorScraper.stellarFlavourReaderEnabled()`: exact `"true"`.
+    pub fn stellar_flavour(&self) -> bool {
+        self.cfg_stellar_flavour == Some("true")
+    }
+    /// Source-id prefix for DTO ids (`<id>_<slug>`). The frozen ctx carries
+    /// no sourceId field and this guest's source is identical for three ids,
+    /// so the prefix is derived as the first host label of `baseUrl`
+    /// (hijala.com -> `hijala`, lavascans.com -> `lavascans`,
+    /// stellarsaber.pro -> `stellarsaber` — all three match their manifest
+    /// ids). Recorded as a follow-up in the MangaReader README: a host whose
+    /// first label differs from the manifest id would need ctx.sourceId.
+    pub fn source_prefix(&self) -> &'static str {
+        let base = self.base();
+        let rest = base
+            .strip_prefix("https://")
+            .or_else(|| base.strip_prefix("http://"))
+            .unwrap_or(base);
+        let host = rest.split('/').next().unwrap_or("");
+        let label = host.split('.').next().unwrap_or("");
+        if label.is_empty() {
+            "source"
+        } else {
+            label
         }
     }
 }
@@ -142,12 +206,7 @@ fn parse_number_token(tok: &'static [u8]) -> PageNum {
 /// bounded (64 entries, key <= 256 chars, value <= 4096 chars — anything
 /// beyond is skipped by value, the fail-closed shape the Kotlin axis
 /// validators apply at use sites). Returns the position past `}`.
-fn parse_config_object(
-    ctx: &'static [u8],
-    mut pos: usize,
-    keys: &mut StrList,
-    vals: &mut StrList,
-) -> usize {
+fn parse_config_object(ctx: &'static [u8], mut pos: usize, out: &mut Ctx) -> usize {
     pos += 1; // consume '{'
     loop {
         pos = skip_ws(ctx, pos);
@@ -172,9 +231,18 @@ fn parse_config_object(
                 Some(v) => v,
                 None => return ctx.len(),
             };
-            if keys.len() < 64 && key.len() <= 256 && val_bytes.len() <= 4096 {
-                keys.push(key_bytes);
-                vals.push(val_bytes);
+            // Typed MangaReader fields: unbounded + last-wins (their
+            // parser's semantics), independent of the generic-list bounds.
+            let val = str_of(val_bytes);
+            match key {
+                "listPath" => out.cfg_list_path = Some(val),
+                "chapterOwnershipPrefix" => out.cfg_ownership_prefix = Some(val),
+                "stellarFlavourReader" => out.cfg_stellar_flavour = Some(val),
+                _ => {}
+            }
+            if out.cfg_keys.len() < 64 && key.len() <= 256 && val_bytes.len() <= 4096 {
+                out.cfg_keys.push(key_bytes);
+                out.cfg_vals.push(val_bytes);
             }
             pos = vnext;
         } else {
@@ -207,6 +275,9 @@ pub fn parse_ctx(ctx: &'static [u8]) -> Ctx {
         page: None,
         cfg_keys: StrList::new(64),
         cfg_vals: StrList::new(64),
+        cfg_list_path: None,
+        cfg_ownership_prefix: None,
+        cfg_stellar_flavour: None,
     };
     let mut pos = skip_ws(ctx, 0);
     if pos >= ctx.len() || ctx[pos] != b'{' {
@@ -232,7 +303,7 @@ pub fn parse_ctx(ctx: &'static [u8]) -> Ctx {
             break;
         }
         if key == "config" && ctx[pos] == b'{' {
-            pos = parse_config_object(ctx, pos, &mut out.cfg_keys, &mut out.cfg_vals);
+            pos = parse_config_object(ctx, pos, &mut out);
         } else if ctx[pos] == b'"' {
             let (val_bytes, vnext) = match decode_string(ctx, pos) {
                 Some(v) => v,

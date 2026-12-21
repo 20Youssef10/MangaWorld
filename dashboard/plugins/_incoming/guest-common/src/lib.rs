@@ -13,5 +13,6 @@
 
 pub mod arena;
 pub mod ctx;
+pub mod helpers;
 pub mod host;
 pub mod json;

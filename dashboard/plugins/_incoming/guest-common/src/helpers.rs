@@ -8,20 +8,20 @@
 
 /// `BaseScraperImpl.USER_AGENT` (the builtin sends it explicitly on its
 /// raw OkHttp AJAX calls; the host fetcher defaults to the same literal).
-pub(crate) const USER_AGENT: &str =
+pub const USER_AGENT: &str =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36";
 
 use crate::json::StrList;
-use crate::{arena_alloc, str_of};
+use crate::arena::{arena_alloc, str_of};
 
 /// Widens a subslice of an arena/ctx string to &'static str (see file doc).
-pub(crate) fn to_static(s: &str) -> &'static str {
+pub fn to_static(s: &str) -> &'static str {
     let s: &'static str = unsafe { core::mem::transmute::<&str, &'static str>(s) };
     s
 }
 
 /// Kotlin `String.cleanText()`: trim + collapse every `\s+` run to one space.
-pub(crate) fn clean_text(s: &str) -> &'static str {
+pub fn clean_text(s: &str) -> &'static str {
     let bytes = s.as_bytes();
     let out = arena_alloc(bytes.len() + 1);
     let mut w = 0usize;
@@ -49,17 +49,17 @@ pub(crate) fn clean_text(s: &str) -> &'static str {
 }
 
 /// Case-sensitive `data:` prefix test (the Kotlin `startsWith("data:")`).
-pub(crate) fn starts_with_data(s: &str) -> bool {
+pub fn starts_with_data(s: &str) -> bool {
     s.starts_with("data:")
 }
 
 /// Exact byte-substring containment (Arabic keywords, path needles).
-pub(crate) fn contains_sub(hay: &str, needle: &str) -> bool {
+pub fn contains_sub(hay: &str, needle: &str) -> bool {
     find_sub(hay, needle).is_some()
 }
 
 /// First byte index of `needle` in `hay`, if any.
-pub(crate) fn find_sub(hay: &str, needle: &str) -> Option<usize> {
+pub fn find_sub(hay: &str, needle: &str) -> Option<usize> {
     let h = hay.as_bytes();
     let n = needle.as_bytes();
     if n.is_empty() {
@@ -79,7 +79,7 @@ pub(crate) fn find_sub(hay: &str, needle: &str) -> Option<usize> {
 }
 
 /// ASCII case-insensitive containment (`needle_lower` must be lowercase).
-pub(crate) fn contains_ci_ascii(hay: &str, needle_lower: &str) -> bool {
+pub fn contains_ci_ascii(hay: &str, needle_lower: &str) -> bool {
     let h = hay.as_bytes();
     let n = needle_lower.as_bytes();
     if n.is_empty() {
@@ -107,13 +107,13 @@ pub(crate) fn contains_ci_ascii(hay: &str, needle_lower: &str) -> bool {
 
 /// Kotlin `String.length` approximation (UTF-16 units vs chars only differ
 /// outside the BMP; Arabic/Latin fixture text is unaffected).
-pub(crate) fn char_len(s: &str) -> usize {
+pub fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
 /// Removes every occurrence of `needle` (Kotlin `String.replace(needle, "")`
 /// / `replace(needle, repl)` for the literal needles this guest uses).
-pub(crate) fn replace_all(s: &str, needle: &str, repl: &str) -> &'static str {
+pub fn replace_all(s: &str, needle: &str, repl: &str) -> &'static str {
     if !contains_sub(s, needle) {
         return to_static(s);
     }
@@ -148,7 +148,7 @@ pub(crate) fn replace_all(s: &str, needle: &str, repl: &str) -> &'static str {
 }
 
 /// Kotlin `encodeForUrl()`: spaces become `%20`, nothing else changes.
-pub(crate) fn encode_for_url(s: &str) -> &'static str {
+pub fn encode_for_url(s: &str) -> &'static str {
     if !s.contains(' ') {
         return to_static(s);
     }
@@ -158,7 +158,7 @@ pub(crate) fn encode_for_url(s: &str) -> &'static str {
 /// Java `URLEncoder.encode(s, "UTF-8")` (the builtin's search/genre/state
 /// params): alphanumerics and `. - * _` pass, space becomes `+`, every
 /// other UTF-8 byte becomes uppercase `%XX`.
-pub(crate) fn form_encode(s: &str) -> &'static str {
+pub fn form_encode(s: &str) -> &'static str {
     let bytes = s.as_bytes();
     let out = arena_alloc(bytes.len() * 3 + 1);
     let mut w = 0usize;
@@ -189,7 +189,7 @@ pub(crate) fn form_encode(s: &str) -> &'static str {
 
 /// `first_num` (manonga helper, ScraperText.firstChapterNumber): first
 /// `[0-9]+(\.[0-9]+)?` run as (int part, frac part, value).
-pub(crate) fn first_num(text: &str) -> Option<(&'static str, Option<&'static str>, f64)> {
+pub fn first_num(text: &str) -> Option<(&'static str, Option<&'static str>, f64)> {
     let s = to_static(text);
     let bytes = s.as_bytes();
     let mut i = 0usize;
@@ -231,7 +231,7 @@ pub(crate) fn first_num(text: &str) -> Option<(&'static str, Option<&'static str
 /// Kotlin `toFloatOrNull()` over a whole attribute string (Java
 /// `Float.parseFloat` trims whitespace; accepts `12`, `12.5`, `.5`, `12.`,
 /// exponents). Returns (neg, int part, frac part, value).
-pub(crate) fn parse_full_num(
+pub fn parse_full_num(
     text: &str,
 ) -> Option<(bool, &'static str, Option<&'static str>, f64)> {
     let s = text.trim();
@@ -315,7 +315,7 @@ pub(crate) fn parse_full_num(
 /// Kotlin `Float.toString()` shape for the magnitudes chapter numbers
 /// take (`12.0`, `12.5`): the builtin interpolates the Float into chapter
 /// ids (`"${slug}_$chapterNum"`), and DTO parity needs the same spelling.
-pub(crate) fn float_id_str(int_part: &str, frac_part: Option<&str>) -> &'static str {
+pub fn float_id_str(int_part: &str, frac_part: Option<&str>) -> &'static str {
     let int_trim = int_part.trim_start_matches('0');
     let int_out = if int_trim.is_empty() { "0" } else { int_trim };
     let frac_out = match frac_part {
@@ -323,15 +323,15 @@ pub(crate) fn float_id_str(int_part: &str, frac_part: Option<&str>) -> &'static 
         None => "",
     };
     if frac_out.is_empty() {
-        crate::arena_concat(&[int_out, ".0"])
+        crate::arena::arena_concat(&[int_out, ".0"])
     } else {
-        crate::arena_concat(&[int_out, ".", frac_out])
+        crate::arena::arena_concat(&[int_out, ".", frac_out])
     }
 }
 
 /// Whole-string signed decimal parse (Kotlin `toIntOrNull`/`toLongOrNull`
 /// over trimmed attribute text; overflow -> None).
-pub(crate) fn parse_i64_full(text: &str) -> Option<i64> {
+pub fn parse_i64_full(text: &str) -> Option<i64> {
     let s = text.trim();
     if s.is_empty() {
         return None;
@@ -352,7 +352,7 @@ pub(crate) fn parse_i64_full(text: &str) -> Option<i64> {
 
 /// `ScraperText.slugFromHref`: last path segment before `?`, trailing
 /// slashes trimmed, `page*` and all-digit segments rejected.
-pub(crate) fn slug_from_href(href: &str) -> Option<&'static str> {
+pub fn slug_from_href(href: &str) -> Option<&'static str> {
     let clean = href.split('?').next().unwrap_or("");
     let trimmed = clean.trim_end_matches('/');
     let last = trimmed.rsplit('/').next().unwrap_or("");
@@ -373,7 +373,7 @@ pub(crate) fn slug_from_href(href: &str) -> Option<&'static str> {
 /// Kotlin `href.substringAfterLast("/series/").trimEnd('/')` (returns the
 /// whole href when the delimiter is absent — the builtin's home/grid slug
 /// rule). Blank result is the caller's skip signal.
-pub(crate) fn slug_after_series(href: &str) -> &'static str {
+pub fn slug_after_series(href: &str) -> &'static str {
     match href.rfind("/series/") {
         Some(idx) => to_static(href[idx + "/series/".len()..].trim_end_matches('/')),
         None => to_static(href.trim_end_matches('/')),
@@ -382,7 +382,7 @@ pub(crate) fn slug_after_series(href: &str) -> &'static str {
 
 /// Segment after the last `/`, exactly as-is (Kotlin
 /// `substringAfterLast('/')` — no query strip, no trailing-slash trim).
-pub(crate) fn after_last_slash(s: &str) -> &'static str {
+pub fn after_last_slash(s: &str) -> &'static str {
     match s.rfind('/') {
         Some(idx) => to_static(&s[idx + 1..]),
         None => to_static(s),
@@ -390,7 +390,7 @@ pub(crate) fn after_last_slash(s: &str) -> &'static str {
 }
 
 /// `ScraperText.lastSegmentNumber`: `?`-stripped last segment as a float.
-pub(crate) fn last_segment_number(
+pub fn last_segment_number(
     url: &str,
 ) -> Option<(bool, &'static str, Option<&'static str>, f64)> {
     let clean = url.split('?').next().unwrap_or("");
@@ -401,7 +401,7 @@ pub(crate) fn last_segment_number(
 
 /// `MangaStatus.from` (Models.kt): first matching rule wins. Returns the
 /// enum name, `"UNKNOWN"` when nothing matches.
-pub(crate) fn status_from(text: &str) -> &'static str {
+pub fn status_from(text: &str) -> &'static str {
     if contains_ci_ascii(text, "ongoing") || text.contains("مستمر") {
         "ONGOING"
     } else if contains_ci_ascii(text, "completed") || text.contains("مكتمل") {
@@ -416,7 +416,7 @@ pub(crate) fn status_from(text: &str) -> &'static str {
 }
 
 /// `MangaType.from` (Models.kt), rule order preserved.
-pub(crate) fn type_from(text: &str) -> &'static str {
+pub fn type_from(text: &str) -> &'static str {
     if text.contains("مانجا") {
         "MANGA"
     } else if text.contains("مانهوا") {
@@ -446,7 +446,7 @@ pub(crate) fn type_from(text: &str) -> &'static str {
 /// while the bridge's `URI.toASCIIString()` absolutisation percent-
 /// encodes them). ASCII triples (`%20`, `%2F`, …) and invalid runs pass
 /// through unchanged (re-emitted uppercase, matching toASCIIString).
-pub(crate) fn percent_decode_nonascii(s: &str) -> &'static str {
+pub fn percent_decode_nonascii(s: &str) -> &'static str {
     let bytes = s.as_bytes();
     if !bytes.contains(&b'%') {
         return to_static(s);
@@ -512,7 +512,7 @@ pub(crate) fn percent_decode_nonascii(s: &str) -> &'static str {
     str_of(unsafe { core::slice::from_raw_parts(out, w) })
 }
 
-pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
+pub fn fix_cover(base: &str, url: &str) -> &'static str {
     if url.is_empty() || url.starts_with("https://") {
         // SAFETY: url is an arena/host slice for the whole invoke (the same
         // widening every helper in this guest already relies on); callers
@@ -529,14 +529,14 @@ pub(crate) fn fix_cover(base: &str, url: &str) -> &'static str {
             .next()
             .unwrap_or("");
         if !base_host.is_empty() && host.eq_ignore_ascii_case(base_host) {
-            return percent_decode_nonascii(crate::arena_concat(&["https://", rest]));
+            return percent_decode_nonascii(crate::arena::arena_concat(&["https://", rest]));
         }
         return "";
     }
     percent_decode_nonascii(to_static(url))
 }
 
-pub(crate) fn preferred_at(i: usize, lists: (&StrList, &StrList, &StrList)) -> &'static str {
+pub fn preferred_at(i: usize, lists: (&StrList, &StrList, &StrList)) -> &'static str {
     let (ds, lz, srcs) = lists;
     let data_src = ds.get_str(i).trim();
     let chosen_data = if data_src.is_empty() {
@@ -560,7 +560,7 @@ pub(crate) fn preferred_at(i: usize, lists: (&StrList, &StrList, &StrList)) -> &
 /// (which it rejects). ASCII URLs — every fixture here — pass through
 /// unchanged. (Java's URI-based version also quotes a few ASCII
 /// specials in path/query; those do not occur in source URLs.)
-pub(crate) fn encode_header_url(s: &str) -> &'static str {
+pub fn encode_header_url(s: &str) -> &'static str {
     let bytes = s.as_bytes();
     let mut needs = false;
     for &b in bytes {
@@ -597,7 +597,7 @@ pub(crate) fn encode_header_url(s: &str) -> &'static str {
 /// inside JSON payloads (no Jsoup document to absolutise against):
 /// http(s) pass through, `//` gains https:, leading `/` joins the base,
 /// `data:` and blank pass through, anything else joins base + "/".
-pub(crate) fn absolute_url_base(base: &str, s: &str) -> &'static str {
+pub fn absolute_url_base(base: &str, s: &str) -> &'static str {
     let t = s.trim();
     if t.is_empty() || t.starts_with("data:") {
         return to_static(t);
@@ -606,17 +606,17 @@ pub(crate) fn absolute_url_base(base: &str, s: &str) -> &'static str {
         return to_static(t);
     }
     if let Some(rest) = t.strip_prefix("//") {
-        return crate::arena_concat(&["https://", rest]);
+        return crate::arena::arena_concat(&["https://", rest]);
     }
     if t.starts_with('/') {
-        return crate::arena_concat(&[base, t]);
+        return crate::arena::arena_concat(&[base, t]);
     }
-    crate::arena_concat(&[base, "/", t])
+    crate::arena::arena_concat(&[base, "/", t])
 }
 
 /// Finds `key\s*=\s*(\d+)` (the builtin's chapter-id script regexes) and
 /// returns the digit run.
-pub(crate) fn find_assign_digits(s: &str, key: &str) -> Option<&'static str> {
+pub fn find_assign_digits(s: &str, key: &str) -> Option<&'static str> {
     let mut from = 0usize;
     loop {
         let hay = &s[from..];

@@ -543,3 +543,77 @@ pub fn parse_string_array(input: &'static [u8]) -> StrList {
     }
     list
 }
+
+/// Exact-count variant (Phase 2, MangaReader line): allocates the result
+/// list at the exact element count (counting pre-pass over the valid host
+/// JSON) rather than the fixed 1,000-item header above. Kept distinct from
+/// `parse_string_array` on purpose: fragment-scoped extraction runs ~15
+/// selects per card fragment, and a fixed 1,000-item header (16 KiB) per
+/// select exhausts the 16 MiB bump arena on fragment-heavy pages (hijala
+/// home: ~79 fragments). The host caps select results at 1,000
+/// (`ScriptContract.MAX_SELECT_RESULTS`), so contents are identical for
+/// every host-reachable input; only the arena footprint (and the
+/// >cap trap boundary membership) differs per family.
+pub fn parse_string_array_exact(input: &'static [u8]) -> StrList {
+    // Counting pre-pass (no allocation): mirror the decode loop's
+    // tokenisation so malformed input traps identically.
+    let count = {
+        let mut pos = skip_ws(input, 0);
+        if pos >= input.len() || input[pos] != b'[' {
+            trap();
+        }
+        pos += 1;
+        pos = skip_ws(input, pos);
+        let mut n = 0usize;
+        loop {
+            pos = skip_ws(input, pos);
+            if pos < input.len() && input[pos] == b']' {
+                break;
+            }
+            match scan_string_end(input, pos) {
+                Some(next) => {
+                    n += 1;
+                    pos = skip_ws(input, next);
+                }
+                None => trap(),
+            }
+            if pos < input.len() && input[pos] == b',' {
+                pos += 1;
+                continue;
+            }
+            if pos < input.len() && input[pos] == b']' {
+                break;
+            }
+            trap();
+        }
+        n
+    };
+    let mut list = StrList::new(count);
+    let mut pos = skip_ws(input, 0);
+    if pos >= input.len() || input[pos] != b'[' {
+        trap();
+    }
+    pos += 1;
+    pos = skip_ws(input, pos);
+    if pos < input.len() && input[pos] == b']' {
+        return list;
+    }
+    loop {
+        pos = skip_ws(input, pos);
+        let (bytes, next) = match decode_string(input, pos) {
+            Some(v) => v,
+            None => trap(),
+        };
+        list.push(bytes);
+        pos = skip_ws(input, next);
+        if pos < input.len() && input[pos] == b',' {
+            pos += 1;
+            continue;
+        }
+        if pos < input.len() && input[pos] == b']' {
+            break;
+        }
+        trap();
+    }
+    list
+}
