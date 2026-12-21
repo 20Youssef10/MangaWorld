@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-19T19:07:28Z",
+  "updatedAt": "2026-12-21T17:55:21Z",
   "entries": [
     {
       "id": "hijala",
@@ -25,45 +25,45 @@
     },
     {
       "id": "asq3",
-      "version": 3,
+      "version": 4,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/asq3/v3/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/asq3/v4/plugin.json"
     },
     {
       "id": "lekmanga",
-      "version": 4,
-      "kind": "wasm",
-      "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lekmanga/v4/plugin.json"
-    },
-    {
-      "id": "lekmangaonline",
-      "version": 4,
-      "kind": "wasm",
-      "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lekmangaonline/v4/plugin.json"
-    },
-    {
-      "id": "likemanga",
-      "version": 4,
-      "kind": "wasm",
-      "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/likemanga/v4/plugin.json"
-    },
-    {
-      "id": "linkmanga",
-      "version": 4,
-      "kind": "wasm",
-      "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/linkmanga/v4/plugin.json"
-    },
-    {
-      "id": "mangaleko",
       "version": 5,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/mangaleko/v5/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lekmanga/v5/plugin.json"
+    },
+    {
+      "id": "lekmangaonline",
+      "version": 5,
+      "kind": "wasm",
+      "minAppVersion": "9.9.0",
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lekmangaonline/v5/plugin.json"
+    },
+    {
+      "id": "likemanga",
+      "version": 5,
+      "kind": "wasm",
+      "minAppVersion": "9.9.0",
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/likemanga/v5/plugin.json"
+    },
+    {
+      "id": "linkmanga",
+      "version": 5,
+      "kind": "wasm",
+      "minAppVersion": "9.9.0",
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/linkmanga/v5/plugin.json"
+    },
+    {
+      "id": "mangaleko",
+      "version": 6,
+      "kind": "wasm",
+      "minAppVersion": "9.9.0",
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/mangaleko/v6/plugin.json"
     },
     {
       "id": "meshmanga",
@@ -123,10 +123,10 @@
     },
     {
       "id": "mangalionz",
-      "version": 4,
+      "version": 5,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/mangalionz/v4/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/mangalionz/v5/plugin.json"
     }
   ]
 }

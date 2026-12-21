@@ -10,8 +10,8 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "mangalionz",
-  "issuedAt": "2026-12-14T13:54:48Z",
-  "logo": "mangalionz/v4/logo.png",
+  "issuedAt": "2026-12-21T17:55:00Z",
+  "logo": "mangalionz/v5/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -20,8 +20,8 @@
   },
   "requiresVerification": true,
   "timeoutMs": 30000,
-  "version": 4,
+  "version": 5,
   "wasmApi": 1,
-  "wasmSha256": "23fb57dc67b5c24fda9385336dff72f47d5e1de0f6c0dc25ecf0892471ed269f",
-  "signature": "ed25519:official-1:dG4M6T9HIisDtIS0q94kDx7zWzobtvMs74JvP0OI9L3pORfyZobJcr1WLL6Qnv6V0fxQt6Dp2KgOjosfhWl8Aw=="
+  "wasmSha256": "38570a8f165821be61e9bb5b1e35de21d4398413b591989642f932424951704b",
+  "signature": "ed25519:official-1:cW740dCvONUVtvK26R/o4hRqLSryAGloqqt3JN459L6EEDpAcPVwmS9mRKolT2KjOC84Bryq+1mKLfqoQpq4AQ=="
 }

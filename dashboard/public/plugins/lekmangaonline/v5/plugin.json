@@ -1,0 +1,31 @@
+{
+  "allowedHosts": [
+    "lekmanga.online",
+    "sky.lekmanga.online",
+    "tempmore.lekmanga.online"
+  ],
+  "baseUrl": "https://lekmanga.online",
+  "config": {
+    "imageRefererPolicy": "chapter",
+    "listPath": "/comics/",
+    "searchAction": "wp-manga-search-manga"
+  },
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "lekmangaonline",
+  "issuedAt": "2026-12-21T17:55:00Z",
+  "logo": "lekmangaonline/v5/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا ليك اونلاين",
+    "en": "LekMangaOnline"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 5,
+  "wasmApi": 1,
+  "wasmSha256": "38570a8f165821be61e9bb5b1e35de21d4398413b591989642f932424951704b",
+  "signature": "ed25519:official-1:nDeOtT80t7jzaf4Kb1qdRycawQA6QGWm4EWNVCBXe6hX/ct7hUzpAZDryq44fwBm9n+nc7JagIUg8Hy0lyTYDA=="
+}
