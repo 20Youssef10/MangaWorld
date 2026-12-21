@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-21T17:55:21Z",
+  "updatedAt": "2026-12-21T18:13:32Z",
   "entries": [
     {
       "id": "hijala",
-      "version": 6,
-      "kind": "wasm",
-      "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/hijala/v6/plugin.json"
-    },
-    {
-      "id": "lavascans",
       "version": 7,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lavascans/v7/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/hijala/v7/plugin.json"
+    },
+    {
+      "id": "lavascans",
+      "version": 8,
+      "kind": "wasm",
+      "minAppVersion": "9.9.0",
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/lavascans/v8/plugin.json"
     },
     {
       "id": "manonga",
@@ -109,10 +109,10 @@
     },
     {
       "id": "stellarsaber",
-      "version": 3,
+      "version": 4,
       "kind": "wasm",
       "minAppVersion": "9.9.0",
-      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/stellarsaber/v3/plugin.json"
+      "manifestUrl": "https://mangaworld-admin.vercel.app/plugins/stellarsaber/v4/plugin.json"
     },
     {
       "id": "starz",
