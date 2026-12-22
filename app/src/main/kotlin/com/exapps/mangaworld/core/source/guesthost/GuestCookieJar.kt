@@ -11,14 +11,14 @@ import javax.inject.Singleton
  * WasmModule's jar adapter). Re-resolved per hop AFTER hop validation —
  * the previous hop's `Cookie` header is never forwarded to a new host.
  */
-fun interface ScriptCookieJar {
+fun interface GuestCookieJar {
     suspend fun cookiesFor(url: String): String?
 }
 
 /** Production cookies: the WebView-solver store behind the normal resolvers. */
 @Singleton
-class SettingsScriptCookieJar @Inject constructor(
+class SettingsGuestCookieJar @Inject constructor(
     private val settingsRepo: SettingsRepository
-) : ScriptCookieJar {
+) : GuestCookieJar {
     override suspend fun cookiesFor(url: String): String? = resolveCookieForUrl(settingsRepo, url)
 }

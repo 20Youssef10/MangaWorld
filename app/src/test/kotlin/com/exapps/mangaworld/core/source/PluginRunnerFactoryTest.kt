@@ -38,7 +38,7 @@ class PluginRunnerFactoryTest {
         stellarKeyStore = stellarKeyStore
     )
 
-    private fun manifest(engine: SourceEngine) = ScriptTestSupport.manifest(
+    private fun manifest(engine: SourceEngine) = GuestTestSupport.manifest(
         id = "runner",
         engine = engine,
         bridgeApi = if (engine == SourceEngine.SCRIPT) 1 else null,

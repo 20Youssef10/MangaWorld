@@ -6,9 +6,9 @@ import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
-import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
-import com.exapps.mangaworld.core.source.guesthost.ScriptResultException
-import com.exapps.mangaworld.core.source.guesthost.ScriptResultMapping
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestResultException
+import com.exapps.mangaworld.core.source.guesthost.GuestResultMapping
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.domain.model.MangaType
 import com.exapps.mangaworld.domain.model.SortBy
@@ -34,7 +34,7 @@ import org.junit.Test
 
 /**
  * Train A slice 2: `WasmScraper` DTO mapping through the REAL shared
- * validators (`ScriptResultMapping`, extracted verbatim from the Rhino
+ * validators (`GuestResultMapping`, extracted verbatim from the Rhino
  * adapter). The runner seam is faked with canned result JSON — selectors
  * and validators are never re-implemented here; the guest-side bridge is
  * covered by the slice-1 suites. Asserts pin the ScriptScraper ctx shape
@@ -112,7 +112,7 @@ class WasmScraperTest {
 
     @Test
     fun detailChapterListAboveOld500CapSurvivesMapping() = runBlocking {
-        // Regression (2026-12-19): ScriptResultMapping.MAX_ITEMS was 500,
+        // Regression (2026-12-19): GuestResultMapping.MAX_ITEMS was 500,
         // silently truncating long series (olympus martial-peak carries
         // 3,858 chapters in one guest detail result). A 1,500-chapter
         // result must map intact — first and last chapter, guest order.
@@ -130,22 +130,22 @@ class WasmScraperTest {
         // (4,096) truncates to its first MAX_ITEMS entries in guest
         // order — pinned so the ceiling is a tested contract, not prose.
         val invoker = FakeInvoker { _, _ ->
-            detailJsonWithChapterCount(ScriptResultMapping.MAX_ITEMS + 1)
+            detailJsonWithChapterCount(GuestResultMapping.MAX_ITEMS + 1)
         }
         val detail = scraper(invoker).getMangaDetail("a").getOrThrow()
 
-        assertEquals(ScriptResultMapping.MAX_ITEMS, detail.chapters.size)
-        assertEquals(ScriptResultMapping.MAX_ITEMS.toFloat(), detail.chapters.last().number)
+        assertEquals(GuestResultMapping.MAX_ITEMS, detail.chapters.size)
+        assertEquals(GuestResultMapping.MAX_ITEMS.toFloat(), detail.chapters.last().number)
     }
 
     @Test
-    fun detailBadShapeFailsAsScriptResultException() = runBlocking {
+    fun detailBadShapeFailsAsGuestResultException() = runBlocking {
         val invoker = FakeInvoker { _, _ -> """{"oops":1}""" }
         val result = scraper(invoker).getMangaDetail("bad")
         assertTrue(result.isFailure)
         assertTrue(
-            "expected ScriptResultException, got ${result.exceptionOrNull()}",
-            result.exceptionOrNull() is ScriptResultException
+            "expected GuestResultException, got ${result.exceptionOrNull()}",
+            result.exceptionOrNull() is GuestResultException
         )
     }
 
@@ -176,12 +176,12 @@ class WasmScraperTest {
         )
         val denied = scraper.getChapterPages("https://wasm.example/ch/1")
         assertTrue(denied.isFailure)
-        assertTrue(denied.exceptionOrNull() is ScriptResultException)
+        assertTrue(denied.exceptionOrNull() is GuestResultException)
 
         val httpScraper = scraper(FakeInvoker { _, _ -> """[{"url":"http://cdn.wasm.example/p1.jpg"}]""" })
         val http = httpScraper.getChapterPages("https://wasm.example/ch/1")
         assertTrue(http.isFailure)
-        assertTrue(http.exceptionOrNull() is ScriptResultException)
+        assertTrue(http.exceptionOrNull() is GuestResultException)
     }
 
     @Test
@@ -235,8 +235,8 @@ class WasmScraperTest {
                 .getChapterPages("https://wasm.example/ch/1")
             assertTrue("variant $json must fail", result.isFailure)
             assertTrue(
-                "variant $json must be ScriptResultException, got ${result.exceptionOrNull()}",
-                result.exceptionOrNull() is ScriptResultException
+                "variant $json must be GuestResultException, got ${result.exceptionOrNull()}",
+                result.exceptionOrNull() is GuestResultException
             )
         }
         // Extra keys beside locked:true still translate (forward-compat).
@@ -293,9 +293,9 @@ class WasmScraperTest {
             .getGenres().getOrThrow()
         assertEquals(listOf("Action", "Drama"), happy)
 
-        // Absent entry shape at the seam: ScriptResultException -> empty list.
+        // Absent entry shape at the seam: GuestResultException -> empty list.
         val absent = scraper(
-            FakeInvoker { _, _ -> throw ScriptResultException("missing entry 'genres'") }
+            FakeInvoker { _, _ -> throw GuestResultException("missing entry 'genres'") }
         ).getGenres()
         assertTrue(absent.isSuccess)
         assertEquals(emptyList<String>(), absent.getOrThrow())
@@ -317,7 +317,7 @@ class WasmScraperTest {
         val invoker = FakeInvoker { _, _ -> """{"id":"a","title":"$huge"}""" }
         val result = scraper(invoker).getMangaDetail("a")
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull() is ScriptResultException)
+        assertTrue(result.exceptionOrNull() is GuestResultException)
     }
 
     @Test
@@ -325,7 +325,7 @@ class WasmScraperTest {
         val invoker = FakeInvoker { _, _ -> """{"id":"a","id":"b","title":"T"}""" }
         val result = scraper(invoker).getMangaDetail("a")
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull() is ScriptResultException)
+        assertTrue(result.exceptionOrNull() is GuestResultException)
     }
 
     @Test
@@ -394,7 +394,7 @@ class WasmScraperTest {
         val invoker = FakeInvoker { _, _ -> "{\"entry\":4,\"input_len\":3}" }
         val result = scraper(invoker).searchManga("q", 1)
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull() is ScriptResultException)
+        assertTrue(result.exceptionOrNull() is GuestResultException)
     }
 
     // ─── Stellar flavour key hook (WASM route) ───────────────────────────────
@@ -474,7 +474,7 @@ class WasmScraperTest {
         stellarKeyStore = store,
         stellarKeyFetcher = fetcher,
         chapterDocumentClient = client,
-        logger = ScriptLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
+        logger = GuestLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
     )
 
     @Test

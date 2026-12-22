@@ -354,7 +354,7 @@ class PluginScriptSyncTest {
         )
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val overridePlugin = object : SourcePlugin {
-            override val descriptor = ScriptTestSupport.manifest(
+            override val descriptor = GuestTestSupport.manifest(
                 id = "hijala",
                 engine = SourceEngine.MADARA,
                 baseUrl = "https://hijala.example",

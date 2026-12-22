@@ -1,8 +1,8 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException
-import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
-import com.exapps.mangaworld.core.source.guesthost.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestHttpException
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -11,7 +11,7 @@ import org.junit.Test
 
 /**
  * Train A slice 1: `WasmBridgeSession` rules ported from the Rhino bridge.
- * Every refusal asserts the exact `ScriptException` subtype the freeze
+ * Every refusal asserts the exact `GuestException` subtype the freeze
  * §1.4 table mandates, and that no network call happened where the rule
  * fires before I/O (fetcher `seen` stays empty).
  */
@@ -23,23 +23,23 @@ class WasmBridgeSessionTest {
     private fun expectBridge(messagePart: String, block: () -> Unit) {
         try {
             block()
-        } catch (e: ScriptBridgeException) {
+        } catch (e: GuestBridgeException) {
             assertTrue(
                 "expected '$messagePart' in '${e.message}'",
                 (e.message ?: "").contains(messagePart)
             )
             return
         }
-        fail("expected ScriptBridgeException containing '$messagePart'")
+        fail("expected GuestBridgeException containing '$messagePart'")
     }
 
     private fun expectQuota(block: () -> Unit) {
         try {
             block()
-        } catch (e: ScriptQuotaExceededException) {
+        } catch (e: GuestQuotaExceededException) {
             return
         }
-        fail("expected ScriptQuotaExceededException")
+        fail("expected GuestQuotaExceededException")
     }
 
     private val html = """
@@ -124,7 +124,7 @@ class WasmBridgeSessionTest {
     }
 
     // ─── Cloudflare challenge recording (10.0.0 CF surfacing) ───────────────
-    // The guest-visible refusal is unchanged (ScriptHttpException); the
+    // The guest-visible refusal is unchanged (GuestHttpException); the
     // session additionally records the typed challenge for WasmRunner.
 
     @Test
@@ -139,8 +139,8 @@ class WasmBridgeSessionTest {
 
         try {
             session.fetch("GET", url, null, emptyMap())
-            fail("expected ScriptHttpException")
-        } catch (e: ScriptHttpException) {
+            fail("expected GuestHttpException")
+        } catch (e: GuestHttpException) {
             assertEquals("HTTP 403", e.message)
         }
         assertEquals("wasm.example", session.cloudflareChallenge?.domain)
@@ -158,8 +158,8 @@ class WasmBridgeSessionTest {
 
         try {
             session.fetch("GET", url, null, emptyMap())
-            fail("expected ScriptHttpException")
-        } catch (e: ScriptHttpException) {
+            fail("expected GuestHttpException")
+        } catch (e: GuestHttpException) {
             assertEquals("HTTP 403", e.message)
         }
         assertEquals(null, session.cloudflareChallenge)
@@ -187,8 +187,8 @@ class WasmBridgeSessionTest {
         val session = WasmTestSupport.session(fetcher = fetcher)
         try {
             session.fetch("GET", "https://wasm.example/missing", null, emptyMap())
-            fail("expected ScriptHttpException")
-        } catch (e: ScriptHttpException) {
+            fail("expected GuestHttpException")
+        } catch (e: GuestHttpException) {
             assertEquals("HTTP 404", e.message)
         }
     }

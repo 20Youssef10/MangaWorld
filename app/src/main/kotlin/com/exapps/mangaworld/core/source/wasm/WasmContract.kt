@@ -1,12 +1,12 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException
-import com.exapps.mangaworld.core.source.guesthost.ScriptCompileException
-import com.exapps.mangaworld.core.source.guesthost.ScriptContract
-import com.exapps.mangaworld.core.source.guesthost.ScriptException
-import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
-import com.exapps.mangaworld.core.source.guesthost.ScriptQuotaExceededException
-import com.exapps.mangaworld.core.source.guesthost.ScriptResultException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestCompileException
+import com.exapps.mangaworld.core.source.guesthost.GuestContract
+import com.exapps.mangaworld.core.source.guesthost.GuestException
+import com.exapps.mangaworld.core.source.guesthost.GuestHttpException
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestResultException
 
 /**
  * Train A (9.9.0 foundation) Wasm guest contract — the frozen ABI of
@@ -19,11 +19,11 @@ import com.exapps.mangaworld.core.source.guesthost.ScriptResultException
  * schema yet (slice 2). Nothing here is wired into dispatch, sync or the
  * loader; [WasmRunner] is reached only from tests in this slice.
  *
- * Quotas ported from [ScriptContract] keep the Rhino numbers verbatim
+ * Quotas ported from [GuestContract] keep the Rhino numbers verbatim
  * (docs/fetches/bytes/select/header caps) — Q5/Q6/Q9–Q14 of the freeze.
  * Genuinely new numbers are marked PROVISIONAL exactly where the freeze
  * marks them (Q2 fuel, Q15 guest memory, §1.7 POST body cap). Error codes
- * map onto the existing `ScriptException` hierarchy (ScriptContract.kt) —
+ * map onto the existing `GuestException` hierarchy (GuestContract.kt) —
  * reused, never duplicated.
  */
 object WasmContract {
@@ -31,8 +31,8 @@ object WasmContract {
     /** Current Wasm contract level (`wasmApi` 1 when slice 2 wires the schema). */
     const val WASM_API_V1 = 1
 
-    // ─── Entry ids (freeze §1.2; names mirror ScriptContract.ENTRY_*,
-    // ScriptContract.kt:25-36 — the same names the Rhino runner dispatches) ──
+    // ─── Entry ids (freeze §1.2; names mirror GuestContract.ENTRY_*,
+    // GuestContract.kt:25-36 — the same names the Rhino runner dispatches) ──
 
     const val ENTRY_HOME = 0
     const val ENTRY_DETAIL = 1
@@ -45,12 +45,12 @@ object WasmContract {
 
     /** Entry names in id order, for telemetry/logging in slice 2. */
     val ENTRY_NAMES: List<String> = listOf(
-        ScriptContract.ENTRY_HOME,
-        ScriptContract.ENTRY_DETAIL,
-        ScriptContract.ENTRY_PAGES,
-        ScriptContract.ENTRY_SEARCH,
-        ScriptContract.ENTRY_BROWSE,
-        ScriptContract.ENTRY_GENRES,
+        GuestContract.ENTRY_HOME,
+        GuestContract.ENTRY_DETAIL,
+        GuestContract.ENTRY_PAGES,
+        GuestContract.ENTRY_SEARCH,
+        GuestContract.ENTRY_BROWSE,
+        GuestContract.ENTRY_GENRES,
     )
 
     fun isKnownEntry(entryId: Int): Boolean = entryId in ENTRY_HOME..ENTRY_GENRES
@@ -84,13 +84,13 @@ object WasmContract {
     const val CTX_TYPE = "type"
     const val CTX_SORT = "sort"
 
-    // ─── Quotas ported from ScriptContract (identical numbers, freeze §2) ────
+    // ─── Quotas ported from GuestContract (identical numbers, freeze §2) ────
 
-    /** `source.wasm` byte cap (freeze Q1), same value as `SCRIPT_MAX_BYTES`. */
-    const val WASM_MAX_BYTES = ScriptContract.SCRIPT_MAX_BYTES
+    /** `source.wasm` byte cap (freeze Q1), same value as `GUEST_MAX_BYTES`. */
+    const val WASM_MAX_BYTES = GuestContract.GUEST_MAX_BYTES
 
-    /** Dedicated Wasm pool size (freeze Q4; mirrors SCRIPT_THREADS). FE-22: stays 2 — owner deferred any raise pending queue-wait telemetry. */
-    const val WASM_THREADS = ScriptContract.SCRIPT_THREADS
+    /** Dedicated Wasm pool size (freeze Q4; mirrors GUEST_THREADS). FE-22: stays 2 — owner deferred any raise pending queue-wait telemetry. */
+    const val WASM_THREADS = GuestContract.GUEST_THREADS
 
     /**
      * FE-03 bounded post-termination cleanup budget: after a timeout or
@@ -102,20 +102,20 @@ object WasmContract {
     const val WASM_CLEANUP_TIMEOUT_MS = 5_000L
 
     /** Largest single decoded string argument (freeze Q5). */
-    const val MAX_STRING_ARG_CHARS = ScriptContract.MAX_STRING_ARG_CHARS
+    const val MAX_STRING_ARG_CHARS = GuestContract.MAX_STRING_ARG_CHARS
 
-    const val MAX_SELECTOR_CHARS = ScriptContract.MAX_SELECTOR_CHARS
-    const val MAX_URL_CHARS = ScriptContract.MAX_URL_CHARS
-    const val MAX_LOG_CHARS = ScriptContract.MAX_LOG_CHARS
+    const val MAX_SELECTOR_CHARS = GuestContract.MAX_SELECTOR_CHARS
+    const val MAX_URL_CHARS = GuestContract.MAX_URL_CHARS
+    const val MAX_LOG_CHARS = GuestContract.MAX_LOG_CHARS
 
     /** Select-result caps, applied host-side before JSON encoding (freeze Q6). */
-    const val MAX_SELECT_RESULTS = ScriptContract.MAX_SELECT_RESULTS
-    const val MAX_ITEM_CHARS = ScriptContract.MAX_ITEM_CHARS
+    const val MAX_SELECT_RESULTS = GuestContract.MAX_SELECT_RESULTS
+    const val MAX_ITEM_CHARS = GuestContract.MAX_ITEM_CHARS
 
     /** Per-call host quotas (freeze Q9–Q11), charged after success only. */
-    const val MAX_DOCS_PER_CALL = ScriptContract.MAX_DOCS_PER_CALL
-    const val MAX_FETCHES_PER_CALL = ScriptContract.MAX_FETCHES_PER_CALL
-    const val MAX_CALL_BYTES = ScriptContract.MAX_CALL_BYTES
+    const val MAX_DOCS_PER_CALL = GuestContract.MAX_DOCS_PER_CALL
+    const val MAX_FETCHES_PER_CALL = GuestContract.MAX_FETCHES_PER_CALL
+    const val MAX_CALL_BYTES = GuestContract.MAX_CALL_BYTES
 
     /**
      * Header-argument caps (freeze Q14). The numbers live as private
@@ -205,20 +205,20 @@ object WasmContract {
     const val MW_ERR_LOAD = 5
 
     /** Maps a recorded import error code to its exception (freeze §1.4 table). */
-    fun exceptionForCode(code: Int, message: String): ScriptException = when (code) {
-        MW_ERR_HTTP -> ScriptHttpException(message)
-        MW_ERR_QUOTA -> ScriptQuotaExceededException(message)
-        MW_ERR_RESULT -> ScriptResultException(message)
-        MW_ERR_LOAD -> ScriptCompileException(message)
-        else -> ScriptBridgeException(message)
+    fun exceptionForCode(code: Int, message: String): GuestException = when (code) {
+        MW_ERR_HTTP -> GuestHttpException(message)
+        MW_ERR_QUOTA -> GuestQuotaExceededException(message)
+        MW_ERR_RESULT -> GuestResultException(message)
+        MW_ERR_LOAD -> GuestCompileException(message)
+        else -> GuestBridgeException(message)
     }
 
     /** Inverse mapping used when a host import refuses a call. */
     fun codeForException(e: Throwable): Int = when (e) {
-        is ScriptHttpException -> MW_ERR_HTTP
-        is ScriptQuotaExceededException -> MW_ERR_QUOTA
-        is ScriptResultException -> MW_ERR_RESULT
-        is ScriptCompileException -> MW_ERR_LOAD
+        is GuestHttpException -> MW_ERR_HTTP
+        is GuestQuotaExceededException -> MW_ERR_QUOTA
+        is GuestResultException -> MW_ERR_RESULT
+        is GuestCompileException -> MW_ERR_LOAD
         else -> MW_ERR_BRIDGE
     }
 }

@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException
-import com.exapps.mangaworld.core.source.guesthost.ScriptException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -82,11 +82,11 @@ object WasmBridgeDispatch {
         val session = sessions[handle] ?: return null
         return dispatch(session) {
             val methodText = decodeGuestUtf8(method)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             val urlText = decodeGuestUtf8(url)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             val headersText = decodeGuestUtf8(headersJson)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             val headers = session.parseHeadersJson(headersText)
             session.fetch(methodText, urlText, body, headers)
         }
@@ -97,11 +97,11 @@ object WasmBridgeDispatch {
         val session = sessions[handle] ?: return -WasmContract.MW_ERR_BRIDGE
         return dispatchInt(session) {
             val htmlText = decodeGuestUtf8(html)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             // Null base = guest passed length 0 (freeze §1.3 default rule).
             val baseText = base?.let {
                 decodeGuestUtf8(it)
-                    ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                    ?: throw GuestBridgeException("guest string is not valid UTF-8")
             }
             session.parse(htmlText, baseText).toLong()
         }
@@ -130,7 +130,7 @@ object WasmBridgeDispatch {
         val session = sessions[handle] ?: return null
         return dispatch(session) {
             val hrefText = decodeGuestUtf8(href)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             session.resolveUrl(docHandle, hrefText).toByteArray(Charsets.UTF_8)
         }
     }
@@ -141,10 +141,10 @@ object WasmBridgeDispatch {
         return dispatchInt(session) {
             val levelText = level?.let {
                 decodeGuestUtf8(it)
-                    ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                    ?: throw GuestBridgeException("guest string is not valid UTF-8")
             }
             val msgText = decodeGuestUtf8(msg)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             session.log(levelText, msgText)
             0L
         }
@@ -161,7 +161,7 @@ object WasmBridgeDispatch {
         val session = sessions[handle] ?: return null
         return dispatch(session) {
             val sel = decodeGuestUtf8(selector)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             block(session, docHandle, sel).toByteArray(Charsets.UTF_8)
         }
     }
@@ -176,9 +176,9 @@ object WasmBridgeDispatch {
         val session = sessions[handle] ?: return null
         return dispatch(session) {
             val sel = decodeGuestUtf8(selector)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             val at = decodeGuestUtf8(attr)
-                ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+                ?: throw GuestBridgeException("guest string is not valid UTF-8")
             block(session, docHandle, sel, at).toByteArray(Charsets.UTF_8)
         }
     }
@@ -189,7 +189,7 @@ object WasmBridgeDispatch {
         } catch (e: CancellationException) {
             session.recordImportError(WasmContract.MW_ERR_QUOTA)
             null
-        } catch (e: ScriptException) {
+        } catch (e: GuestException) {
             session.recordImportError(WasmContract.codeForException(e))
             null
         } catch (e: Exception) {
@@ -203,7 +203,7 @@ object WasmBridgeDispatch {
         } catch (e: CancellationException) {
             session.recordImportError(WasmContract.MW_ERR_QUOTA)
             -WasmContract.MW_ERR_QUOTA
-        } catch (e: ScriptException) {
+        } catch (e: GuestException) {
             val code = WasmContract.codeForException(e)
             session.recordImportError(code)
             -code

@@ -9,25 +9,24 @@ import kotlinx.coroutines.CancellationException
  * serve the WASM guest host ONLY: Rhino execution was deleted at the 10.0.0
  * cutover, so no `source.js` script runs in-process any more. Their sole
  * consumers are the WASM bridge/runner/scraper under `core/source/wasm/`
- * (plus `PluginStore`/`PluginSyncEngine` for the `SCRIPT_MAX_BYTES` cap and
- * the characterisation tests). The [ScriptResultMapping] validator in this
+ * (plus `PluginStore`/`PluginSyncEngine` for the `GUEST_MAX_BYTES` cap and
+ * the characterisation tests). The [GuestResultMapping] validator in this
  * package is the engine-owned boundary check for guest results: a guest may
  * only hand back a plain-data tree (maps/lists/strings/numbers/booleans/null),
  * result URLs must be https and confined to the manifest allow-list, and
  * credential/transport page headers are denied — a Java object can never
  * cross from guest code into the host, and a malformed result is a hard
- * [ScriptResultException], never silent coercion.
+ * [GuestResultException], never silent coercion.
  *
- * The `Script*` class names are retained deliberately in this slice: renaming
- * the package `scriptshared` → `guesthost` already moves every import, and
- * `WasmContract` reuses both the `ScriptException` hierarchy and the entry
- * names below, so a class rename (e.g. to `Guest*`) would churn those seams
- * and their tests for no behaviour gain. It remains a follow-up option.
+ * The `Guest*` class names in this package are renamed from their Script-era
+ * predecessors: the package rename `scriptshared` → `guesthost` moved every
+ * import first, and this rename then moved the classes, with `WasmContract`
+ * reusing both the `GuestException` hierarchy and the entry names below.
  *
  * Pure JVM-safe (no Android imports) so the whole guest host executes on
  * plain JVM CI.
  */
-object ScriptContract {
+object GuestContract {
 
     /** Current bridge level. Manifests declaring any other `bridgeApi` fail closed. */
     const val BRIDGE_API_V1 = 1
@@ -49,7 +48,7 @@ object ScriptContract {
     // ─── Quotas (fail the single call, never the app) ────────────────────────
 
     /** Independent byte cap for `source.js` itself (NOT `maxResponseMb`). */
-    const val SCRIPT_MAX_BYTES = 512 * 1024
+    const val GUEST_MAX_BYTES = 512 * 1024
 
     /**
      * Rhino instruction budget per call. A theme-shaped parse (fetch + select a
@@ -66,7 +65,7 @@ object ScriptContract {
     const val MAX_INTERPRETER_STACK_DEPTH = 10_000
 
     /** Dedicated pool size: script work never borrows the shared IO pool. */
-    const val SCRIPT_THREADS = 2
+    const val GUEST_THREADS = 2
 
     // ─── Bridge input/output bounds ──────────────────────────────────────────
 
@@ -141,36 +140,36 @@ object ScriptContract {
 }
 
 /** Base for every script failure: per-call quarantine, full message, no app crash. */
-open class ScriptException(message: String, cause: Throwable? = null) :
+open class GuestException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
 
 /** Wall-clock or instruction budget exhausted. */
-class ScriptQuotaExceededException(message: String) : ScriptException(message)
+class GuestQuotaExceededException(message: String) : GuestException(message)
 
 /**
  * The awaiting coroutine was cancelled (timeout): abort promptly.
- * Extends [CancellationException] (not [ScriptException]) so aborts cooperate
+ * Extends [CancellationException] (not [GuestException]) so aborts cooperate
  * with structured concurrency instead of being swallowed into results.
  */
-internal class ScriptCancelledException : CancellationException("cancelled")
+internal class GuestCancelledException : CancellationException("cancelled")
 
 /** Bridge misuse or policy refusal (bad args, off-allowlist host, oversize). */
-class ScriptBridgeException(message: String) : ScriptException(message)
+class GuestBridgeException(message: String) : GuestException(message)
 
 /** Script-side HTTP failure (non-2xx, transport error, redirect escape). */
-class ScriptHttpException(message: String) : ScriptException(message)
+class GuestHttpException(message: String) : GuestException(message)
 
 /** Entry-point result failed engine-owned validation (malformed models downstream). */
-class ScriptResultException(message: String) : ScriptException(message)
+class GuestResultException(message: String) : GuestException(message)
 
 /** `source.js` failed to compile: fail the install/call before any execution. */
-class ScriptCompileException(message: String) : ScriptException(message)
+class GuestCompileException(message: String) : GuestException(message)
 
 /**
  * Bridge log sink (extracted from the deleted Rhino ScriptBridge at the
  * 10.0.0 cutover): the WASM engine logs through the same port. Implementations
  * must never throw.
  */
-fun interface ScriptLogger {
+fun interface GuestLogger {
     fun log(level: String, tag: String, msg: String)
 }

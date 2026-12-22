@@ -43,7 +43,7 @@ class FirebaseTelemetry @Inject constructor(
         // Typed Cloudflare challenges are an expected, solver-routed
         // environment state — recording them as non-fatal Crashlytics
         // issues is pure noise (Crashlytics A class: wasm CF traps
-        // surfaced as generic ScriptHttpException non-fatals). The
+        // surfaced as generic GuestHttpException non-fatals). The
         // logcat line + breadcrumb above keep CF failures diagnosable;
         // only genuine unexpected failures earn a non-fatal. Mirrors
         // the deleted BaseScraperImpl.guarded(), which excluded CF from

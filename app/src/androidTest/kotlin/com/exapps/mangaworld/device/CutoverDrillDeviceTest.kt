@@ -28,7 +28,7 @@ import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.core.source.plugins.SourcePlugin
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
-import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
 import com.exapps.mangaworld.core.source.sync.EtagStore
 import com.exapps.mangaworld.core.source.sync.PluginFetcher
 import com.exapps.mangaworld.core.source.sync.PluginSyncEngine
@@ -257,7 +257,7 @@ class CutoverDrillDeviceTest {
                 WasmRunnerFactory(
                     io,
                     NoopWasmFetcher(),
-                    ScriptLogger { _, _, _ -> },
+                    GuestLogger { _, _, _ -> },
                     WamrGuestEngineFactory()
                 ),
                 telemetry

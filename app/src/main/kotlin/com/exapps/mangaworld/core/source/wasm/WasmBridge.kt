@@ -3,11 +3,11 @@ package com.exapps.mangaworld.core.source.wasm
 import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.guesthost.ScriptBridgeException
-import com.exapps.mangaworld.core.source.guesthost.ScriptException
-import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
-import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
-import com.exapps.mangaworld.core.source.guesthost.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestException
+import com.exapps.mangaworld.core.source.guesthost.GuestHttpException
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -33,7 +33,7 @@ import kotlinx.coroutines.runBlocking
  *
  * Scanning stays host-side (Jsoup here), per the spike's gate-(c) caveat:
  * the guest orchestrates strings/arrays, it never walks HTML in linear
- * memory. Session methods throw the existing `ScriptException` hierarchy;
+ * memory. Session methods throw the existing `GuestException` hierarchy;
  * [WasmRunner]'s host handles translate those into freeze §1.4 error codes
  * (the guest boundary itself never sees a Java exception), and
  * [CancellationException] always rethrows untouched.
@@ -44,7 +44,7 @@ import kotlinx.coroutines.runBlocking
 class WasmBridgeSession(
     val manifest: PluginManifest,
     val fetcher: WasmFetcher,
-    val logger: ScriptLogger
+    val logger: GuestLogger
 ) {
     /** Log tag for this session's `mw_log` lines (twin of `ScriptBridgeSession.tag`). */
     val tag = "wasm:${manifest.id.value}"
@@ -80,7 +80,7 @@ class WasmBridgeSession(
      * (empty-primary anomalies) in the health monitor instead. [WasmRunner]
      * converts the record into the typed [CloudflareChallengeException] the
      * theme path throws from `fetchDocument`. Guest-visible behaviour is
-     * unchanged: non-2xx still refuses with [ScriptHttpException] exactly as
+     * unchanged: non-2xx still refuses with [GuestHttpException] exactly as
      * before, and a 2xx interstitial body still crosses to the guest.
      */
     var cloudflareChallenge: CloudflareChallengeException? = null
@@ -92,7 +92,7 @@ class WasmBridgeSession(
 
     fun store(doc: org.jsoup.nodes.Document): Int {
         if (documents.size >= WasmContract.MAX_DOCS_PER_CALL) {
-            throw ScriptQuotaExceededException(
+            throw GuestQuotaExceededException(
                 "too many parsed documents (${WasmContract.MAX_DOCS_PER_CALL})"
             )
         }
@@ -102,18 +102,18 @@ class WasmBridgeSession(
     }
 
     fun lookup(handle: Int): org.jsoup.nodes.Document =
-        documents[handle] ?: throw ScriptBridgeException("unknown document handle")
+        documents[handle] ?: throw GuestBridgeException("unknown document handle")
 
     /** Charges one fetch + its bytes against the per-call quotas. */
     fun chargeFetch(bytes: Int) {
         if (++fetchCount > WasmContract.MAX_FETCHES_PER_CALL) {
-            throw ScriptQuotaExceededException(
+            throw GuestQuotaExceededException(
                 "too many fetches (${WasmContract.MAX_FETCHES_PER_CALL})"
             )
         }
         fetchedBytes += bytes
         if (fetchedBytes > WasmContract.MAX_CALL_BYTES) {
-            throw ScriptQuotaExceededException("fetch volume exceeds per-call budget")
+            throw GuestQuotaExceededException("fetch volume exceeds per-call budget")
         }
     }
 
@@ -127,28 +127,28 @@ class WasmBridgeSession(
      */
     fun fetch(method: String, urlRaw: String, body: ByteArray?, headers: Map<String, String>): ByteArray {
         if (method != "GET" && method != "POST") {
-            throw ScriptBridgeException("fetch method must be GET or POST")
+            throw GuestBridgeException("fetch method must be GET or POST")
         }
         if (method == "GET" && body != null && body.isNotEmpty()) {
-            throw ScriptBridgeException("GET fetch carries no body")
+            throw GuestBridgeException("GET fetch carries no body")
         }
         if (method == "POST" && body != null && body.size > WasmContract.WASM_MAX_REQUEST_BODY_BYTES) {
             // Freeze §1.7 PROVISIONAL cap — enforced before any network I/O.
-            throw ScriptBridgeException(
+            throw GuestBridgeException(
                 "fetch body exceeds ${WasmContract.WASM_MAX_REQUEST_BODY_BYTES} bytes"
             )
         }
         headers.forEach { (k, v) -> validateHeader(k, v) }
         val url = requiredString(urlRaw, "url", WasmContract.MAX_URL_CHARS)
         val uri = runCatching { java.net.URI(url.trim()) }.getOrNull()
-            ?: throw ScriptBridgeException("unparseable url")
+            ?: throw GuestBridgeException("unparseable url")
         if (!uri.scheme.equals("https", ignoreCase = true)) {
-            throw ScriptBridgeException("fetch requires https")
+            throw GuestBridgeException("fetch requires https")
         }
-        if (uri.userInfo != null) throw ScriptBridgeException("userinfo urls rejected")
+        if (uri.userInfo != null) throw GuestBridgeException("userinfo urls rejected")
         val host = uri.host?.lowercase()?.trimEnd('.').orEmpty()
         if (!HostPolicy.isHostAllowed(host, effectiveHosts)) {
-            throw ScriptBridgeException("host not allowed")
+            throw GuestBridgeException("host not allowed")
         }
         val res = try {
             runBlocking {
@@ -165,14 +165,14 @@ class WasmBridgeSession(
         } catch (e: CancellationException) {
             // Structured concurrency passes through (ScriptBridge.FetchFn).
             throw e
-        } catch (e: ScriptException) {
+        } catch (e: GuestException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptHttpException("fetch failed (${e.message?.take(120)})")
+            throw GuestHttpException("fetch failed (${e.message?.take(120)})")
         }
         recordCloudflareChallenge(url, host, res)
         if (res.status !in 200..299) {
-            throw ScriptHttpException("HTTP ${res.status}")
+            throw GuestHttpException("HTTP ${res.status}")
         }
         // Charged after success only — verbatim FetchFn order (ScriptBridge.kt:237).
         chargeFetch(res.body.size)
@@ -197,10 +197,10 @@ class WasmBridgeSession(
         val root = try {
             strictObjectMapper().readTree(json)
         } catch (e: Exception) {
-            throw ScriptBridgeException("bad headers json")
+            throw GuestBridgeException("bad headers json")
         }
         if (root == null || !root.isObject) {
-            throw ScriptBridgeException("headers must be an object")
+            throw GuestBridgeException("headers must be an object")
         }
         val out = LinkedHashMap<String, String>()
         val fields = root.fields()
@@ -209,7 +209,7 @@ class WasmBridgeSession(
             val entry = fields.next()
             val key = entry.key
             val valueNode = entry.value
-            if (!valueNode.isTextual) throw ScriptBridgeException("header value must be a string")
+            if (!valueNode.isTextual) throw GuestBridgeException("header value must be a string")
             val value = valueNode.asText()
             validateHeader(key, value)
             out[key] = value
@@ -219,20 +219,20 @@ class WasmBridgeSession(
 
     private fun validateHeader(key: String, value: String) {
         if (key.equals("Cookie", ignoreCase = true)) {
-            throw ScriptBridgeException("Cookie header is managed by the bridge")
+            throw GuestBridgeException("Cookie header is managed by the bridge")
         }
         if (key.equals("Content-Length", ignoreCase = true)) {
-            throw ScriptBridgeException("Content-Length is host-managed")
+            throw GuestBridgeException("Content-Length is host-managed")
         }
         if (key.length > WasmContract.MAX_HEADER_KEY_CHARS) {
-            throw ScriptBridgeException("header name too long")
+            throw GuestBridgeException("header name too long")
         }
-        if (!HEADER_NAME_REGEX.matches(key)) throw ScriptBridgeException("bad header name")
+        if (!HEADER_NAME_REGEX.matches(key)) throw GuestBridgeException("bad header name")
         if (value.length > WasmContract.MAX_HEADER_VALUE_CHARS) {
-            throw ScriptBridgeException("header value too long")
+            throw GuestBridgeException("header value too long")
         }
         if ('\r' in value || '\n' in value || '\r' in key || '\n' in key) {
-            throw ScriptBridgeException("header CR/LF rejected")
+            throw GuestBridgeException("header CR/LF rejected")
         }
     }
 
@@ -245,13 +245,13 @@ class WasmBridgeSession(
         // (ScriptBridge.kt:245-246), then https + allow-list validated.
         val base = baseRaw?.take(WasmContract.MAX_URL_CHARS) ?: manifest.baseUrl
         val baseUri = runCatching { java.net.URI(base.trim()) }.getOrNull()
-            ?: throw ScriptBridgeException("unparseable baseUrl")
+            ?: throw GuestBridgeException("unparseable baseUrl")
         if (!baseUri.scheme.equals("https", ignoreCase = true)) {
-            throw ScriptBridgeException("baseUrl requires https")
+            throw GuestBridgeException("baseUrl requires https")
         }
         val baseHost = baseUri.host?.lowercase()?.trimEnd('.').orEmpty()
         if (!HostPolicy.isHostAllowed(baseHost, effectiveHosts)) {
-            throw ScriptBridgeException("baseUrl host not allowed")
+            throw GuestBridgeException("baseUrl host not allowed")
         }
         val doc = org.jsoup.Jsoup.parse(html, base)
         return store(doc)
@@ -265,7 +265,7 @@ class WasmBridgeSession(
     fun selectAttr(handle: Int, selectorRaw: String, attrRaw: String): List<String> {
         val (doc, selector) = target(handle, selectorRaw)
         val attr = requiredString(attrRaw, "attr", 64)
-        if (!ATTR_NAME_REGEX.matches(attr)) throw ScriptBridgeException("bad attr name")
+        if (!ATTR_NAME_REGEX.matches(attr)) throw GuestBridgeException("bad attr name")
         return capItems(select(doc, selector).map { absolutize(it, attr) })
     }
 
@@ -279,7 +279,7 @@ class WasmBridgeSession(
         // F3 blank-tolerant rule (ScriptBridge.kt:301-316): blank input
         // yields "" so one missing image attribute never fails a whole call.
         if (hrefRaw.length > WasmContract.MAX_URL_CHARS) {
-            throw ScriptBridgeException("href exceeds ${WasmContract.MAX_URL_CHARS} chars")
+            throw GuestBridgeException("href exceeds ${WasmContract.MAX_URL_CHARS} chars")
         }
         return absolutizeHref(doc, hrefRaw)
     }
@@ -289,7 +289,7 @@ class WasmBridgeSession(
         // and truncated to 16 chars, absent defaults to "info", anything
         // outside debug|info|warn|error is a bridge error.
         val level = levelRaw?.lowercase()?.take(16) ?: "info"
-        if (level !in LOG_LEVELS) throw ScriptBridgeException("bad log level")
+        if (level !in LOG_LEVELS) throw GuestBridgeException("bad log level")
         logger.log(level, tag, msgRaw.take(WasmContract.MAX_LOG_CHARS))
     }
 
@@ -305,13 +305,13 @@ class WasmBridgeSession(
         try {
             doc.select(selector)
         } catch (e: Exception) {
-            throw ScriptBridgeException("bad selector (${e.message?.take(120)})")
+            throw GuestBridgeException("bad selector (${e.message?.take(120)})")
         }
 
     /** `requiredString` semantics (ScriptBridge.kt:140-150) over decoded text. */
     private fun requiredString(s: String, what: String, maxChars: Int): String {
-        if (s.isBlank()) throw ScriptBridgeException("$what must not be blank")
-        if (s.length > maxChars) throw ScriptBridgeException("$what exceeds $maxChars chars")
+        if (s.isBlank()) throw GuestBridgeException("$what must not be blank")
+        if (s.length > maxChars) throw GuestBridgeException("$what exceeds $maxChars chars")
         return s
     }
 

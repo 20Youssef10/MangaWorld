@@ -1,9 +1,9 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.guesthost.ScriptCompileException
-import com.exapps.mangaworld.core.source.guesthost.ScriptQuotaExceededException
-import com.exapps.mangaworld.core.source.guesthost.ScriptResultException
+import com.exapps.mangaworld.core.source.guesthost.GuestCompileException
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestResultException
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -97,7 +97,7 @@ internal object WamrNative {
  * `terminateRequested` pair on the engine — raced under concurrent calls
  * on the same engine: call B's registration reset A's flag and overwrote
  * A's token, so A's watchdog termination landed in A's catch with the flag
- * cleared and surfaced as a spurious `ScriptResultException` non-fatal
+ * cleared and surfaced as a spurious `GuestResultException` non-fatal
  * instead of `CancellationException` (and symmetrically a timeout could
  * terminate the wrong instance). Each call consults ONLY its own flag,
  * calls registering after a terminate-all snapshot are unaffected, and
@@ -178,7 +178,7 @@ internal class WamrGuestEngine(
         } catch (e: LinkageError) {
             // Defensive: a failed <clinit> cannot recur after a successful
             // loadModule, but map it typed rather than escaping if it does.
-            throw ScriptCompileException(
+            throw GuestCompileException(
                 "wasm native library unavailable: ${e.message?.take(160)}"
             )
         } catch (e: WasmNativeException) {
@@ -189,11 +189,11 @@ internal class WamrGuestEngine(
                         // caller's timeout/cancellation is the outcome.
                         throw CancellationException("wasm terminated")
                     } else {
-                        throw ScriptQuotaExceededException(
+                        throw GuestQuotaExceededException(
                             e.message ?: "wasm instruction limit exceeded"
                         )
                     }
-                WasmNativeException.CODE_ALLOC_CTX -> throw ScriptQuotaExceededException(
+                WasmNativeException.CODE_ALLOC_CTX -> throw GuestQuotaExceededException(
                     "wasm guest memory cap reached allocating ctx (${ctxBytes.size} bytes)"
                 )
                 WasmNativeException.CODE_NULL_RESULT -> {
@@ -201,14 +201,14 @@ internal class WamrGuestEngine(
                     if (code != 0) {
                         throw WasmContract.exceptionForCode(code, "wasm guest failed in import $code")
                     }
-                    throw ScriptResultException("wasm returned a null result")
+                    throw GuestResultException("wasm returned a null result")
                 }
                 WasmNativeException.CODE_RESULT_TOO_LARGE ->
-                    throw ScriptResultException("wasm result too large")
+                    throw GuestResultException("wasm result too large")
                 WasmNativeException.CODE_RESULT_OOB ->
-                    throw ScriptResultException("wasm result out of bounds")
+                    throw GuestResultException("wasm result out of bounds")
                 WasmNativeException.CODE_INSTANTIATE_FAILED ->
-                    throw ScriptCompileException(e.message ?: "wasm instantiate failed")
+                    throw GuestCompileException(e.message ?: "wasm instantiate failed")
                 WasmNativeException.CODE_TRAP_GENERIC -> {
                     // Defence in depth: user-termination detail maps to
                     // CancellationException even if this call's flag was
@@ -218,7 +218,7 @@ internal class WamrGuestEngine(
                     }
                     trapResultOrThrow(session, entryId, "wasm guest trapped (${e.message})")
                 }
-                else -> throw ScriptResultException(e.message ?: "wasm native failure ${e.code}")
+                else -> throw GuestResultException(e.message ?: "wasm native failure ${e.code}")
             }
         } finally {
             terminations.unregister(token)
@@ -278,7 +278,7 @@ internal class WamrGuestEngine(
 
 /**
  * Production [GuestEngineFactory]: loads via the shim's shape gate and maps
- * its codes onto the pre-swap `ScriptCompileException` messages (the
+ * its codes onto the pre-swap `GuestCompileException` messages (the
  * Chicory validator's strings, kept so sync/loader surfaces don't change).
  * Two messages necessarily differ in detail, flagged here:
  * - illegal import: the native resolver doesn't name the offending import;
@@ -289,7 +289,7 @@ class WamrGuestEngineFactory : GuestEngineFactory {
         val handle = try {
             WamrNative.loadModule(wasmBytes, WasmContract.WASM_MAX_GUEST_MEMORY_PAGES)
         } catch (e: WasmNativeException) {
-            throw ScriptCompileException(
+            throw GuestCompileException(
                 when (e.code) {
                     WasmNativeException.CODE_PARSE ->
                         "wasm module failed to parse (WamrNativeException: ${e.message?.take(160)})"

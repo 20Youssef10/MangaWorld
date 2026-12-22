@@ -5,7 +5,7 @@ import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.GuestHttpException
 import com.exapps.mangaworld.domain.model.SortBy
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -152,7 +152,7 @@ class ProComicWasmTest {
             allowedHosts: Set<String>
         ): WasmFetcher.Response {
             seen += Seen(method, url, headers)
-            if (url in failUrls) throw ScriptHttpException("fixture failure for $url")
+            if (url in failUrls) throw GuestHttpException("fixture failure for $url")
             val bytes = bodies[url] ?: ByteArray(0)
             if (bytes.size > maxBytes) throw AssertionError("test double: budget bypassed")
             return WasmFetcher.Response(200, emptyMap(), bytes)

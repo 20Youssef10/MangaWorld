@@ -3,7 +3,7 @@ package com.exapps.mangaworld.core.source
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
 
 /**
  * Shared manifest scaffolding for plugin-contract tests. (The Rhino sandbox
@@ -11,10 +11,10 @@ import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
  * script fetcher — was deleted with the engine at the 10.0.0 cutover; the
  * wasm suites use WasmTestSupport instead.)
  */
-object ScriptTestSupport {
+object GuestTestSupport {
 
     val logs = mutableListOf<Triple<String, String, String>>()
-    val logger = ScriptLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
+    val logger = GuestLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
 
     fun clearLogs() = logs.clear()
 

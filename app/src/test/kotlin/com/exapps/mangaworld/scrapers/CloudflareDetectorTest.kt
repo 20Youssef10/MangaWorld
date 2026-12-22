@@ -1,6 +1,6 @@
 package com.exapps.mangaworld.scrapers
 
-import com.exapps.mangaworld.core.source.guesthost.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.GuestHttpException
 import com.exapps.mangaworld.core.source.wasm.WasmTestSupport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -112,7 +112,7 @@ class CloudflareDetectorTest {
             } else {
                 assertTrue(
                     "case ${c.name}: non-2xx fetch must refuse",
-                    returned.exceptionOrNull() is ScriptHttpException
+                    returned.exceptionOrNull() is GuestHttpException
                 )
             }
 

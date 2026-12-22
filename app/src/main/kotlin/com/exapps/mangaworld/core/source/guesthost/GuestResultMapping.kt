@@ -28,7 +28,7 @@ import com.exapps.mangaworld.domain.model.MangaType
  * converter (`ScriptScraper.toKotlin`) against these constants; the Wasm
  * JSON decoder enforces the same budgets in slice 2's scraper conversion.
  */
-internal object ScriptResultMapping {
+internal object GuestResultMapping {
 
     const val MAX_DEPTH = 25
     const val MAX_ARRAY = 10_000
@@ -74,32 +74,32 @@ internal object ScriptResultMapping {
 
     @Suppress("UNCHECKED_CAST")
     internal fun asMap(raw: Any?, what: String): Map<String, Any?> =
-        (raw as? Map<String, Any?>) ?: throw ScriptResultException("$what must be an object")
+        (raw as? Map<String, Any?>) ?: throw GuestResultException("$what must be an object")
 
     private fun Map<String, Any?>.reqString(key: String): String =
         (this[key] as? String)?.takeIf { it.isNotBlank() }
-            ?: throw ScriptResultException("'$key' must be a non-blank string")
+            ?: throw GuestResultException("'$key' must be a non-blank string")
 
     private fun Map<String, Any?>.optString(key: String, max: Int = 2_048): String? =
         (this[key] as? String)?.take(max)
 
     private fun Map<String, Any?>.reqFinite(key: String): Double {
         val n = (this[key] as? Number)?.toDouble()
-            ?: throw ScriptResultException("'$key' must be a number")
-        if (!n.isFinite()) throw ScriptResultException("'$key' must be finite")
+            ?: throw GuestResultException("'$key' must be a number")
+        if (!n.isFinite()) throw GuestResultException("'$key' must be finite")
         return n
     }
 
     private fun Map<String, Any?>.optFinite(key: String): Double? =
         (this[key] as? Number)?.toDouble()?.also {
-            if (!it.isFinite()) throw ScriptResultException("'$key' must be finite")
+            if (!it.isFinite()) throw GuestResultException("'$key' must be finite")
         }
 
     private fun Map<String, Any?>.optBool(key: String): Boolean = this[key] as? Boolean ?: false
 
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any?>.reqList(key: String): List<Any?> =
-        (this[key] as? List<Any?>) ?: throw ScriptResultException("'$key' must be an array")
+        (this[key] as? List<Any?>) ?: throw GuestResultException("'$key' must be an array")
 
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any?>.optList(key: String): List<Any?> =
@@ -107,17 +107,17 @@ internal object ScriptResultMapping {
 
     private fun httpsOrBlank(url: String?, what: String, manifest: PluginManifest): String {
         if (url.isNullOrBlank()) return ""
-        if (!url.startsWith("https://")) throw ScriptResultException("$what must be https")
-        if (url.any { it < ' ' }) throw ScriptResultException("$what carries control chars")
+        if (!url.startsWith("https://")) throw GuestResultException("$what must be https")
+        if (url.any { it < ' ' }) throw GuestResultException("$what carries control chars")
         confineToAllowlist(url, what, manifest)
         return url.take(MAX_URL)
     }
 
     private fun httpsRequired(url: Any?, what: String, manifest: PluginManifest): String {
         val s = (url as? String)?.takeIf { it.isNotBlank() }
-            ?: throw ScriptResultException("$what must be a non-blank string")
-        if (!s.startsWith("https://")) throw ScriptResultException("$what must be https")
-        if (s.any { it < ' ' }) throw ScriptResultException("$what carries control chars")
+            ?: throw GuestResultException("$what must be a non-blank string")
+        if (!s.startsWith("https://")) throw GuestResultException("$what must be https")
+        if (s.any { it < ' ' }) throw GuestResultException("$what carries control chars")
         confineToAllowlist(s, what, manifest)
         return s.take(MAX_URL)
     }
@@ -135,7 +135,7 @@ internal object ScriptResultMapping {
         val host = runCatching { java.net.URI(url).host }
             .getOrNull()?.lowercase()?.trimEnd('.').orEmpty()
         if (!HostPolicy.isHostAllowed(host, manifest.effectiveHosts)) {
-            throw ScriptResultException("$what host not allowed")
+            throw GuestResultException("$what host not allowed")
         }
     }
 
@@ -164,11 +164,11 @@ internal object ScriptResultMapping {
     private fun Map<String, Any?>.optStringList(key: String, cap: Int): List<String> =
         optList(key).take(cap).map {
             (it as? String)?.take(MAX_GENRE)?.takeIf { s -> s.isNotBlank() }
-                ?: throw ScriptResultException("'$key' must be strings")
+                ?: throw GuestResultException("'$key' must be strings")
         }
 
     internal fun mapMangaList(raw: Any?, manifest: PluginManifest): List<MangaItem> {
-        val list = (raw as? List<Any?>) ?: throw ScriptResultException("expected an array")
+        val list = (raw as? List<Any?>) ?: throw GuestResultException("expected an array")
         return list.take(MAX_ITEMS).map {
             mapManga(asMap(it, "manga"), manifest)
         }
@@ -276,7 +276,7 @@ internal object ScriptResultMapping {
         if (asObject != null && asObject["locked"] == true) {
             throw ChapterLockedException()
         }
-        val list = (raw as? List<Any?>) ?: throw ScriptResultException("pages must be an array")
+        val list = (raw as? List<Any?>) ?: throw GuestResultException("pages must be an array")
         return list.take(MAX_ITEMS).mapIndexed { index, item ->
             val m = asMap(item, "page")
             ChapterPage(
@@ -290,30 +290,30 @@ internal object ScriptResultMapping {
     private fun pageHeaders(m: Map<String, Any?>): Map<String, String> {
         val raw = m["headers"] ?: return emptyMap()
         @Suppress("UNCHECKED_CAST")
-        val map = (raw as? Map<String, Any?>) ?: throw ScriptResultException("headers must be an object")
-        if (map.size > MAX_PAGE_HEADERS) throw ScriptResultException("too many page headers")
+        val map = (raw as? Map<String, Any?>) ?: throw GuestResultException("headers must be an object")
+        if (map.size > MAX_PAGE_HEADERS) throw GuestResultException("too many page headers")
         return map.entries.associate { (k, v) ->
             if (k.length > MAX_HEADER || '\r' in k || '\n' in k) {
-                throw ScriptResultException("bad page header name")
+                throw GuestResultException("bad page header name")
             }
             // Credential/transport headers stay bridge-managed: a script may set
             // Referer/User-Agent-shaped literals, never identity or framing.
             if (k.lowercase() in DENIED_PAGE_HEADERS) {
-                throw ScriptResultException("page header not allowed: $k")
+                throw GuestResultException("page header not allowed: $k")
             }
-            val value = (v as? String) ?: throw ScriptResultException("page header must be strings")
+            val value = (v as? String) ?: throw GuestResultException("page header must be strings")
             if (value.length > MAX_HEADER || '\r' in value || '\n' in value) {
-                throw ScriptResultException("bad page header value")
+                throw GuestResultException("bad page header value")
             }
             k to value
         }
     }
 
     internal fun mapGenres(raw: Any?): List<String> {
-        val list = (raw as? List<Any?>) ?: throw ScriptResultException("genres must be an array")
+        val list = (raw as? List<Any?>) ?: throw GuestResultException("genres must be an array")
         return list.take(MAX_GENRES).map {
             (it as? String)?.take(MAX_GENRE)?.takeIf { s -> s.isNotBlank() }
-                ?: throw ScriptResultException("genres must be strings")
+                ?: throw GuestResultException("genres must be strings")
         }
     }
 

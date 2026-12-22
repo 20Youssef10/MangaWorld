@@ -3,7 +3,7 @@ package com.exapps.mangaworld.core.source.wasm
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.guesthost.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -11,7 +11,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 /**
  * Shared scaffolding for the Train A slice-1 Wasm tests. Everything runs on
  * plain JVM CI: Chicory is pure Java, Jsoup is host-side, the fetcher is a
- * fake — the same discipline as `ScriptTestSupport`.
+ * fake — the same discipline as `GuestTestSupport`.
  *
  * The guest fixture is the v2 contract guest (`wasm-contract-guest-lib.rs`
  * in test resources, rustc 1.100.0, `wasm32-unknown-unknown`; sha256 of the
@@ -28,7 +28,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 object WasmTestSupport {
 
     val logs = mutableListOf<Triple<String, String, String>>()
-    val logger = ScriptLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
+    val logger = GuestLogger { level, tag, msg -> logs += Triple(level, tag, msg) }
 
     fun clearLogs() = logs.clear()
 
@@ -99,7 +99,7 @@ object WasmTestSupport {
     fun session(
         manifest: PluginManifest = manifest(),
         fetcher: WasmFetcher = FakeWasmFetcher(),
-        logger: ScriptLogger = this.logger
+        logger: GuestLogger = this.logger
     ) = WasmBridgeSession(manifest, fetcher, logger)
 
     fun guestBytes(): ByteArray {
