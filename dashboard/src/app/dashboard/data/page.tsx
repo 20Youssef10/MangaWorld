@@ -111,7 +111,38 @@ export default function DataBrowserPage() {
     finally  { setLoading(false); setLoadingMore(false); }
   }, []);
 
-  useEffect(() => { loadCollection(selected); }, [selected, loadCollection]);
+  // Fetch-only effect: setState happens in promise continuations, never
+  // synchronously in the effect body (react-hooks/set-state-in-effect).
+  // Inlined rather than calling loadCollection so the rule's interprocedural
+  // check (loadCollection's sync prologue) cannot fire; handlers below call
+  // loadCollection directly with their own loading raises as before.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const url = `/api/firestore/${selected}?limit=100`;
+        const data = await api<{
+          documents?: Record<string, unknown>[];
+          docs?: Record<string, unknown>[];
+          hasMore?: boolean;
+          nextCursor?: string | null;
+        }>(url);
+        if (cancelled) return;
+        const rows = (data.documents ?? data.docs ?? []).map((d: Record<string, unknown>) => ({
+          id:     String(d.id ?? d._id ?? "?"),
+          fields: (d.data ?? d.fields ?? d) as Record<string, unknown>,
+        }));
+        setDocs(rows);
+        setHasMore(data.hasMore ?? false);
+        setNextCursor(data.nextCursor ?? null);
+      } catch (e) {
+        if (!cancelled && !isAbortError(e)) setDocs([]);
+      } finally {
+        if (!cancelled) { setLoading(false); setLoadingMore(false); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selected]);
 
   const handleDelete = async () => {
     if (!deleteId) return;
