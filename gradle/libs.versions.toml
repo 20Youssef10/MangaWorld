@@ -68,11 +68,7 @@ androidx-benchmark = "1.5.0"
 androidx-test-uiautomator = "2.3.0"
 # Foldable posture (Reader tabletop, AND-04): WindowInfoTracker/FoldingFeature.
 window = "1.5.1"
-# Paparazzi screenshot spike (spike/jdk21-paparazzi, 2026-12-22): alpha06
-# (2026-12-18) is Java-21 bytecode — requires the JDK 21 daemon train in
-# build.yml. Built against AGP 9.4.1/Kotlin 2.4.21/Gradle 9.9.4/Compose
-# 1.13/API 37 (tmp/research-followup-spikes-2026-12-21.md §4).
-paparazzi = "2.0.0-alpha06"
+# Paparazzi removed 2026-12-22 (alpha06 NO-GO, upstream #1922).
 
 [libraries]
 # AndroidX Core
@@ -189,7 +185,7 @@ compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4
 # Paparazzi runtime (screenshot tests, JVM). The plugin also wires its own
 # runtime deps; this explicit edge is the compile-time API (Paparazzi rule,
 # DeviceConfig) for screenshot tests — same pattern as espresso-core above.
-paparazzi = { group = "app.cash.paparazzi", name = "paparazzi", version.ref = "paparazzi" }
+
 compose-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 
 # Macrobenchmark — the device measure gate (Stage-2 U-26/U-27, see
@@ -214,4 +210,4 @@ ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 google-services = { id = "com.google.gms.google-services", version.ref = "google-services-plugin" }
 firebase-crashlytics = { id = "com.google.firebase.crashlytics", version.ref = "firebase-crashlytics-plugin" }
 firebase-perf = { id = "com.google.firebase.firebase-perf", version.ref = "firebase-perf-plugin" }
-paparazzi = { id = "app.cash.paparazzi", version.ref = "paparazzi" }
+

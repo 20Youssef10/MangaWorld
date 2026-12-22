@@ -10,11 +10,8 @@ plugins {
     alias(libs.plugins.google.services)
     alias(libs.plugins.firebase.crashlytics)
     alias(libs.plugins.firebase.perf)
-    // Paparazzi screenshot spike (2026-12-22): Java-21 bytecode plugin —
-    // requires the JDK 21 daemon (build.yml JAVA_VERSION). Adds
-    // recordPaparazziDebug/verifyPaparazziDebug; goldens live in
-    // app/src/test/snapshots (record-in-CI via paparazzi-record.yml).
-    alias(libs.plugins.paparazzi)
+    // Paparazzi reverted 2026-12-22 (upstream #1922 classpath shadowing);
+    // revisit when fixed — see AGENTS.md deferred trains.
 }
 
 // Room schema history — exported JSON per version enables MigrationTestHelper regression tests.
@@ -395,7 +392,6 @@ dependencies {
 
     // Testing
     testImplementation(libs.junit)
-    testImplementation(libs.paparazzi)
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
