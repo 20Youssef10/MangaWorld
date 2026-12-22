@@ -234,7 +234,7 @@ jobs:
         #
         # Lower BASELINE when the debt is actually paid down; never raise it.
         env:
-          IMPORT_CENSUS_BASELINE: '50'
+          IMPORT_CENSUS_BASELINE: '45'
         run: |
           set -uo pipefail
           P_DIR=app/src/main/kotlin/com/exapps/mangaworld/presentation
