@@ -196,7 +196,9 @@ androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiaut
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-test = { id = "com.android.test", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+# kotlin-android plugin alias removed 2026-12-22: AGP built-in Kotlin
+# (android.builtInKotlin=true) applies KGP; compose plugin alignment
+# keeps it at the catalog kotlin version.
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
