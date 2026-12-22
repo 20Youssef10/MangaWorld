@@ -15,7 +15,7 @@ const PUBLIC_PATHS = new Set([
 ]);
 
 // U-31: nonced CSP. Static headers (next.config.ts / vercel.json) CANNOT
-// carry a per-request nonce — this middleware is the authoritative policy:
+// carry a per-request nonce — this proxy is the authoritative policy:
 // it mints a fresh nonce per request, forwards it to the layout via x-nonce
 // (so RootLayout can nonce its inline scripts AND Next.js framework scripts
 // inherit the same nonce), and sets the response CSP with that nonce.
@@ -32,7 +32,7 @@ function cspHeader(nonce: string): string {
   return `default-src 'self'; script-src 'self' 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.googleapis.com https://*.cloudinary.com https://firebaseinstallations.googleapis.com https://accounts.google.com; frame-src https://mangaworld-live-260519.firebaseapp.com https://*.firebaseapp.com https://accounts.google.com; child-src https://mangaworld-live-260519.firebaseapp.com https://*.firebaseapp.com https://accounts.google.com; frame-ancestors 'none'`;
 }
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const nonce = generateNonce();
   const requestHeaders = new Headers(request.headers);

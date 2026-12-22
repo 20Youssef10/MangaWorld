@@ -3,7 +3,7 @@ import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import path from "path";
 import { NextRequest } from "next/server";
-import { middleware, config } from "../middleware";
+import { proxy, config } from "../proxy";
 
 // U-31 residual — the nonced CSP must be the ONLY Content-Security-Policy
 // the dashboard emits.
@@ -13,7 +13,7 @@ import { middleware, config } from "../middleware";
 // for the nonced one — it either (a) carries 'unsafe-inline' and re-opens
 // the hole the nonce closes, or (b) carries no nonce and blocks the very
 // inline boot scripts the layout nonces. So the static headers must NOT
-// define a script-src at all, and the middleware must own the policy.
+// define a script-src at all, and the proxy must own the policy.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // src/lib/csp.test.ts → the dashboard project root is two levels up.
@@ -35,7 +35,7 @@ function policiesIn(source: string): string[] {
 
 describe("nonced CSP (U-31)", () => {
   it("sets a nonce-based script-src without 'unsafe-inline' on every response", async () => {
-    const res = middleware(new NextRequest("http://localhost/dashboard"));
+    const res = proxy(new NextRequest("http://localhost/dashboard"));
     const csp = res.headers.get("content-security-policy") ?? "";
 
     expect(csp).toContain("script-src 'self' 'nonce-");
@@ -45,8 +45,8 @@ describe("nonced CSP (U-31)", () => {
   });
 
   it("mints a FRESH nonce per request", async () => {
-    const first = middleware(new NextRequest("http://localhost/dashboard"));
-    const second = middleware(new NextRequest("http://localhost/dashboard"));
+    const first = proxy(new NextRequest("http://localhost/dashboard"));
+    const second = proxy(new NextRequest("http://localhost/dashboard"));
     const nonceOf = (res: Response) =>
       /nonce-([^']+)'/.exec(res.headers.get("content-security-policy") ?? "")?.[1];
 
@@ -58,31 +58,34 @@ describe("nonced CSP (U-31)", () => {
   });
 
   it("forwards the nonce to the page through the x-nonce request header", async () => {
-    const res = middleware(new NextRequest("http://localhost/dashboard"));
+    const res = proxy(new NextRequest("http://localhost/dashboard"));
     const forwarded = res.headers.get("x-middleware-request-x-nonce");
     // NextResponse.next() carries the request headers on the response object
     // for inspection; the CSP nonce and the forwarded one must be the same.
+    // (Next 16.5.3 still uses the x-middleware-request-* internal prefix —
+    // verified in next/dist/server/web/spec-extension/response.js; the
+    // header may still be absent when the response is inspected directly.)
     const cspNonce = /nonce-([^']+)'/.exec(res.headers.get("content-security-policy") ?? "")?.[1];
     if (forwarded !== null) expect(forwarded).toBe(cspNonce);
     expect(cspNonce).toBeTruthy();
   });
 
   it("keeps the policy on public paths and on the unauthenticated redirect", async () => {
-    const publicPath = middleware(new NextRequest("http://localhost/login"));
+    const publicPath = proxy(new NextRequest("http://localhost/login"));
     expect(publicPath.headers.get("content-security-policy")).toContain("script-src 'self' 'nonce-");
 
-    const redirect = middleware(new NextRequest("http://localhost/dashboard"));
+    const redirect = proxy(new NextRequest("http://localhost/dashboard"));
     expect(redirect.status).toBe(307);
     expect(redirect.headers.get("location")).toBe("http://localhost/login");
     expect(redirect.headers.get("content-security-policy")).toContain("script-src 'self' 'nonce-");
   });
 
-  it("covers every HTML/API path with the middleware matcher", () => {
+  it("covers every HTML/API path with the proxy matcher", () => {
     const matcher = new RegExp(`^${config.matcher[0]}$`);
     for (const p of ["/", "/login", "/dashboard", "/dashboard/users", "/api/users", "/api/settings"]) {
       expect(matcher.test(p)).toBe(true);
     }
-    // Static assets stay out of the edge middleware (they carry no HTML).
+    // Static assets stay out of the file-convention proxy (they carry no HTML).
     for (const p of ["/_next/static/chunk.js", "/favicon.ico", "/sw.js"]) {
       expect(matcher.test(p)).toBe(false);
     }
@@ -95,7 +98,7 @@ describe("nonced CSP (U-31)", () => {
     };
 
     // 1. The catch-all block must not carry a CSP at all — it would
-    //    intersect with the nonced middleware policy on every page.
+    //    intersect with the nonced proxy policy on every page.
     const catchAll = nextConfig.split('source: "/(.*)"')[1]?.split("source:")[0] ?? "";
     expect(catchAll).not.toContain("Content-Security-Policy");
     const catchAllVercel = vercel.headers.find((h) => h.source === "/(.*)");
@@ -109,7 +112,7 @@ describe("nonced CSP (U-31)", () => {
         if (header.key !== "Content-Security-Policy") continue;
         expect(
           matcher.test(entry.source),
-          `${entry.source} is served by the middleware — a second policy would intersect`,
+          `${entry.source} is served by the proxy — a second policy would intersect`,
         ).toBe(false);
         const src = scriptSrc(header.value);
         if (src !== null) expect(src).not.toContain("'unsafe-inline'");
@@ -127,7 +130,7 @@ describe("nonced CSP (U-31)", () => {
     for (const tag of inlineScripts) {
       expect(tag).toContain("nonce={nonce}");
     }
-    // The nonce comes from the middleware header, not from a constant.
+    // The nonce comes from the proxy header, not from a constant.
     expect(layout).toContain('headers()).get("x-nonce")');
   });
 });

@@ -8,13 +8,13 @@ const nextConfig: NextConfig = {
   // Mirror of vercel.json headers: self-hosted/preview runtimes must keep
   // the same posture when Vercel edge headers don't apply.
   //
-  // U-31: the authoritative CSP is the NONCED policy set by middleware.ts
+  // U-31: the authoritative CSP is the NONCED policy set by proxy.ts
   // per request (static headers physically cannot carry a fresh nonce).
   // There is deliberately NO static Content-Security-Policy here: a second
   // CSP header does not "fallback" — the browser enforces the INTERSECTION
   // of every policy it receives, so a static policy without the per-request
   // nonce would block the nonced boot scripts (and with 'unsafe-inline' it
-  // would have re-opened the very hole the nonce closes). The middleware
+  // would have re-opened the very hole the nonce closes). The proxy
   // matcher covers every HTML/JS/API response; only static assets
   // (_next/static, images, favicon) are excluded, and those get the strict
   // same-origin policy below.
@@ -43,7 +43,7 @@ const nextConfig: NextConfig = {
         ],
       },
       // The service worker and the web-app manifest are excluded from the
-      // middleware matcher (they are static files), so they carry their own
+      // proxy matcher (they are static files), so they carry their own
       // strict policy instead of the nonced one.
       {
         source: "/sw.js",
