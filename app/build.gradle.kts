@@ -402,6 +402,11 @@ dependencies {
     androidTestImplementation(libs.room.testing)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
+    // IdlingPolicies (MangaCardSemanticsDeviceTest): espresso-core reaches the
+    // androidTest RUNTIME via ui-test-junit4 but is runtime-scoped in its module
+    // metadata, so the compile classpath needs this explicit edge (3.7.0 =
+    // ui-test-junit4(-android) 1.13.1's runtime requirement, BOM 2026.12.00).
+    androidTestImplementation(libs.espresso.core)
     // U-33 / p3-next §3: the reader load-path device test fakes the
     // repository and relaxes the rest of the ViewModel's collaborators.
     // mockk-ANDROID (not the JVM artifact): the JVM one ships the JDK-attach
