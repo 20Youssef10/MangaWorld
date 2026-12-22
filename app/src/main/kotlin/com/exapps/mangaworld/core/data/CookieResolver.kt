@@ -13,7 +13,13 @@ internal fun domainCandidates(domain: String): List<String> {
     val normalized = domain.lowercase().trim().trim('.')
     if (normalized.isBlank()) return emptyList()
 
-    val topPrivateDomain = "https://$normalized".toHttpUrlOrNull()?.topPrivateDomain()
+    // OkHttp 5 Android loads its public-suffix list from APK assets via
+    // the AndroidX-Startup-initialised Platform (AssetPublicSuffixList);
+    // without an applicationContext (local JVM unit tests) that throws
+    // IllegalStateException instead of returning null. Degrade to the
+    // null path (walk to the last label) rather than fail the lookup.
+    val topPrivateDomain =
+        runCatching { "https://$normalized".toHttpUrlOrNull()?.topPrivateDomain() }.getOrNull()
 
     val result = mutableListOf<String>()
     var current = normalized

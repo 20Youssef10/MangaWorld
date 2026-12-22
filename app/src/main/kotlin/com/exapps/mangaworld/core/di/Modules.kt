@@ -111,8 +111,8 @@ object NetworkModule {
         val cache = Cache(cacheDir, 50L * 1024 * 1024) // 50MB
 
         val logging = HttpLoggingInterceptor().apply {
-            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
-                    else HttpLoggingInterceptor.Level.NONE
+            setLevel(if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+                    else HttpLoggingInterceptor.Level.NONE)
         }
 
         return OkHttpClient.Builder()
@@ -206,8 +206,8 @@ object NetworkModule {
     @FirstPartyClient
     fun provideFirstPartyClient(stellarDecryptInterceptor: StellarDecryptInterceptor): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
-            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
-                    else HttpLoggingInterceptor.Level.NONE
+            setLevel(if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+                    else HttpLoggingInterceptor.Level.NONE)
         }
 
         return OkHttpClient.Builder()

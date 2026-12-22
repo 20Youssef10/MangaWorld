@@ -62,8 +62,18 @@ object Bench {
     const val LABEL_STATUS_ONGOING = "مستمر"          // ongoing
     const val LABEL_APPLY_FILTER = "تطبيق الفلتر"     // browse_filter_apply
 
-    /** Tag used by OkHttp's HttpLoggingInterceptor (BASIC level). */
+    /**
+     * Tags used by OkHttp's HttpLoggingInterceptor (BASIC level): 4.x logs
+     * via java.util.logging (`okhttp.OkHttpClient`, bridged to logcat);
+     * 5.x `AndroidPlatform` logs directly with tag `OkHttp`
+     * (brief format renders it as `I/OkHttp(pid):`). Accept either so the
+     * MB-5 counter does not silently measure nothing across the bump.
+     */
     const val OKHTTP_LOG_TAG = "okhttp.OkHttpClient"
+    const val OKHTTP_LOG_TAG_V5 = "OkHttp("
+
+    private fun isOkHttpLogLine(line: String): Boolean =
+        line.contains(OKHTTP_LOG_TAG) || line.contains(OKHTTP_LOG_TAG_V5)
 
     private val PAGE_NUMBER = Regex("(\\d+)")
     private val RX_BYTES = Regex("rxBytes=(\\d+)")
@@ -388,7 +398,7 @@ object Bench {
      */
     fun countLoggedRequests(log: String, host: String): Int =
         log.lineSequence().count {
-            it.contains(OKHTTP_LOG_TAG) && it.contains("-->") && it.contains(host)
+            isOkHttpLogLine(it) && it.contains("-->") && it.contains(host)
         }
 
     /**
@@ -398,7 +408,7 @@ object Bench {
     fun loggedRequestsPerHost(log: String): Map<String, Int> {
         val counts = LinkedHashMap<String, Int>()
         for (line in log.lineSequence()) {
-            if (!line.contains(OKHTTP_LOG_TAG) || !line.contains("-->")) continue
+            if (!isOkHttpLogLine(line) || !line.contains("-->")) continue
             val url = line.substringAfter("-->").trim()
             val host = url.substringAfter("//", "").substringBefore('/').substringBefore(':')
             if (host.isBlank()) continue
