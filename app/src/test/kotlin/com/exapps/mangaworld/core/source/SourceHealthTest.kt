@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.source
 
 import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.core.source.plugins.HealthState
 import com.exapps.mangaworld.core.source.plugins.HealthStore

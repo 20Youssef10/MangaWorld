@@ -57,7 +57,7 @@ object WasmContract {
 
     /**
      * Entries whose Cloudflare challenge surfaces as the typed
-     * [com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException]
+     * [com.exapps.mangaworld.core.source.CloudflareChallengeException]
      * (10.0.0 CF surfacing, entry-aware revision): detail/pages/search have
      * a solver route in their ViewModels (detail cloudflareUrl, reader
      * solver, search paging-error subtitle), so a recorded challenge must

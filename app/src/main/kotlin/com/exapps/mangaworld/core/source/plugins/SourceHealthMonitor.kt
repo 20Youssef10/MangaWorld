@@ -2,7 +2,7 @@ package com.exapps.mangaworld.core.source.plugins
 
 import android.util.Log
 import com.exapps.mangaworld.core.data.remote.scraper.ChapterLockedException
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.exapps.mangaworld.core.util.guarded
 import kotlinx.coroutines.CancellationException
 import javax.inject.Inject

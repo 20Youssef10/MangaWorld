@@ -176,7 +176,7 @@ fun ReaderScreen(
             val cookies = result.data?.getStringExtra(WebViewSolverActivity.RESULT_COOKIES).orEmpty()
             val domain  = result.data?.getStringExtra(WebViewSolverActivity.EXTRA_DOMAIN).orEmpty()
             if (cookies.isNotBlank() && domain.isNotBlank()) {
-                com.exapps.mangaworld.core.data.CookieCache.put(domain, cookies)
+                com.exapps.mangaworld.core.util.CookieCache.put(domain, cookies)
                 viewModel.onCloudflareSolved(domain, cookies)
             } else {
                 viewModel.loadChapter(chapterUrl, mangaId, source, startPage)

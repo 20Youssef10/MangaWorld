@@ -17,7 +17,7 @@ import com.exapps.mangaworld.core.source.SourceUiTestFixtures
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.model.MangaItem

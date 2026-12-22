@@ -1,4 +1,4 @@
-package com.exapps.mangaworld.core.data
+package com.exapps.mangaworld.core.util
 
 import java.util.concurrent.ConcurrentHashMap
 

@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.data
 
+import com.exapps.mangaworld.core.util.CookieCache
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull

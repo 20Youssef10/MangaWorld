@@ -2,8 +2,6 @@ package com.exapps.mangaworld.presentation.reader
 
 import android.content.Context
 import coil3.asDrawable
-import coil3.network.httpHeaders
-import coil3.network.NetworkHeaders
 import coil3.request.allowHardware
 import coil3.request.SuccessResult
 import com.exapps.mangaworld.R
@@ -19,13 +17,12 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.core.data.ReadingPositionSyncManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.firebase.AchievementEventReporter
-import com.exapps.mangaworld.core.data.toDetail
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.download.ChapterCleanupWorker
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.domain.repository.CommunityRepository
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.widget.WidgetShortcutCoordinator
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
@@ -68,6 +65,31 @@ class ReaderViewModel @Inject constructor(
         ReaderSettingsSetters(settingsRepo, _state, viewModelScope)
     }
 
+    private val adjacentChapters: ReaderAdjacentChapters by lazy {
+        ReaderAdjacentChapters(
+            state = _state,
+            scope = viewModelScope,
+            sourceProvider = { currentSource },
+            ioDispatcher = ioDispatcher,
+            downloadQueueManager = downloadQueueManager,
+            mangaRepo = mangaRepo,
+            cacheDao = cacheDao,
+            imagePrefetcher = imagePrefetcher,
+        )
+    }
+
+    private val readerModeSuggestion: ReaderModeSuggestion by lazy {
+        ReaderModeSuggestion(
+            context = context,
+            imageLoader = imageLoader,
+            ioDispatcher = ioDispatcher,
+            settingsRepo = settingsRepo,
+            state = _state,
+            scope = viewModelScope,
+            sourceProvider = { currentSource },
+        )
+    }
+
     private var currentSource: SourceId = SourceId("starz")
     private var sessionCheckpointAt: Long? = null
     /** Bumped on every loadChapter so the UI can key scroll state per chapter load. */
@@ -80,7 +102,6 @@ class ReaderViewModel @Inject constructor(
     private var reactionsJob: Job? = null
     private var commentsJob: Job? = null
     private var downloadTaskJob: Job? = null
-    private var appendJob: Job? = null
     private var loadJob: Job? = null
     private var pagePersistJob: Job? = null
     private var prefetchedNextChapterUrl: String? = null
@@ -180,7 +201,7 @@ class ReaderViewModel @Inject constructor(
         currentSource = source
         prefetchedNextChapterUrl = null
         inFlightPrefetches.clear()
-        appendJob?.cancel()
+        adjacentChapters.cancelAppend()
         // U-16: cancel previous load so a stale onSuccess cannot overwrite.
         loadJob?.cancel()
         val loadSeq = ++chapterLoadSeq
@@ -557,206 +578,27 @@ class ReaderViewModel @Inject constructor(
 
     /**
      * Kotatsu-style forward chaining: when the reader comes within
-     * [BOUNDS_PAGE_OFFSET] of the loaded deque's end, append the next chapter
+     * `BOUNDS_PAGE_OFFSET` of the loaded deque's end, append the next chapter
      * (neighbor by INDEX in the full chapter list — never re-resolved, so the
      * chain is unlimited). The next chapter then reads as a continuation.
+     * Body lives in [ReaderAdjacentChapters].
      */
-    private fun ensureNextChapter(globalPos: Int, st: ReaderUiState) {
-        if (!st.autoOpenNextChapter) return
-        if (st.isAppendingNextChapter) return
-        if (st.totalPages <= 0) return
-        if (globalPos < st.totalPages - BOUNDS_PAGE_OFFSET) return
-        val lastLoadedUrl = st.chapterRanges.lastOrNull()?.chapterUrl ?: st.chapterUrl
-        val next = neighborChapter(lastLoadedUrl, +1) ?: return
-        // Already loaded (ranges contain it).
-        if (st.chapterRanges.any { it.chapterUrl == next.url }) return
-        if (appendJob?.isActive == true) return
-        appendJob = viewModelScope.launch {
-            _state.update { it.copy(isAppendingNextChapter = true) }
-            try {
-                val mangaId = st.mangaId
-                val isImportedManga = mangaId.startsWith("imported_")
-                val fetched: List<ChapterPage> = if (isImportedManga) {
-                    withContext(ioDispatcher) {
-                        downloadQueueManager.getLocalChapterPages(mangaId, next.url)
-                    }
-                } else {
-                    val local = withContext(ioDispatcher) {
-                        downloadQueueManager.getLocalChapterPages(mangaId, next.url)
-                    }
-                    if (local.isNotEmpty()) local
-                    else mangaRepo.getChapterPages(next.url, currentSource).getOrNull().orEmpty()
-                }
-                if (fetched.isEmpty()) {
-                    _state.update { it.copy(isAppendingNextChapter = false) }
-                    return@launch
-                }
-                // Ownership guard: the chapter switched while fetching (prev/
-                // next jump, new loadChapter) — appending the old chapter's
-                // pages onto the new chapter's deque would corrupt indices,
-                // ranges and the reading position. Drop the stale payload.
-                val cur = _state.value
-                if (cur.mangaId != mangaId || cur.chapterRanges.none { it.chapterUrl == lastLoadedUrl }) {
-                    _state.update { it.copy(isAppendingNextChapter = false) }
-                    return@launch
-                }
-                if (cur.chapterRanges.any { it.chapterUrl == next.url }) {
-                    _state.update { it.copy(isAppendingNextChapter = false) }
-                    return@launch
-                }
-                val base = cur.pages.size
-                val indexed = fetched.mapIndexed { i, p -> p.copy(index = base + i) }
-                val newRange = ReaderChapterRange(
-                    chapterUrl = next.url,
-                    chapterNumber = next.number,
-                    chapterTitle = next.title,
-                    startIndex = base,
-                    endIndexExclusive = base + indexed.size
-                )
-                _state.update { cur2 ->
-                    val combined = cur2.pages + indexed
-                    cur2.copy(
-                        pages = combined,
-                        totalPages = combined.size,
-                        chapterRanges = cur2.chapterRanges + newRange,
-                        isAppendingNextChapter = false
-                    )
-                }
-                // Advance prev/next pointers from the same index-based list.
-                updateAdjacentUrls()
-                if (!st.incognitoMode) {
-                    // U-26: pass the live filter so prefetch matches the
-                    // display request (SMART_CROP transform + software
-                    // decode) and warms the memory cache the reader hits.
-                    imagePrefetcher.prefetchPages(
-                        indexed.take(APPEND_PREFETCH_COUNT),
-                        imageFilter = _state.value.imageFilter,
-                    )
-                }
-            } catch (e: CancellationException) {
-                // A chapter switch cancels the in-flight append: reset the flag
-                // (so later positions can retry) and rethrow — swallowing
-                // cancellation breaks structured concurrency.
-                _state.update { it.copy(isAppendingNextChapter = false) }
-                throw e
-            } catch (_: Exception) {
-                _state.update { it.copy(isAppendingNextChapter = false) }
-            }
-        }
-    }
-
-    /** Neighbor chapter by index in the full ASC reading-order list. */
-    private fun neighborChapter(anchorUrl: String, delta: Int): Chapter? {
-        val all = _state.value.allChapters
-        if (all.isEmpty()) return null
-        val idx = all.indexOfFirst { it.url == anchorUrl }
-        if (idx == -1) return null
-        return all.getOrNull(idx + delta)
-    }
-
-    /** Prev/next button targets, derived from the full list (no re-resolve). */
-    private fun updateAdjacentUrls() {
-        val st = _state.value
-        val firstUrl = st.chapterRanges.firstOrNull()?.chapterUrl ?: st.chapterUrl
-        val lastUrl = st.chapterRanges.lastOrNull()?.chapterUrl ?: st.chapterUrl
-        _state.update {
-            it.copy(
-                nextChapterUrl = neighborChapter(lastUrl, +1)?.url,
-                prevChapterUrl = neighborChapter(firstUrl, -1)?.url
-            )
-        }
-    }
+    private fun ensureNextChapter(globalPos: Int, st: ReaderUiState) =
+        adjacentChapters.ensureNextChapter(globalPos, st)
 
     /** Full ordered chapter list for online manga (ASC = reading order). */
-    private suspend fun refreshAllChaptersOnline(mangaId: String, chapterUrl: String, source: SourceId) {
-        val detail = resolveDetailForChapter(mangaId, source) ?: return
-        val ordered = detail.chapters.sortedBy { it.number }
-        if (ordered.isEmpty()) return
-        _state.update { it.copy(allChapters = ordered) }
-        updateAdjacentUrls()
-        // Already at the tail with auto-next on (e.g. restored progress on the
-        // last page)? Kick the bounds preload immediately.
-        val st = _state.value
-        if (st.autoOpenNextChapter) ensureNextChapter(st.currentPage, st)
-    }
+    private suspend fun refreshAllChaptersOnline(mangaId: String, chapterUrl: String, source: SourceId) =
+        adjacentChapters.refreshAllChaptersOnline(mangaId, chapterUrl, source)
 
     /** Full ordered chapter list for imported manga (disk order = reading order). */
-    private suspend fun refreshAllChaptersLocal(mangaId: String) {
-        try {
-            // DB-09: union over every existing manga root (canonical + legacy
-            // plain), not just the single resolved root — chapters migrated
-            // incompletely would otherwise vanish from the local list.
-            val mangaDirPaths = withContext(ioDispatcher) {
-                downloadQueueManager.getMangaDirPaths(mangaId)
-            }
-            val orderedNames = mangaDirPaths.flatMap { path ->
-                    java.io.File(path).listFiles()
-                        ?.filter { it.isDirectory && java.io.File(it, ".completed").exists() }
-                        .orEmpty()
-                }
-                .distinctBy { it.name }
-                .sortedBy { it.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f }
-                .map { it.name }
-            if (orderedNames.isEmpty()) return
-            val synth = orderedNames.map { name ->
-                val num = name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f
-                Chapter(
-                    id = "${mangaId}_$name",
-                    mangaId = mangaId,
-                    number = num,
-                    title = null,
-                    url = name
-                )
-            }
-            _state.update { it.copy(allChapters = synth) }
-            updateAdjacentUrls()
-            val st = _state.value
-            if (st.autoOpenNextChapter) ensureNextChapter(st.currentPage, st)
-        } catch (_: Exception) { }
-    }
+    private suspend fun refreshAllChaptersLocal(mangaId: String) =
+        adjacentChapters.refreshAllChaptersLocal(mangaId)
 
     /** Imported: prev/next from the same ordered disk scan. */
-    private suspend fun computeAdjacentLocalChapters(mangaId: String) {
-        computeAdjacentLocalChaptersFor(mangaId, _state.value.chapterUrl)
-        val st = _state.value
-        if (st.autoOpenNextChapter) ensureNextChapter(st.currentPage, st)
-    }
-
-    private suspend fun computeAdjacentLocalChaptersFor(mangaId: String, currentUrl: String) {
-        try {
-            // Reuse disk scan order from detail (metadata + .completed dirs).
-            // DB-09: union over all existing manga roots (see above).
-            val mangaDirPaths = withContext(ioDispatcher) {
-                downloadQueueManager.getMangaDirPaths(mangaId)
-            }
-            val ordered = mangaDirPaths.flatMap { path ->
-                    java.io.File(path).listFiles()
-                        ?.filter { it.isDirectory && java.io.File(it, ".completed").exists() }
-                        .orEmpty()
-                }
-                .distinctBy { it.name }
-                .sortedBy { it.name.replace("[^0-9.]".toRegex(), "").toFloatOrNull() ?: 0f }
-                .map { it.name }
-            val idx = ordered.indexOf(currentUrl)
-            _state.update {
-                it.copy(
-                    nextChapterUrl = if (idx >= 0) ordered.getOrNull(idx + 1) else null,
-                    prevChapterUrl = if (idx > 0) ordered.getOrNull(idx - 1) else null
-                )
-            }
-        } catch (_: Exception) { }
-    }
+    private suspend fun computeAdjacentLocalChapters(mangaId: String) =
+        adjacentChapters.computeAdjacentLocalChapters(mangaId)
 
     companion object {
-        /**
-         * Kotatsu-style bounds offset: start loading the next chapter while
-         * this many pages are still left, so it is already there when the
-         * reader arrives (works for short pages that never fill the screen).
-         */
-        private const val BOUNDS_PAGE_OFFSET = 5
-        /** Prefetch cover/images of freshly appended pages. */
-        private const val APPEND_PREFETCH_COUNT = 6
-
         // ─── SYNC-16 reader sync gates ───────────────────────────────────
         // Pure predicates (companion precedent: shouldPushPosition):
         // first-ever run (lastRunMs == 0) always passes; afterwards a run
@@ -798,96 +640,16 @@ class ReaderViewModel @Inject constructor(
     // per source: apply, dismiss, navigate-away, or any silent outcome below
     // all persist the source into the seen-set; the banner never re-fires.
 
-    @Volatile
-    private var modeSuggestionDetectionInFlight = false
-
-    /** Persist a seen-mark, then mirror it into state on success only. */
-    private fun persistModeSuggested(sourceId: String) {
-        viewModelScope.launch {
-            suspendRunCatching { settingsRepo.markModeSuggested(sourceId) }
-                .onSuccess {
-                    _state.update { it.copy(modeSuggestedSources = it.modeSuggestedSources + sourceId) }
-                }
-        }
-    }
+    /** Persist a seen-mark, then mirror it into state on success only. Body in [ReaderModeSuggestion]. */
+    private fun persistModeSuggested(sourceId: String) =
+        readerModeSuggestion.persistModeSuggested(sourceId)
 
     /**
      * One-shot detection for [currentSource], fired after a successful page
-     * load. Guards run BEFORE any fetch: an already-seen source, a live
-     * banner, or an in-flight detection all return immediately; a user who
-     * already sits in a non-default mode (WEBTOON / HORIZONTAL_LTR) spends
-     * the one-shot silently — no fetch, no banner, never an override.
+     * load. Body in [ReaderModeSuggestion].
      */
-    private fun maybeSuggestReadingMode(firstPage: ChapterPage, chapterUrl: String, mangaId: String) {
-        val sourceId = currentSource.value
-        val st = _state.value
-        if (sourceId in st.modeSuggestedSources || st.modeSuggestion != null) return
-        if (modeSuggestionDetectionInFlight) return
-        if (st.readerMode != ReaderMode.VERTICAL_SCROLL && st.readerMode != ReaderMode.HORIZONTAL_RTL) {
-            persistModeSuggested(sourceId)
-            return
-        }
-        modeSuggestionDetectionInFlight = true
-        val appContext = context.applicationContext
-        viewModelScope.launch(ioDispatcher) {
-            try {
-                // Small bounded probe (mirrors saveCurrentPage's builder):
-                // 256px box, software bitmap, page headers applied. Coil
-                // preserves aspect within the box, so intrinsic w/h ratio
-                // is the page's true aspect (rounded, good enough at 2.0/0.8).
-                val image = (imageLoader.execute(
-                    coil3.request.ImageRequest.Builder(appContext)
-                        .data(firstPage.url)
-                        .size(256, 256)
-                        .allowHardware(false)
-                        .httpHeaders(
-                            NetworkHeaders.Builder().apply {
-                                firstPage.headers.forEach { (k, v) -> add(k, v) }
-                            }.build()
-                        )
-                        .build()
-                ) as? SuccessResult)?.image
-                val w = image?.width ?: 0
-                val h = image?.height ?: 0
-                if (w <= 0 || h <= 0) return@launch
-                // Ownership: chapter changed while fetching — the new load's
-                // own detection owns the decision; spend nothing here.
-                val cur = _state.value
-                if (cur.chapterUrl != chapterUrl || cur.mangaId != mangaId) return@launch
-                val ratio = h.toFloat() / w.toFloat()
-                val suggested: ReaderMode? = when {
-                    ratio > 2.0f -> ReaderMode.VERTICAL_SCROLL
-                    ratio >= 0.8f -> ReaderMode.HORIZONTAL_RTL
-                    else -> null // landscape pages: odd content — silent spend below
-                }
-                val currentMode = cur.readerMode
-                if (suggested == null || suggested == currentMode ||
-                    (currentMode != ReaderMode.VERTICAL_SCROLL && currentMode != ReaderMode.HORIZONTAL_RTL)
-                ) {
-                    // Silent outcomes: already-ideal mode, landscape pages,
-                    // or a mid-fetch manual choice. Spend the one-shot
-                    // (persist first, mirror into state only on success).
-                    suspendRunCatching { settingsRepo.markModeSuggested(sourceId) }
-                        .onSuccess {
-                            _state.update { it.copy(modeSuggestedSources = it.modeSuggestedSources + sourceId) }
-                        }
-                } else {
-                    _state.update {
-                        if (it.modeSuggestion == null && sourceId !in it.modeSuggestedSources) {
-                            it.copy(modeSuggestion = suggested)
-                        } else it
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Fetch/decode failure: leave the source unseen so the next
-                // open retries — a transient error must not burn the one-shot.
-            } finally {
-                modeSuggestionDetectionInFlight = false
-            }
-        }
-    }
+    private fun maybeSuggestReadingMode(firstPage: ChapterPage, chapterUrl: String, mangaId: String) =
+        readerModeSuggestion.maybeSuggestReadingMode(firstPage, chapterUrl, mangaId)
 
     /** Apply the pending suggestion via the existing persisting setter, then spend the one-shot. */
     fun applyModeSuggestion() {
@@ -1334,8 +1096,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     private suspend fun resolveDetailForChapter(mangaId: String, source: SourceId): MangaDetail? =
-        if (BuiltinSourceIds.isLocal(source.value)) null
-        else cacheDao.get(mangaId)?.toDetail(source) ?: mangaRepo.getMangaDetail(slugOf(mangaId, source.value), source).getOrNull()
+        adjacentChapters.resolveDetailForChapter(mangaId, source)
 
     private suspend fun resolveChapterMeta(mangaId: String, chapterUrl: String, source: SourceId): Chapter? =
         resolveDetailForChapter(mangaId, source)?.chapters?.firstOrNull { it.url == chapterUrl }

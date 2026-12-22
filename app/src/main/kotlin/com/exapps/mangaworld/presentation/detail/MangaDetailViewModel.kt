@@ -6,7 +6,7 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.exapps.mangaworld.core.data.CookieCache
+import com.exapps.mangaworld.core.util.CookieCache
 import com.exapps.mangaworld.core.data.download.ChapterDownloadWorker
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.download.FailedChapterDownload
@@ -15,7 +15,7 @@ import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.FirebaseSyncManager
 import com.exapps.mangaworld.core.firebase.FirebaseTelemetry
 import com.exapps.mangaworld.core.firebase.FirebaseTopicManager
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.exapps.mangaworld.core.widget.WidgetShortcutCoordinator
 import kotlinx.coroutines.flow.first
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
