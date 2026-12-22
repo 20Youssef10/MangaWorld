@@ -48,7 +48,9 @@ on:
   workflow_dispatch:
 
 env:
-  JAVA_VERSION: '17'
+  # JDK 21 alongside build.yml (2026-12-22 spike): this workflow builds the
+  # current tree (:app:assembleDebug), so it follows JAVA_VERSION there.
+  JAVA_VERSION: '21'
   GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
   AVD_NAME: manga-wasm
   PRIMARY_IMAGE: system-images;android-26;google_apis;x86_64

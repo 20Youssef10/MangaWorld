@@ -33,7 +33,12 @@ on:
     - cron: '17 6 * * *'
 
 env:
-  JAVA_VERSION: '17'
+  # JDK 21 build-environment spike (spike/jdk21-paparazzi, 2026-12-22):
+  # daemon JDK only — bytecode target stays 17 (app/benchmark
+  # sourceCompatibility + jvmTarget JVM_17 unchanged). Paparazzi
+  # 2.0.0-alpha06 jars are Java-21 bytecode and cannot load on a JDK 17
+  # daemon. AGP 9.5.3 / Gradle 9.9.4 / Kotlin 2.5.0 all support JDK 21.
+  JAVA_VERSION: '21'
   GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true
 
 concurrency:
@@ -501,8 +506,8 @@ jobs:
 
       # JDK 25 scoped to THIS job only: firebase-tools' emulator controller
       # refuses to start below Java 25 (emulator/controller.js
-      # MIN_SUPPORTED_JAVA_MAJOR_VERSION). Android jobs keep
-      # env.JAVA_VERSION=17 (AGP requirement); the App Distribution
+      # MIN_SUPPORTED_JAVA_MAJOR_VERSION). Android jobs use
+      # env.JAVA_VERSION=21 (spike 2026-12-22); the App Distribution
       # firebase-tools calls in build-debug/build-release never start the
       # emulator controller, so they need no Java upgrade.
       - name: Set up JDK 25 (Firestore emulator requirement)
@@ -665,11 +670,11 @@ jobs:
           }
           STUB
 
-      - name: Set up JDK 17
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ env.JAVA_VERSION }}
 
       - name: Gradle cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
