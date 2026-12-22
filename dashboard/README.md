@@ -21,7 +21,7 @@
 |---------|---------|
 | Next.js | 15 (App Router) |
 | Tailwind CSS | v4 (CSS-first) |
-| TypeScript | strict mode |
+| TypeScript | strict mode — side-by-side: `tsc6` = 6.0.3 API (typecheck gate + ESLint), `tsc` = 7.1.2 native via `@typescript/native` alias (additive check) |
 | lucide-react | ^0.400.0 |
 | recharts | ^3.11.3 |
 | Firebase Admin | ^12 |

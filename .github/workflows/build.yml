@@ -443,6 +443,17 @@ jobs:
         working-directory: dashboard
         run: npm run typecheck
 
+      - name: Typecheck (TypeScript 7 native, additive)
+        # @typescript/native (npm:typescript@^7.1.2 alias) supplies .bin/tsc —
+        # the native Go compiler. Stable TS7 ships no `tsgo` bin (that was the
+        # frozen @typescript/native-preview). The gate above stays on tsc6:
+        # `typescript` is the @typescript/typescript6 shim (6.0.3 API via
+        # @typescript/old) because typescript-eslint/eslint-config-next
+        # peer-require typescript >=4.8.4 <6.1.0 and plain TS7 breaks ESLint
+        # loading. This step is additive proof the tree compiles under TS7.
+        working-directory: dashboard
+        run: npm run typecheck:native
+
       - name: Unit tests
         working-directory: dashboard
         run: npm test
