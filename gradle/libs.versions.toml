@@ -136,7 +136,10 @@ play-services-base = { group = "com.google.android.gms", name = "play-services-b
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 
 # Image Loading (Coil 3: group io.coil-kt.coil3; network fetcher split into
-# coil-network-okhttp, built against OkHttp 4.12.1 — see okhttp pin above)
+# coil-network-okhttp. It declares OkHttp 4.12.1; the okhttp pin above is
+# 5.5.1 — consumer override, maintainer-endorsed binary compatible (spike
+# 2026-12-21: compile/unit/release-build green; device fetch + Perf runtime
+# smoke still pending quota).
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 
