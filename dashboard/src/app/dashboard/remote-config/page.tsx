@@ -46,7 +46,8 @@ export default function RemoteConfigPage() {
 
   const [loadError, setLoadError] = useState("");
   useEffect(() => {
-    setLoading(true);
+    // loading starts true (initial state above) — this mount-only fetch
+    // clears it on settle, so no synchronous setState is needed here.
     const controller = new AbortController();
     api<{ parameters?: Record<string, { defaultValue?: string; valueType?: string; description?: string }>; template?: { etag?: string; parameterCount?: number } }>(
       "/api/remote-config",

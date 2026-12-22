@@ -36,17 +36,26 @@ export default function AnalyticsPage() {
   interface SummaryData {
     overview?: SummaryOverview; engagement?: SummaryEngagement;
   }
-  const [data, setData] = useState<SummaryData | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Data stays tagged with the period it was fetched for; `loading` is
+  // derived from a tag mismatch, so a period switch shows the skeletons
+  // during render instead of via a setState in the effect.
+  const [fetched, setFetched] = useState<{ period: string; data: SummaryData | null } | null>(null);
+  const loading = !fetched || fetched.period !== period;
+  const data = fetched?.data ?? null;
 
   useEffect(() => {
-    setLoading(true);
     const controller = new AbortController();
     // Abort stale requests so rapid period switches can't resolve out of order.
     fetch(`/api/analytics/summary?period=${period}`, { signal: controller.signal })
       .then(r => { if (!r.ok) throw new Error("failed"); return r.json(); })
-      .then(d => { setData(d); setLoading(false); })
-      .catch((e: Error) => { if (e.name !== "AbortError") setLoading(false); });
+      .then(d => { setFetched({ period, data: d }); })
+      .catch((e: Error) => {
+        if (e.name !== "AbortError") {
+          // A failed (re)fetch stops loading: keep any previous data on
+          // screen (re-tagged), exactly as the old setLoading(false) did.
+          setFetched((prev) => ({ period, data: prev?.data ?? null }));
+        }
+      });
     return () => controller.abort();
   }, [period]);
 

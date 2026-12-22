@@ -76,52 +76,12 @@ export default function TwoFAPage() {
 
   const otpValue = otp.join("");
 
-  const handleOtpChange = useCallback(
-    (index: number, value: string) => {
-      if (!/^\d*$/.test(value)) return;
-      const newOtp = [...otp];
-      if (value.length > 1) {
-        // Handle paste
-        const digits = value.replace(/\D/g, "").slice(0, 6).split("");
-        digits.forEach((d, i) => {
-          if (i + index < 6) newOtp[i + index] = d;
-        });
-        setOtp(newOtp);
-        const nextIdx = Math.min(index + digits.length, 5);
-        inputRefs.current[nextIdx]?.focus();
-      } else {
-        newOtp[index] = value;
-        setOtp(newOtp);
-        if (value && index < 5) {
-          inputRefs.current[index + 1]?.focus();
-        }
-      }
-      setError("");
-    },
-    [otp]
-  );
-
-  const handleKeyDown = useCallback(
-    (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Backspace" && !otp[index] && index > 0) {
-        inputRefs.current[index - 1]?.focus();
-      }
-    },
-    [otp]
-  );
-
-  const handleCopySecret = async () => {
-    try {
-      await navigator.clipboard.writeText(secret);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const handleVerify = useCallback(async () => {
-    if (otpValue.length !== 6) {
+  // Verifies an explicitly completed 6-digit token. The OTP change handler
+  // (the only path that can fill otp — typing, paste and autofill all funnel
+  // through it) passes the candidate it just built; the submit buttons go
+  // through the handleVerify wrapper below with the current otpValue.
+  const verifyWithToken = useCallback(async (token: string) => {
+    if (token.length !== 6) {
       setError("أدخل الرمز المكون من 6 أرقام");
       return;
     }
@@ -135,7 +95,7 @@ export default function TwoFAPage() {
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: otpValue }),
+        body: JSON.stringify({ token }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -168,14 +128,64 @@ export default function TwoFAPage() {
     } finally {
       setLoading(false);
     }
-  }, [otpValue, state, router]);
+  }, [state, router]);
 
-  // Auto-submit when 6 digits entered
-  useEffect(() => {
-    if (otpValue.length === 6 && !loading) {
-      handleVerify();
+  const handleOtpChange = useCallback(
+    (index: number, value: string) => {
+      if (!/^\d*$/.test(value)) return;
+      const newOtp = [...otp];
+      if (value.length > 1) {
+        // Handle paste
+        const digits = value.replace(/\D/g, "").slice(0, 6).split("");
+        digits.forEach((d, i) => {
+          if (i + index < 6) newOtp[i + index] = d;
+        });
+        setOtp(newOtp);
+        const nextIdx = Math.min(index + digits.length, 5);
+        inputRefs.current[nextIdx]?.focus();
+      } else {
+        newOtp[index] = value;
+        setOtp(newOtp);
+        if (value && index < 5) {
+          inputRefs.current[index + 1]?.focus();
+        }
+      }
+      setError("");
+      // Auto-submit once this edit completes a 6-digit code. `loading`
+      // guards re-entry exactly as the old effect did; a failed verify
+      // clears otp, so a completed code never resubmits on its own.
+      const candidate = newOtp.join("");
+      if (candidate.length === 6 && !loading) void verifyWithToken(candidate);
+    },
+    [otp, loading, verifyWithToken]
+  );
+
+  const handleKeyDown = useCallback(
+    (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Backspace" && !otp[index] && index > 0) {
+        inputRefs.current[index - 1]?.focus();
+      }
+    },
+    [otp]
+  );
+
+  const handleCopySecret = async () => {
+    try {
+      await navigator.clipboard.writeText(secret);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* ignore */
     }
-  }, [otpValue, loading, handleVerify]);
+  };
+
+  // Submit-button entry point: verify the code currently in the inputs.
+  const handleVerify = useCallback(
+    () => verifyWithToken(otpValue),
+    [otpValue, verifyWithToken]
+  );
+
+  // Auto-submit on completing 6 digits lives in handleOtpChange above.
 
   // Lost-authenticator path (#3): an 8-char recovery code validates like a
   // TOTP token and is consumed server-side on success.

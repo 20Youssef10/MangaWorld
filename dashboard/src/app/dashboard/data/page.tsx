@@ -49,7 +49,9 @@ function JsonViewer({ data }: { data: unknown }) {
 export default function DataBrowserPage() {
   const [selected,       setSelected]       = useState<string>("publicProfiles");
   const [docs,           setDocs]           = useState<DocRow[]>([]);
-  const [loading,        setLoading]        = useState(false);
+  // Starts true so the mount fetch shows the spinner without a setState in
+  // its effect; later loads set this from their event handlers (see below).
+  const [loading,        setLoading]        = useState(true);
   const [loadingMore,    setLoadingMore]    = useState(false);
   const [hasMore,        setHasMore]        = useState(false);
   const [nextCursor,     setNextCursor]     = useState<string | null>(null);
@@ -72,9 +74,12 @@ export default function DataBrowserPage() {
       .catch(() => setCanManage(false));
   }, []);
 
+  // Fetch-only: callers raise loading/loadingMore (and clear viewDoc for a
+  // fresh load) from their event handlers before calling this, and the
+  // finally below clears both flags once the fetch settles. The mount/
+  // collection-switch effect can therefore drive the fetch without any
+  // synchronous setState of its own.
   const loadCollection = useCallback(async (col: string, cursor?: string | null) => {
-    if (cursor) setLoadingMore(true);
-    else { setLoading(true); setViewDoc(null); }
     try {
       // Explicit limit: the browser must not pull unbounded collections.
       // DA-2: cursor paging — large collections are reachable past the
@@ -207,7 +212,13 @@ export default function DataBrowserPage() {
               return (
                 <button
                   key={col.id}
-                  onClick={() => setSelected(col.id)}
+                  onClick={() => {
+                    // A collection switch is a fresh load: raise the spinner
+                    // here (the effect below then only fetches). Clicking the
+                    // already-selected collection must not spin forever.
+                    if (col.id !== selected) { setLoading(true); setViewDoc(null); }
+                    setSelected(col.id);
+                  }}
                   className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-all text-start"
                   style={{
                     background: active
@@ -248,7 +259,7 @@ export default function DataBrowserPage() {
               )}
             </div>
             <button
-              onClick={() => loadCollection(selected)}
+              onClick={() => { setLoading(true); setViewDoc(null); loadCollection(selected); }}
               className="p-1.5 rounded-lg transition hover:bg-[var(--accent)]"
               aria-label="تحديث"
             >
@@ -318,7 +329,7 @@ export default function DataBrowserPage() {
               {hasMore && (
                 <div className="flex justify-center px-5 py-3 border-t" style={{ borderColor: "var(--border)" }}>
                   <button
-                    onClick={() => loadCollection(selected, nextCursor)}
+                    onClick={() => { setLoadingMore(true); loadCollection(selected, nextCursor); }}
                     disabled={loadingMore}
                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition hover:bg-[var(--accent)] disabled:opacity-60"
                     style={{ color: "var(--primary)" }}

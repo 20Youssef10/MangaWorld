@@ -26,7 +26,8 @@ export default function ModerationPage() {
   const [actionLoad, setActionLoad] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
+    // loading starts true (initial state above) — the mount-only fetch clears
+    // it on settle, so no synchronous setState is needed here.
     fetch("/api/moderation/reports")
       .then(r => {
         if (r.status === 403) { setForbidden(true); return null; }
