@@ -3,6 +3,7 @@ package com.exapps.mangaworld.device
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.exapps.mangaworld.core.data.ImagePrefetcher
@@ -161,6 +162,7 @@ class ReaderLoadDeviceTest {
             analyticsManager = mockk<FirebaseAnalyticsManager>(relaxed = true),
             positionSyncManager = mockk<ReadingPositionSyncManager>(relaxed = true),
             imageLoader = mockk(relaxed = true),
+            savedStateHandle = SavedStateHandle(),
             ioDispatcher = kotlinx.coroutines.Dispatchers.IO,
             defaultDispatcher = kotlinx.coroutines.Dispatchers.Default,
         )

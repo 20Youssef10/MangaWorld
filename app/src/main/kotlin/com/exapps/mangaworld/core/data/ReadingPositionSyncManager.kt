@@ -6,11 +6,13 @@ import com.exapps.mangaworld.core.data.local.dao.ReadingProgressDao
 import com.exapps.mangaworld.core.data.local.entity.ReadingProgressEntity
 import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
+import com.exapps.mangaworld.core.firebase.FirebaseSyncMerge
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
@@ -67,6 +69,10 @@ class ReadingPositionSyncManager @Inject constructor(
 
     suspend fun pushLocalPositions() = mutex.withLock {
         val uid = namedUid() ?: return@withLock
+        // VM-02 (ACC-01): while an account-switch gate is pending for another
+        // uid, the frozen previous account's rows must not push into the new
+        // account's cloud tree (mirrors FirebaseSyncManager:114).
+        if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) return@withLock
         val localProgress = progressDao.getAll()
         // Monotonic union (SYNC-04/U4): an EMPTY local table never deletes
         // cloud chunks — a fresh device that has not pulled yet must not
@@ -190,6 +196,11 @@ class ReadingPositionSyncManager @Inject constructor(
      */
     suspend fun fetchRemotePositions(): RemotePositions = mutex.withLock {
         val uid = namedUid() ?: return@withLock RemotePositions(emptyList(), truncated = false)
+        // VM-02 (ACC-01): gated fetch reports truncated so a destructive
+        // restore refuses instead of staging an empty REMOTE_OVERWRITE.
+        if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) {
+            return@withLock RemotePositions(emptyList(), truncated = true)
+        }
         fetchRemotePositionsLocked(uid)
     }
 
@@ -203,6 +214,8 @@ class ReadingPositionSyncManager @Inject constructor(
      */
     suspend fun pullRemotePositions(force: Boolean = false): Boolean = mutex.withLock {
         val uid = namedUid() ?: return@withLock false
+        // VM-02 (ACC-01): gated pull refuses (mirrors FirebaseSyncManager:737).
+        if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) return@withLock false
         val nowMs = System.currentTimeMillis()
         if (!shouldPullPositions(nowMs, lastPullMs, lastPullUid, uid, force)) {
             return@withLock false

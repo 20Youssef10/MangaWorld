@@ -10,6 +10,7 @@ import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.exapps.mangaworld.core.data.ImagePrefetcher
@@ -17,6 +18,7 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.core.data.ReadingPositionSyncManager
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.firebase.AchievementEventReporter
+import com.exapps.mangaworld.core.util.ActiveChapterRegistry
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.download.ChapterCleanupWorker
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
@@ -32,8 +34,50 @@ import com.exapps.mangaworld.domain.repository.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
+
+/**
+ * VM-09/VM-11: pure next-chapter prefetch dedup guard, extracted so the
+ * claim/release transitions are JVM-testable without driving a chapter
+ * load. [begin] claims a URL while its fetch is in flight; [finish]
+ * releases the claim and — only on success — marks the URL prefetched for
+ * the rest of the session, so a failed or empty fetch stays retryable
+ * instead of suppressing prefetch permanently. The in-flight set is
+ * concurrent because claims arrive from viewModelScope launches while
+ * [reset] runs on the caller thread in `loadChapter`.
+ */
+internal class PrefetchGuard {
+    private var prefetchedUrl: String? = null
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+
+    /** True when this call claimed [url] (not already prefetched or in flight). */
+    @Synchronized
+    fun begin(url: String): Boolean {
+        if (prefetchedUrl == url) return false
+        return inFlight.add(url)
+    }
+
+    /** Release the in-flight claim; only a successful fetch marks [url] prefetched. */
+    @Synchronized
+    fun finish(url: String, success: Boolean) {
+        inFlight.remove(url)
+        if (success) prefetchedUrl = url
+    }
+
+    @Synchronized
+    fun reset() {
+        prefetchedUrl = null
+        inFlight.clear()
+    }
+
+    @Synchronized
+    fun isPrefetched(url: String): Boolean = prefetchedUrl == url
+
+    @Synchronized
+    fun isInFlight(url: String): Boolean = inFlight.contains(url)
+}
 
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
@@ -52,6 +96,10 @@ class ReaderViewModel @Inject constructor(
     private val analyticsManager: FirebaseAnalyticsManager,
     private val positionSyncManager: ReadingPositionSyncManager,
     private val imageLoader: coil3.ImageLoader,
+    // VM-06: process-death restore — the last read position is persisted
+    // here (house pattern: SearchViewModel) so a restored reader reopens on
+    // the page the user left, instead of page 0.
+    private val savedStateHandle: SavedStateHandle,
     // Injected (not hardcoded) so tests run fully virtual — no real IO/Default
     // threads for polling helpers to race (#1 follow-up).
     @com.exapps.mangaworld.core.di.IoDispatcher private val ioDispatcher: CoroutineDispatcher,
@@ -104,8 +152,20 @@ class ReaderViewModel @Inject constructor(
     private var downloadTaskJob: Job? = null
     private var loadJob: Job? = null
     private var pagePersistJob: Job? = null
-    private var prefetchedNextChapterUrl: String? = null
-    private val inFlightPrefetches = mutableSetOf<String>()
+    // VM-09/VM-11: dedup guard + the tracked prefetch Job (cancelled on
+    // chapter switch alongside loadJob).
+    private val prefetchGuard = PrefetchGuard()
+    private var prefetchJob: Job? = null
+    // VM-03: (chapterUrl, pageInChapter) already counted as a page read —
+    // revisits and idle ticker ticks must never double-count.
+    private val visitedPages = mutableSetOf<Pair<String, Int>>()
+    // VM-01: snapshot of the debounced progress write, recorded when the
+    // write is scheduled and cleared once it lands, so onCleared / a
+    // chapter switch can flush it instead of losing the final segment.
+    private var pendingProgress: PendingProgress? = null
+    private var pendingProgressSeq = 0L
+    // VM-10: the over-cap stats event fires at most once per session.
+    private var readingStatsOverCapReported = false
     private var lastReadAnalyticsKey: String? = null
     // SYNC-16: reader-triggered sync gates (in-memory; the hourly startup
     // push and the 12 h worker push remain the flush guarantee, so gating
@@ -120,6 +180,25 @@ class ReaderViewModel @Inject constructor(
     /** U-16: single reactions collector; page flips only update the target. */
     private val reactionsTarget = MutableStateFlow<Triple<String, String, Int>?>(null)
     private var reactionsKey: String? = null
+
+    /**
+     * VM-01: everything the debounced page-persist block needs, captured at
+     * schedule time. [seq] guards the clear: a stale job finishing late must
+     * never clear a newer snapshot (and its flush must not fire twice).
+     * Flags (incognito etc.) are deliberately NOT captured — flushes and the
+     * delayed block re-read those fresh (VM-08).
+     */
+    private data class PendingProgress(
+        val seq: Long,
+        val mangaId: String,
+        val chapterUrl: String,
+        val chapterNumber: Float?,
+        val source: SourceId,
+        val pageInChapter: Int,
+        val chapterTotal: Int,
+        val globalPos: Int,
+        val isChapterEnd: Boolean
+    )
 
     init {
         viewModelScope.launch {
@@ -187,7 +266,29 @@ class ReaderViewModel @Inject constructor(
             cur.pages.isNotEmpty() && !cur.isLoading && cur.error == null) {
             return
         }
+        // VM-06: a process-death-restored reader reopens on the page recorded
+        // in the saved-state handle when it names this exact chapter; fresh
+        // opens keep the historical page-0 default, and an explicit startPage
+        // (continue-reading) always wins.
+        val effectiveStartPage = if (startPage == 0) {
+            val savedChapterUrl: String? = savedStateHandle["activeChapterUrl"]
+            val savedMangaId: String? = savedStateHandle["activeMangaId"]
+            val savedPage: Int? = savedStateHandle["activePageInChapter"]
+            if (savedChapterUrl == chapterUrl && savedMangaId == mangaId) savedPage ?: 0 else 0
+        } else {
+            startPage
+        }
         if (_state.value.chapterUrl != chapterUrl) {
+            // VM-01: land the outgoing chapter's pending progress write before
+            // the new chapter's scheduling can overwrite the snapshot.
+            flushPendingProgressAsync()
+            pagePersistJob?.cancel()
+            // IMG-08: the outgoing chapter is no longer being read.
+            val outgoingMangaId = _state.value.mangaId
+            val outgoingChapterUrl = _state.value.chapterUrl
+            if (outgoingMangaId.isNotBlank() && outgoingChapterUrl.isNotBlank()) {
+                ActiveChapterRegistry.unregister(outgoingMangaId, outgoingChapterUrl)
+            }
             finishSessionAsync()
             stopCommunityPresenceAsync(_state.value.mangaId, _state.value.chapterUrl)
             // Audit 10.6: navigating away without acting on a live banner is
@@ -199,8 +300,9 @@ class ReaderViewModel @Inject constructor(
             }
         }
         currentSource = source
-        prefetchedNextChapterUrl = null
-        inFlightPrefetches.clear()
+        prefetchGuard.reset()
+        prefetchJob?.cancel()
+        prefetchJob = null
         adjacentChapters.cancelAppend()
         // U-16: cancel previous load so a stale onSuccess cannot overwrite.
         loadJob?.cancel()
@@ -240,11 +342,10 @@ class ReaderViewModel @Inject constructor(
                 if (localPages.isNotEmpty()) {
                     val indexed = localPages.mapIndexed { i, p -> p.copy(index = i) }
                     val chNum = parseFallbackChapterNumber(chapterUrl)
-                    // Open always starts on the first page (Finding 1, v9.5.4). Progress
-                    // is still saved on every page change, but opening never restores
-                    // it — startPage (default 0) is the only entry point for resume
-                    // (continue-reading must pass an explicit startPage).
-                    val startPageCoerced = startPage.coerceIn(0, maxOf(0, indexed.size - 1))
+                    // Fresh opens start on the first page (Finding 1, v9.5.4);
+                    // effectiveStartPage carries an explicit resume request or
+                    // the VM-06 saved-state restore for this exact chapter.
+                    val startPageCoerced = effectiveStartPage.coerceIn(0, maxOf(0, indexed.size - 1))
                     _state.update {
                         it.copy(
                             isLoading = false,
@@ -322,14 +423,17 @@ class ReaderViewModel @Inject constructor(
             val chapterMeta = resolveChapterMeta(mangaId, chapterUrl, source)
             if (loadSeq != chapterLoadSeq) return@launch
             val localPages = withContext(ioDispatcher) {
-                downloadQueueManager.getLocalChapterPages(mangaId, chapterUrl)
+                // VM-07: pass the resolved chapter title so legacy
+                // title-keyed download dirs resolve too.
+                downloadQueueManager.getLocalChapterPages(mangaId, chapterUrl, chapterMeta?.title)
             }
             if (loadSeq != chapterLoadSeq) return@launch
             if (localPages.isNotEmpty()) {
                 val currentChapterNumber = chapterMeta?.number ?: parseFallbackChapterNumber(chapterUrl)
                 val indexed = localPages.mapIndexed { i, p -> p.copy(index = i) }
-                // Open always starts on the first page (Finding 1, v9.5.4).
-                val localStartPage = startPage.coerceIn(0, maxOf(0, indexed.size - 1))
+                // Fresh opens start on the first page (Finding 1, v9.5.4);
+                // VM-06 may restore the saved page for this chapter.
+                val localStartPage = effectiveStartPage.coerceIn(0, maxOf(0, indexed.size - 1))
                 _state.update {
                     it.copy(
                         isLoading = false,
@@ -369,7 +473,7 @@ class ReaderViewModel @Inject constructor(
                     // Open always starts on the first page (Finding 1, v9.5.4).
                     val chNum = chapterMeta?.number ?: parseFallbackChapterNumber(chapterUrl)
                     val indexed = pages.mapIndexed { i, p -> p.copy(index = i) }
-                    val startPageCoerced = startPage.coerceIn(0, maxOf(0, indexed.size - 1))
+                    val startPageCoerced = effectiveStartPage.coerceIn(0, maxOf(0, indexed.size - 1))
                     _state.update {
                         it.copy(
                             isLoading = false,
@@ -438,6 +542,9 @@ class ReaderViewModel @Inject constructor(
             settingsRepo.saveCookies(domain, cookies)
             delay(300)
             val st = _state.value
+            // VM-12: never reload a blank chapter (state may have been reset
+            // while the solver was up) — a junk load only lands in the error path.
+            if (st.chapterUrl.isBlank() || st.mangaId.isBlank()) return@launch
             loadChapter(st.chapterUrl, st.mangaId, currentSource)
         }
     }
@@ -454,11 +561,13 @@ class ReaderViewModel @Inject constructor(
         if (st.pages.isEmpty()) return
         val pos = globalPos.coerceIn(0, st.pages.size - 1)
         if (pos == st.currentPage && st.chapterRanges.isNotEmpty()) {
+            // VM-06: keep the saved-state position current on every call.
+            persistSavedPosition(st.chapterUrl, st.mangaId, currentSource.value, st.pageInChapter)
             // Settling on the same index (e.g. a short last page that never
             // reaches the top) must still trigger the bounds preload.
             if (st.autoOpenNextChapter) ensureNextChapter(pos, st)
             else if (st.smartPrefetchEnabled && st.totalPages > 0 && pos >= (st.totalPages / 2)) {
-                viewModelScope.launch { prefetchNextChapterIfNeeded(st) }
+                prefetchJob = viewModelScope.launch { prefetchNextChapterIfNeeded(st) }
             }
             return
         }
@@ -479,18 +588,54 @@ class ReaderViewModel @Inject constructor(
                 chapterPageCount = chapterTotal
             )
         }
+        // VM-06: persist the restore point on every page landing.
+        persistSavedPosition(activeChapterUrl, st.mangaId, currentSource.value, inChapter)
+        // VM-03: count a page read only the first time this page is landed
+        // on in this session (revisits and the idle ticker never recount).
+        if (visitedPages.add(activeChapterUrl to inChapter) && !_state.value.incognitoMode) {
+            achievementReporter.recordPageRead(1)
+            viewModelScope.launch {
+                if (!readingStatsStore.recordPageRead(1)) logReadingStatsOverCapOnce()
+            }
+        }
+        if (chapterChanged) {
+            // IMG-08: the visible chapter moved (appended continuation) —
+            // swap the active-chapter registration to follow it.
+            if (st.chapterUrl.isNotBlank()) {
+                ActiveChapterRegistry.unregister(st.mangaId, st.chapterUrl)
+            }
+            ActiveChapterRegistry.register(st.mangaId, activeChapterUrl)
+        }
+        val isEndOfItsChapter = activeRange != null && inChapter >= chapterTotal - 1
+        // VM-01: snapshot the pending write before scheduling it, so exit /
+        // chapter-switch can flush it (see flushPendingProgressAsync).
+        val snapshot = PendingProgress(
+            seq = ++pendingProgressSeq,
+            mangaId = st.mangaId,
+            chapterUrl = activeChapterUrl,
+            chapterNumber = activeChapterNumber,
+            source = currentSource,
+            pageInChapter = inChapter,
+            chapterTotal = chapterTotal,
+            globalPos = pos,
+            isChapterEnd = isEndOfItsChapter
+        )
+        pendingProgress = snapshot
         // U-16: coalesce page persistence — at most one write per 500ms window.
         // A rapid scroll previously fired ~4 writes per page flip.
         pagePersistJob?.cancel()
         pagePersistJob = viewModelScope.launch {
             delay(500L)
-            val cachedNumber = activeChapterNumber
-            val chNum = cachedNumber
-                ?: (resolveChapterMeta(st.mangaId, activeChapterUrl, currentSource)?.number
-                    ?: parseFallbackChapterNumber(activeChapterUrl))
-                .also { resolved -> if (cachedNumber == null) _state.update { it.copy(chapterNumber = resolved) } }
+            // VM-08: flags are re-read FRESH after the debounce — toggling
+            // incognito (or smart-prefetch / auto-open / mode) inside the
+            // window must take effect. Chapter coordinates stay captured.
+            val fresh = _state.value
+            val chNum = resolvePendingChapterNumber(snapshot)
+            if (activeChapterNumber == null) {
+                _state.update { it.copy(chapterNumber = chNum) }
+            }
             trackReadingTime()
-            if (!st.incognitoMode) {
+            if (!fresh.incognitoMode) {
                 libraryRepo.saveReadingProgress(st.mangaId, chNum, inChapter, chapterTotal)
                 // SYNC-16: position push at most once per 5 min (checked
                 // BEFORE the call — pushLocalPositions loads every
@@ -512,17 +657,16 @@ class ReaderViewModel @Inject constructor(
                 observeAnnotations(st.mangaId, activeChapterUrl)
                 observeCommunity(st.mangaId, activeChapterUrl)
             }
-            if (st.smartPrefetchEnabled && st.totalPages > 0 && pos >= (st.totalPages / 2)) {
+            if (fresh.smartPrefetchEnabled && st.totalPages > 0 && pos >= (st.totalPages / 2)) {
                 prefetchNextChapterIfNeeded(_state.value)
             }
             // Kotatsu bounds preload: fetch the next chapter while a few pages
             // are still left, in EITHER direction-agnostic flat position.
-            if (st.autoOpenNextChapter) {
+            if (fresh.autoOpenNextChapter) {
                 ensureNextChapter(pos, _state.value)
             }
-            val isEndOfItsChapter = activeRange != null && inChapter >= chapterTotal - 1
             if (isEndOfItsChapter) {
-                if (!st.incognitoMode) {
+                if (!fresh.incognitoMode) {
                     libraryRepo.markChapterRead(st.mangaId, chNum)
                     achievementReporter.recordChapterRead()
                     readingStatsStore.incrementMangaRead()
@@ -546,13 +690,66 @@ class ReaderViewModel @Inject constructor(
                             sourceId = currentSource.value,
                             chapterNumber = chNum,
                             totalPages = chapterTotal,
-                            readerMode = st.readerMode.name
+                            readerMode = fresh.readerMode.name
                         )
                     }
                 }
                 widgetShortcutCoordinator.refreshWidgetsAndShortcuts()
             }
+            // VM-01: the write landed — a later flush must not repeat it.
+            if (pendingProgress?.seq == snapshot.seq) pendingProgress = null
         }
+    }
+
+    /** VM-06: the process-death restore point (see [loadChapter]). */
+    private fun persistSavedPosition(chapterUrl: String, mangaId: String, sourceId: String, pageInChapter: Int) {
+        savedStateHandle["activeChapterUrl"] = chapterUrl
+        savedStateHandle["activeMangaId"] = mangaId
+        savedStateHandle["activeSourceId"] = sourceId
+        savedStateHandle["activePageInChapter"] = pageInChapter
+    }
+
+    /** VM-01/VM-08: chapter number for a captured snapshot (cached value first). */
+    private suspend fun resolvePendingChapterNumber(pending: PendingProgress): Float {
+        pending.chapterNumber?.let { return it }
+        return resolveChapterMeta(pending.mangaId, pending.chapterUrl, pending.source)?.number
+            ?: parseFallbackChapterNumber(pending.chapterUrl)
+    }
+
+    /**
+     * VM-01: flush the pending debounced progress write (save + end-of-chapter
+     * mark). Enqueued on [flushScope] BEFORE the scope is cancelled, mirroring
+     * [finishSessionAsync]; respects the FRESH incognito flag exactly as the
+     * delayed block does (VM-08). Save/mark are idempotent, so a flush racing
+     * a still-running delayed write cannot corrupt progress.
+     */
+    private fun flushPendingProgressAsync() {
+        val pending = pendingProgress ?: return
+        pendingProgress = null
+        if (_state.value.incognitoMode) return
+        flushScope.launch(NonCancellable) {
+            withTimeout(10_000L) {
+                suspendRunCatching {
+                    val chNum = resolvePendingChapterNumber(pending)
+                    libraryRepo.saveReadingProgress(
+                        pending.mangaId, chNum, pending.pageInChapter, pending.chapterTotal
+                    )
+                    if (pending.isChapterEnd) {
+                        libraryRepo.markChapterRead(pending.mangaId, chNum)
+                    }
+                }
+            }
+        }
+    }
+
+    /** VM-10: once-per-session over-cap signal (the 30 s ticker must not spam it). */
+    private fun logReadingStatsOverCapOnce() {
+        if (readingStatsOverCapReported) return
+        readingStatsOverCapReported = true
+        analyticsManager.logEvent(
+            "reading_stats_over_cap",
+            mapOf("surface" to "reader")
+        )
     }
 
     /**
@@ -613,6 +810,18 @@ class ReaderViewModel @Inject constructor(
 
         internal fun shouldRunGatedSync(nowMs: Long, lastRunMs: Long, intervalMs: Long): Boolean =
             lastRunMs <= 0L || nowMs - lastRunMs >= intervalMs
+
+        /**
+         * VM-11: fallback chapter number for a chapter URL (U-25: canonical
+         * rule first — parser emits, reader consumes verbatim via
+         * ScraperText — then the local regex-strip fallback). Extracted to
+         * the companion (precedent: [shouldRunGatedSync]) so the fallback leg
+         * is JVM-testable without driving a load.
+         */
+        internal fun parseFallbackChapterNumber(chapterUrl: String): Float =
+            com.exapps.mangaworld.core.data.remote.scraper.ScraperText.canonicalChapterNumber(null, chapterUrl)
+                ?: chapterUrl.substringAfterLast("/").replace("[^0-9.]".toRegex(), "").toFloatOrNull()
+                ?: 0f
     }
 
     fun toggleControls() = _state.update { it.copy(showControls = !it.showControls) }
@@ -782,6 +991,11 @@ class ReaderViewModel @Inject constructor(
     fun postReaderComment(text: String, spoiler: Boolean) {
         val st = _state.value
         val slug = slugOf(st.mangaId, currentSource.value)
+        // UI-14: posting starts here — after every gate (this body has none:
+        // guest/incognito gating lives at the compose affordance) and with
+        // the stale error cleared, so error == null is meaningful at the
+        // completion transition. Every exit below resets posting to false.
+        _state.update { it.copy(chapterCommentPosting = true, chapterCommentError = null) }
         viewModelScope.launch {
             // Surface failures — a silent runCatching left guests (or flaky networks)
             // staring at a cleared composer with zero feedback.
@@ -796,8 +1010,13 @@ class ReaderViewModel @Inject constructor(
                 )
             }.onFailure {
                 _state.update {
-                    it.copy(chapterCommentError = context.getString(R.string.error_generic))
+                    it.copy(
+                        chapterCommentError = context.getString(R.string.error_generic),
+                        chapterCommentPosting = false
+                    )
                 }
+            }.onSuccess {
+                _state.update { it.copy(chapterCommentPosting = false) }
             }
         }
     }
@@ -1010,16 +1229,29 @@ class ReaderViewModel @Inject constructor(
         stopCommunityPresenceAsync(mangaId, chapterUrl)
         downloadTaskJob?.cancel()
         loadJob?.cancel()
+        prefetchJob?.cancel()
         pagePersistJob?.cancel()
-        // Best-effort flush of the pending debounced position write.
-        // (Debounce delay is 500ms; the final segment is still persisted by
-        // finishSessionAsync's reading-time flush.)
+        // VM-01: flush the pending debounced position write (save + read-mark)
+        // BEFORE flushScope.cancel() — enqueued on flushScope, so cancelling
+        // the scope afterwards cannot lose it.
+        flushPendingProgressAsync()
+        // IMG-08: this reader is gone; the chapter may be cleaned up again.
+        if (mangaId.isNotBlank() && chapterUrl.isNotBlank()) {
+            ActiveChapterRegistry.unregister(mangaId, chapterUrl)
+        }
         super.onCleared()
         flushScope.cancel()
     }
 
     private fun beginSession(mangaId: String, chapterUrl: String) {
+        // IMG-08: the chapter is actually being read from here — pin it
+        // against download cleanup until onCleared / a chapter switch.
+        ActiveChapterRegistry.register(mangaId, chapterUrl)
         sessionCheckpointAt = System.currentTimeMillis()
+        startPeriodicSaveLoop()
+    }
+
+    private fun startPeriodicSaveLoop() {
         // Periodically save reading time to prevent data loss on force-kill (every 30 seconds)
         periodicSaveJob?.cancel()
         periodicSaveJob = viewModelScope.launch {
@@ -1028,6 +1260,29 @@ class ReaderViewModel @Inject constructor(
                 trackReadingTime()
             }
         }
+    }
+
+    /**
+     * VM-03: the reader was backgrounded — stop the periodic ticker so idle
+     * time accrues nothing, and flush the elapsed checkpoint now (the
+     * finishSessionAsync pattern). Wired to ON_PAUSE by Slice 3.
+     */
+    fun onPauseSession() {
+        periodicSaveJob?.cancel()
+        periodicSaveJob = null
+        flushSessionCheckpointAsync()
+    }
+
+    /**
+     * VM-03: the reader returned to the foreground — reset the checkpoint
+     * and restart the ticker. No-op while a session loop is already running,
+     * so a duplicate resume can never double-start it. Wired to ON_RESUME
+     * by Slice 3.
+     */
+    fun onResumeSession() {
+        if (periodicSaveJob?.isActive == true) return
+        sessionCheckpointAt = System.currentTimeMillis()
+        startPeriodicSaveLoop()
     }
 
     private fun observeAnnotations(mangaId: String, chapterUrl: String) {
@@ -1081,17 +1336,18 @@ class ReaderViewModel @Inject constructor(
 
     private suspend fun prefetchNextChapterIfNeeded(state: ReaderUiState) {
         val nextUrl = state.nextChapterUrl ?: return
-        // U-16: in-flight guard — mark BEFORE fetch and dedup concurrent calls.
-        if (prefetchedNextChapterUrl == nextUrl) return
-        if (!inFlightPrefetches.add(nextUrl)) return
-        prefetchedNextChapterUrl = nextUrl
+        // VM-09/VM-11: claim through the pure guard (dedup concurrent calls);
+        // the URL is marked prefetched only after a non-empty fetch lands.
+        if (!prefetchGuard.begin(nextUrl)) return
+        var fetched = false
         try {
             val pages = mangaRepo.getChapterPages(nextUrl, currentSource).getOrNull().orEmpty()
             if (pages.isEmpty()) return
             // U-26: pass the live filter so prefetch matches the display request.
             imagePrefetcher.prefetchPages(pages, imageFilter = state.imageFilter)
+            fetched = true
         } finally {
-            inFlightPrefetches.remove(nextUrl)
+            prefetchGuard.finish(nextUrl, fetched)
         }
     }
 
@@ -1100,12 +1356,6 @@ class ReaderViewModel @Inject constructor(
 
     private suspend fun resolveChapterMeta(mangaId: String, chapterUrl: String, source: SourceId): Chapter? =
         resolveDetailForChapter(mangaId, source)?.chapters?.firstOrNull { it.url == chapterUrl }
-
-    // U-25: canonical rule (parser emits, reader consumes verbatim via ScraperText).
-    private fun parseFallbackChapterNumber(chapterUrl: String): Float =
-        com.exapps.mangaworld.core.data.remote.scraper.ScraperText.canonicalChapterNumber(null, chapterUrl)
-            ?: chapterUrl.substringAfterLast("/").replace("[^0-9.]".toRegex(), "").toFloatOrNull()
-            ?: 0f
 
     private suspend fun scheduleAutoCleanupIfNeeded(mangaId: String, chapterUrl: String) {
         val settings = settingsRepo.getAppSettings().first()
@@ -1132,12 +1382,11 @@ class ReaderViewModel @Inject constructor(
         val checkpoint = sessionCheckpointAt ?: return
         val now = System.currentTimeMillis()
         val delta = (now - checkpoint).coerceIn(0L, 2 * 60_000L)
+        // VM-03: the ticker credits TIME only. Page reads are counted in
+        // onPageChanged on newly visited pages — an idle/backgrounded
+        // reader must never accrue phantom pages or achievement events.
         if (delta >= 1_000L) {
-            readingStatsStore.addReadingTime(delta)
-            readingStatsStore.recordPageRead(1)
-            // Server-owned achievements: fire-and-forget event (batched
-            // PAGE_READ); never blocks the reader on the network.
-            achievementReporter.recordPageRead(1)
+            if (!readingStatsStore.addReadingTime(delta)) logReadingStatsOverCapOnce()
         }
         sessionCheckpointAt = now
     }
@@ -1148,6 +1397,15 @@ class ReaderViewModel @Inject constructor(
         achievementReporter.flushAsync()
         periodicSaveJob?.cancel()
         periodicSaveJob = null
+        flushSessionCheckpointAsync()
+    }
+
+    /**
+     * Flush the elapsed reading-time checkpoint on [flushScope] (survives
+     * viewModelScope cancellation inside onCleared). Shared by
+     * [finishSessionAsync] and the VM-03 [onPauseSession] hook.
+     */
+    private fun flushSessionCheckpointAsync() {
         if (_state.value.incognitoMode) {
             sessionCheckpointAt = null
             return
@@ -1157,12 +1415,12 @@ class ReaderViewModel @Inject constructor(
         val delta = (now - checkpoint).coerceIn(0L, 2 * 60_000L)
         sessionCheckpointAt = null
         if (delta >= 1_000L) {
-            // viewModelScope is already cancelled inside onCleared — use flushScope.
             // U-16: NonCancellable so the flush survives flushScope.cancel() in onCleared.
             // U-18: bounded by 30s so a hung write cannot pin teardown.
             flushScope.launch(NonCancellable) {
                 withTimeout(30_000L) {
-                    suspendRunCatching { readingStatsStore.addReadingTime(delta) }
+                    val written = suspendRunCatching { readingStatsStore.addReadingTime(delta) }.getOrNull()
+                    if (written == false) logReadingStatsOverCapOnce()
                     suspendRunCatching { widgetShortcutCoordinator.refreshWidgets() }
                 }
             }

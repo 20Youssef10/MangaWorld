@@ -71,11 +71,13 @@ internal class ReaderAdjacentChapters(
                 val isImportedManga = mangaId.startsWith("imported_")
                 val fetched: List<ChapterPage> = if (isImportedManga) {
                     withContext(ioDispatcher) {
-                        downloadQueueManager.getLocalChapterPages(mangaId, next.url)
+                        // VM-07: pass the neighbour's title so legacy
+                        // title-keyed download dirs resolve too.
+                        downloadQueueManager.getLocalChapterPages(mangaId, next.url, next.title)
                     }
                 } else {
                     val local = withContext(ioDispatcher) {
-                        downloadQueueManager.getLocalChapterPages(mangaId, next.url)
+                        downloadQueueManager.getLocalChapterPages(mangaId, next.url, next.title)
                     }
                     if (local.isNotEmpty()) local
                     else mangaRepo.getChapterPages(next.url, sourceProvider()).getOrNull().orEmpty()
