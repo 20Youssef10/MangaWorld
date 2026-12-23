@@ -103,11 +103,19 @@ class FirebaseSessionManager @Inject constructor(
 
     suspend fun signUpWithEmail(email: String, password: String, displayName: String = "", username: String = ""): String? {
         val current = auth.currentUser
+        // ACC-13: capture the pre-signup identity. On a link collision the
+        // fallback signs into the EXISTING account (uid changes) — the typed
+        // displayName belongs to a signup that never happened and must not
+        // overwrite that account's Auth profile.
+        val preSignupUid = current?.uid
+        val preSignupAnonymous = current?.isAnonymous == true
         val credential = EmailAuthProvider.getCredential(email, password)
         val uid = if (current != null && current.isAnonymous) linkOrSignIn(current, credential)
             else auth.createUserWithEmailAndPassword(email, password).await().user?.uid
-        // Set displayName on Firebase Auth profile so it persists
-        if (uid != null && displayName.isNotBlank()) {
+        val collisionFallback = preSignupAnonymous && preSignupUid != null && uid != null && uid != preSignupUid
+        // Set displayName on Firebase Auth profile so it persists (never on a
+        // collision-fallback sign-in into someone else's account).
+        if (uid != null && displayName.isNotBlank() && !collisionFallback) {
             auth.currentUser?.updateProfile(
                 com.google.firebase.auth.UserProfileChangeRequest.Builder()
                     .setDisplayName(displayName)
@@ -222,6 +230,17 @@ class FirebaseSessionManager @Inject constructor(
         if (!collision.allowsSignInFallback()) {
             throw AccountMergeRequiredException(collision)
         }
+        // ACC-10: the anonymous-subtree wipe runs ONLY here — inside the
+        // proven-collision catch, after Firebase itself has validated that
+        // this credential belongs to an existing account
+        // (allowsSignInFallback), and immediately before the retry sign-in.
+        // A non-collision link failure (network, etc.) propagates out of the
+        // try above with NO wipe, leaving the guest subtree intact. The
+        // residual window — the retry sign-in failing non-collisionally
+        // after this proven-collision wipe — is structurally unavoidable
+        // client-side: the anon session is the only credential allowed to
+        // delete the anon tree, and it is gone the moment the retry succeeds.
+        suspendRunCatching { wipeAnonymousData(user.uid) }
         signInAfterLinkCollision(user, credential, collision)
     }
 
@@ -239,11 +258,12 @@ class FirebaseSessionManager @Inject constructor(
     ): String? {
         // A-20: the fallback abandons the anonymous UID — its cloud subtree
         // would orphan forever (unreachable under the new UID, flooding admin
-        // lists). Wipe it while still authenticated as anon. The anon Auth
-        // row itself is deliberately KEPT: deleting it first would sign out
-        // the device, turning a sign-in failure into a signed-out trap. Local
-        // Room data stays on device and migrates via the next push.
-        suspendRunCatching { wipeAnonymousData(anonUser.uid) }
+        // lists). The wipe itself happens in linkOrSignIn's collision catch
+        // (ACC-10, see there): while still authenticated as anon, after the
+        // collision proved the credential, before this retry sign-in. The
+        // anon Auth row itself is deliberately KEPT: deleting it first would
+        // sign out the device, turning a sign-in failure into a signed-out
+        // trap. Local Room data stays on device and migrates via the next push.
         return try {
             auth.signInWithCredential(credential).await().user?.uid
         } catch (retryCollision: FirebaseAuthUserCollisionException) {

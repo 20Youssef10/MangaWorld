@@ -347,6 +347,41 @@ class FirebaseSyncMergeTest {
         org.junit.Assert.assertFalse(isReadMarkTombstoned("garbage", 100L, exact))
     }
 
+    // SYNC-08: the prebuilt index must answer identically to the scanning
+    // isReadMarkTombstoned across exact/legacy/older/foreign/malformed
+    // cases (the production filters use the index; the scan stays pinned
+    // by the tests above and now delegates to the same implementation).
+    @org.junit.Test
+    fun readMarkTombstoneIndex_matchesScanningSemantics() {
+        val computed = FirebaseSyncMerge.readMarkDocIdMilli("m", 10123L)
+        val tombstones = FirebaseSyncMerge.newestTombstones(
+            listOf(
+                SyncTombstone("readMarks", "m|10.1234", deletedAt = 200L),
+                SyncTombstone("readMarks", "m|10.1234", deletedAt = 150L),
+                SyncTombstone("readMarks", "x|10.124", deletedAt = 500L),
+                SyncTombstone("favorites", "m", deletedAt = 500L)
+            )
+        )
+        val index = ReadMarkTombstoneIndex(tombstones)
+        // Legacy-rendering equivalence suppresses at/before deletion time.
+        org.junit.Assert.assertTrue(index.isTombstoned(computed, 100L))
+        org.junit.Assert.assertTrue(index.isTombstoned(computed, 200L))
+        // A mark newer than the (max) equivalence tombstone survives.
+        org.junit.Assert.assertFalse(index.isTombstoned(computed, 201L))
+        // Foreign milli / manga and malformed ids never match.
+        org.junit.Assert.assertFalse(index.isTombstoned("m|10.124", 100L))
+        org.junit.Assert.assertFalse(index.isTombstoned("garbage", 100L))
+        // Cross-check against the delegating scan entry point.
+        org.junit.Assert.assertEquals(
+            isReadMarkTombstoned(computed, 100L, tombstones),
+            index.isTombstoned(computed, 100L)
+        )
+        org.junit.Assert.assertEquals(
+            isReadMarkTombstoned(computed, 201L, tombstones),
+            index.isTombstoned(computed, 201L)
+        )
+    }
+
     @org.junit.Test
     fun parseReadMarkDocId_rejectsMalformed() {
         // Underscore-heavy mangaIds stay intact (only "|" splits)…

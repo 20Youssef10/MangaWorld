@@ -394,6 +394,10 @@ class FirebaseStartupCoordinatorTest {
         coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
         verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
         coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
+        // ACC-01: a declined switch parks the gate on the OUTGOING uid
+        // (uA), never the incoming one — parking uB would unblock uB's
+        // push lanes over uA's retained-frozen Room.
+        assertEquals("uA", h.coordinator.pendingGateUid.value)
     }
 
     @Test
@@ -606,7 +610,10 @@ class FirebaseStartupCoordinatorTest {
             // replay; nothing dialog-shaped was published headless.
             assertEquals(123_000L, fake.stored?.requestedAtMs)
             assertEquals(null, h.coordinator.pendingAccountSwitchConfirmation.value)
-            assertEquals("uB", h.coordinator.pendingGateUid.value)
+            // ACC-01: headless deferral also parks on the OUTGOING uid —
+            // parking the incoming uB would unfreeze its lanes in this
+            // headless process (worker merge/push included).
+            assertEquals("uA", h.coordinator.pendingGateUid.value)
         }
 
     // ACC-09 replay: once a UI host arms the gate, the persisted marker
@@ -735,6 +742,7 @@ class FirebaseStartupCoordinatorTest {
                 every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } answers {
                     sequence += "record"
                     recorded = thirdArg<List<DownloadStorage.PendingDeleteEntry>>()
+                    true
                 }
                 every { DownloadStorage.clearPendingDeletes(any(), any(), any()) } answers {
                     cleared += thirdArg<Collection<String>>()
@@ -776,7 +784,7 @@ class FirebaseStartupCoordinatorTest {
                 every { DownloadStorage.pendingDeleteStoreFile(any()) } returns File("pending.txt")
                 every { DownloadStorage.mangaDirectories(any()) } returns listOf(mangaDir)
                 every { DownloadStorage.readOwnerUid(any()) } returns null
-                every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } returns Unit
+                every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } returns true
                 every { DownloadStorage.clearPendingDeletes(any(), any(), any()) } answers {
                     cleared += thirdArg<Collection<String>>()
                 }
@@ -791,5 +799,62 @@ class FirebaseStartupCoordinatorTest {
 
             assertFalse(mangaDir.exists())
             assertEquals(listOf(mangaDir.name), cleared)
+        }
+
+    // DB-07 (A2 contract): recordPendingDeletes returns false when the
+    // pending-delete store could not be persisted — the wipe must abort
+    // BEFORE the Room transaction (no DAO clear, no delete attempt,
+    // flags unadvanced, gate parked on the OUTGOING uid), mirroring the
+    // unreadable-capture abort ordering.
+    @Test
+    fun pendingRecordNotPersisted_abortsWipeBeforeTransaction() =
+        runTest(StandardTestDispatcher()) {
+            val h = newHarness(
+                lastUid = "uA", lastNamed = true, currentUid = "uB", currentAnonymous = false
+            )
+            val mangaDir = File(File(h.externalFilesDir, "downloads"), "manga_a")
+                .apply {
+                    mkdirs()
+                    File(this, "1.jpg").writeText("x")
+                }
+            mockkObject(DownloadStorage)
+            try {
+                every { DownloadStorage.pendingDeleteStoreFile(any()) } returns File("pending.txt")
+                every { DownloadStorage.mangaDirectories(any()) } returns listOf(mangaDir)
+                every { DownloadStorage.readOwnerUid(any()) } returns null
+                every { DownloadStorage.recordPendingDeletes(any(), any(), any()) } returns false
+                h.coordinator.initialize()
+                pumpUntilIdle()
+            } finally {
+                unmockkObject(DownloadStorage)
+            }
+
+            coVerify(exactly = 0) { h.favoriteDao.clearAll() }
+            coVerify(exactly = 0) { h.downloadTaskDao.deleteAllTasks() }
+            coVerify(exactly = 0) { h.prefs.resetAccountScopedSettings() }
+            coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
+            verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
+            // No delete was attempted and the gate stays parked outgoing.
+            assertTrue(mangaDir.exists())
+            assertEquals("uA", h.coordinator.pendingGateUid.value)
+        }
+
+    // ACC-05 cheap half: the post-deletion local wipe runs the shared
+    // resetAccountScopedStores envelope inside the deletion transaction
+    // block — the ACC-07/16 stores no longer depend on the following
+    // sign-out reset racing process death.
+    @Test
+    fun postDeletionWipe_runsSharedStoreResetEnvelope() =
+        runTest(StandardTestDispatcher()) {
+            val h = newHarness()
+            val wiped = h.coordinator.wipeLocalAccountDataAfterDeletion()
+            pumpUntilIdle()
+            assertTrue(wiped)
+            coVerify { h.favoriteDao.clearAll() }
+            coVerify { h.prefs.resetAccountScopedSettings() }
+            coVerify { h.readingStatsStore.resetAccountStats() }
+            coVerify { h.syncManager.resetAccountScopedState() }
+            verify { h.suggestionsManager.clear() }
+            coVerify { h.cacheManager.clearHttpCache() }
         }
 }

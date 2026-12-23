@@ -99,8 +99,10 @@ class MainActivity : FragmentActivity() {
         // startup reaches the wipe): the callback publishes the pending
         // request on the coordinator, and MangaApp below renders the
         // dialog from that flow. A headless process start that never
-        // creates this Activity keeps the coordinator's documented
-        // null-fallback (snapshot + wipe without a prompt).
+        // creates this Activity DEFERS the wipe instead: the coordinator
+        // persists the pending-switch marker and aborts before
+        // snapshot/wipe (ACC-09), and the prompt replays on the next
+        // interactive start via replayPendingAccountSwitchIfAny.
         startupCoordinator.onAccountSwitchRequiresConfirmation = {
             startupCoordinator.awaitAccountSwitchConfirmation()
         }

@@ -104,14 +104,18 @@ class FirebaseStartupCoordinator @Inject constructor(
     private val gateMutex = Mutex()
 
     /**
-     * The uid whose account gate has not yet passed this process (a switch
-     * awaiting confirmation/deferral, or the retained named uid after
-     * sign-out). Non-null = coordinator merge/push lanes stay suppressed
-     * for any other uid until the gate passes; the next named arrival is
-     * judged against the RETAINED identity flags (same uid merges, a
-     * different named uid snapshots+wipes first). External push call
-     * sites resolve `namedUid()` at call time and remain no-ops while
-     * signed out; see the Wave-2A report residual for the B-arrival race.
+     * The OUTGOING uid whose account gate has not yet passed this process
+     * (ACC-01): while a named→named switch is awaiting confirmation,
+     * headless-deferred, declined, or a named uid has signed out, this
+     * holds the PREVIOUS account's uid — never the incoming one. Parking
+     * the incoming uid would unblock exactly the lanes it must freeze
+     * (`gateBlocks(outgoing, incoming)` is true; `gateBlocks(incoming,
+     * incoming)` is false), letting the frozen previous Room upload into
+     * the new cloud tree. Non-null = external sync lanes for any other
+     * uid stay suppressed until the gate passes (cleared only on a passed
+     * gate, `initialize` named-arrival and the non-switch path); the next
+     * named arrival is judged against the RETAINED identity flags (same
+     * uid merges, a different named uid snapshots+wipes first).
      */
     private val _pendingGateUid = MutableStateFlow<String?>(null)
     val pendingGateUid: StateFlow<String?> = _pendingGateUid.asStateFlow()
@@ -221,7 +225,11 @@ class FirebaseStartupCoordinator @Inject constructor(
                     gatedUid = uid
                     mergeAndPushForUid(uid)
                 } else {
-                    _pendingGateUid.value = uid
+                    // ACC-01: stay parked on the OUTGOING uid (retained
+                    // identity), never the incoming one — parking the
+                    // incoming uid would unfreeze this uid's push lanes
+                    // over the previous account's retained Room.
+                    _pendingGateUid.value = outgoingUidForPendingGate(uid)
                 }
                 ok
             }
@@ -245,6 +253,22 @@ class FirebaseStartupCoordinator @Inject constructor(
                 logW("sign-out store reset failed; pending gate retained (uid ${previousNamedUid.take(4)}…): ${throwable.javaClass.simpleName}", throwable)
                 telemetry.crashlyticsLog("account_signout_reset_failed error=${throwable.javaClass.simpleName}")
             }
+    }
+
+    /**
+     * ACC-01: the outgoing uid an unpassed gate must park on. Authoritative
+     * source is the RETAINED identity flag (`KEY_LAST_UID` — advanced only
+     * on a passed gate / non-switch arrival, so on any failed switch it
+     * still names the previous account); fall back to the currently parked
+     * uid (sign-out lane), then — degenerate same-uid failure only — the
+     * incoming uid itself.
+     */
+    private fun outgoingUidForPendingGate(incomingUid: String): String {
+        val retainedUid = prefsStore.getString(KEY_LAST_UID, null)
+        if (!retainedUid.isNullOrBlank() && retainedUid != incomingUid) return retainedUid
+        val parkedUid = _pendingGateUid.value
+        if (!parkedUid.isNullOrBlank() && parkedUid != incomingUid) return parkedUid
+        return retainedUid?.takeIf { it.isNotBlank() } ?: parkedUid ?: incomingUid
     }
 
     /**
@@ -564,6 +588,14 @@ class FirebaseStartupCoordinator @Inject constructor(
             return true
         }
 
+        // ACC-01: park on the OUTGOING uid for the whole named-switch
+        // handling — every failure return below (decline, deferral,
+        // snapshot/capture failure, wipe failure) then leaves external
+        // lanes frozen for the incoming uid. Cleared only when this
+        // switch passes (callers clear on ok / the non-switch path above).
+        // lastUid is non-null here by construction (isNamedSwitch).
+        _pendingGateUid.value = lastUid ?: uid
+
         // Non-empty library requires confirmation + a pre-wipe snapshot.
         // A read failure is treated as non-empty so we snapshot/confirm rather
         // than wiping blind. Cancellation rethrows via the helper.
@@ -579,7 +611,10 @@ class FirebaseStartupCoordinator @Inject constructor(
             // dialog is up does not lose the prompt. Publish only when a
             // UI host is armed.
             preparePendingAccountSwitchConfirmation(lastUid, uid, publish = gate != null)
-            _pendingGateUid.value = uid
+            // ACC-01: park the OUTGOING uid pre-await (never the incoming
+            // uid — that unblocked the incoming account's lanes over the
+            // frozen previous Room while the dialog was up / after a deny).
+            _pendingGateUid.value = lastUid ?: uid
             if (gate == null) {
                 // ACC-09: headless deferral. No UI host can answer, so the
                 // destructive wipe does NOT proceed (the old null fallback
@@ -588,6 +623,10 @@ class FirebaseStartupCoordinator @Inject constructor(
                 // merge/push with flags unchanged and the marker persisted;
                 // replayPendingAccountSwitchIfAny re-drives this gate on
                 // the next interactive start through the same pending flow.
+                // ACC-01: stay parked on the OUTGOING uid while deferred —
+                // the incoming account's lanes must remain frozen in this
+                // headless process too (worker merge/push included).
+                _pendingGateUid.value = lastUid ?: uid
                 logW("account-switch deferred: no UI host armed, marker persisted for replay (switch ${uid.take(4)}…)")
                 telemetry.crashlyticsLog("account_switch_deferred_headless")
                 return false
@@ -598,6 +637,14 @@ class FirebaseStartupCoordinator @Inject constructor(
                 false
             }
             if (!confirmed) {
+                // ACC-01: declined — the user remains signed in as the
+                // incoming account in Auth and Room still holds the
+                // previous account's frozen library. Stay parked on the
+                // OUTGOING uid so every external lane for the incoming
+                // uid remains gateBlocks-frozen (no upload of the frozen
+                // Room into the new cloud tree) until a later launch /
+                // replay passes the gate. Flags unchanged (U-09).
+                _pendingGateUid.value = lastUid ?: uid
                 logW("account-switch wipe declined by user, flags unchanged (switch ${uid.take(4)}…)")
                 return false
             }
@@ -644,15 +691,21 @@ class FirebaseStartupCoordinator @Inject constructor(
         // Early recording is safe even when the transaction below
         // fails and rolls back: the boot lane's DB-reference guard
         // de-lists entries for directories the (still-current) account
-        // rows reference, deleting nothing. Fail-safe like the capture:
-        // a recording failure is logged + breadcrumbed and the wipe
-        // proceeds — the metadata-inference boot lane remains as cover.
+        // rows reference, deleting nothing. DB-07 (A2 contract):
+        // recordPendingDeletes returns false when the store could not be
+        // persisted — that now ABORTS the wipe before the Room
+        // transaction (flags unadvanced, gate stays parked on the
+        // outgoing uid), mirroring the capture-abort ordering above:
+        // without the durable pending record, a crash after the DB wipe
+        // would strand previous-account directories with no boot-lane
+        // tracking (the metadata-inference lane alone no longer covers
+        // the empty-table case).
         val pendingStoreFile = downloadsRoot?.let {
             DownloadStorage.pendingDeleteStoreFile(context.filesDir)
         }
         if (pendingStoreFile != null && downloadsRoot != null && downloadDirs.isNotEmpty()) {
             val capturedAtMillis = System.currentTimeMillis()
-            suspendRunCatching {
+            val recorded = suspendRunCatching {
                 DownloadStorage.recordPendingDeletes(
                     pendingStoreFile,
                     downloadsRoot,
@@ -671,11 +724,11 @@ class FirebaseStartupCoordinator @Inject constructor(
                         )
                     }
                 )
-            }.onFailure { throwable ->
-                logW("pending-delete record failed, proceeding without tracking (switch ${uid.take(4)}…): ${throwable.javaClass.simpleName}")
-                telemetry.crashlyticsLog(
-                    "account_switch_pending_record_failed error=${throwable.javaClass.simpleName}"
-                )
+            }.getOrNull()
+            if (recorded != true) {
+                logW("pending-delete record not persisted, aborting wipe before DB transaction, flags unchanged (switch ${uid.take(4)}…)")
+                telemetry.crashlyticsLog("account_switch_pending_record_failed error=not_persisted")
+                return false
             }
         }
 
@@ -873,19 +926,32 @@ class FirebaseStartupCoordinator @Inject constructor(
         }
         if (pendingStoreFile != null && downloadsRoot != null && downloadDirs.isNotEmpty()) {
             val capturedAtMillis = System.currentTimeMillis()
-            suspendRunCatching {
+            // DB-07 (A2 contract): false = the pending-delete store could
+            // not be persisted — abort BEFORE the Room transaction, like
+            // the unreadable-capture abort above, instead of wiping with
+            // untracked download dirs.
+            val recorded = suspendRunCatching {
                 DownloadStorage.recordPendingDeletes(
                     pendingStoreFile,
                     downloadsRoot,
                     downloadDirs.map { dir ->
-                        DownloadStorage.PendingDeleteEntry(capturedAtMillis, dir.name)
+                        // DB-07 (Slice C): enrich with the sidecar owner
+                        // stamp exactly like the switch-site capture
+                        // above — a read failure must never lose the
+                        // pending record (null falls back to the boot
+                        // lane's existing guards).
+                        DownloadStorage.PendingDeleteEntry(
+                            capturedAtMillis,
+                            dir.name,
+                            runCatching { DownloadStorage.readOwnerUid(dir) }.getOrNull()
+                        )
                     }
                 )
-            }.onFailure { throwable ->
-                logW("post-deletion pending-delete record failed, proceeding without tracking: ${throwable.javaClass.simpleName}")
-                telemetry.crashlyticsLog(
-                    "account_delete_pending_record_failed error=${throwable.javaClass.simpleName}"
-                )
+            }.getOrNull()
+            if (recorded != true) {
+                logW("post-deletion pending-delete record not persisted, local wipe aborted before DB transaction")
+                telemetry.crashlyticsLog("account_delete_pending_record_failed error=not_persisted")
+                return false
             }
         }
         val wipe = suspendRunCatching {
@@ -906,10 +972,16 @@ class FirebaseStartupCoordinator @Inject constructor(
                 items.forEach { bookmarkManager.removeBookmark(mangaId, it.id) }
             }
             readingGoalsStore.clearAll()
-            // ACC-08 (Wave-2A): full totals reset, not prune-only.
-            readingStatsStore.resetAccountStats()
-            prefs.resetAccountScopedSettings()
-            syncManager.resetAccountScopedState()
+            // ACC-05 cheap half: the shared post-commit store envelope —
+            // the totals reset (ACC-08) is inside it, plus synced
+            // settings/cookies (ACC-06), sync watermarks, and the
+            // ACC-07/16 stores (notification centre, suggestions, saved
+            // filters, community outbox, muted/baseline prefs, HTTP
+            // cache) this envelope previously left to the following
+            // sign-out reset. Every step is a key removal / clear, so
+            // re-running it from handleSignedOut after signOut() is
+            // idempotent.
+            resetAccountScopedStores()
         }
         if (wipe.isFailure) {
             val failure = wipe.exceptionOrNull()
