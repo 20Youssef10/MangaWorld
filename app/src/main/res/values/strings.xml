@@ -625,6 +625,8 @@
     <string name="download_error">خطأ في التحميل</string>
     <!-- NET-11: stable insufficient_storage token rendered distinctly. -->
     <string name="download_insufficient_storage">مساحة التخزين ممتلئة تقريباً — حرّر مساحة ثم حاول مجدداً</string>
+    <!-- IMG-06: stable host_not_allowed token rendered distinctly. -->
+    <string name="download_host_not_allowed">تعذّر التحميل لأن نطاق المصدر غير مسموح</string>
     <string name="local_manga_load_error">خطأ في تحميل المانجا المحلية</string>
     <string name="options">خيارات</string>
     <string name="download_options">خيارات التنزيل</string>
@@ -1253,4 +1255,9 @@
     <string name="reader_mode_suggest_title">اقتراح اتجاه القراءة</string>
     <string name="reader_mode_suggest_webtoon">تبدو هذه الصفحات كشريط ويب تون طويل. التبديل إلى التمرير العمودي قد يناسبها أكثر.</string>
     <string name="reader_mode_suggest_manga">تبدو هذه الصفحات كصفحات مانغا تقليدية. التبديل إلى القراءة الأفقية من اليمين لليسار قد يناسبها أكثر.</string>
+    <!-- UI-18/UI-21: reader settings-sheet labels and reaction semantics -->
+    <string name="reader_gestures">الإيماءات</string>
+    <string name="reader_reaction">إرسال تفاعل %1$s</string>
+    <string name="reader_brightness_percent">%1$d%%</string>
+    <string name="reader_page_spacing_dp">%1$d dp</string>
 </resources>

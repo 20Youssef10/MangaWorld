@@ -4,6 +4,7 @@ import com.exapps.mangaworld.core.util.suspendRunCatching
 import androidx.compose.ui.res.stringResource
 
 import android.app.Activity
+import android.content.ContextWrapper
 import android.content.Intent
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -31,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -40,7 +42,10 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -48,9 +53,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -63,7 +72,6 @@ import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.webview.WebViewSolverActivity
-import android.view.accessibility.AccessibilityManager
 
 /**
  * Volume-key paging distance in webtoon mode, as a fraction of the viewport
@@ -72,14 +80,19 @@ import android.view.accessibility.AccessibilityManager
  */
 private const val VIEWPORT_SCROLL_FRACTION = 0.95f
 
-private fun android.content.Context.announceForAccessibility(text: String) {    val am = getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-    if (am?.isEnabled == true) {
-        val event = android.view.accessibility.AccessibilityEvent.obtain().apply {
-            eventType = android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT
-            this.text.add(text)
-        }
-        am.sendAccessibilityEvent(event)
+/**
+ * UI-20: `LocalContext` may be a ContextWrapper (themed/activity wrappers), so
+ * a direct `as? Activity` silently yields null and disables the window flags
+ * keyed off the activity (secure, keep-screen-on, brightness). Walk
+ * `baseContext` until an Activity is found.
+ */
+private fun android.content.Context.findActivity(): Activity? {
+    var context: android.content.Context = this
+    while (context is ContextWrapper) {
+        if (context is Activity) return context
+        context = context.baseContext
     }
+    return context as? Activity
 }
 
 @Composable
@@ -98,7 +111,7 @@ fun ReaderScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val activity = ctx as? Activity
+    val activity = ctx.findActivity()
     val readerView = androidx.compose.ui.platform.LocalView.current
     val genericErrorMessage = stringResource(R.string.error_generic)
 
@@ -160,7 +173,11 @@ fun ReaderScreen(
     val pageCounterText = stringResource(R.string.reader_page_counter, "${state.pageInChapter + 1}", "${state.chapterPageCount}")
     LaunchedEffect(state.pageInChapter, state.chapterPageCount, state.chapterUrl) {
         if (state.pageInChapter >= 0 && state.chapterPageCount > 0) {
-            ctx.announceForAccessibility(pageCounterText)
+            // Debounce: this effect restarts on every page change, so the
+            // delay cancels transient announcements during rapid swipes and
+            // only the settled page is spoken.
+            kotlinx.coroutines.delay(300L)
+            androidx.core.view.ViewCompat.announceForAccessibility(readerView, pageCounterText)
         }
     }
     var noteDialog by rememberSaveable { mutableStateOf(false) }
@@ -170,7 +187,53 @@ fun ReaderScreen(
     var settingsSheetOpen by rememberSaveable { mutableStateOf(false) }
     var commentText by rememberSaveable { mutableStateOf("") }
     var commentSpoiler by rememberSaveable { mutableStateOf(false) }
+    // UI-14: clear the composer only on a successful post — the ViewModel
+    // transitions posting=true (error cleared) → posting=false, with the
+    // error set in the same copy on failure. Keying on both fields means a
+    // failure keeps the draft (and its error stays displayed); a success
+    // (posting falls with error still null) clears it exactly once.
+    var wasCommentPosting by remember { mutableStateOf(false) }
+    LaunchedEffect(state.chapterCommentPosting, state.chapterCommentError) {
+        if (wasCommentPosting && !state.chapterCommentPosting && state.chapterCommentError == null) {
+            commentText = ""
+            commentSpoiler = false
+        }
+        wasCommentPosting = state.chapterCommentPosting
+    }
     var showSavePageDialog by rememberSaveable { mutableStateOf(false) }
+    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+
+    // UI-17: session ticker follows the lifecycle (VM-03) and focus is
+    // re-requested on resume — volume-key paging dies if focus is lost to
+    // the solver activity or a sheet and never regained.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel, focusRequester) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> viewModel.onPauseSession()
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onResumeSession()
+                    runCatching { focusRequester.requestFocus() }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // UI-17: any overlay dismissal path (sheet swipe/back, dialog buttons)
+    // funnels through this transition back to the focused reader surface.
+    val overlayOpen = annotationsSheetOpen || commentsSheetOpen || settingsSheetOpen ||
+        noteDialog || showSavePageDialog
+    var wasOverlayOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(overlayOpen) {
+        if (wasOverlayOpen && !overlayOpen) {
+            runCatching { focusRequester.requestFocus() }
+        }
+        wasOverlayOpen = overlayOpen
+    }
+
     val solverLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val cookies = result.data?.getStringExtra(WebViewSolverActivity.RESULT_COOKIES).orEmpty()
@@ -182,6 +245,8 @@ fun ReaderScreen(
                 viewModel.loadChapter(chapterUrl, mangaId, source, startPage)
             }
         }
+        // UI-17: returning from the solver activity can drop focus.
+        runCatching { focusRequester.requestFocus() }
     }
 
     // FE-10: legacy WRITE_EXTERNAL_STORAGE (≤API 28 page-save) is requested
@@ -201,41 +266,47 @@ fun ReaderScreen(
         }
     }
 
-    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
-
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .systemBarsPadding()
+            .displayCutoutPadding()
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (state.volumeButtonPageTurn && event.type == KeyEventType.KeyDown) {
-                    // Webtoon/vertical: volume pages by SCREENFUL (viewport
-                    // scroll) instead of jumping whole pages — the collector
-                    // in WebtoonReader performs the scroll; pager modes keep
-                    // the classic prev/next page turn.
-                    val isWebtoon = state.readerMode == ReaderMode.VERTICAL_SCROLL ||
-                        state.readerMode == ReaderMode.WEBTOON
-                    when (event.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_VOLUME_UP -> {
-                            if (isWebtoon) viewModel.requestViewportScroll(-1)
-                            else {
-                                val prev = (state.currentPage - 1).coerceAtLeast(0)
-                                if (prev != state.currentPage) viewModel.onPageChanged(prev)
+                if (state.volumeButtonPageTurn &&
+                    (event.type == KeyEventType.KeyDown || event.type == KeyEventType.KeyUp)
+                ) {
+                    val keyCode = event.nativeKeyEvent.keyCode
+                    if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                        if (event.type == KeyEventType.KeyDown) {
+                            // Webtoon/vertical: volume pages by SCREENFUL (viewport
+                            // scroll) instead of jumping whole pages — the collector
+                            // in WebtoonReader performs the scroll; pager modes keep
+                            // the classic prev/next page turn.
+                            val isWebtoon = state.readerMode == ReaderMode.VERTICAL_SCROLL ||
+                                state.readerMode == ReaderMode.WEBTOON
+                            when (keyCode) {
+                                KeyEvent.KEYCODE_VOLUME_UP -> {
+                                    if (isWebtoon) viewModel.requestViewportScroll(-1)
+                                    else {
+                                        val prev = (state.currentPage - 1).coerceAtLeast(0)
+                                        if (prev != state.currentPage) viewModel.onPageChanged(prev)
+                                    }
+                                }
+                                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                                    if (isWebtoon) viewModel.requestViewportScroll(1)
+                                    else {
+                                        val next = (state.currentPage + 1).coerceAtMost(maxOf(0, state.totalPages - 1))
+                                        if (next != state.currentPage) viewModel.onPageChanged(next)
+                                    }
+                                }
+                                else -> Unit
                             }
-                            // Consume so the system volume UI doesn't appear while paging.
-                            true
                         }
-                        KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                            if (isWebtoon) viewModel.requestViewportScroll(1)
-                            else {
-                                val next = (state.currentPage + 1).coerceAtMost(maxOf(0, state.totalPages - 1))
-                                if (next != state.currentPage) viewModel.onPageChanged(next)
-                            }
-                            true
-                        }
-                        else -> false
-                    }
+                        // Consume press AND release so the system volume UI
+                        // doesn't appear (or chime on release) while paging.
+                        true
+                    } else false
                 } else false
             }
     ) {
@@ -266,13 +337,10 @@ fun ReaderScreen(
         // Brightness override: capture the previous value once and restore it on
         // dispose so leaving the reader never leaves the app dimmed.
         val previousBrightness = remember(activity) { activity?.window?.attributes?.screenBrightness }
-        DisposableEffect(state.brightness, activity) {
-            val act = activity
-            if (act != null) {
-                val attributes = act.window.attributes
-                attributes.screenBrightness = state.brightness.coerceIn(0.05f, 1f)
-                act.window.attributes = attributes
-            }
+        // UI-12: capture/restore is scoped to the activity only — keying the
+        // disposable on brightness tore down and restored the window value on
+        // every slider increment (visible flicker while dragging).
+        DisposableEffect(activity) {
             onDispose {
                 val owner = activity ?: return@onDispose
                 val attrs = owner.window.attributes
@@ -280,13 +348,19 @@ fun ReaderScreen(
                 owner.window.attributes = attrs
             }
         }
+        LaunchedEffect(state.brightness, activity) {
+            val act = activity ?: return@LaunchedEffect
+            val attributes = act.window.attributes
+            attributes.screenBrightness = state.brightness.coerceIn(0.05f, 1f)
+            act.window.attributes = attributes
+        }
 
         when {
             state.isLoading -> ReaderLoading()
             state.error != null -> {
                 // Announce error to TalkBack users
                 LaunchedEffect(state.error) {
-                    ctx.announceForAccessibility(genericErrorMessage)
+                    androidx.core.view.ViewCompat.announceForAccessibility(readerView, genericErrorMessage)
                 }
                 // U-36: branch on the sealed type, never on message text.
                 when (val loadError = state.error) {
@@ -333,7 +407,6 @@ fun ReaderScreen(
                                     }
                                 },
                                 onLongPress = { showSavePageDialog = true },
-                                onModeChange = viewModel::setReaderMode,
                                 fitMode = state.fitMode,
                                 // Stable VM flow reference — collecting it causes no recompositions.
                                 viewportNudges = viewModel.viewportNudges
@@ -353,7 +426,6 @@ fun ReaderScreen(
                                 }
                             },
                             onLongPress = { showSavePageDialog = true },
-                            onModeChange = viewModel::setReaderMode,
                             fitMode = state.fitMode,
                             // Stable VM flow reference — collecting it causes no recompositions.
                             viewportNudges = viewModel.viewportNudges
@@ -466,9 +538,9 @@ fun ReaderScreen(
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 70.dp)
                     .background(Color(0x88000000), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .padding(bottom = 70.dp)
             )
         }
 
@@ -508,7 +580,13 @@ fun ReaderScreen(
                 // Guests: reactions are writes — hidden like the comments composer below.
                 if (state.showReactionOverlay && isSignedIn) {
                     listOf("🔥", "😂", "😱", "❤️").forEach { emoji ->
-                        TextButton(onClick = { viewModel.sendReaction(emoji) }) { Text(emoji) }
+                        val reactionLabel = stringResource(R.string.reader_reaction, emoji)
+                        TextButton(onClick = { viewModel.sendReaction(emoji) }) {
+                            Text(
+                                emoji,
+                                modifier = Modifier.semantics { contentDescription = reactionLabel }
+                            )
+                        }
                     }
                 }
             }
@@ -561,7 +639,10 @@ fun ReaderScreen(
 
         if (annotationsSheetOpen) {
             GlassBottomSheet(onDismissRequest = { annotationsSheetOpen = false }) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
                     Text(stringResource(R.string.bookmarks_and_notes), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     // Annotations are stored per chapter — only list pages of the
@@ -615,9 +696,10 @@ fun ReaderScreen(
                     onSpoilerChange = { commentSpoiler = it },
                     errorMessage = state.chapterCommentError,
                     onSend = {
+                        // UI-14: never clear optimistically — the draft is kept
+                        // on failure and cleared by the posting-transition
+                        // effect above only on success.
                         viewModel.postReaderComment(commentText, commentSpoiler)
-                        commentText = ""
-                        commentSpoiler = false
                     },
                     onOpenCommunity = {
                         commentsSheetOpen = false
@@ -682,7 +764,6 @@ private fun ReaderContent(
     onVisibleRangeChanged: (Int, Int) -> Unit,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
-    onModeChange: (ReaderMode) -> Unit,
     fitMode: ReaderFitMode,
     viewportNudges: Flow<Int>
 ) {
@@ -783,11 +864,14 @@ private fun ZoomableMangaPage(
 ) {
     var scale by remember(page.url) { mutableFloatStateOf(1f) }
     var offset by remember(page.url) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    // UI-08: pan bounds derive from the measured page size, not fixed pixels
+    // that are wrong on most screens and for most fit modes.
+    var measuredSize by remember(page.url) { mutableStateOf(IntSize.Zero) }
     val transformState = androidx.compose.foundation.gestures.rememberTransformableState { zoomChange, panChange, _ ->
         val newScale = (scale * zoomChange).coerceIn(1f, 5f)
         offset = if (newScale > 1f) {
-            val maxX = 1200f * (newScale - 1f)
-            val maxY = 2000f * (newScale - 1f)
+            val maxX = measuredSize.width * (newScale - 1f) / 2f
+            val maxY = measuredSize.height * (newScale - 1f) / 2f
             androidx.compose.ui.geometry.Offset(
                 (offset.x + panChange.x).coerceIn(-maxX, maxX),
                 (offset.y + panChange.y).coerceIn(-maxY, maxY)
@@ -797,6 +881,8 @@ private fun ZoomableMangaPage(
     }
     Box(
         modifier = modifier
+            .onSizeChanged { measuredSize = it }
+            .clipToBounds()
             .transformable(
                 state = transformState,
                 canPan = { scale > 1f },
@@ -810,13 +896,25 @@ private fun ZoomableMangaPage(
                         val ny = if (size.height == 0) 0.5f else tapOffset.y / size.height.toFloat()
                         onTap(nx, ny)
                     },
-                    onDoubleTap = {
+                    onDoubleTap = { tapOffset ->
                         if (doubleTapZoomEnabled) {
                             if (scale > 1f) {
                                 scale = 1f
                                 offset = androidx.compose.ui.geometry.Offset.Zero
                             } else {
-                                scale = 2f
+                                // UI-08: zoom around the tapped point (clamped
+                                // to the new pan bounds), not the centre.
+                                val newScale = 2f
+                                val bounds = measuredSize
+                                val maxX = bounds.width * (newScale - 1f) / 2f
+                                val maxY = bounds.height * (newScale - 1f) / 2f
+                                offset = androidx.compose.ui.geometry.Offset(
+                                    (-(tapOffset.x - bounds.width / 2f) * (newScale - 1f))
+                                        .coerceIn(-maxX, maxX),
+                                    (-(tapOffset.y - bounds.height / 2f) * (newScale - 1f))
+                                        .coerceIn(-maxY, maxY)
+                                )
+                                scale = newScale
                             }
                         }
                     }
@@ -893,8 +991,9 @@ private fun WebtoonReader(
     }
 
     // Allow slider / volume / tap-zone code to scroll to a specific page.
-    // Guard against feedback: only scroll when the target differs from BOTH
-    // first and last visible (continuous lists show 2+ items at once).
+    // Guard against feedback: only scroll when the target is outside the
+    // whole visible range (continuous lists show 2+ items at once, and the
+    // centre item that reports the position is neither first nor last).
     // Far jumps (bottom slider across dozens of pages) snap instantly —
     // animating through every intermediate page thrashed position writes and
     // took seconds to arrive.
@@ -902,7 +1001,7 @@ private fun WebtoonReader(
         if (currentPage in pages.indices) {
             val first = listState.firstVisibleItemIndex
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
-            if (currentPage != first && currentPage != last) {
+            if (currentPage !in first..last) {
                 if (kotlin.math.abs(currentPage - first) > 3) {
                     listState.scrollToItem(currentPage)
                 } else {
@@ -941,7 +1040,7 @@ private fun WebtoonReader(
         verticalArrangement = Arrangement.spacedBy(spacing),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(pages, key = { it.index }) { page ->
+        items(pages, key = { "${it.index}_${it.url}" }, contentType = { "page" }) { page ->
             Column(Modifier.fillMaxWidth()) {
                 headerForIndex[page.index]?.let { range ->
                     NextChapterDivider(
@@ -1004,25 +1103,23 @@ private fun DualPageReader(
     chapterRanges: List<ReaderChapterRange> = emptyList(),
     doubleTapZoomEnabled: Boolean = true
 ) {
-    val orderedPages = if (rtl) pages.reversed() else pages
-    val spreadPages = orderedPages.chunked(2)
+    // UI-01+UI-07+UI-16: spreads come from the unreversed list; RTL is
+    // expressed by reverseLayout plus an Rtl-provided spread Row (below),
+    // so appends never shift indices and no snap-back effect is needed.
+    val spreadPages = remember(pages) { pages.chunked(2) }
     // Spread index that contains the ViewModel's global currentPage.
-    fun spreadForGlobal(global: Int): Int {
-        val orderedIndex = if (rtl) orderedPages.size - 1 - global else global
-        return (orderedIndex / 2).coerceIn(0, maxOf(0, spreadPages.size - 1))
-    }
+    fun spreadForGlobal(global: Int): Int =
+        (global.coerceAtLeast(0) / 2).coerceIn(0, maxOf(0, spreadPages.size - 1))
     val initialSpread = spreadForGlobal(initialPage)
     val pagerState = rememberPagerState(initialPage = initialSpread) { spreadPages.size }
 
-    LaunchedEffect(pagerState.currentPage, pages.size) {
+    // Report only settled spread movement — never pages.size, which races
+    // the pager during a continuous-scroll append. The spread's first page
+    // is the logical position: global index settledPage * 2 unreversed.
+    LaunchedEffect(pagerState.settledPage) {
         if (spreadPages.isEmpty()) return@LaunchedEffect
-        val spread = spreadPages.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
-        // Report the first page of the spread as the logical position.
-        val orderedIndex = orderedPages.indexOfFirst { it.index == spread.firstOrNull()?.index }
-        if (orderedIndex != -1) {
-            val realIndex = if (rtl) orderedPages.size - 1 - orderedIndex else orderedIndex
-            onPageChanged(realIndex.coerceIn(0, maxOf(0, pages.size - 1)))
-        }
+        val globalIndex = (pagerState.settledPage * 2).coerceIn(0, maxOf(0, pages.size - 1))
+        onPageChanged(globalIndex)
     }
 
     // Volume / tap-zone / slider changes update currentPage without swiping —
@@ -1039,41 +1136,37 @@ private fun DualPageReader(
         }
     }
 
-    // List growth (continuous-scroll append) shifts every index when the data
-    // is reversed for RTL — snap back onto the same global page instantly.
-    // Animating here both glided visibly AND fired the report effect mid-glide
-    // with a transient wrong page. LTR appends are a no-op (target == current).
-    LaunchedEffect(pages.size) {
-        if (spreadPages.isEmpty()) return@LaunchedEffect
-        val target = spreadForGlobal(currentPage.coerceIn(0, maxOf(0, pages.size - 1)))
-        if (target != pagerState.currentPage) {
-            suspendRunCatching { pagerState.scrollToPage(target) }
-        }
-    }
-
     // 0dp must mean 0 — no hardcoded 2.dp gap.
     val gap = pageSpacing.coerceAtLeast(0).dp
 
-    HorizontalPager(
-        state = pagerState,
-        modifier = Modifier.fillMaxSize()
-    ) { spreadIndex ->
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-            spreadPages.getOrNull(spreadIndex)?.forEach { page ->
-                val range = chapterRanges.firstOrNull { page.index in it.startIndex until it.endIndexExclusive }
-                ZoomableMangaPage(
-                    page = page,
-                    imageFilter = imageFilter,
-                    fitMode = fitMode,
-                    doubleTapZoomEnabled = doubleTapZoomEnabled,
-                    onTap = onTap,
-                    onLongPress = onLongPress,
-                    displayNumber = if (range != null) page.index - range.startIndex + 1 else page.index + 1,
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
-            }
-            if ((spreadPages.getOrNull(spreadIndex)?.size ?: 0) == 1) {
-                Box(Modifier.weight(1f).fillMaxHeight())
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        HorizontalPager(
+            state = pagerState,
+            reverseLayout = rtl,
+            modifier = Modifier.fillMaxSize()
+        ) { spreadIndex ->
+            // RTL: first page of the spread sits on the right.
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            ) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    spreadPages.getOrNull(spreadIndex)?.forEach { page ->
+                        val range = chapterRanges.firstOrNull { page.index in it.startIndex until it.endIndexExclusive }
+                        ZoomableMangaPage(
+                            page = page,
+                            imageFilter = imageFilter,
+                            fitMode = fitMode,
+                            doubleTapZoomEnabled = doubleTapZoomEnabled,
+                            onTap = onTap,
+                            onLongPress = onLongPress,
+                            displayNumber = if (range != null) page.index - range.startIndex + 1 else page.index + 1,
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        )
+                    }
+                    if ((spreadPages.getOrNull(spreadIndex)?.size ?: 0) == 1) {
+                        Box(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
             }
         }
     }
@@ -1096,28 +1189,27 @@ private fun HorizontalReader(
     chapterRanges: List<ReaderChapterRange> = emptyList(),
     doubleTapZoomEnabled: Boolean = true
 ) {
-    val orderedPages = if (rtl) pages.reversed() else pages
-    fun pagerIndexForGlobal(global: Int): Int =
-        if (rtl && orderedPages.isNotEmpty()) {
-            (orderedPages.size - 1 - global).coerceIn(0, maxOf(0, orderedPages.size - 1))
-        } else {
-            global.coerceIn(0, maxOf(0, orderedPages.size - 1))
-        }
-    val adjustedInitial = pagerIndexForGlobal(initialPage)
-    val pagerState = rememberPagerState(initialPage = adjustedInitial) { orderedPages.size }
+    // UI-01+UI-07: pages stay in reading order; RTL is expressed by the
+    // pager's reverseLayout inside an LTR-forced container (see below), so
+    // appends never shift indices and no snap-back effect is needed.
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, maxOf(0, pages.size - 1))
+    ) { pages.size }
 
-    LaunchedEffect(pagerState.currentPage, pages.size) {
-        if (orderedPages.isEmpty()) return@LaunchedEffect
-        val realIndex = if (rtl) orderedPages.size - 1 - pagerState.currentPage else pagerState.currentPage
-        onPageChanged(realIndex.coerceIn(0, maxOf(0, pages.size - 1)))
+    // Report only settled pager movement — never pages.size, which races
+    // the pager while a continuous-scroll append is in flight.
+    LaunchedEffect(pagerState.settledPage) {
+        if (pages.isNotEmpty()) {
+            onPageChanged(pagerState.settledPage.coerceIn(0, pages.size - 1))
+        }
     }
 
     // External page changes (volume keys, side taps, bottom slider) must move
     // the pager — previously onPageChanged only updated state, leaving the
     // visible page behind so volume appeared broken. Far jumps snap instantly.
     LaunchedEffect(currentPage) {
-        if (orderedPages.isEmpty()) return@LaunchedEffect
-        val target = pagerIndexForGlobal(currentPage.coerceIn(0, maxOf(0, pages.size - 1)))
+        if (pages.isEmpty()) return@LaunchedEffect
+        val target = currentPage.coerceIn(0, pages.size - 1)
         if (target != pagerState.currentPage) {
             suspendRunCatching {
                 if (kotlin.math.abs(target - pagerState.currentPage) > 2) pagerState.scrollToPage(target)
@@ -1126,33 +1218,25 @@ private fun HorizontalReader(
         }
     }
 
-    // List growth (continuous-scroll append) shifts every index when the data
-    // is reversed for RTL — snap back onto the same global page instantly
-    // (see DualPageReader). LTR appends are a no-op (target == current).
-    LaunchedEffect(pages.size) {
-        if (orderedPages.isEmpty()) return@LaunchedEffect
-        val target = pagerIndexForGlobal(currentPage.coerceIn(0, maxOf(0, pages.size - 1)))
-        if (target != pagerState.currentPage) {
-            suspendRunCatching { pagerState.scrollToPage(target) }
-        }
-    }
-
-    HorizontalPager(
-        state = pagerState,
-        modifier = Modifier.fillMaxSize()
-    ) { pageIndex ->
-        val page = orderedPages[pageIndex]
-        val range = chapterRanges.firstOrNull { page.index in it.startIndex until it.endIndexExclusive }
-        ZoomableMangaPage(
-            page = page,
-            imageFilter = imageFilter,
-            fitMode = fitMode,
-            doubleTapZoomEnabled = doubleTapZoomEnabled,
-            onTap = onTap,
-            onLongPress = onLongPress,
-            displayNumber = if (range != null) page.index - range.startIndex + 1 else page.index + 1,
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        HorizontalPager(
+            state = pagerState,
+            reverseLayout = rtl,
             modifier = Modifier.fillMaxSize()
-        )
+        ) { pageIndex ->
+            val page = pages[pageIndex]
+            val range = chapterRanges.firstOrNull { page.index in it.startIndex until it.endIndexExclusive }
+            ZoomableMangaPage(
+                page = page,
+                imageFilter = imageFilter,
+                fitMode = fitMode,
+                doubleTapZoomEnabled = doubleTapZoomEnabled,
+                onTap = onTap,
+                onLongPress = onLongPress,
+                displayNumber = if (range != null) page.index - range.startIndex + 1 else page.index + 1,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
@@ -1199,6 +1283,12 @@ private fun MangaPageImage(
     var isLoading by remember(pageUrl) { mutableStateOf(aspect == null) }
     var isError by remember(pageUrl) { mutableStateOf(false) }
     var retryCount by remember(pageUrl) { mutableIntStateOf(0) }
+    // UI-16: the filter matrices are constants per enum entry — cache the
+    // built ColorFilter instead of allocating one per page composition.
+    val cachedColorFilter = remember(imageFilter) { imageFilter.toColorFilter() }
+    // UI-19: capture the nullable aspect once so the modifier chain below
+    // smart-casts a local instead of asserting `aspect!!` on delegated state.
+    val knownAspect = aspect
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         key(retryCount) {
@@ -1224,8 +1314,9 @@ private fun MangaPageImage(
                 // FillHeight/None must not force a width-ratio box (pager pages
                 // are already bounded by their fillMaxSize parent).
                 modifier = Modifier.fillMaxWidth()
-                    .then(if (fitMode == ReaderFitMode.FIT_WIDTH && aspect != null) Modifier.aspectRatio(aspect!!) else Modifier),
-                colorFilter = imageFilter.toColorFilter(),
+                    .then(if (fitMode == ReaderFitMode.FIT_WIDTH && knownAspect != null) Modifier.aspectRatio(knownAspect) else Modifier)
+                    .then(if (knownAspect == null && isLoading) Modifier.heightIn(min = 240.dp) else Modifier),
+                colorFilter = cachedColorFilter,
                 onLoading = { isLoading = true; isError = false },
                 onSuccess = { result ->
                     isLoading = false; isError = false
@@ -1284,8 +1375,6 @@ private fun ReaderTopBar(
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit
 ) {
-    var showModeMenu by remember { mutableStateOf(false) }
-
     Box(
         Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
@@ -1299,16 +1388,18 @@ private fun ReaderTopBar(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
             }
-            androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // UI-11: only the numeric counter is forced LTR; the Arabic
+                // chapter label and live-count inherit the ambient direction.
+                androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Text(stringResource(R.string.reader_page_counter, "$currentPage", "$totalPages"),
                         style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                    chapterLabel?.let {
-                        Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
-                    }
-                    if (showLiveReaders) {
-                        Text(stringResource(R.string.reader_live_count, liveReaders), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
-                    }
+                }
+                chapterLabel?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
+                }
+                if (showLiveReaders) {
+                    Text(stringResource(R.string.reader_live_count, liveReaders), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1481,7 +1572,7 @@ private fun ReaderSettingsSheet(
             }
             Spacer(Modifier.height(12.dp))
             Slider(value = state.brightness, onValueChange = onBrightnessChange, valueRange = 0.05f..1f)
-            Text("${(state.brightness * 100).toInt()}%", color = MangaColors.Muted)
+            Text(stringResource(R.string.reader_brightness_percent, (state.brightness * 100).toInt()), color = MangaColors.Muted)
             Spacer(Modifier.height(12.dp))
             Slider(
                 value = state.pageSpacing.toFloat(),
@@ -1489,7 +1580,7 @@ private fun ReaderSettingsSheet(
                 valueRange = 0f..30f,
                 steps = 6
             )
-            Text("${state.pageSpacing}dp", color = MangaColors.Muted)
+            Text(stringResource(R.string.reader_page_spacing_dp, state.pageSpacing), color = MangaColors.Muted)
         }
 
         // Reading Options
@@ -1508,7 +1599,7 @@ private fun ReaderSettingsSheet(
         }
 
         // Gestures
-        SectionHeader(stringResource(R.string.actions), "gestures", expandedSection, { expandedSection = it }) {
+        SectionHeader(stringResource(R.string.reader_gestures), "gestures", expandedSection, { expandedSection = it }) {
             SwitchRow(stringResource(R.string.str_287), state.volumeButtonPageTurn, onVolumeButtonChange)
             SwitchRow(stringResource(R.string.double_tap_zoom), state.doubleTapZoom, onDoubleTapZoomChange)
             SwitchRow(stringResource(R.string.haptic_feedback), state.hapticsEnabled, onHapticsChange)
@@ -1586,7 +1677,7 @@ private fun ActionButton(
             contentColor = tint
         )
     ) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(4.dp))
         Text(label, style = MaterialTheme.typography.labelSmall)
     }
@@ -1609,7 +1700,7 @@ private fun SectionHeader(
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(
-                Modifier.fillMaxWidth().clickable { onToggle(if (isExpanded) "" else sectionKey) },
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onToggle(if (isExpanded) "" else sectionKey) },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1661,43 +1752,54 @@ private fun ReaderCommentsSheet(
     onOpenCommunity: () -> Unit
 ) {
     val expandedSpoilers = remember { mutableStateListOf<String>() }
-    // Sheet content must scroll: 20 comments overflowed the sheet with no way
-    // to reach the composer below them.
+    // UI-06: the header stays put and only the comment list scrolls; the
+    // composer is pinned below the list (lifted above the IME) instead of
+    // scrolling away under 20 comments or hiding behind the keyboard.
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.str_230), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             TextButton(onClick = onOpenCommunity) { Text(stringResource(R.string.str_327)) }
         }
-        if (comments.isEmpty()) {
-            Text(stringResource(R.string.str_363), color = MangaColors.Muted)
-        } else {
-            comments.takeLast(20).forEach { comment ->
-                Card(colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer), shape = RoundedCornerShape(14.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(comment.authorName, color = MangaColors.OnSurface, fontWeight = FontWeight.SemiBold)
-                        if (comment.spoiler && collapseSpoilersByDefault && comment.id !in expandedSpoilers) {
-                            TextButton(onClick = { expandedSpoilers.add(comment.id) }) { Text(stringResource(R.string.community_show_spoiler)) }
-                        } else {
-                            Text(comment.text, color = MangaColors.OnSurfaceVariant)
+        Column(
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (comments.isEmpty()) {
+                Text(stringResource(R.string.str_363), color = MangaColors.Muted)
+            } else {
+                comments.takeLast(20).forEach { comment ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(comment.authorName, color = MangaColors.OnSurface, fontWeight = FontWeight.SemiBold)
+                            if (comment.spoiler && collapseSpoilersByDefault && comment.id !in expandedSpoilers) {
+                                TextButton(onClick = { expandedSpoilers.add(comment.id) }) { Text(stringResource(R.string.community_show_spoiler)) }
+                            } else {
+                                Text(comment.text, color = MangaColors.OnSurfaceVariant)
+                            }
                         }
                     }
                 }
             }
         }
         if (isSignedIn) {
-            OutlinedTextField(value = commentText, onValueChange = onCommentTextChange, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.add_comment)) })
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = spoiler, onCheckedChange = onSpoilerChange)
-                    Text(stringResource(R.string.community_spoiler))
+            Column(
+                Modifier.fillMaxWidth().imePadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(value = commentText, onValueChange = onCommentTextChange, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.add_comment)) })
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = spoiler, onCheckedChange = onSpoilerChange)
+                        Text(stringResource(R.string.community_spoiler))
+                    }
+                    Button(onClick = onSend, enabled = commentText.isNotBlank()) { Text(stringResource(R.string.community_send)) }
                 }
-                Button(onClick = onSend, enabled = commentText.isNotBlank()) { Text(stringResource(R.string.community_send)) }
-            }
-            errorMessage?.let { msg ->
-                Text(msg, color = MangaColors.Error, style = MaterialTheme.typography.bodySmall)
+                errorMessage?.let { msg ->
+                    Text(msg, color = MangaColors.Error, style = MaterialTheme.typography.bodySmall)
+                }
             }
         } else {
             // Guests: composer hidden — Firestore rules would reject the write anyway.
@@ -1786,11 +1888,11 @@ private fun ReaderBottomBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (showPageNumber) {
+                    // UI-09: labels inherit the ambient direction so page 1
+                    // sits at the same end as the slider thumb in RTL.
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
-                        androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text("${currentPage + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                            Text("$totalPages", style = MaterialTheme.typography.labelSmall, color = Color(0x88FFFFFF))
-                        }
+                        Text("${currentPage + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        Text("$totalPages", style = MaterialTheme.typography.labelSmall, color = Color(0x88FFFFFF))
                     }
                 } else {
                     Spacer(Modifier.weight(1f))
