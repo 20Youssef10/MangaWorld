@@ -624,30 +624,38 @@ internal abstract class CommunityWriteHelpers(
      * Admin SDK, which a repackaged APK cannot skip (H-review). The former
      * client-side Layer-1 check read the same parameter locally — redundant
      * with the server gate and trivially bypassed — so it was removed; the
-     * server remains the single source of truth. Server check is fail-open
-     * so an outage can't silence the whole community; post-hoc
-     * moderationReports remain the backstop.
+     * server remains the single source of truth.
+     *
+     * Fail-open is scoped to TRANSPORT failure only (audit-25 bundle
+     * Item 1): no token, non-2xx, network exception or unparseable body
+     * never blocks posting, so an outage can't silence the community.
+     * An explicit server verdict `allowed=false` DOES block — the require
+     * below sits OUTSIDE the fail-open catch (previously it was inside the
+     * try, so its IllegalArgumentException was swallowed by
+     * `catch (Exception)` and banned content posted). Callers invoke this
+     * before any write, outside their own try blocks, so the exception
+     * propagates exactly like the other require() guards (empty content,
+     * author checks) to the existing blocked-result UI path.
+     * CancellationException always propagates.
      */
     protected suspend fun validateModeration(text: String) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            var blocked = false
             try {
                 val token = sessionManager.currentIdToken() ?: return@withContext
                 val body = org.json.JSONObject().apply { put("text", text) }
-                // ARCH-01: unified transport; fail-open interpretation
-                // preserved exactly (non-2xx / transport / parse failure
-                // never blocks posting — see catch below).
+                // ARCH-01: unified transport. Interpretation lives in the
+                // pure [moderationVerdictBlocks] seam so the fail-open vs
+                // blocked split is unit-testable without Android/Firebase.
                 val response = dashboardApiClient.postJson("/api/community/moderate", token, body.toString())
-                if (response.code in 200..299) {
-                    val json = org.json.JSONObject(response.body)
-                    require(json.optBoolean("allowed", true)) {
-                        context.getString(R.string.community_error_banned_content)
-                    }
-                }
-                // Non-2xx → fail-open (server outage must not block posting).
+                blocked = moderationVerdictBlocks(response.code, response.body)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
-                // Network/parse failure → fail-open, matching the endpoint's contract.
+                // Network/transport failure → fail-open (blocked stays false).
+            }
+            require(!blocked) {
+                context.getString(R.string.community_error_banned_content)
             }
         }
     }
@@ -661,3 +669,20 @@ internal abstract class CommunityWriteHelpers(
 
 /** Probe cap: quota math only needs to know "more than 10 in the window". */
 private const val REPORT_QUOTA_PROBE = 25L
+
+/**
+ * Moderation verdict interpretation (audit-25 bundle Item 1) — pure and
+ * JVM-testable (org.json is a real test dependency here). True ONLY for a
+ * 2xx response whose body explicitly parses to `allowed=false`. Every
+ * other shape fails open: non-2xx (server outage), missing `allowed`
+ * field (defaults true, the pre-existing endpoint contract), and
+ * unparseable bodies.
+ */
+internal fun moderationVerdictBlocks(code: Int, body: String): Boolean {
+    if (code !in 200..299) return false
+    return try {
+        !org.json.JSONObject(body).optBoolean("allowed", true)
+    } catch (_: Exception) {
+        false
+    }
+}

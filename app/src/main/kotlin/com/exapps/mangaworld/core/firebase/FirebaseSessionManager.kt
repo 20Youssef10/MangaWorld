@@ -2,6 +2,7 @@ package com.exapps.mangaworld.core.firebase
 
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import android.content.Context
+import android.util.Log
 import com.exapps.mangaworld.R
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -24,7 +25,14 @@ import javax.inject.Singleton
 
 @Singleton
 class FirebaseSessionManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    // ACC-10 (audit-25 bundle Item 2): the ONE first-party dashboard
+    // transport (ARCH-01 seam — @FirstPartyClient-derived, no host gate),
+    // used only for the post-sign-in anonymous-cleanup call. Injected
+    // rather than a raw @FirstPartyClient OkHttpClient so timeouts,
+    // no-redirect/no-retry and cancellation handling stay single-sourced
+    // in DashboardApiClient instead of duplicated here.
+    private val dashboardApiClient: DashboardApiClient
 ) {
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 
@@ -42,7 +50,8 @@ class FirebaseSessionManager @Inject constructor(
      *
      * Firebase preserves an anonymous UID after a successful credential link. If linking collides
      * with an existing account, the fallback signs into that account and cannot merge guest-owned
-     * Firestore data client-side because the active UID changes.
+     * Firestore data client-side because the active UID changes; the abandoned anonymous account
+     * is purged server-side after the fallback sign-in succeeds (ACC-10 bundle, see linkOrSignIn).
      *
      * Returns null only when Firebase cannot create an anonymous session.
      */
@@ -230,18 +239,43 @@ class FirebaseSessionManager @Inject constructor(
         if (!collision.allowsSignInFallback()) {
             throw AccountMergeRequiredException(collision)
         }
-        // ACC-10: the anonymous-subtree wipe runs ONLY here — inside the
-        // proven-collision catch, after Firebase itself has validated that
-        // this credential belongs to an existing account
-        // (allowsSignInFallback), and immediately before the retry sign-in.
-        // A non-collision link failure (network, etc.) propagates out of the
-        // try above with NO wipe, leaving the guest subtree intact. The
-        // residual window — the retry sign-in failing non-collisionally
-        // after this proven-collision wipe — is structurally unavoidable
-        // client-side: the anon session is the only credential allowed to
-        // delete the anon tree, and it is gone the moment the retry succeeds.
-        suspendRunCatching { wipeAnonymousData(user.uid) }
-        signInAfterLinkCollision(user, credential, collision)
+        // ACC-10 (audit-25 bundle Item 2): the retry sign-in runs FIRST.
+        // The pre-bundle flow wiped the anonymous subtree here — inside
+        // the proven-collision catch, before the retry — which left a
+        // residual window: a non-collision retry failure AFTER the wipe
+        // destroyed the guest's cloud data for a sign-in that never
+        // landed (and the anon session was usually still alive to delete
+        // it, so the loss was pure downside). Now: nothing is deleted
+        // until the retry has SUCCEEDED; only then is the abandoned anon
+        // account purged server-side via POST /api/users/anon-cleanup
+        // with the NEW session's token (the client can no longer delete
+        // the anon tree post-sign-in anyway — the rules scope it to the
+        // anon owner, whose session is gone). A retry failure propagates
+        // with the guest subtree fully intact.
+        val anonUid = user.uid
+        val signedInUid = signInAfterLinkCollision(user, credential, collision)
+        cleanupAnonymousAccount(anonUid)
+        return signedInUid
+    }
+
+    /**
+     * Best-effort server-side purge of the abandoned anonymous account
+     * after a successful collision-fallback sign-in (ACC-10 bundle).
+     * The sign-in has already succeeded, so NO failure here may fail it:
+     * transport/HTTP failures are logged with a static message only (no
+     * uid, token or error detail) and swallowed. CancellationException
+     * propagates via suspendRunCatching, per the module-wide rule.
+     */
+    private suspend fun cleanupAnonymousAccount(anonUid: String) {
+        val cleaned = suspendRunCatching {
+            val token = currentIdToken() ?: return@suspendRunCatching false
+            val body = org.json.JSONObject().put("anonUid", anonUid).toString()
+            val response = dashboardApiClient.postJson("/api/users/anon-cleanup", token, body)
+            response.code in 200..299
+        }
+        if (cleaned.getOrNull() != true) {
+            Log.w(TAG, "Anonymous-account cleanup failed (best-effort; sign-in unaffected)")
+        }
     }
 
     private suspend fun linkedUserId(
@@ -258,12 +292,11 @@ class FirebaseSessionManager @Inject constructor(
     ): String? {
         // A-20: the fallback abandons the anonymous UID — its cloud subtree
         // would orphan forever (unreachable under the new UID, flooding admin
-        // lists). The wipe itself happens in linkOrSignIn's collision catch
-        // (ACC-10, see there): while still authenticated as anon, after the
-        // collision proved the credential, before this retry sign-in. The
-        // anon Auth row itself is deliberately KEPT: deleting it first would
-        // sign out the device, turning a sign-in failure into a signed-out
-        // trap. Local Room data stays on device and migrates via the next push.
+        // lists). The purge runs AFTER this retry succeeds, server-side via
+        // POST /api/users/anon-cleanup (ACC-10 bundle Item 2, see
+        // linkOrSignIn): deleting anything anon-owned before the retry
+        // could destroy guest data for a sign-in that then fails. Local
+        // Room data stays on device and migrates via the next push.
         return try {
             auth.signInWithCredential(credential).await().user?.uid
         } catch (retryCollision: FirebaseAuthUserCollisionException) {
@@ -271,52 +304,6 @@ class FirebaseSessionManager @Inject constructor(
                 it.addSuppressed(initialCollision)
             }
         }
-    }
-
-    /**
-     * Best-effort wipe of an abandoned anonymous uid's cloud subtree.
-     * Every collection is individually guarded — one failure can't abort
-     * the fallback sign-in this runs inside of.
-     */
-    private suspend fun wipeAnonymousData(anonUid: String) {
-        val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-        val userRef = db.collection("users").document(anonUid)
-        for (subcol in ANON_WIPE_SUBCOLLECTIONS) {
-            suspendRunCatching {
-                repeat(ANON_WIPE_MAX_PAGES) {
-                    val snap = userRef.collection(subcol).limit(ANON_WIPE_PAGE_SIZE).get().await()
-                    if (snap.isEmpty) return@suspendRunCatching
-                    snap.documents.forEach { doc ->
-                        // lists/{id}/items is NESTED and anonymous sessions
-                        // CAN create it (list writes go through
-                        // ensureFirebaseSession with no named-uid gate, and
-                        // the rules admit the anon owner), so empty each
-                        // list's items before deleting the list doc — doc
-                        // deletes never cascade. Same paging caps and
-                        // per-doc guards as the outer loop.
-                        if (subcol == "lists") {
-                            suspendRunCatching {
-                                repeat(ANON_WIPE_MAX_PAGES) {
-                                    val itemsSnap = doc.reference.collection("items")
-                                        .limit(ANON_WIPE_PAGE_SIZE).get().await()
-                                    if (itemsSnap.isEmpty) return@suspendRunCatching
-                                    itemsSnap.documents.forEach {
-                                        suspendRunCatching { it.reference.delete().await() }
-                                    }
-                                    if (itemsSnap.size() < ANON_WIPE_PAGE_SIZE) return@suspendRunCatching
-                                }
-                            }
-                        }
-                        suspendRunCatching { doc.reference.delete().await() }
-                    }
-                    if (snap.size() < ANON_WIPE_PAGE_SIZE) return@suspendRunCatching
-                }
-            }
-        }
-        suspendRunCatching { userRef.delete().await() }
-        // Anonymous sessions can't author community content (rules reject),
-        // but an older flow may have left a profile doc behind.
-        suspendRunCatching { db.collection("publicProfiles").document(anonUid).delete().await() }
     }
 }
 
@@ -375,20 +362,4 @@ private const val ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL =
 private const val ERROR_CREDENTIAL_ALREADY_IN_USE = "ERROR_CREDENTIAL_ALREADY_IN_USE"
 private const val ERROR_EMAIL_ALREADY_IN_USE = "ERROR_EMAIL_ALREADY_IN_USE"
 
-// A-20 fallback-wipe scope (anonymous cloud subtree only — named-user data
-// is never touched here). Deliberately NOT the account-deletion list:
-// readMarks are named-only (FirebaseSyncManager.namedUid() gate + the
-// rules' anonymous-provider deny), and achievements/achievementEvents/
-// achievementMetrics are server-owned (Admin events route rejects
-// anonymous users; client writes denied) — an anonymous uid can create
-// none of them, so they stay out. lists/{id}/items IS anon-creatable and
-// is purged nested in wipeAnonymousData. `internal` so the unit test can
-// pin this exact scope — wipeAnonymousData itself has no JVM test seam
-// (static FirebaseFirestore/FirebaseAuth singletons).
-internal val ANON_WIPE_SUBCOLLECTIONS = listOf(
-    "favorites", "readingHistory", "readerAnnotations", "devices",
-    "lists", "notifications", "loginLogs", "sessions",
-    "preferences", "syncTombstones"
-)
-private const val ANON_WIPE_PAGE_SIZE = 200L
-private const val ANON_WIPE_MAX_PAGES = 25
+private const val TAG = "FirebaseSessionManager"

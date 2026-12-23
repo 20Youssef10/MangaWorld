@@ -304,6 +304,17 @@ export function seedMetricsFromStats(stats: UserReadingStats, nowMs: number): Ac
 }
 
 /**
+ * SEC-05 Phase 2 per-entry evidence sanity bound (audit-25 bundle
+ * Item 3): one chapter's evidence contribution is clamped to this many
+ * pages. Real chapters are far below it (a long chapter runs to a few
+ * hundred pages at most), so 2000 is a generous 4–10× headroom that
+ * leaves sane data byte-identical while stopping a single forged entry
+ * (`currentPage: 999999`) from saturating the evidence total — and with
+ * it the clamp ceiling — in one write.
+ */
+export const MAX_EVIDENCE_PAGES_PER_CHAPTER = 2000;
+
+/**
  * Load one user's reading-position entries from their preferences
  * subcollection (bounded) and recompute their stats for seeding. Returns
  * null when the user has no synced positions (seed from zero instead).
@@ -319,10 +330,21 @@ export async function loadSeedMetrics(db: Firestore, uid: string, nowMs: number)
       for (const value of Object.values(data)) {
         const entry = toPositionEntry(value);
         if (!entry) continue;
-        const key = `${entry.mangaId}_${entry.chapterNumber}`;
+        // Item 3 sanity: toPositionEntry already drops non-string
+        // mangaId / non-finite chapterNumber shapes; re-guard here so the
+        // evidence derivation never sums an unshape-checked entry, and
+        // clamp the page contribution (negative/non-finite dropped by
+        // the finite+floor handling below — sane data is unchanged).
+        if (typeof entry.mangaId !== "string" || !entry.mangaId) continue;
+        if (!Number.isFinite(entry.chapterNumber) || !Number.isFinite(entry.currentPage)) continue;
+        const saneEntry = {
+          ...entry,
+          currentPage: Math.min(Math.max(entry.currentPage, 0), MAX_EVIDENCE_PAGES_PER_CHAPTER),
+        };
+        const key = `${saneEntry.mangaId}_${saneEntry.chapterNumber}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        entries.push(entry);
+        entries.push(saneEntry);
       }
     }
     if (entries.length === 0) return { ...EMPTY_METRICS, updatedAt: nowMs };

@@ -240,6 +240,20 @@ describe("POST /api/achievements/events", () => {
     });
   });
 
+  // SEC-05 Phase 2 sanity (audit-25 bundle Item 3): a single forged
+  // position entry with an absurd currentPage must not saturate the
+  // evidence — per-chapter contribution clamps at 2000 pages, so the
+  // seeded floor is 2000 (not 999999) and sane totals are unchanged
+  // (covered by the seed/legit tests above).
+  it("clamps an absurd forged position entry's evidence contribution", async () => {
+    seedDefinition("bookworm", "TOTAL_PAGES", 100000);
+    seedPositions([999999]);
+
+    const body = await (await POST(req({ event: "PAGE_READ", count: 1, eventId: "evt-absurd-1" }))).json();
+    expect(body.metrics.totalPagesRead).toBe(2001);
+    expect(body.metrics.totalChaptersRead).toBe(1);
+  });
+
   it("credits a legit claim in full when the evidence covers it", async () => {
     seedDefinition("bookworm", "TOTAL_PAGES", 1000);
     seedPositions([100, 100]); // 200 evidence pages → ceiling 300
