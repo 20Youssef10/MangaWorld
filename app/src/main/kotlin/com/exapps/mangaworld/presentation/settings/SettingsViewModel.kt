@@ -113,8 +113,11 @@ class SettingsViewModel @Inject constructor(
         refreshCacheStats()
     }
 
-    fun exportBackup(uri: android.net.Uri) = viewModelScope.launch {
-        suspendRunCatching { localBackupManager.exportTo(uri) }
+    fun exportBackup(uri: android.net.Uri, createdByPicker: Boolean = false) = viewModelScope.launch {
+        // DB-06 (Slice A2): createdByPicker=true only for the CreateDocument
+        // result path (SettingsScreen), where SIZE-unknown is a fresh
+        // placeholder this call provably created empty.
+        suspendRunCatching { localBackupManager.exportTo(uri, createdByPicker) }
             .onSuccess { written ->
                 _backupMessage.value = context.getString(if (written) R.string.str_240 else R.string.str_336)
             }

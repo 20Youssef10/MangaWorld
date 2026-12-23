@@ -5,6 +5,7 @@ import android.os.StatFs
 import com.exapps.mangaworld.core.data.readCappedBackupText
 import com.exapps.mangaworld.core.data.resolveCookieForUrl
 import com.exapps.mangaworld.core.source.plugins.HostNotAllowedException
+import com.exapps.mangaworld.core.util.encodeForHeader
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -16,7 +17,6 @@ import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,10 +60,7 @@ class ChapterDownloadEngine @Inject constructor(
      * JVM tests can pin the floor without a device; Hilt construction is
      * unaffected (no extra constructor binding).
      */
-    internal var availableBytesProvider: (File) -> Long = { file ->
-        runCatching { StatFs(file.absolutePath).availableBytes }
-            .getOrElse { file.usableSpace }
-    }
+    internal var availableBytesProvider: (File) -> Long = { file -> availableBytesOnVolume(file) }
 
     /**
      * NET-06 seam: header-bounds validity (width/height > 0 via a
@@ -410,24 +407,16 @@ class ChapterDownloadEngine @Inject constructor(
         private val PAGE_FILE_REGEX = Regex("""\d+\.(jpg|png|webp)""")
 
         /** H-2: stable fingerprint of the expected page list (index order matters). */
-        internal fun expectedPagesHash(pages: List<String>): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(pages.joinToString("\n").toByteArray(Charsets.UTF_8))
-            return digest.joinToString("") { "%02x".format(it) }
-        }
+        internal fun expectedPagesHash(pages: List<String>): String =
+            com.exapps.mangaworld.core.util.sha256Hex(
+                pages.joinToString("\n").toByteArray(Charsets.UTF_8)
+            )
     }
 }
 
-/**
- * Identical to the surviving copy in `StellarFlavourKeyFetcher` (the deleted
- * `BaseScraperImpl` helper): percent-encodes non-ASCII so a URL is safe as a
- * Referer header. Falls back to the raw value when the URL cannot be parsed.
- */
-internal fun String.encodeForHeader(): String = runCatching {
-    val u = java.net.URL(this)
-    java.net.URI(u.protocol, u.userInfo, u.host, u.port, u.path, u.query, u.ref)
-        .toASCIIString()
-}.getOrDefault(this.filter { it != '\r' && it != '\n' })
+// OVER-07: String.encodeForHeader() is single-sourced in
+// core.util.HeaderEncoding (the CR/LF-stripping variant this file carried
+// is now canonical for every caller, incl. StellarFlavourKeyFetcher).
 
 /**
  * Round-3 F-M10-1: Cookie values (`name=value; name2=value2`) are not
@@ -459,6 +448,20 @@ internal fun String.encodeCookieForHeader(): String {
  */
 internal class InsufficientStorageException :
     IllegalStateException("insufficient_storage")
+
+/**
+ * NET-11 shared floor probe (Slice A2): available bytes on [file]'s volume —
+ * StatFs, falling back to [File.usableSpace] when StatFs is unavailable (the
+ * JVM stub in unit tests throws; an unmounted Android volume reports 0 from
+ * both, which fails safe into the floor checks). Callers must pass an
+ * EXISTING path on the target volume (StatFs/usableSpace need one; a
+ * not-yet-created file reports failure/0). Single source for the engine
+ * provider default, the cover-copy floor (DownloadQueueManager) and the
+ * import floor (via the DownloadQueueManager companion facade).
+ */
+internal fun availableBytesOnVolume(file: File): Long =
+    runCatching { StatFs(file.absolutePath).availableBytes }
+        .getOrElse { file.usableSpace }
 
 /** Result of one [ChapterDownloadEngine.downloadChapterPages] run. */
 data class ChapterDownloadOutcome(

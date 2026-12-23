@@ -349,9 +349,12 @@ class DownloadStorageTest {
         val root = temporaryDirectory()
         try {
             val store = File(root, "pending.txt")
-            DownloadStorage.recordPendingDeletes(
-                store, root,
-                listOf(DownloadStorage.PendingDeleteEntry(100L, "manga_a", "uA"))
+            // DB-07 (Slice A2): a durable record reports true.
+            assertTrue(
+                DownloadStorage.recordPendingDeletes(
+                    store, root,
+                    listOf(DownloadStorage.PendingDeleteEntry(100L, "manga_a", "uA"))
+                )
             )
             val read = DownloadStorage.readPendingDeletes(store, root)
             assertEquals(1, read.size)
@@ -362,6 +365,42 @@ class DownloadStorageTest {
             val legacy = DownloadStorage.readPendingDeletes(store, root)
             assertEquals(listOf("manga_b"), legacy.map { it.directoryName })
             assertEquals(null, legacy.single().ownerUid)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // DB-07 (Slice A2): recordPendingDeletes reports durable persistence —
+    // true only when the temp+rename write landed (or nothing was owed);
+    // false when the store cannot be written, with no direct-write fallback
+    // resurrecting a truncated store (the coordinator aborts its wipe on
+    // false — Slice A1 contract).
+    @Test
+    fun pendingDeleteRecordReportsDurabilityHonestly() {
+        val root = temporaryDirectory()
+        try {
+            val store = File(root, "pending.txt")
+            // Nothing valid to record: vacuously durable.
+            assertTrue(DownloadStorage.recordPendingDeletes(store, root, emptyList()))
+            assertTrue(
+                DownloadStorage.recordPendingDeletes(
+                    store, root,
+                    listOf(DownloadStorage.PendingDeleteEntry(100L, "manga_a", "uA"))
+                )
+            )
+            assertTrue(store.isFile)
+
+            // Store parent is a regular file: mkdirs/write/rename all fail.
+            val blocker = File(root, "blocker").apply { writeText("x") }
+            val badStore = File(blocker, "pending.txt")
+            assertTrue(
+                !DownloadStorage.recordPendingDeletes(
+                    badStore, root,
+                    listOf(DownloadStorage.PendingDeleteEntry(200L, "manga_b", "uA"))
+                )
+            )
+            // No truncated fallback file was created under the blocker.
+            assertTrue(!badStore.exists())
         } finally {
             root.deleteRecursively()
         }

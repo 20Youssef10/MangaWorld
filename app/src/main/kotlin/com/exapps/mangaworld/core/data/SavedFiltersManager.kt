@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.exapps.mangaworld.domain.model.SearchFilters
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.json.JSONObject
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,7 +56,9 @@ class SavedFiltersManager @Inject constructor(
     }
 
     fun save(name: String, filters: SearchFilters): SavedFilter {
-        val id = "filter_${System.currentTimeMillis()}"
+        // DB-14 (Slice A2): UUID ids — timestamp ids collided for two saves
+        // in the same millisecond, silently overwriting the first filter.
+        val id = newSavedFilterId()
         val obj = JSONObject().apply {
             put("name", name)
             put("query", filters.query)
@@ -82,7 +85,10 @@ class SavedFiltersManager @Inject constructor(
         }
     }
 
-    private companion object {
+    companion object {
         const val FILTER_PREFIX = "__pf_"
+
+        /** DB-14 pure seam: collision-free saved-filter id. */
+        internal fun newSavedFilterId(): String = "filter_${UUID.randomUUID()}"
     }
 }

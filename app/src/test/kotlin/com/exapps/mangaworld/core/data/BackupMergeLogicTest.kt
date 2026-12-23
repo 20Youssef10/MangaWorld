@@ -4,6 +4,7 @@ import com.exapps.mangaworld.domain.model.MangaCollection
 import io.mockk.mockk
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,6 +67,16 @@ class BackupMergeLogicTest {
         assertEquals("Fresh", merged.single().name)
     }
 
+    // DB-14 (Slice A2): restore merges honour the 500-collection cap
+    // (existing order kept first; the newest tail truncates).
+    @Test
+    fun mergeCollections_capsAtMaxCollections() {
+        val existing = (0 until 501).map { MangaCollection("c$it", "T$it") }
+        val merged = collections.mergeCollections(existing, emptyList())
+        assertEquals(500, merged.size)
+        assertEquals("c0", merged.first().id)
+    }
+
     // ─── BK-1 bookmarks ───────────────────────────────────────────────────
 
     @Test
@@ -81,6 +92,24 @@ class BackupMergeLogicTest {
         val merged = bookmarks.mergeBookmarks(existing, incoming)
         assertEquals(listOf("b1", "b2", "b3"), merged.map { it.id })
         assertEquals("edited note", merged[0].note)
+    }
+
+    // DB-14 (Slice A2): restore merges honour the 5000-per-manga bookmark cap.
+    @Test
+    fun mergeBookmarks_capsAtMaxPerManga() {
+        val existing = (0 until 5001).map { Bookmark("b$it", "m1", "ch$it", 0) }
+        val merged = bookmarks.mergeBookmarks(existing, emptyList())
+        assertEquals(5000, merged.size)
+    }
+
+    // DB-14 (Slice A2): saved-filter ids are UUIDs — rapid successive saves
+    // can no longer collide (timestamp ids overwrote same-millisecond saves).
+    @Test
+    fun newSavedFilterId_isUniqueAndPrefixed() {
+        val first = SavedFiltersManager.newSavedFilterId()
+        val second = SavedFiltersManager.newSavedFilterId()
+        assertTrue(first.startsWith("filter_"))
+        assertFalse(first == second)
     }
 
     // ─── BK-2 enabledSources guard ────────────────────────────────────────

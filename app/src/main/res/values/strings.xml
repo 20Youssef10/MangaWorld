@@ -625,6 +625,11 @@
     <string name="download_error">خطأ في التحميل</string>
     <!-- NET-11: stable insufficient_storage token rendered distinctly. -->
     <string name="download_insufficient_storage">مساحة التخزين ممتلئة تقريباً — حرّر مساحة ثم حاول مجدداً</string>
+    <!-- DB-11 (Slice A2): detail served from the offline cache fallback. -->
+    <string name="detail_cached_fallback">بيانات مخزّنة مؤقتاً — آخر تحديث ناجح قبل %1$d يوم</string>
+    <!-- DB-14 (Slice A2): collection/bookmark caps (manager-enforced). -->
+    <string name="collections_limit_reached">وصلت إلى الحد الأقصى للمجموعات</string>
+    <string name="bookmarks_limit_reached">وصلت إلى الحد الأقصى للعلامات المرجعية لهذا العنوان</string>
     <!-- IMG-06: stable host_not_allowed token rendered distinctly. -->
     <string name="download_host_not_allowed">تعذّر التحميل لأن نطاق المصدر غير مسموح</string>
     <string name="local_manga_load_error">خطأ في تحميل المانجا المحلية</string>

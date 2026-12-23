@@ -6,7 +6,10 @@ import com.exapps.mangaworld.R
 import androidx.hilt.work.HiltWorker
 import androidx.work.*
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
+import com.exapps.mangaworld.core.data.local.dao.HomeCacheDao
+import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
 import com.exapps.mangaworld.core.data.local.dao.ReadChapterDao
+import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.domain.repository.MangaRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
@@ -27,10 +30,25 @@ class AutoDownloadWorker @AssistedInject constructor(
     private val mangaRepository: MangaRepository,
     private val settingsRepository: SettingsRepository,
     private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
-    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore,
+    // DB-01 (Slice A2): detail/home cache eviction piggyback (see doWork).
+    private val mangaCacheDao: MangaCacheDao,
+    private val homeCacheDao: HomeCacheDao
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        // DB-01 (Slice A2): piggyback the Room cache eviction on this
+        // existing periodic (6 h) lane — the same TTL + row-cap calls as
+        // ChapterCleanupWorker — at ENTRY, before the auto-download/wifi
+        // early returns below, so the caches bound even for users who never
+        // trigger a chapter cleanup. Best-effort: a GC failure must never
+        // fail (or skip) the sweep.
+        suspendRunCatching {
+            val cutoff = System.currentTimeMillis() - ChapterCleanupWorker.CACHE_TTL_MS
+            mangaCacheDao.evictOlderThan(cutoff)
+            mangaCacheDao.evictBeyondCap(ChapterCleanupWorker.CACHE_CAP)
+            homeCacheDao.evictOlderThan(cutoff)
+        }
         val settings = settingsRepository.getAppSettings().first()
         if (!settings.autoDownloadNewChapters) return Result.success()
         if (settings.downloadOnWifiOnly && isNetworkMetered()) return Result.success()
@@ -135,9 +153,7 @@ class AutoDownloadWorker @AssistedInject constructor(
      * unit tests; an unmounted Android volume reports 0 from both, which
      * fails safe into the reserve check). Mirrors the engine's provider.
      */
-    internal fun availableBytesOn(dir: java.io.File): Long =
-        runCatching { android.os.StatFs(dir.absolutePath).availableBytes }
-            .getOrElse { dir.usableSpace }
+    internal fun availableBytesOn(dir: java.io.File): Long = availableBytesOnVolume(dir)
 
     private fun isNetworkMetered(): Boolean =
         applicationContext.getSystemService(ConnectivityManager::class.java)

@@ -31,6 +31,20 @@ import javax.inject.Singleton
 internal fun cacheAgeDays(cachedAt: Long, nowMs: Long): Long =
     ((nowMs - cachedAt).coerceAtLeast(0L) / 86_400_000L)
 
+/**
+ * DB-11 (Slice A2) pure seam: when a detail load started with a cache row
+ * stamped [cachedAtBefore] and the row afterwards still carries that exact
+ * stamp ([cachedAtAfter]), the repository served its cache fallback (a
+ * fresh network success re-inserts the row with a new stamp) — return the
+ * fallback's age in whole days so the detail UI can surface staleness.
+ * Null when there was no row, the row was replaced, or it vanished.
+ * Consumed via DownloadQueueManager's facades (presentation census).
+ */
+internal fun cacheFallbackAgeDays(cachedAtBefore: Long?, cachedAtAfter: Long?, nowMs: Long): Long? {
+    if (cachedAtBefore == null || cachedAtBefore != cachedAtAfter) return null
+    return cacheAgeDays(cachedAtBefore, nowMs)
+}
+
 // ─── Chapter serialisation helpers ───────────────────────────────────────────
 
 private fun Chapter.toJson(): JSONObject = JSONObject().apply {
@@ -226,8 +240,9 @@ class MangaRepositoryImpl @Inject constructor(
                 // Failure already logged by withScraper("detail").
                 // Network failed — return cache if available, else re-throw.
                 // DB-11: serving the fallback logs its age so staleness is
-                // diagnosable from the field (no badge/TTL policy change —
-                // DB-01 eviction bounds the age; surfacing is the residual).
+                // diagnosable from the field. Slice A2 also surfaces it in
+                // the detail UI via cacheFallbackAgeDays (no TTL refusal —
+                // serving stale cache offline remains the policy).
                 if (cached != null && cachedEntity != null) {
                     android.util.Log.w(
                         "MangaRepo",

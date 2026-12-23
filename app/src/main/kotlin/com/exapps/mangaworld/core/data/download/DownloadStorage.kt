@@ -361,11 +361,11 @@ internal object DownloadStorage {
     // Reach within this file: [stampOwnerUid] only ENRICHES an existing,
     // parseable sidecar (temp+rename, every other field preserved); it
     // never creates one, so an unstamped legacy directory reads as unknown
-    // (null) and existing guards apply unchanged. The persist-path call
-    // sites that write the sidecar (`DownloadQueueManager` download path,
-    // the import flow) are outside this file's Wave-2A slice — they adopt
-    // [stampOwnerUid] when they next touch metadata; until then the read
-    // side is inert for unstamped directories by design.
+    // (null) and existing guards apply unchanged. Slice A2 wired the
+    // persist-path call sites: `DownloadQueueManager.writeMetadataJson`
+    // (download path) and the import metadata writer both stamp via
+    // `DownloadQueueManager.stampCurrentOwnerUid` after writing the sidecar,
+    // so newly written directories carry the downloading account.
 
     const val METADATA_FILE_NAME = "metadata.json"
     const val OWNER_UID_KEY = "ownerUid"
@@ -466,9 +466,16 @@ internal object DownloadStorage {
     /**
      * Merge [entries] into the store (deduplicated by directory name,
      * earliest capture wins). Entries that are not a single path segment
-     * canonically under [downloadsRoot] are dropped. Never throws: a
-     * failed write is logged count-only and the caller's delete attempts
-     * still proceed (the metadata-inference boot lane remains as cover).
+     * canonically under [downloadsRoot] are dropped. Never throws.
+     *
+     * DB-07 (Slice A2 contract): returns true only when the merged store was
+     * durably persisted (temp+rename landed); false when persistence failed
+     * (failure is still logged count-only, temp cleaned, previous store kept
+     * intact — never a direct-write fallback). An empty valid entry set is
+     * vacuously durable and returns true (nothing outstanding to persist).
+     * The account-switch coordinator (Slice A1) aborts its wipe when this
+     * returns false, so a lost first-ever write can no longer strand
+     * previous-account directories untracked.
      *
      * File format: one `<epochMillis>\t<directoryName>` line per entry,
      * plus an additive third `<ownerUid>` column (DB-07) when known —
@@ -477,11 +484,11 @@ internal object DownloadStorage {
      * characters stripped at sanitisation), so the tab separator cannot
      * appear inside a name minted by the coordinator.
      */
-    fun recordPendingDeletes(storeFile: File, downloadsRoot: File, entries: List<PendingDeleteEntry>) {
-        try {
-            if (storeFile.path.isBlank()) return
+    fun recordPendingDeletes(storeFile: File, downloadsRoot: File, entries: List<PendingDeleteEntry>): Boolean {
+        return try {
+            if (storeFile.path.isBlank()) return false
             val validNew = entries.filter { isValidPendingName(downloadsRoot, it.directoryName) }
-            if (validNew.isEmpty()) return
+            if (validNew.isEmpty()) return true
             val merged = (readPendingDeletes(storeFile, downloadsRoot) + validNew)
                 .groupBy { it.directoryName }
                 .values
@@ -490,6 +497,7 @@ internal object DownloadStorage {
             writePendingDeletes(storeFile, merged)
         } catch (t: Throwable) {
             logPendingStoreFailure("record", entries.size, t)
+            false
         }
     }
 
@@ -570,10 +578,14 @@ internal object DownloadStorage {
         }.getOrDefault(false)
     }
 
-    private fun writePendingDeletes(storeFile: File, entries: List<PendingDeleteEntry>) {
+    /**
+     * DB-07: true only when the store durably landed (temp+rename success,
+     * or an emptied store whose file is gone). Failure leaves the previous
+     * store intact, cleans the temp sibling, logs count-only, returns false.
+     */
+    private fun writePendingDeletes(storeFile: File, entries: List<PendingDeleteEntry>): Boolean {
         if (entries.isEmpty()) {
-            runCatching { storeFile.delete() }
-            return
+            return runCatching { storeFile.delete() }.getOrDefault(false) || !storeFile.exists()
         }
         // Temp sibling + rename: a crash mid-write keeps the previous
         // store intact instead of truncating the only copy.
@@ -597,6 +609,7 @@ internal object DownloadStorage {
             if (!written) runCatching { tmp.delete() }
         }
         if (!written) logPendingStoreFailure("write", entries.size, null)
+        return written
     }
 
     private fun logPendingStoreFailure(operation: String, count: Int, throwable: Throwable?) {

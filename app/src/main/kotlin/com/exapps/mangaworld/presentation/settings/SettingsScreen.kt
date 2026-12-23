@@ -53,7 +53,8 @@ fun SettingsScreen(
     var blacklistDialog by remember { mutableStateOf(false) }
     var blacklistText by remember(app.contentBlacklist) { mutableStateOf(app.contentBlacklist.joinToString("\n")) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let(viewModel::exportBackup)
+        // DB-06: this Uri came from this call's CreateDocument picker.
+        uri?.let { viewModel.exportBackup(it, createdByPicker = true) }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::importBackup)
