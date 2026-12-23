@@ -114,13 +114,13 @@ class ImagePrefetcherTest {
         assertTrue(gatesByUrl[urlA]!!.isCancelled)
         assertEquals(listOf(urlA, urlB), enqueuedUrls)
 
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
         assertEquals(1, prefetcher.trackedDisposableCount())
         assertEquals(1, prefetcher.trackedJobCount())
 
         // Completing the newest batch releases its tracking handles.
         gatesByUrl[urlB]!!.complete(result)
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
         assertEquals(0, prefetcher.trackedDisposableCount())
         assertEquals(0, prefetcher.trackedJobCount())
         assertFalse("a completed disposable is untracked, not disposed", disposablesByUrl[urlB]!!.disposed)
@@ -135,11 +135,11 @@ class ImagePrefetcherTest {
         val url = "https://img.example/only.png"
 
         assertTrue(prefetcher.prefetchPages(listOf(page(url))))
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
         assertEquals(1, prefetcher.trackedDisposableCount())
 
         gatesByUrl[url]!!.complete(result)
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
 
         assertEquals(0, prefetcher.trackedDisposableCount())
         assertEquals(0, prefetcher.trackedJobCount())
@@ -154,9 +154,9 @@ class ImagePrefetcherTest {
         val url = "https://img.example/cancel-me.png"
 
         assertTrue(prefetcher.prefetchPages(listOf(page(url))))
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
         prefetcher.cancelAll()
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
 
         assertTrue(disposablesByUrl[url]!!.disposed)
         assertEquals(0, prefetcher.trackedDisposableCount())
@@ -174,7 +174,7 @@ class ImagePrefetcherTest {
         // L-4: the metered gate refuses before registration -> false, so
         // a caller dedup guard must not mark the chapter as prefetched.
         assertFalse(prefetcher.prefetchPages(listOf(page("https://img.example/metered.png"))))
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
 
         verify(exactly = 0) { loader.enqueue(any()) }
         assertEquals(0, prefetcher.trackedDisposableCount())
@@ -190,13 +190,13 @@ class ImagePrefetcherTest {
         val urlA = "https://img.example/started-unmetered.png"
 
         assertTrue(prefetcher.prefetchPages(listOf(page(urlA))))
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
         assertEquals(1, prefetcher.trackedDisposableCount())
 
         prefetcher.isActiveNetworkMeteredProvider = { true }
         // L-4: the metered replacement queues nothing -> false.
         assertFalse(prefetcher.prefetchPages(listOf(page("https://img.example/never.png"))))
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
 
         // The in-flight batch must not keep spending metered data.
         assertTrue(disposablesByUrl[urlA]!!.disposed)
@@ -215,7 +215,7 @@ class ImagePrefetcherTest {
         // a dedup guard marking "prefetched" on this would be wrong.
         assertFalse(prefetcher.prefetchPages(emptyList()))
         assertFalse(prefetcher.prefetchPages(listOf(page("https://img.example/x.png")), count = 0))
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
 
         verify(exactly = 0) { loader.enqueue(any()) }
         assertEquals(0, prefetcher.trackedDisposableCount())
@@ -230,7 +230,7 @@ class ImagePrefetcherTest {
         val pages = (1..4).map { page("https://img.example/p$it.png") }
 
         assertTrue(prefetcher.prefetchPages(pages, count = 2))
-        dispatcher.advanceUntilIdle()
+        advanceUntilIdle()
 
         assertEquals(listOf(pages[0].url, pages[1].url), enqueuedUrls)
         scope.cancel()
