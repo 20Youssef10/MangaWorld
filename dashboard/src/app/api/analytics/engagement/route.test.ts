@@ -61,9 +61,10 @@ describe("GET /api/analytics/engagement", () => {
     const res = await GET(reqUrl("http://localhost/api/analytics/engagement?days=3"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    // FE-13: renamed series; dailyActive kept as a one-deploy alias.
+    // FE-13: renamed series; the one-deploy `dailyActive` alias was
+    // removed in audit-25 Slice B.
     expect(body.profileUpdatesPerDay).toHaveLength(3);
-    expect(body.dailyActive).toEqual(body.profileUpdatesPerDay);
+    expect(body.dailyActive).toBeUndefined();
     expect(body.topManga[0]).toEqual({ name: "Popular", reads: 5 });
     const pctSum = body.readingDistribution.reduce((s: number, d: { pct: number }) => s + d.pct, 0);
     expect(pctSum).toBe(100);

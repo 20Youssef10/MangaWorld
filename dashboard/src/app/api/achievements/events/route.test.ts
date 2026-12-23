@@ -82,6 +82,12 @@ describe("POST /api/achievements/events", () => {
     const firstAwardedAt = awarded?.awardedAt as number;
     expect(typeof firstAwardedAt).toBe("number");
 
+    // SEC-05 Phase 2: the second claim needs evidence headroom — the
+    // zero-evidence slack floor (100 pages) was consumed by the first
+    // claim, so sync positions (10 chapters × 20 pages = 200 evidence
+    // pages → ceiling 300) before claiming more.
+    seedPositions([20, 20, 20, 20, 20, 20, 20, 20, 20, 20]);
+
     // A later event must not re-award or move awardedAt (idempotent award).
     const res2 = await POST(req({ event: "PAGE_READ", count: 5, eventId: "evt-00000002" }));
     const body2 = await res2.json();
@@ -205,5 +211,66 @@ describe("POST /api/achievements/events", () => {
       event: "achievement_cap_hit",
       detail: { uid: "uid-1", event: "PAGE_READ", count: 100, dayOk: false },
     });
+  });
+
+  // SEC-05 Phase 2 (audit-25 Slice B): claims are clamped to cumulative
+  // server-observed evidence + slack (pages: max(100, evidence/2)).
+  // With zero evidence the first 100 pages ride the slack floor; a
+  // second inflated claim grants 0, moves no counter, and is audited.
+  it("clamps an inflated claim beyond evidence+slack and audits it", async () => {
+    seedDefinition("bookworm", "TOTAL_PAGES", 1000);
+
+    const first = await (await POST(req({ event: "PAGE_READ", count: 100, eventId: "evt-farm-001" }))).json();
+    expect(first.granted).toBe(100);
+    expect(first.metrics.totalPagesRead).toBe(100);
+
+    const second = await (await POST(req({ event: "PAGE_READ", count: 100, eventId: "evt-farm-002" }))).json();
+    expect(second.granted).toBe(0);
+    expect(second.metrics.totalPagesRead).toBe(100);
+    expect(metricsDoc()?.totalPagesRead).toBe(100);
+    // The fully-clamped claim is still dedupe-recorded (retry-safe).
+    expect(fake.read("users/uid-1/achievementEvents", "evt-farm-002")).toMatchObject({
+      event: "PAGE_READ", count: 100, granted: 0, evidencePages: 0,
+    });
+    const audit = fake.writesFor("adminSecurityLog");
+    expect(audit).toHaveLength(1);
+    expect(audit[0].data).toMatchObject({
+      event: "achievement_evidence_clamp",
+      detail: { uid: "uid-1", event: "PAGE_READ", claimed: 100, granted: 0, evidencePages: 0 },
+    });
+  });
+
+  it("credits a legit claim in full when the evidence covers it", async () => {
+    seedDefinition("bookworm", "TOTAL_PAGES", 1000);
+    seedPositions([100, 100]); // 200 evidence pages → ceiling 300
+
+    const body = await (await POST(req({ event: "PAGE_READ", count: 10, eventId: "evt-legit-01" }))).json();
+    // Seeded floor (200) + the credited claim (10); nothing clamped.
+    expect(body.granted).toBe(10);
+    expect(body.metrics.totalPagesRead).toBe(210);
+    expect(fake.writesFor("adminSecurityLog")).toHaveLength(0);
+  });
+
+  it("keeps a clamped claim's replay idempotent (no second credit, no second audit)", async () => {
+    seedDefinition("bookworm", "TOTAL_PAGES", 1000);
+    const payload = { event: "PAGE_READ", count: 100, eventId: "evt-replay-1" };
+    await POST(req(payload));
+    const replay = await (await POST(req(payload))).json();
+    expect(replay.duplicate).toBe(true);
+    expect(metricsDoc()?.totalPagesRead).toBe(100);
+    expect(fake.writesFor("adminSecurityLog")).toHaveLength(0);
+  });
+
+  it("clamps CHAPTER_READ at the zero-evidence chapter floor (10)", async () => {
+    seedDefinition("manga_master", "TOTAL_CHAPTERS", 100);
+    let lastBody;
+    for (let i = 1; i <= 11; i++) {
+      lastBody = await (await POST(req({
+        event: "CHAPTER_READ",
+        eventId: `evt-chap-${String(i).padStart(3, "0")}`,
+      }))).json();
+    }
+    expect(lastBody.granted).toBe(0);
+    expect(metricsDoc()?.totalChaptersRead).toBe(10);
   });
 });

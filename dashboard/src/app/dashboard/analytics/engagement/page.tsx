@@ -19,9 +19,9 @@ interface ReadingDistribution {
 }
 
 interface EngagementData {
-  // FE-13: profile updates per day (primary name); dailyActive is legacy.
+  // FE-13: profile updates per day — the honest field name only
+  // (the `dailyActive` alias was removed from the API in Slice B).
   profileUpdatesPerDay: DailyActive[];
-  dailyActive?: DailyActive[];
   topManga: TopManga[];
   readingDistribution: ReadingDistribution[];
 }
@@ -84,10 +84,10 @@ export default function EngagementPage() {
       {/* FE-13: profile updates per day (was mislabelled daily-active users) */}
       <div className="bg-[var(--card)] rounded-xl border border-[var(--border)] p-6">
         <h4 className="font-medium mb-4">تعديلات الملفات الشخصية يومياً</h4>
-        {(data.profileUpdatesPerDay ?? data.dailyActive ?? []).length > 0 ? (
+        {(data.profileUpdatesPerDay ?? []).length > 0 ? (
           <div className="flex items-end gap-2 h-48">
-            {(data.profileUpdatesPerDay ?? data.dailyActive ?? []).map((d, i) => {
-              const maxUsers = Math.max(...(data.profileUpdatesPerDay ?? data.dailyActive ?? []).map((x) => x.users), 1);
+            {(data.profileUpdatesPerDay ?? []).map((d, i) => {
+              const maxUsers = Math.max(...(data.profileUpdatesPerDay ?? []).map((x) => x.users), 1);
               const pct = Math.round((d.users / maxUsers) * 100);
               return (
                 <div key={`${d.date}-${i}`} className="flex-1 flex flex-col items-center gap-1">

@@ -151,6 +151,13 @@ export interface AchievementMetricsState {
   pagesTodayDay: string;
   lastActiveDay: string;
   updatedAt: number;
+  // SEC-05 Phase 2 (audit-25 Slice B): server-evidence totals observed at
+  // the last credited event — the consumed baseline the next claim is
+  // cross-checked against (see clampClaimToEvidence). Absent on legacy
+  // docs; parseMetrics derives 0 and the clamp's cumulative headroom
+  // (allowedTotal - lifetime total) still bounds such users correctly.
+  evidencePagesBaseline: number;
+  evidenceChaptersBaseline: number;
 }
 
 export const EMPTY_METRICS: AchievementMetricsState = {
@@ -163,6 +170,8 @@ export const EMPTY_METRICS: AchievementMetricsState = {
   pagesTodayDay: "",
   lastActiveDay: "",
   updatedAt: 0,
+  evidencePagesBaseline: 0,
+  evidenceChaptersBaseline: 0,
 };
 
 function num(value: unknown): number {
@@ -182,6 +191,8 @@ export function parseMetrics(data: Record<string, unknown> | undefined): Achieve
     pagesTodayDay: str(data.pagesTodayDay),
     lastActiveDay: str(data.lastActiveDay),
     updatedAt: num(data.updatedAt),
+    evidencePagesBaseline: num(data.evidencePagesBaseline),
+    evidenceChaptersBaseline: num(data.evidenceChaptersBaseline),
   };
 }
 
@@ -287,6 +298,8 @@ export function seedMetricsFromStats(stats: UserReadingStats, nowMs: number): Ac
     pagesTodayDay: todayPages > 0 ? isoDay(todayBucket * MS_PER_DAY) : "",
     lastActiveDay: stats.lastActivityAt > 0 ? isoDay(Math.floor(stats.lastActivityAt / MS_PER_DAY) * MS_PER_DAY) : "",
     updatedAt: nowMs,
+    evidencePagesBaseline: stats.pagesRead,
+    evidenceChaptersBaseline: stats.chaptersRead,
   };
 }
 
@@ -317,6 +330,91 @@ export async function loadSeedMetrics(db: Firestore, uid: string, nowMs: number)
   } catch {
     return { ...EMPTY_METRICS, updatedAt: nowMs };
   }
+}
+
+// ─── SEC-05 Phase 2 evidence clamp (audit-25 Slice B) ────────────────────────
+
+/**
+ * Server-observed reading evidence for one user, derived exactly the way
+ * first-event seeding derives it: Σ currentPage over distinct chapters in
+ * `reading_positions_*` (pages) and the distinct chapter-entry count
+ * (chapters). Named `loadSeedMetrics` reuse keeps ONE derivation; the
+ * Phase-2 caller runs it on EVERY event (one bounded preferences scan —
+ * the chunk count is small), not only at seeding.
+ */
+export interface EvidenceTotals {
+  pages: number;
+  chapters: number;
+}
+
+export async function loadEvidenceTotals(
+  db: Firestore,
+  uid: string,
+  nowMs: number,
+): Promise<EvidenceTotals> {
+  const seeded = await loadSeedMetrics(db, uid, nowMs);
+  return { pages: seeded.totalPagesRead, chapters: seeded.totalChaptersRead };
+}
+
+/**
+ * Slack above the evidence total, cumulative (never per-request):
+ *   pages    = max(100, ceil(evidencePages / 2))
+ *   chapters = max(10,  ceil(evidenceChapters / 2))
+ * Rationale: legit PAGE_READ counts every page VIEW (re-reads included)
+ * while evidence counts each chapter's max page reached ONCE, and synced
+ * positions can lag the events endpoint (batching, ordering). A 50%
+ * margin plus a fixed floor (100 pages / 10 chapters — the size of the
+ * `bookworm` / first-chapter awards) absorbs that lag and ordinary
+ * re-reading for synced users, while a zero-evidence account can never
+ * bank more than the floor no matter how many requests it sends: the
+ * allowance is against the LIFETIME total, so spamming does not renew it.
+ * Trade-off accepted: a heavy re-reader (views ≫ max-page sums) will be
+ * under-counted once claims pass evidence + slack — integrity over
+ * exactness for a cosmetic counter.
+ */
+export const EVIDENCE_PAGE_SLACK_FLOOR = 100;
+export const EVIDENCE_CHAPTER_SLACK_FLOOR = 10;
+
+export interface ClaimClamp {
+  /** Units of the claim that may be credited (0..claimed). */
+  granted: number;
+  /** Cumulative lifetime ceiling for this metric: evidence + slack. */
+  allowedTotal: number;
+  /** Evidence total the ceiling was derived from. */
+  evidenceTotal: number;
+  slack: number;
+}
+
+/**
+ * SEC-05 Phase 2: clamp a client-claimed delta to server-observed
+ * evidence. The metrics doc's lifetime total IS the consumed baseline
+ * (seed floor + everything granted so far; the stored
+ * evidence*Baseline fields record what the evidence total was at the
+ * last grant for audit), so:
+ *   headroom = max(0, evidence + slack - lifetimeTotal)
+ *   granted  = min(claimed, headroom)
+ * A pre-Phase-2 doc whose total already exceeds the ceiling simply gets
+ * headroom 0 until its evidence grows — no migration needed. Metrics
+ * with no evidence derivation (streaks/daily buckets are computed from
+ * credited events only, see the route) are not clamped directly; they
+ * can only move when a clamped-positive amount is credited.
+ */
+export function clampClaimToEvidence(
+  base: AchievementMetricsState,
+  event: "PAGE_READ" | "CHAPTER_READ",
+  claimed: number,
+  evidence: EvidenceTotals,
+): ClaimClamp {
+  if (event === "PAGE_READ") {
+    const slack = Math.max(EVIDENCE_PAGE_SLACK_FLOOR, Math.ceil(evidence.pages / 2));
+    const allowedTotal = evidence.pages + slack;
+    const headroom = Math.max(0, allowedTotal - base.totalPagesRead);
+    return { granted: Math.min(claimed, headroom), allowedTotal, evidenceTotal: evidence.pages, slack };
+  }
+  const slack = Math.max(EVIDENCE_CHAPTER_SLACK_FLOOR, Math.ceil(evidence.chapters / 2));
+  const allowedTotal = evidence.chapters + slack;
+  const headroom = Math.max(0, allowedTotal - base.totalChaptersRead);
+  return { granted: Math.min(claimed, headroom), allowedTotal, evidenceTotal: evidence.chapters, slack };
 }
 
 /** Read every stored definition (invalid docs skipped), order-sorted. */

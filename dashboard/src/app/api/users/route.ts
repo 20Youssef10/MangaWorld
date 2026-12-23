@@ -363,7 +363,8 @@ export async function DELETE(request: NextRequest) {
       const raw = profileSnap.data()?.username;
       if (typeof raw === "string" && raw) claimedUsername = raw;
     } catch {
-      /* best-effort */
+      /* best-effort capture — logged (FB-13 Slice B), never blocks the purge */
+      logPurgeStepFailure("publicProfiles username capture");
     }
 
     // FB-13: capture the email BEFORE deleting Auth — it is the doc id of
@@ -377,18 +378,30 @@ export async function DELETE(request: NextRequest) {
         capturedEmail = rawEmail.trim().toLowerCase();
       }
     } catch {
-      /* best-effort — a missing Auth row must not block the purge */
+      /* best-effort capture — a missing Auth row must not block the purge;
+         logged (FB-13 Slice B) so a real read failure is not silent */
+      logPurgeStepFailure("auth user capture");
     }
 
-    // Delete user from Auth
+    // Delete user from Auth.
+    // FB-13 residual note (audit-25 Slice B, accepted — order unchanged):
+    // Auth goes FIRST, after the username/email captures above, because
+    // those identifiers are unrecoverable afterwards. The Firestore
+    // sweeps below abort loudly on failure (500, no success audit), so a
+    // mid-purge failure never reports success even though Auth is already
+    // gone. The RTDB chat sweep and Cloudinary object destroys stay
+    // best-effort and bounded (see purgeRtdbChatMessages /
+    // purgeCloudinaryAssets) — documented accepted residuals, now logged.
     await getAdminAuth().deleteUser(uid);
 
     // Delete profile
-    await getAdminDb().collection("publicProfiles").doc(uid).delete().catch(() => {});
+    await getAdminDb().collection("publicProfiles").doc(uid).delete()
+      .catch(() => { logPurgeStepFailure("publicProfiles delete"); });
     // Legacy achievements doc (user_achievements/{uid}, frozen pre-cutover
     // history): root-keyed by uid like publicProfiles — purge if present
     // (a delete of an absent doc is a no-op).
-    await getAdminDb().collection("user_achievements").doc(uid).delete().catch(() => {});
+    await getAdminDb().collection("user_achievements").doc(uid).delete()
+      .catch(() => { logPurgeStepFailure("user_achievements delete"); });
 
     // Delete user subcollections — paginate to completion so residual PII
     // doesn't survive when a subcollection exceeds the first page.
@@ -469,7 +482,8 @@ export async function DELETE(request: NextRequest) {
     await purgeCloudinaryAssets(db, uid);
     // email_registry/{email} (captured above, before Auth deletion).
     if (capturedEmail) {
-      await db.collection("email_registry").doc(capturedEmail).delete().catch(() => {});
+      await db.collection("email_registry").doc(capturedEmail).delete()
+        .catch(() => { logPurgeStepFailure("email_registry delete"); });
     }
     // RTDB chat history (best-effort inside — may be unconfigured).
     await purgeRtdbChatMessages(uid);
@@ -477,8 +491,10 @@ export async function DELETE(request: NextRequest) {
     await removeDashboardRoleIndex(uid);
 
     // 2FA/OTP rows are keyed by uid outside users/ — remove them too.
-    await getAdminDb().collection("admin2fa").doc(uid).delete().catch(() => {});
-    await getAdminDb().collection("adminOtpAttempts").doc(uid).delete().catch(() => {});
+    await getAdminDb().collection("admin2fa").doc(uid).delete()
+      .catch(() => { logPurgeStepFailure("admin2fa delete"); });
+    await getAdminDb().collection("adminOtpAttempts").doc(uid).delete()
+      .catch(() => { logPurgeStepFailure("adminOtpAttempts delete"); });
     // Stale MFA grants for this uid must not stay replayable after delete.
     try {
       const grants = await getAdminDb()
@@ -492,7 +508,8 @@ export async function DELETE(request: NextRequest) {
         await batch.commit();
       }
     } catch {
-      /* best-effort */
+      /* best-effort sweep — logged (FB-13 Slice B), purge continues */
+      logPurgeStepFailure("adminMfaSessions purge");
     }
 
     // D-5: release the username claim iff owned by this uid.
@@ -501,8 +518,11 @@ export async function DELETE(request: NextRequest) {
       await releaseUsernameIfOwned(uid, claimedUsername);
     }
 
-    // Delete user doc
-    await getAdminDb().collection("users").doc(uid).delete().catch(() => {});
+    // Delete user doc (FB-13 Slice B: failure is logged count-only —
+    // step name only, no uid/error detail — instead of silent; the
+    // best-effort semantics are unchanged, the purge still succeeds).
+    await getAdminDb().collection("users").doc(uid).delete()
+      .catch(() => { logPurgeStepFailure("users root-doc delete"); });
 
     await logSecurityEvent(selfDelete ? "user_self_delete" : "admin_user_delete", { by: actorUid, target: uid });
 
@@ -518,6 +538,18 @@ export async function DELETE(request: NextRequest) {
 // collection larger than one page purges to completion (same discipline as
 // the users/{uid} subcollection loop above). `db` is typed loosely because
 // the Admin SDK surface used here is enumerated per helper.
+
+/**
+ * FB-13 residual logging (audit-25 Slice B): best-effort purge steps must
+ * not fail silently, but must never leak identifiers (uid/email/error
+ * detail) into logs — step name + optional item count only. Semantics
+ * unchanged: the step still swallows and the purge continues.
+ */
+function logPurgeStepFailure(step: string, count?: number): void {
+  console.warn(
+    `[account-purge] ${step} failed${count !== undefined ? ` (${count} item(s))` : ""}; continuing best-effort purge`,
+  );
+}
 
 async function purgeCollectionGroupWhere(db: any, group: string, field: string, uid: string): Promise<void> {
   for (;;) {
@@ -629,6 +661,7 @@ async function purgeAuthoredContent(db: any, uid: string): Promise<void> {
  */
 async function purgeCloudinaryAssets(db: any, uid: string): Promise<void> {
   const prefix = `app/${uid}/`;
+  let destroyFailures = 0;
   for (;;) {
     const snap = await db.collection("cloudinaryAssets").where("uid", "==", uid).limit(500).get();
     if (!snap.docs || snap.docs.length === 0) break;
@@ -644,13 +677,17 @@ async function purgeCloudinaryAssets(db: any, uid: string): Promise<void> {
         try {
           await cloudinary.uploader.destroy(publicId);
         } catch {
-          /* object destruction is best-effort; the tracking doc still goes */
+          /* object destruction is best-effort; the tracking doc still goes.
+             Counted and logged once below (FB-13 Slice B) — the object may
+             orphan, and that must at least be visible in server logs. */
+          destroyFailures += 1;
         }
       }
       batch.delete(doc.ref);
     }
     await batch.commit();
   }
+  if (destroyFailures > 0) logPurgeStepFailure("cloudinary destroy", destroyFailures);
 }
 
 const MAX_RTDB_ROOMS = 500;
@@ -668,6 +705,10 @@ function isRtdbKeySegment(value: string): boolean {
  * unconfigured RTDB must not fail an otherwise complete purge.
  */
 async function purgeRtdbChatMessages(uid: string): Promise<void> {
+  // Caps (MAX_RTDB_ROOMS / MAX_RTDB_MESSAGES_PER_ROOM) are the accepted
+  // bounded-sweep residuals from the audit-25 verification — unchanged
+  // here; failures are now logged count-only instead of silent.
+  let removeFailures = 0;
   try {
     const rtdb = getAdminDatabase();
     const roomsSnap = await rtdb.ref("chatRooms").limitToFirst(MAX_RTDB_ROOMS + 1).get();
@@ -687,10 +728,14 @@ async function purgeRtdbChatMessages(uid: string): Promise<void> {
           await messagesRef.child(messageId).remove();
         } catch {
           /* per-message isolation: one bad node must not stop the sweep */
+          removeFailures += 1;
         }
       }
     }
   } catch {
     /* best-effort — RTDB may be unconfigured in this environment */
+    logPurgeStepFailure("rtdb chat sweep");
+    return;
   }
+  if (removeFailures > 0) logPurgeStepFailure("rtdb chat message remove", removeFailures);
 }

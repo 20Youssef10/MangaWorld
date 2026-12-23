@@ -342,6 +342,69 @@ async function main() {
     }));
     check("username update to an invalid/mismatched field is denied (FB-08)", true);
 
+    // 14. FB-04 residual + FB-05 (audit-25 Slice B):
+    //  - preferences writable doc names restricted to `reader` +
+    //    `reading_positions_<digits>` (arbitrary doc names denied);
+    //  - moderationReports.reportedUid bound to the target author for
+    //    manga-level comments and reviews (exists + authorUid equality),
+    //    with the documented chapter-level fallback (chapterUrl string —
+    //    no chapterKey derivable in rules) keeping legacy validation.
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "garbage"), { arbitrary: true })
+    );
+    check("arbitrary preferences doc name is denied (FB-04 residual)", true);
+    await assertSucceeds(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reading_positions_0"), {
+        "m1_1": { mangaId: "m1", chapterNumber: 1, currentPage: 3, totalPages: 20, updatedAt: 1 },
+      })
+    );
+    check("reading_positions_0 chunk write succeeds (FB-04 residual control)", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reading_positions_abc"), { k: 1 })
+    );
+    check("non-numeric reading_positions suffix is denied (FB-04 residual)", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reader"), { mode: 42 })
+    );
+    check("shape-invalid reader preference is denied (FB-04)", true);
+    await assertSucceeds(
+      deleteDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reading_positions_0"))
+    );
+    check("owner chunk delete still succeeds (FB-04 split) (control)", true);
+
+    const honestReport = {
+      targetType: "comment", commentId: "c-honest", targetId: "c-honest",
+      mangaId: "m1", chapterUrl: null, reportedUid: "visitor-uid",
+      reporterUid: "visitor-uid", reason: "spam", createdAt: 1, status: "open",
+    };
+    const reportRef = (id) => doc(visitorDb, "moderationReports", id);
+    await assertSucceeds(setDoc(reportRef("r-honest"), { ...honestReport, id: "r-honest" }));
+    check("report naming the comment's actual author succeeds (FB-05 control)", true);
+    await assertFails(setDoc(reportRef("r-forged"), {
+      ...honestReport, id: "r-forged", reportedUid: "owner-uid",
+    }));
+    check("report with reportedUid != comment author is denied (FB-05)", true);
+    await assertFails(setDoc(reportRef("r-missing"), {
+      ...honestReport, id: "r-missing", commentId: "c-nope", targetId: "c-nope",
+    }));
+    check("report against a missing manga-level comment is denied (FB-05)", true);
+    await assertSucceeds(setDoc(reportRef("r-review"), {
+      ...honestReport, id: "r-review", targetType: "review",
+      commentId: "visitor-uid", targetId: "visitor-uid", chapterUrl: null,
+    }));
+    check("report naming the review's actual author succeeds (FB-05 control)", true);
+    await assertFails(setDoc(reportRef("r-review-forged"), {
+      ...honestReport, id: "r-review-forged", targetType: "review",
+      commentId: "visitor-uid", targetId: "visitor-uid", chapterUrl: null,
+      reportedUid: "owner-uid",
+    }));
+    check("report with reportedUid != review author is denied (FB-05)", true);
+    await assertSucceeds(setDoc(reportRef("r-chapter"), {
+      ...honestReport, id: "r-chapter", chapterUrl: "https://example.test/ch1",
+      reportedUid: "owner-uid",
+    }));
+    check("chapter-level report keeps legacy validation (FB-05 documented fallback)", true);
+
     await testEnv.clearFirestore();
   } finally {
     await testEnv.cleanup();
