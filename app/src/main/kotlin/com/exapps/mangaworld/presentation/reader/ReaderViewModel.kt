@@ -703,10 +703,21 @@ class ReaderViewModel @Inject constructor(
 
     /** VM-06: the process-death restore point (see [loadChapter]). */
     private fun persistSavedPosition(chapterUrl: String, mangaId: String, sourceId: String, pageInChapter: Int) {
-        savedStateHandle["activeChapterUrl"] = chapterUrl
-        savedStateHandle["activeMangaId"] = mangaId
-        savedStateHandle["activeSourceId"] = sourceId
-        savedStateHandle["activePageInChapter"] = pageInChapter
+        // Security follow-up (Finding 4): incognito reading leaves NO restore
+        // point in the saved-state bundle — fresh incognito read, and any
+        // keys written before incognito was toggled on are dropped here on
+        // the next page landing. Non-incognito behaviour is unchanged.
+        if (_state.value.incognitoMode) {
+            savedStateHandle.remove<String>("activeChapterUrl")
+            savedStateHandle.remove<String>("activeMangaId")
+            savedStateHandle.remove<String>("activeSourceId")
+            savedStateHandle.remove<Int>("activePageInChapter")
+        } else {
+            savedStateHandle["activeChapterUrl"] = chapterUrl
+            savedStateHandle["activeMangaId"] = mangaId
+            savedStateHandle["activeSourceId"] = sourceId
+            savedStateHandle["activePageInChapter"] = pageInChapter
+        }
     }
 
     /** VM-01/VM-08: chapter number for a captured snapshot (cached value first). */
