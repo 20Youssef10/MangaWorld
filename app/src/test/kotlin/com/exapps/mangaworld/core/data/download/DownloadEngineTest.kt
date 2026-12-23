@@ -635,21 +635,22 @@ class DownloadEngineTest {
     @Test
     fun `local pages sort numerically, derive file URIs, and require the completion marker`() {
         val url = "https://x.com/solo/12"
-        // Lexical order would be 1,10,2 — numeric must win. The zero-length
-        // 7.jpg IS served: the read path filters by extension only (length
-        // is enforced by the worker at completion time via MIN_PAGE_BYTES).
+        // Lexical order would be 1,10,2 — numeric must win. IMG-08: the
+        // zero-length 7.jpg is now FILTERED — the read path requires
+        // length > 0 and image magic, so a corrupt/truncated page cannot
+        // suppress the reader's remote fallback. (Previously this test
+        // pinned the unvalidated extension-only read path.)
         completedChapterDir("azora_solo", url, listOf("10.jpg", "1.png", "2.webp", "3.txt", "4.jpg.part", "5.gif", "6.jpg", "7.jpg"))
         File(chapterDir("azora_solo", url), "7.jpg").writeBytes(ByteArray(0))
 
         val pages = manager.getLocalChapterPages("azora_solo", url)
 
-        assertEquals(5, pages.size) // 1,2,6,7,10 — .txt/.part/.gif excluded
-        assertEquals(listOf(0, 1, 2, 3, 4), pages.map { it.index })
+        assertEquals(4, pages.size) // 1,2,6,10 — .txt/.part/.gif and empty 7.jpg excluded
+        assertEquals(listOf(0, 1, 2, 3), pages.map { it.index })
         assertTrue(pages[0].url.endsWith("/1.png"))
         assertTrue(pages[1].url.endsWith("/2.webp"))
         assertTrue(pages[2].url.endsWith("/6.jpg"))
-        assertTrue(pages[3].url.endsWith("/7.jpg"))
-        assertTrue(pages[4].url.endsWith("/10.jpg"))
+        assertTrue(pages[3].url.endsWith("/10.jpg"))
         assertTrue(pages.all { it.url.startsWith("file:") })
         assertTrue(manager.isChapterDownloaded("azora_solo", url))
     }

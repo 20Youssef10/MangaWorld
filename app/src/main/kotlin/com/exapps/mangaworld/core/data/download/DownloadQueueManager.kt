@@ -98,14 +98,27 @@ class DownloadQueueManager @Inject constructor(
     fun isChapterDownloaded(mangaId: String, chapterUrl: String, title: String? = null): Boolean {
         val dir = chapterDir(mangaId, chapterUrl, title)
         if (!dir.exists() || !File(dir, ".completed").exists()) return false
-        return dir.listFiles()?.any { it.isFile && it.extension.lowercase() in setOf("jpg", "png", "webp") } == true
+        // IMG-08: shares the read-path validation below — a zero-length or
+        // non-image file must not mark a chapter downloaded (it would
+        // suppress the remote fallback and render Coil's error state).
+        return dir.listFiles()?.any {
+            it.isFile && it.length() > 0L &&
+                it.extension.lowercase() in setOf("jpg", "png", "webp") && it.hasImageMagic()
+        } == true
     }
 
     fun getLocalChapterPages(mangaId: String, chapterUrl: String, title: String? = null): List<ChapterPage> {
         val dir = chapterDir(mangaId, chapterUrl, title)
         if (!dir.exists() || !File(dir, ".completed").exists()) return emptyList()
         return dir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in setOf("jpg", "png", "webp") }
+            // IMG-08: length + magic validation, not extension alone. The
+            // write path is strict (engine usability predicate), so an
+            // invalid file here means post-download corruption/truncation;
+            // serving it would suppress the remote fallback in the reader.
+            ?.filter {
+                it.isFile && it.length() > 0L &&
+                    it.extension.lowercase() in setOf("jpg", "png", "webp") && it.hasImageMagic()
+            }
             ?.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }
             ?.mapIndexed { index, file -> ChapterPage(index = index, url = file.toURI().toString()) }
             ?: emptyList()

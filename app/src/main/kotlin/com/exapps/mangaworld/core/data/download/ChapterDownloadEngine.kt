@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.os.StatFs
 import com.exapps.mangaworld.core.data.readCappedBackupText
 import com.exapps.mangaworld.core.data.resolveCookieForUrl
+import com.exapps.mangaworld.core.source.plugins.HostNotAllowedException
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -149,6 +150,14 @@ class ChapterDownloadEngine @Inject constructor(
                             // per-page isolation below — a full disk stops
                             // the chapter (and its siblings) with its cause.
                             throw e
+                        } catch (e: HostNotAllowedException) {
+                            // IMG-06: the host-gate token must survive the
+                            // per-page isolation exactly like the storage
+                            // token — a CDN missing from the gate's declared
+                            // hosts stops the chapter with its cause, and
+                            // the worker renders host_not_allowed instead
+                            // of the generic download_error.
+                            throw e
                         } catch (_: Exception) {
                             false
                         }
@@ -261,22 +270,28 @@ class ChapterDownloadEngine @Inject constructor(
                     }
                 }
             }
-        } catch (e: InsufficientStorageException) {
+            if (declaredLength >= 0L && copied != declaredLength) {
+                error("Truncated body for $pageUrl ($copied of $declaredLength bytes)")
+            }
+            // An HTTP-200 HTML challenge/block page must not complete as N.jpg:
+            // the shared NET-06 usability predicate (size floor + magic +
+            // bounds) engages the existing MAX_DOWNLOAD_ATTEMPTS retry.
+            if (!isUsablePageFile(tempFile)) {
+                error("Downloaded non-image body for $pageUrl")
+            }
+            check(tempFile.renameTo(outFile)) { "page rename failed for $pageUrl" }
+        } catch (t: Throwable) {
+            // IMG-06: catch-all around copy + validation + rename. EVERY
+            // failure path — cancellation, mid-stream IOException, size
+            // cap, truncation, non-image body, rename failure — deletes
+            // the .part staging file before rethrowing; the previous
+            // shape only cleaned up for InsufficientStorageException and
+            // left <n>.jpg.part litter on every other failure. Rethrow
+            // preserves CancellationException semantics (and every typed
+            // token): never a bare runCatching swallow.
             tempFile.delete()
-            throw e
+            throw t
         }
-        if (declaredLength >= 0L && copied != declaredLength) {
-            tempFile.delete()
-            error("Truncated body for $pageUrl ($copied of $declaredLength bytes)")
-        }
-        // An HTTP-200 HTML challenge/block page must not complete as N.jpg:
-        // the shared NET-06 usability predicate (size floor + magic +
-        // bounds) engages the existing MAX_DOWNLOAD_ATTEMPTS retry.
-        if (!isUsablePageFile(tempFile)) {
-            tempFile.delete()
-            error("Downloaded non-image body for $pageUrl")
-        }
-        check(tempFile.renameTo(outFile)) { "page rename failed for $pageUrl" }
         return true
     }
 

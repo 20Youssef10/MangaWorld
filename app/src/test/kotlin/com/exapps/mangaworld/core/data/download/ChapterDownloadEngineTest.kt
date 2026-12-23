@@ -1,8 +1,10 @@
 package com.exapps.mangaworld.core.data.download
 
+import com.exapps.mangaworld.core.source.plugins.HostNotAllowedException
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -13,6 +15,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 /**
  * U-33 (TODO 6): the chapter page loop, verified off-device.
@@ -403,5 +407,143 @@ class ChapterDownloadEngineTest {
         }
         assertFalse(File(targetDir, "1.jpg").exists())
         assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
+    }
+
+    // IMG-06 (.part cleanup): the copy block had a catch-all installed so
+    // every failure deletes the .part staging file — cancellation and
+    // HTTP/mid-stream failures included. The previous shape only deleted
+    // for InsufficientStorageException.
+
+    /**
+     * A 200 body whose stream yields [bytes] from the preload buffer, then
+     * throws [failure] on a subsequent read. Delegating [okio.Source]
+     * wrapper around a preload [Buffer] — the follow-up read is where the
+     * simulated failure lands (the engine has already created the .part
+     * staging file by then, so its deletion is observable).
+     */
+    private fun failingBody(bytes: ByteArray, failure: () -> Throwable): ResponseBody {
+        val delegate = Buffer().write(bytes)
+        val source = object : okio.Source {
+            private var reads = 0
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                reads++
+                if (reads > 1) throw failure()
+                return delegate.read(sink, byteCount)
+            }
+            override fun timeout(): okio.Timeout = delegate.timeout()
+            override fun close() = delegate.close()
+        }
+        return object : ResponseBody() {
+            override fun contentType() = "image/jpeg".toMediaType()
+            override fun contentLength() = bytes.size.toLong()
+            override fun source(): okio.BufferedSource = source.buffer()
+        }
+    }
+
+    private fun engineServing(body: ResponseBody): ChapterDownloadEngine {
+        val client = OkHttpClient.Builder().addInterceptor(
+            Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body)
+                    .build()
+            }
+        ).build()
+        val settingsRepository = mockk<SettingsRepository>(relaxed = true)
+        every { settingsRepository.getCookies(any()) } returns flowOf(null)
+        return ChapterDownloadEngine(client, settingsRepository).apply {
+            availableBytesProvider = { Long.MAX_VALUE }
+        }
+    }
+
+    @Test
+    fun `cancellation mid-stream leaves no part file`() = runBlocking {
+        val strictEngine = engineServing(
+            failingBody(pageBytes) { CancellationException("cancelled mid-stream") }
+        )
+
+        try {
+            strictEngine.downloadChapterPages(
+                listOf("https://cdn.x.com/p1.jpg"), referer = "", targetDir = targetDir
+            )
+            fail("cancellation must abort the chapter")
+        } catch (expected: CancellationException) {
+            // expected: the typed cancellation propagates, never swallowed
+        }
+
+        assertFalse("1.jpg.part must be cleaned up on cancellation", File(targetDir, "1.jpg.part").exists())
+        assertFalse(File(targetDir, "1.jpg").exists())
+        assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
+    }
+
+    @Test
+    fun `mid-stream IO failure leaves no part file`() = runBlocking {
+        val strictEngine = engineServing(
+            failingBody(pageBytes) { IOException("simulated mid-stream failure") }
+        )
+
+        try {
+            strictEngine.downloadChapterPages(
+                listOf("https://cdn.x.com/p1.jpg"), referer = "", targetDir = targetDir
+            )
+            fail("a mid-stream failure must fail the chapter")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download (per-page isolation caught it)
+        }
+
+        // The engine opened 1.jpg.part before streaming — the catch-all
+        // must have deleted it on the way out.
+        assertFalse("1.jpg.part must be cleaned up on IO failure", File(targetDir, "1.jpg.part").exists())
+        assertFalse(File(targetDir, "1.jpg").exists())
+    }
+
+    @Test
+    fun `an HTTP error response leaves no part file`() = runBlocking {
+        val url = "https://cdn.x.com/p1.jpg"
+        responses[url] = 500 to pageBytes
+
+        try {
+            engine.downloadChapterPages(listOf(url), referer = "", targetDir = targetDir)
+            fail("an HTTP 500 must fail the chapter")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download
+        }
+
+        assertFalse(File(targetDir, "1.jpg.part").exists())
+        assertFalse(File(targetDir, "1.jpg").exists())
+        assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
+    }
+
+    @Test
+    fun `host gate rejection survives per-page isolation with its type`() = runBlocking {
+        // IMG-06: HostNotAllowedException thrown by the gated client must
+        // reach the caller as itself (the worker maps it to the stable
+        // host_not_allowed token), not collapse into the generic
+        // incomplete-download failure.
+        val client = OkHttpClient.Builder().addInterceptor(
+            Interceptor { _ ->
+                throw HostNotAllowedException("scraper fetch host not allowed: cdn.x.com")
+            }
+        ).build()
+        val settingsRepository = mockk<SettingsRepository>(relaxed = true)
+        every { settingsRepository.getCookies(any()) } returns flowOf(null)
+        val gatedEngine = ChapterDownloadEngine(client, settingsRepository).apply {
+            availableBytesProvider = { Long.MAX_VALUE }
+        }
+
+        try {
+            gatedEngine.downloadChapterPages(
+                listOf("https://cdn.x.com/p1.jpg"), referer = "", targetDir = targetDir
+            )
+            fail("a host-gate rejection must fail the chapter with its type")
+        } catch (expected: HostNotAllowedException) {
+            assertTrue(expected.message?.contains("cdn.x.com") == true)
+        }
+
+        assertFalse(File(targetDir, "1.jpg.part").exists())
+        assertFalse(File(targetDir, "1.jpg").exists())
     }
 }

@@ -1,6 +1,8 @@
 package com.exapps.mangaworld.core.source
 
 import com.exapps.mangaworld.core.source.plugins.HostGateInterceptor
+import com.exapps.mangaworld.core.source.plugins.HostNotAllowedException
+import com.exapps.mangaworld.core.source.plugins.ImageFetchGateInterceptor
 import io.mockk.*
 import java.io.IOException
 import okhttp3.Interceptor
@@ -65,6 +67,29 @@ class HostGateInterceptorTest {
     }
 
     @Test
+    fun offAllowListHopThrowsTypedHostNotAllowed() {
+        // IMG-06: the allow-list rejection is the typed token the download
+        // engine lets survive per-page isolation. Still an IOException, so
+        // generic catch sites are unaffected.
+        try {
+            HostGateInterceptor(allowed).intercept(chainFor("https://evil.com/x"))
+            fail("expected HostNotAllowedException")
+        } catch (e: HostNotAllowedException) {
+            assertTrue(e.message!!.contains("evil.com"))
+        }
+        // Hygiene failures (userinfo/port) stay plain IOException — they
+        // are malformed-URL rejections, not allow-list decisions.
+        try {
+            HostGateInterceptor(allowed).intercept(chainFor("https://user@starzmanga.com/x"))
+            fail("expected IOException")
+        } catch (e: HostNotAllowedException) {
+            fail("userinfo must stay a plain IOException, not the typed token")
+        } catch (e: IOException) {
+            // expected
+        }
+    }
+
+    @Test
     fun userinfoAndPortHopsThrow() {
         try {
             HostGateInterceptor(allowed).intercept(chainFor("https://user@starzmanga.com/x"))
@@ -101,6 +126,66 @@ class HostGateInterceptorTest {
                 .build()
         }
         HostGateInterceptor(allowed).intercept(chain)
+        assertNull(outgoing(chain).header("Cookie"))
+    }
+
+    // IMG-01: the Coil image-client guard mirrors the hygiene discipline
+    // WITHOUT an allow-list (U-23: display traffic must never be
+    // host-gated), so undeclared CDNs pass and only malformed URLs fail.
+
+    @Test
+    fun imageGuardPassesAnyHttpsHostAndSeedsTag() {
+        val chain = chainFor("https://some-undeclared-cdn.example/img.png", "sess=abc")
+        ImageFetchGateInterceptor().intercept(chain)
+        val out = outgoing(chain)
+        assertEquals("sess=abc", out.header("Cookie"))
+        assertEquals(
+            "some-undeclared-cdn.example",
+            out.tag(HostGateInterceptor.InitialHost::class.java)?.host
+        )
+    }
+
+    @Test
+    fun imageGuardRejectsHttpUserinfoAndPort() {
+        try {
+            ImageFetchGateInterceptor().intercept(chainFor("http://cdn.example/img.png"))
+            fail("expected IOException for cleartext")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("https"))
+        }
+        try {
+            ImageFetchGateInterceptor().intercept(chainFor("https://user@cdn.example/img.png"))
+            fail("expected IOException for userinfo")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("userinfo"))
+        }
+        try {
+            ImageFetchGateInterceptor().intercept(chainFor("https://cdn.example:8443/img.png"))
+            fail("expected IOException for non-default port")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("port"))
+        }
+    }
+
+    @Test
+    fun imageGuardStripsCookiesCrossHost() {
+        val followUp = Request.Builder().url("https://other.example/img.png").get()
+            .header("Cookie", "sess=abc")
+            .tag(
+                HostGateInterceptor.InitialHost::class.java,
+                HostGateInterceptor.InitialHost("first.example")
+            )
+            .build()
+        val chain: Interceptor.Chain = mockk()
+        every { chain.request() } returns followUp
+        every { chain.proceed(any()) } answers {
+            Response.Builder()
+                .request(firstArg())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK")
+                .build()
+        }
+        ImageFetchGateInterceptor().intercept(chain)
         assertNull(outgoing(chain).header("Cookie"))
     }
 }

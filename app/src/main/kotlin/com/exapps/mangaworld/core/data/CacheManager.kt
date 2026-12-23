@@ -25,8 +25,15 @@ class CacheManager @Inject constructor(
     }
 
     suspend fun clearImageCache() = withContext(Dispatchers.IO) {
-        suspendRunCatching { context.imageLoader.diskCache?.clear() }
-        if (coilDir.exists()) coilDir.deleteRecursively()
+        // IMG-02: evict through the live Coil caches (mirrors clearHttpCache
+        // below). The old unconditional deleteRecursively() removed the
+        // disk-cache directory from under Coil's open journal, corrupting
+        // it; the raw delete is now only the null-diskCache fallback, when
+        // no live journal exists to fight.
+        val loader = context.imageLoader
+        suspendRunCatching { loader.diskCache?.clear() }
+        suspendRunCatching { loader.memoryCache?.clear() }
+        if (loader.diskCache == null && coilDir.exists()) coilDir.deleteRecursively()
     }
 
     /**

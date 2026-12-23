@@ -15,6 +15,7 @@ import androidx.room.withTransaction
 import com.exapps.mangaworld.MangaWorldApp
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
+import com.exapps.mangaworld.core.source.plugins.HostNotAllowedException
 import com.exapps.mangaworld.core.data.local.MangaDatabase
 import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
 import com.exapps.mangaworld.core.data.local.dao.DownloadedMangaDao
@@ -163,12 +164,14 @@ class ChapterDownloadWorker @AssistedInject constructor(
         } catch (e: Throwable) {
             val current = downloadTaskDao.getById(taskId)
             val retries = (current?.retries ?: 0) + 1
-            // NET-11: the engine's storage-floor token survives to Room so
-            // Downloads/Reader render it distinctly (never a localised string).
-            val userFacingError = if (e is InsufficientStorageException) {
-                ERROR_INSUFFICIENT_STORAGE
-            } else {
-                ERROR_DOWNLOAD_FAILED
+            // NET-11 + IMG-06: the engine's typed tokens survive to Room so
+            // Downloads/Reader render them distinctly (never localised
+            // strings). A host-gate rejection gets its own stable token
+            // instead of the generic download_error.
+            val userFacingError = when (e) {
+                is InsufficientStorageException -> ERROR_INSUFFICIENT_STORAGE
+                is HostNotAllowedException -> ERROR_HOST_NOT_ALLOWED
+                else -> ERROR_DOWNLOAD_FAILED
             }
             if (runAttemptCount + 1 < MAX_DOWNLOAD_ATTEMPTS) {
                 val wasRescheduled = downloadTaskDao.updateFailureStateIfActive(
@@ -319,6 +322,9 @@ class ChapterDownloadWorker @AssistedInject constructor(
 
         /** NET-11: engine reserve-floor failure, persisted distinctly so the UI renders the storage warning, not a generic error. */
         const val ERROR_INSUFFICIENT_STORAGE = "insufficient_storage"
+
+        /** IMG-06: typed host-gate rejection, persisted distinctly so the UI renders the host-not-allowed message, not a generic error. */
+        const val ERROR_HOST_NOT_ALLOWED = "host_not_allowed"
 
         // Notification ID ranges are disjoint: progress [1001..10_000],
         // completion [20_000..29_999], failure [30_000..39_999], batch [40_000..40_999].

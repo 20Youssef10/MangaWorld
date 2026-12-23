@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.exapps.mangaworld.core.data.local.dao.HomeCacheDao
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
+import com.exapps.mangaworld.core.util.ActiveChapterRegistry
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -24,6 +25,12 @@ class ChapterCleanupWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val mangaId = inputData.getString(KEY_MANGA_ID) ?: return Result.failure()
         val chapterUrl = inputData.getString(KEY_CHAPTER_URL) ?: return Result.failure()
+        // IMG-08: never delete files under a chapter that is open in the
+        // reader right now (live file:// loads). Defer via WorkManager
+        // backoff retry instead; the reader unregisters on chapter switch
+        // / clear, so a later attempt proceeds. Registry is in-memory, so
+        // a process death (reader gone with it) never defers forever.
+        if (ActiveChapterRegistry.isActive(mangaId, chapterUrl)) return Result.retry()
         return suspendRunCatching {
             downloadQueueManager.deleteDownloadedChapterDir(mangaId, chapterUrl)
             // U-36: piggyback the terminal download_batches GC on this cleanup

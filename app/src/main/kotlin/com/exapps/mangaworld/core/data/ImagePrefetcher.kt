@@ -1,36 +1,93 @@
 package com.exapps.mangaworld.core.data
 
 import android.content.Context
+import android.net.ConnectivityManager
 import coil3.ImageLoader
 import coil3.request.Disposable
+import coil3.request.ImageRequest
+import com.exapps.mangaworld.core.di.ApplicationScope
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.model.ReaderImageFilter
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * IMG-03: batch replacement is atomic and completion-tracked.
+ *
+ * The previous shape registered the Coil [Disposable] inside a `launch`
+ * in the caller's `coroutineScope`, so two overlapping [prefetchPages]
+ * calls could interleave `cancelAll()` with registration and resurrect
+ * the older batch over the newer one; disposables were also retained
+ * until the next batch because nothing removed them on completion.
+ *
+ * Now: one lock + generation counter guards cancel-and-replace, the
+ * request is built and enqueued SYNCHRONOUSLY (the [Disposable] is
+ * registered before any coroutine starts), and a tracker job launched
+ * in the injected [ApplicationScope] awaits the disposable's deferred
+ * (Coil's enqueue runs the same execute pipeline on its own scope) and
+ * removes both handles in `finally`. Jobs run in this singleton's own
+ * scope — not the caller's — so [prefetchPages] returns as soon as the
+ * batch is registered, exactly as the enqueue-based version did, and a
+ * slow page cannot hold the caller's append/preload job hostage.
+ * [cancelAll] (chapter switch) disposes and cancels through the same
+ * lock, so a stale batch can never outlive the call that replaced it.
+ */
 @Singleton
 class ImagePrefetcher @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val imageLoader: Lazy<ImageLoader>
+    private val imageLoader: Lazy<ImageLoader>,
+    @ApplicationScope private val scope: CoroutineScope,
 ) {
-    // U-17: unsynchronized MutableList in a singleton raced prefetch calls.
-    private val pendingJobs = CopyOnWriteArrayList<Job>()
-    // U-17: Coil enqueue returns a Disposable; retaining it makes cancelAll real.
-    private val pendingDisposables = CopyOnWriteArrayList<Disposable>()
+    private val lock = Any()
+
+    // Guarded by lock: bumped on every batch replacement and cancelAll,
+    // so a registration racing a newer batch is disposed, never tracked.
+    private var generation = 0L
+    private val trackedJobs = mutableSetOf<Job>()
+    private val trackedDisposables = mutableSetOf<Disposable>()
+
+    /**
+     * IMG-03 metered-network seam, mirroring
+     * `AutoDownloadWorker.isNetworkMetered` (fail-safe metered when the
+     * connectivity service is unavailable). Prefetch is speculative
+     * warming only, so it never spends metered data; display loads are
+     * not gated. Internal var follows the `ChapterDownloadEngine`
+     * `availableBytesProvider` precedent so JVM tests can pin it.
+     * `ACCESS_NETWORK_STATE` is already declared in the manifest.
+     */
+    internal var isActiveNetworkMeteredProvider: () -> Boolean = {
+        context.getSystemService(ConnectivityManager::class.java)
+            ?.isActiveNetworkMetered
+            ?: true
+    }
+
+    /**
+     * Request-building seam: production funnels through the shared
+     * [ReaderImageRequest] builder (see below); JVM tests substitute
+     * lightweight fakes instead of driving a real Coil request builder.
+     */
+    internal var requestBuilder: (ChapterPage, ReaderImageFilter) -> ImageRequest = { page, imageFilter ->
+        ReaderImageRequest.pageRequest(
+            context = context,
+            page = page,
+            imageFilter = imageFilter,
+            trace = "prefetch_page",
+        )
+    }
 
     fun cancelAll() {
-        pendingJobs.forEach { it.cancel() }
-        pendingJobs.clear()
-        pendingDisposables.forEach { runCatching { it.dispose() } }
-        pendingDisposables.clear()
-        // NOTE: previously wiped the whole Coil memory cache here — "cancel
-        // prefetch" destroyed display image cache. Removed (U-17).
+        synchronized(lock) {
+            generation++
+            cancelTrackedLocked()
+        }
     }
 
     /**
@@ -42,26 +99,84 @@ class ImagePrefetcher @Inject constructor(
      * built by the shared [ReaderImageRequest] (decode-capped size,
      * INEXACT, display-matching transformation/software gating), so a
      * prefetched page is a memory-cache hit when the reader reaches it.
+     *
+     * Signature unchanged for the existing callers: [ReaderViewModel]
+     * and `ReaderAdjacentChapters` call it exactly this way.
      */
     suspend fun prefetchPages(
         pages: List<ChapterPage>,
         count: Int = pages.size.coerceAtMost(6),
         imageFilter: ReaderImageFilter = ReaderImageFilter.NONE,
     ) {
-        cancelAll()
-        coroutineScope {
-            pages.take(count).forEach { page ->
-                val job = launch {
-                    val request = ReaderImageRequest.pageRequest(
-                        context = context,
-                        page = page,
-                        imageFilter = imageFilter,
-                        trace = "prefetch_page",
-                    )
-                    pendingDisposables.add(imageLoader.get().enqueue(request))
+        currentCoroutineContext().ensureActive()
+        val selected = pages.take(count)
+        // Atomic replacement: the generation bump and the cancellation of
+        // the previous batch happen in the same critical section, so no
+        // interleaving can resurrect the older batch afterwards.
+        val myGeneration: Long
+        synchronized(lock) {
+            myGeneration = ++generation
+            cancelTrackedLocked()
+        }
+        // Metered gate (checked AFTER cancelling the previous batch, so a
+        // batch started on an unmetered network cannot keep spending
+        // metered data when this call finds the network metered). Skips
+        // silently — prefetch is best-effort warming, never user intent.
+        if (isActiveNetworkMeteredProvider()) return
+
+        val loader = imageLoader.get()
+        selected.forEach { page ->
+            // Synchronous registration: build + enqueue + track the
+            // Disposable here, not inside a launched coroutine, so a
+            // racing cancel/replacement can always reach it.
+            val disposable = loader.enqueue(requestBuilder(page, imageFilter))
+            val registered = synchronized(lock) {
+                if (myGeneration == generation) {
+                    trackedDisposables.add(disposable)
+                    true
+                } else {
+                    // A newer batch replaced us while enqueuing: dispose
+                    // immediately and launch nothing.
+                    runCatching { disposable.dispose() }
+                    false
                 }
-                pendingJobs.add(job)
+            }
+            if (!registered) return@forEach
+
+            val job = scope.launch {
+                try {
+                    disposable.job.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best-effort warming: a failed page is simply not
+                    // prefetched; the display load retries on its own.
+                } finally {
+                    synchronized(lock) {
+                        trackedDisposables.remove(disposable)
+                        currentCoroutineContext()[Job]?.let { trackedJobs.remove(it) }
+                    }
+                }
+            }
+            synchronized(lock) {
+                if (myGeneration == generation && job.isActive) {
+                    trackedJobs.add(job)
+                }
             }
         }
     }
+
+    /** Caller holds [lock]. Cancels tracker jobs and disposes Coil work. */
+    private fun cancelTrackedLocked() {
+        trackedJobs.forEach { it.cancel() }
+        trackedJobs.clear()
+        trackedDisposables.forEach { runCatching { it.dispose() } }
+        trackedDisposables.clear()
+    }
+
+    /** Test visibility: in-flight tracker jobs (IMG-03 release contract). */
+    internal fun trackedJobCount(): Int = synchronized(lock) { trackedJobs.size }
+
+    /** Test visibility: retained Coil disposables (IMG-03 release contract). */
+    internal fun trackedDisposableCount(): Int = synchronized(lock) { trackedDisposables.size }
 }
