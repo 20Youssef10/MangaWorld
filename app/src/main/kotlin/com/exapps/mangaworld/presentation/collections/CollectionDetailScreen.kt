@@ -30,6 +30,8 @@ import coil3.request.crossfade
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
+import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
+import com.exapps.mangaworld.presentation.reader.slugOf
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
@@ -105,16 +107,27 @@ private fun CollectionMangaCard(
         cached = viewModel.getCachedManga(mangaId)
     }
 
-    val title = cached?.title ?: mangaId.substringAfter("_")
+    // FE-01: never split on the first underscore — a source id may legally
+    // contain `_`. The cached row's sourceId wins; otherwise resolve by
+    // KNOWN legacy prefix (longest match); if the source is genuinely
+    // unknown here, keep the FULL mangaId (the slug fallback below does the
+    // same) instead of truncating at the first underscore.
+    val knownSourceId = cached?.sourceId
+        ?: BuiltinSourceIds.ALL
+            .filter { known -> mangaId.startsWith("${known}_") }
+            .maxByOrNull { it.length }
+    val resolvedSlug = cached?.slug
+        ?: knownSourceId?.let { slugOf(mangaId, it) }
+        ?: mangaId
+    val title = cached?.title ?: resolvedSlug
     val coverUrl = cached?.coverUrl ?: ""
-    val sourceId = cached?.sourceId ?: mangaId.substringBefore("_")
+    val sourceId = cached?.sourceId ?: knownSourceId ?: mangaId
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable {
-                val slug = cached?.slug ?: mangaId.substringAfter("_")
-                onMangaClick(sourceId to slug)
+                onMangaClick(sourceId to resolvedSlug)
             },
         shape = RoundedCornerShape(MangaCorner.xl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface)

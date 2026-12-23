@@ -40,8 +40,9 @@ internal class CommunityWriteOps(
     settingsRepository: com.exapps.mangaworld.domain.repository.SettingsRepository,
     communityWriteOutbox: com.exapps.mangaworld.core.firebase.work.CommunityWriteOutbox,
     communityWriteExecutor: com.exapps.mangaworld.core.firebase.work.CommunityWriteExecutor,
-    communityWriteScheduler: com.exapps.mangaworld.core.firebase.work.CommunityWriteScheduler
-) : CommunityWriteHelpers(firestore, realtimeDb, sessionManager, readChapterDao, context, settingsRepository, communityWriteOutbox, communityWriteExecutor, communityWriteScheduler) {
+    communityWriteScheduler: com.exapps.mangaworld.core.firebase.work.CommunityWriteScheduler,
+    dashboardApiClient: DashboardApiClient
+) : CommunityWriteHelpers(firestore, realtimeDb, sessionManager, readChapterDao, context, settingsRepository, communityWriteOutbox, communityWriteExecutor, communityWriteScheduler, dashboardApiClient) {
     suspend fun upsertProfile(username: String, bio: String, isPublic: Boolean, avatarUrl: String?, bannerUrl: String?, displayName: String, location: String, birthday: Long?) {
         nonCancellableTimed {
         val uid = sessionManager.ensureFirebaseSession() ?: return@nonCancellableTimed

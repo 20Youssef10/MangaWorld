@@ -172,6 +172,11 @@ fun MangaNavGraph(
     setFacebookCallbackManager: (com.facebook.CallbackManager) -> Unit,
     isSignedIn: Boolean
 ) {
+    // FE-01: hoisted for the notification-click route below, which must
+    // resolve a stored mangaId's KNOWN source prefix (registry ∪ legacy
+    // set) instead of splitting on the first underscore — a source id may
+    // legally contain `_`, and first-underscore splitting truncates its slug.
+    val sourceRegistry = rememberSourceRegistry()
     NavHost(
         navController = navController,
         startDestination = Screen.Home.route,
@@ -280,17 +285,30 @@ fun MangaNavGraph(
                     // Imported/local entries store the full mangaId (imported_xxx) —
                     // routing them through substring parsing would strip the prefix
                     // and land on a blank detail screen.
-                    if (mangaId.startsWith("imported_")) {
+                    if (mangaId.startsWith("imported_") || mangaId.startsWith("local_")) {
                         navController.navigate(Screen.Detail.createRoute("local", mangaId))
                     } else {
-                        val prefix = mangaId.substringBefore("_")
-                        if (BuiltinSourceIds.isLocal(prefix)) {
+                        // FE-01: resolve the source by KNOWN prefix (longest
+                        // match over the legacy set ∪ live registry), then
+                        // strip exactly that prefix via slugOf. The
+                        // notification item carries no sourceId of its own,
+                        // so when no known id prefixes the mangaId the source
+                        // is genuinely unknown here: keep the FULL mangaId as
+                        // the slug (legacy "azora" fallback source) rather
+                        // than splitting on the first underscore and silently
+                        // truncating an underscore-bearing source's slug.
+                        val knownIds = BuiltinSourceIds.ALL +
+                            sourceRegistry.allDescriptors().map { it.id.value }
+                        val sourceId = knownIds
+                            .filter { mangaId.startsWith("${it}_") }
+                            .maxByOrNull { it.length }
+                        if (sourceId != null && BuiltinSourceIds.isLocal(sourceId)) {
                             navController.navigate(Screen.Detail.createRoute("local", mangaId))
                         } else {
                             navController.navigate(
                                 Screen.Detail.createRoute(
-                                    prefix.ifBlank { "azora" },
-                                    mangaId.substringAfter("_", mangaId)
+                                    sourceId ?: "azora",
+                                    if (sourceId != null) slugOf(mangaId, sourceId) else mangaId
                                 )
                             )
                         }

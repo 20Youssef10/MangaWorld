@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.MangaCollection
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
@@ -35,9 +36,36 @@ fun CollectionsScreen(
 ) {
     val collections by viewModel.collections.collectAsStateWithLifecycle()
     var showCreateDialog by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+
+    // DB-14 (Slice C): one-shot notices (cap reached) — collected into
+    // state and formatted in composition (SourcesScreen pattern); the
+    // sequence number re-shows consecutive identical notices.
+    var pendingNotice by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+    LaunchedEffect(Unit) {
+        var seq = 0L
+        viewModel.notice.collect { resId ->
+            seq++
+            pendingNotice = resId to seq
+        }
+    }
+    val pendingNoticeText = pendingNotice?.let { stringResource(it.first) }
+    LaunchedEffect(pendingNotice) {
+        val text = pendingNoticeText ?: return@LaunchedEffect
+        suspendRunCatching { snackbar.showSnackbar(text) }
+    }
 
     Scaffold(
         containerColor = MangaColors.Background,
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = MangaColors.Surface,
+                    contentColor = MangaColors.OnSurface
+                )
+            }
+        },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.library_custom_lists), color = MangaColors.OnSurface) },

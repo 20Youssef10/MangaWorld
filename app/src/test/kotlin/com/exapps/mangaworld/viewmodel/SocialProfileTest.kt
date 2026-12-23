@@ -87,7 +87,8 @@ class SocialProfileTest {
             repo.upsertProfile(
                 username = "ahmed_mohamed_test",
                 bio = "",
-                isPublic = true,
+                // OVER-11: provisioning with no existing profile is private.
+                isPublic = false,
                 avatarUrl = null,
                 bannerUrl = null,
                 displayName = "Ahmed Mohamed",
@@ -106,7 +107,7 @@ class SocialProfileTest {
             repo.upsertProfile(
                 username = "ahmed_mohamed_test",
                 bio = "",
-                isPublic = true,
+                isPublic = false,
                 avatarUrl = null,
                 bannerUrl = null,
                 displayName = "Ahmed.Mohamed+test",

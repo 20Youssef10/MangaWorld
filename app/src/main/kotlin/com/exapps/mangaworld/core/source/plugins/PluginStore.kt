@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.source.plugins
 
+import com.exapps.mangaworld.core.util.sha256Hex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -21,10 +22,9 @@ import javax.inject.Singleton
  *
  * No Android APIs (java.io only) — JVM-testable with a temp dir + fake index.
  */
-/** Lowercase hex SHA-256 (local mirror; the deleted ScriptPluginLoader helper). */
-private fun sha256Hex(bytes: ByteArray): String =
-    java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-        .joinToString("") { "%02x".format(it) }
+// OVER-07: sha256Hex is single-sourced in core.util.Sha256 (imported below);
+// the former local mirror (and its twins in the WASM loader/runner) drifted
+// independently of the hash-pin comparisons they feed.
 
 // @Singleton belongs on the class (it previously annotated the helper above,
 // leaving PluginStore unscoped per injection site — one payloadLock per site).

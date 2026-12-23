@@ -13,6 +13,9 @@ jsoup = "1.24.1"
 okhttp = "5.5.1"
 play-services-base = "18.11.1"
 coroutines = "1.11.0"
+# OVER-10: play-services artifact lags the coroutines train (no 1.11.0
+# play-services build at adoption time) — pinned separately, never inline.
+coroutines-play-services = "1.9.0"
 lifecycle = "2.11.1"
 paging = "3.5.3"
 work = "2.12.0"
@@ -135,6 +138,7 @@ play-services-base = { group = "com.google.android.gms", name = "play-services-b
 
 # Coroutines
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "coroutines-play-services" }
 
 # Image Loading (Coil 3: group io.coil-kt.coil3; network fetcher split into
 # coil-network-okhttp. It declares OkHttp 4.12.1; the okhttp pin above is

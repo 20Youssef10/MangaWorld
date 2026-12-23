@@ -354,7 +354,9 @@ data class AppSettings(
     val mutedUserIds: Set<String> = emptySet(),
     val readingListStatus: String? = null,
     val favoriteGenres: List<String> = emptyList(),
-    val showLibraryPublic: Boolean = true,
+    // OVER-11: private by default — an explicit user toggle publishes the
+    // library; creation must never default to public.
+    val showLibraryPublic: Boolean = false,
     val showFeaturedShelf: Boolean = true,
     val showSuggestedShelf: Boolean = true,
     val showTrendingShelf: Boolean = true,
@@ -383,10 +385,12 @@ data class CommunityProfile(
     val bannerUrl: String? = null,
     val badgeLabel: String = "Beginner",
     val role: String = "viewer",
-    val isPublic: Boolean = true,
-    val showListsPublic: Boolean = true,
-    val showActivityPublic: Boolean = true,
-    val showLibraryPublic: Boolean = true,
+    // OVER-11: private by default on creation (explicit opt-in publishes);
+    // matches the fail-closed firestore.rules publicFlag() posture.
+    val isPublic: Boolean = false,
+    val showListsPublic: Boolean = false,
+    val showActivityPublic: Boolean = false,
+    val showLibraryPublic: Boolean = false,
     val bio: String = "",
     val location: String = "",
     /** Birthday as epoch millis; null when unset (optional field). */

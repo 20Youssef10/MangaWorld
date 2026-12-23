@@ -349,7 +349,7 @@ dependencies {
     // identical bridge/session semantics. It must NOT return to
     // implementation without an API 26-capable release.
     testImplementation(libs.chicory.runtime)
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    implementation(libs.kotlinx.coroutines.play.services)
 
     // Image Loading
     implementation(libs.coil.compose)

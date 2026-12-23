@@ -96,7 +96,9 @@ class PhaseTwoSettingsTest {
 
     private fun stubBase() {
         every { auth.currentUser } returns null
-        coEvery { communityRepo.getCurrentProfile() } returns CommunityProfile(uid = "u1", username = "old")
+        // Explicit public flag: a pre-existing public user (OVER-11 changed
+        // only the creation default, not preservation of an existing value).
+        coEvery { communityRepo.getCurrentProfile() } returns CommunityProfile(uid = "u1", username = "old", isPublic = true)
         every { settingsRepo.getAppSettings() } returns flowOf(AppSettings())
         every { settingsRepo.getFavoriteGenres() } returns flowOf(emptyList())
         every { communityRepo.getBlockedUsers() } returns flowOf(emptySet())
@@ -533,7 +535,7 @@ class PhaseTwoSettingsTest {
             stubBase()
             // A-13: blank fields clear instead of restoring the old value.
             coEvery { communityRepo.getCurrentProfile() } returns
-                CommunityProfile(uid = "u1", username = "old", displayName = "Old Name", location = "Cairo")
+                CommunityProfile(uid = "u1", username = "old", displayName = "Old Name", location = "Cairo", isPublic = true)
             val vm = createVm()
             advanceUntilIdle()
             vm.updateProfile("old", "bio", "", "")

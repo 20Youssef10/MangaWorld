@@ -10,11 +10,11 @@ import androidx.core.content.ContextCompat
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessaging
+import com.exapps.mangaworld.core.util.sha256
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.repository.SecurityRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.tasks.await
-import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -113,9 +113,5 @@ class FirebaseMessagingRegistrar @Inject constructor(
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 }
 
-private fun String.sha256(): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(toByteArray())
-    return buildString(digest.size * 2) {
-        digest.forEach { byte -> append(String.format("%02x", byte.toInt() and 0xff)) }
-    }
-}
+// OVER-07: String.sha256() is single-sourced in core.util.Sha256 (the
+// former file-local copy is deleted; call sites are unchanged).

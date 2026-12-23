@@ -47,7 +47,9 @@ class FirebaseCommunityRepository @Inject constructor(
     private val communityWriteExecutor: com.exapps.mangaworld.core.firebase.work.CommunityWriteExecutor,
     private val communityWriteScheduler: com.exapps.mangaworld.core.firebase.work.CommunityWriteScheduler,
     private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry,
-    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore,
+    // ARCH-01: single dashboard transport for the write axis.
+    private val dashboardApiClient: DashboardApiClient
 ) : CommunityRepository {
 
     private val firestore = FirebaseFirestore.getInstance()
@@ -76,7 +78,8 @@ class FirebaseCommunityRepository @Inject constructor(
         settingsRepository = settingsRepository,
         communityWriteOutbox = communityWriteOutbox,
         communityWriteExecutor = communityWriteExecutor,
-        communityWriteScheduler = communityWriteScheduler
+        communityWriteScheduler = communityWriteScheduler,
+        dashboardApiClient = dashboardApiClient
     )
 
     override fun observeMangaComments(mangaId: String): Flow<List<CommunityComment>> = readOps.observeMangaComments(mangaId)
