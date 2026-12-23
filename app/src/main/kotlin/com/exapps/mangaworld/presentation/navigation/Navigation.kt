@@ -579,9 +579,6 @@ fun MangaNavGraph(
         ) { back ->
             val sourceId   = back.arguments?.getString("sourceId") ?: return@composable
             val mangaId    = back.arguments?.getString("mangaId") ?: return@composable
-            // UI-15/VM-04: malformed percent-encoding must not crash composition.
-            val chapterUrl = decodeChapterUrlOrNull(back.arguments?.getString("chapterUrl"))
-                ?: return@composable
             val registry = rememberSourceRegistry()
             val isImported = mangaId.startsWith("imported_") || BuiltinSourceIds.isLocal(sourceId)
             if (!isImported && !registry.isKnown(sourceId)) return@composable
@@ -590,25 +587,35 @@ fun MangaNavGraph(
             // imported branch keeps the full id — slugOf would strip an
             // "imported_"/"local_" prefix the local detail screen needs).
             val slug = if (isImported) mangaId else slugOf(mangaId, sourceId)
+            // Single exit path shared by onBack and the decode-failure bail
+            // below: pop back to the existing Detail entry so its
+            // scroll/state survives; only readers with no Detail in the stack
+            // fall back to navigating there (imported manga has no online
+            // Detail — UI-03 residual).
+            val exitReader: () -> Unit = {
+                if (!navController.popBackStack()) {
+                    navController.navigate(
+                        if (isImported) Screen.LocalMangaDetail.createRoute(mangaId)
+                        else Screen.Detail.createRoute(sourceId, slug)
+                    ) {
+                        popUpTo(Screen.Home.route)
+                    }
+                }
+            }
+            // UI-15/VM-04 + L-5: malformed percent-encoding must not crash
+            // composition, and must not strand the user on a blank dead-end —
+            // exit via the shared path instead of returning empty.
+            val chapterUrl = decodeChapterUrlOrNull(back.arguments?.getString("chapterUrl"))
+            if (chapterUrl == null) {
+                LaunchedEffect(sourceId, mangaId) { exitReader() }
+                return@composable
+            }
             ReaderScreen(
                 source = source, mangaId = mangaId,
                 chapterUrl = chapterUrl,
                 communityEnabled = !isImported,
                 isSignedIn = isSignedIn,
-                onBack = {
-                    // Pop back to the existing Detail entry so its scroll/state
-                    // survives; only deep-linked readers (no Detail in the
-                    // stack) fall back to navigating there.
-                    if (!navController.popBackStack()) {
-                        // UI-03 residual: imported manga has no online Detail.
-                        navController.navigate(
-                            if (isImported) Screen.LocalMangaDetail.createRoute(mangaId)
-                            else Screen.Detail.createRoute(sourceId, slug)
-                        ) {
-                            popUpTo(Screen.Home.route)
-                        }
-                    }
-                },
+                onBack = exitReader,
                 onOpenCommunity = if (isImported) {
                     { /* imported manga has no community */ }
                 } else {

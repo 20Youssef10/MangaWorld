@@ -177,7 +177,7 @@ fun ReaderScreen(
             // delay cancels transient announcements during rapid swipes and
             // only the settled page is spoken.
             kotlinx.coroutines.delay(300L)
-            androidx.core.view.ViewCompat.announceForAccessibility(readerView, pageCounterText)
+            readerView.announceForAccessibility(pageCounterText)
         }
     }
     var noteDialog by rememberSaveable { mutableStateOf(false) }
@@ -360,7 +360,7 @@ fun ReaderScreen(
             state.error != null -> {
                 // Announce error to TalkBack users
                 LaunchedEffect(state.error) {
-                    androidx.core.view.ViewCompat.announceForAccessibility(readerView, genericErrorMessage)
+                    readerView.announceForAccessibility(genericErrorMessage)
                 }
                 // U-36: branch on the sealed type, never on message text.
                 when (val loadError = state.error) {
@@ -695,6 +695,7 @@ fun ReaderScreen(
                     spoiler = commentSpoiler,
                     onSpoilerChange = { commentSpoiler = it },
                     errorMessage = state.chapterCommentError,
+                    commentPosting = state.chapterCommentPosting,
                     onSend = {
                         // UI-14: never clear optimistically — the draft is kept
                         // on failure and cleared by the posting-transition
@@ -1748,6 +1749,7 @@ private fun ReaderCommentsSheet(
     spoiler: Boolean,
     onSpoilerChange: (Boolean) -> Unit,
     errorMessage: String?,
+    commentPosting: Boolean,
     onSend: () -> Unit,
     onOpenCommunity: () -> Unit
 ) {
@@ -1764,7 +1766,12 @@ private fun ReaderCommentsSheet(
             TextButton(onClick = onOpenCommunity) { Text(stringResource(R.string.str_327)) }
         }
         Column(
-            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            // M-2: cap the list so the sheet wraps content instead of being
+            // forced to full height by the weighted child; fill = false lets
+            // heightIn actually shrink it (a filled weight is measured at the
+            // exact remaining height, which would defeat the cap).
+            Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 480.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (comments.isEmpty()) {
@@ -1795,7 +1802,9 @@ private fun ReaderCommentsSheet(
                         Checkbox(checked = spoiler, onCheckedChange = onSpoilerChange)
                         Text(stringResource(R.string.community_spoiler))
                     }
-                    Button(onClick = onSend, enabled = commentText.isNotBlank()) { Text(stringResource(R.string.community_send)) }
+                    // L-7: disabled while a post is in flight so a double-tap
+                    // cannot double-post before recomposition lands.
+                    Button(onClick = onSend, enabled = !commentPosting && commentText.isNotBlank()) { Text(stringResource(R.string.community_send)) }
                 }
                 errorMessage?.let { msg ->
                     Text(msg, color = MangaColors.Error, style = MaterialTheme.typography.bodySmall)

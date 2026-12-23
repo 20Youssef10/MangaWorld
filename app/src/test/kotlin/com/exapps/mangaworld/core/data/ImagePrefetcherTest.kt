@@ -32,7 +32,9 @@ import org.junit.Test
  * Pins: overlapping batches are newest-wins (the older batch is
  * cancelled/disposed atomically), jobs + disposables are released on
  * completion (not retained until the next batch), and a metered network
- * skips prefetch entirely via the injectable seam.
+ * skips prefetch entirely via the injectable seam. L-4: the Boolean
+ * result reports whether registration actually happened (queued ->
+ * true; metered refusal or nothing to queue -> false).
  */
 class ImagePrefetcherTest {
 
@@ -99,14 +101,15 @@ class ImagePrefetcherTest {
         val urlA = "https://img.example/a.png"
         val urlB = "https://img.example/b.png"
 
-        prefetcher.prefetchPages(listOf(page(urlA)))
+        // L-4: a queued batch reports true.
+        assertTrue(prefetcher.prefetchPages(listOf(page(urlA))))
         // Synchronous registration: tracked before any coroutine runs.
         assertEquals(1, prefetcher.trackedDisposableCount())
         assertEquals(1, prefetcher.trackedJobCount())
 
         // Batch B replaces A atomically: A's disposable is disposed and
         // its gate cancelled before B's tracker even starts.
-        prefetcher.prefetchPages(listOf(page(urlB)))
+        assertTrue(prefetcher.prefetchPages(listOf(page(urlB))))
         assertTrue("stale batch disposable must be disposed", disposablesByUrl[urlA]!!.disposed)
         assertTrue(gatesByUrl[urlA]!!.isCancelled)
         assertEquals(listOf(urlA, urlB), enqueuedUrls)
@@ -131,7 +134,7 @@ class ImagePrefetcherTest {
         val prefetcher = newPrefetcher(scope)
         val url = "https://img.example/only.png"
 
-        prefetcher.prefetchPages(listOf(page(url)))
+        assertTrue(prefetcher.prefetchPages(listOf(page(url))))
         dispatcher.advanceUntilIdle()
         assertEquals(1, prefetcher.trackedDisposableCount())
 
@@ -150,7 +153,7 @@ class ImagePrefetcherTest {
         val prefetcher = newPrefetcher(scope)
         val url = "https://img.example/cancel-me.png"
 
-        prefetcher.prefetchPages(listOf(page(url)))
+        assertTrue(prefetcher.prefetchPages(listOf(page(url))))
         dispatcher.advanceUntilIdle()
         prefetcher.cancelAll()
         dispatcher.advanceUntilIdle()
@@ -168,7 +171,9 @@ class ImagePrefetcherTest {
         val prefetcher = newPrefetcher(scope)
         prefetcher.isActiveNetworkMeteredProvider = { true }
 
-        prefetcher.prefetchPages(listOf(page("https://img.example/metered.png")))
+        // L-4: the metered gate refuses before registration -> false, so
+        // a caller dedup guard must not mark the chapter as prefetched.
+        assertFalse(prefetcher.prefetchPages(listOf(page("https://img.example/metered.png"))))
         dispatcher.advanceUntilIdle()
 
         verify(exactly = 0) { loader.enqueue(any()) }
@@ -184,17 +189,35 @@ class ImagePrefetcherTest {
         val prefetcher = newPrefetcher(scope)
         val urlA = "https://img.example/started-unmetered.png"
 
-        prefetcher.prefetchPages(listOf(page(urlA)))
+        assertTrue(prefetcher.prefetchPages(listOf(page(urlA))))
         dispatcher.advanceUntilIdle()
         assertEquals(1, prefetcher.trackedDisposableCount())
 
         prefetcher.isActiveNetworkMeteredProvider = { true }
-        prefetcher.prefetchPages(listOf(page("https://img.example/never.png")))
+        // L-4: the metered replacement queues nothing -> false.
+        assertFalse(prefetcher.prefetchPages(listOf(page("https://img.example/never.png"))))
         dispatcher.advanceUntilIdle()
 
         // The in-flight batch must not keep spending metered data.
         assertTrue(disposablesByUrl[urlA]!!.disposed)
         assertEquals(listOf(urlA), enqueuedUrls)
+        assertEquals(0, prefetcher.trackedDisposableCount())
+        scope.cancel()
+    }
+
+    @Test
+    fun emptyBatchQueuesNothingAndReportsFalse() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(dispatcher + SupervisorJob())
+        val prefetcher = newPrefetcher(scope)
+
+        // L-4: no registration happened, so the result must be false —
+        // a dedup guard marking "prefetched" on this would be wrong.
+        assertFalse(prefetcher.prefetchPages(emptyList()))
+        assertFalse(prefetcher.prefetchPages(listOf(page("https://img.example/x.png")), count = 0))
+        dispatcher.advanceUntilIdle()
+
+        verify(exactly = 0) { loader.enqueue(any()) }
         assertEquals(0, prefetcher.trackedDisposableCount())
         scope.cancel()
     }
@@ -206,7 +229,7 @@ class ImagePrefetcherTest {
         val prefetcher = newPrefetcher(scope)
         val pages = (1..4).map { page("https://img.example/p$it.png") }
 
-        prefetcher.prefetchPages(pages, count = 2)
+        assertTrue(prefetcher.prefetchPages(pages, count = 2))
         dispatcher.advanceUntilIdle()
 
         assertEquals(listOf(pages[0].url, pages[1].url), enqueuedUrls)

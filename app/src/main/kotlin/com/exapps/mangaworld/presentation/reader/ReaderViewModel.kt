@@ -140,6 +140,14 @@ class ReaderViewModel @Inject constructor(
 
     private var currentSource: SourceId = SourceId("starz")
     private var sessionCheckpointAt: Long? = null
+    // M-1: a reading session exists only after beginSession() ran (a
+    // successful load). AndroidX replays ON_RESUME to the observer added in
+    // ReaderScreen, so onResumeSession() must not start the ticker before
+    // that — on the error/solver path beginSession may never run, yet an
+    // unguarded ticker would credit reading time indefinitely. Set true in
+    // beginSession(), cleared in finishSessionAsync(); onPauseSession()
+    // deliberately does NOT clear it (pause is not session end).
+    private var sessionActive = false
     /** Bumped on every loadChapter so the UI can key scroll state per chapter load. */
     private var chapterLoadSeq = 0L
     // Scope that outlives viewModelScope cancellation so end-of-session flushes
@@ -1258,6 +1266,12 @@ class ReaderViewModel @Inject constructor(
         // IMG-08: the chapter is actually being read from here — pin it
         // against download cleanup until onCleared / a chapter switch.
         ActiveChapterRegistry.register(mangaId, chapterUrl)
+        // M-1: the session officially exists from here (the single success
+        // funnel for every load path); resume may restart the ticker only
+        // once this has run. Re-entry on a chapter reload is safe:
+        // startPeriodicSaveLoop() cancels any existing ticker first, so no
+        // double loop can form.
+        sessionActive = true
         sessionCheckpointAt = System.currentTimeMillis()
         startPeriodicSaveLoop()
     }
@@ -1279,6 +1293,12 @@ class ReaderViewModel @Inject constructor(
      * finishSessionAsync pattern). Wired to ON_PAUSE by Slice 3.
      */
     fun onPauseSession() {
+        // M-1: no session ever began (loading/error/solver path) → nothing
+        // to flush: the checkpoint is only stamped inside a session, so
+        // this early return cannot skip a needed flush. The flag itself is
+        // NOT cleared here — pause is not session end, and resume after a
+        // genuine pause must still restart the ticker.
+        if (!sessionActive) return
         periodicSaveJob?.cancel()
         periodicSaveJob = null
         flushSessionCheckpointAsync()
@@ -1291,6 +1311,10 @@ class ReaderViewModel @Inject constructor(
      * by Slice 3.
      */
     fun onResumeSession() {
+        // M-1: ON_RESUME is replayed to the observer added in ReaderScreen,
+        // potentially before any successful load. Without a begun session
+        // there is nothing to resume — no ticker start, no checkpoint stamp.
+        if (!sessionActive) return
         if (periodicSaveJob?.isActive == true) return
         sessionCheckpointAt = System.currentTimeMillis()
         startPeriodicSaveLoop()
@@ -1350,15 +1374,17 @@ class ReaderViewModel @Inject constructor(
         // VM-09/VM-11: claim through the pure guard (dedup concurrent calls);
         // the URL is marked prefetched only after a non-empty fetch lands.
         if (!prefetchGuard.begin(nextUrl)) return
-        var fetched = false
+        var queued = false
         try {
             val pages = mangaRepo.getChapterPages(nextUrl, currentSource).getOrNull().orEmpty()
             if (pages.isEmpty()) return
             // U-26: pass the live filter so prefetch matches the display request.
-            imagePrefetcher.prefetchPages(pages, imageFilter = state.imageFilter)
-            fetched = true
+            // L-4: only a queued batch (true) marks the chapter prefetched;
+            // a metered/superseded skip (false) releases the in-flight claim
+            // so a later retry (e.g. back on unmetered) can still prefetch.
+            queued = imagePrefetcher.prefetchPages(pages, imageFilter = state.imageFilter)
         } finally {
-            prefetchGuard.finish(nextUrl, fetched)
+            prefetchGuard.finish(nextUrl, queued)
         }
     }
 
@@ -1403,6 +1429,9 @@ class ReaderViewModel @Inject constructor(
     }
 
     private fun finishSessionAsync() {
+        // M-1: the session ends here (chapter switch / onCleared) — resume
+        // must not restart the ticker until the next beginSession().
+        sessionActive = false
         // Ship any batched achievement page events before teardown (the
         // reporter's own scope outlives this ViewModel).
         achievementReporter.flushAsync()

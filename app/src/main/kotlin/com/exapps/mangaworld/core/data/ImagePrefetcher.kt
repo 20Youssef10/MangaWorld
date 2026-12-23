@@ -100,14 +100,22 @@ class ImagePrefetcher @Inject constructor(
      * INEXACT, display-matching transformation/software gating), so a
      * prefetched page is a memory-cache hit when the reader reaches it.
      *
-     * Signature unchanged for the existing callers: [ReaderViewModel]
-     * and `ReaderAdjacentChapters` call it exactly this way.
+     * Name and parameters unchanged for the existing callers:
+     * [ReaderViewModel] and `ReaderAdjacentChapters` call it exactly
+     * this way (and may ignore the result).
+     *
+     * @return true when at least one request was queued (registration
+     *   happened); false when nothing was queued — the metered gate
+     *   refused, the batch was superseded before any registration, or
+     *   there was nothing to queue. L-4: callers that dedup by marking
+     *   a chapter "prefetched" must only do so on true, or a metered
+     *   skip would suppress the retry once the network is unmetered.
      */
     suspend fun prefetchPages(
         pages: List<ChapterPage>,
         count: Int = pages.size.coerceAtMost(6),
         imageFilter: ReaderImageFilter = ReaderImageFilter.NONE,
-    ) {
+    ): Boolean {
         currentCoroutineContext().ensureActive()
         val selected = pages.take(count)
         // Atomic replacement: the generation bump and the cancellation of
@@ -122,9 +130,10 @@ class ImagePrefetcher @Inject constructor(
         // batch started on an unmetered network cannot keep spending
         // metered data when this call finds the network metered). Skips
         // silently — prefetch is best-effort warming, never user intent.
-        if (isActiveNetworkMeteredProvider()) return
+        if (isActiveNetworkMeteredProvider()) return false
 
         val loader = imageLoader.get()
+        var queuedAny = false
         selected.forEach { page ->
             // Synchronous registration: build + enqueue + track the
             // Disposable here, not inside a launched coroutine, so a
@@ -142,6 +151,7 @@ class ImagePrefetcher @Inject constructor(
                 }
             }
             if (!registered) return@forEach
+            queuedAny = true
 
             val job = scope.launch {
                 try {
@@ -152,9 +162,13 @@ class ImagePrefetcher @Inject constructor(
                     // Best-effort warming: a failed page is simply not
                     // prefetched; the display load retries on its own.
                 } finally {
+                    // Capture the job OUTSIDE the critical section:
+                    // currentCoroutineContext() is a suspension point and
+                    // must never run inside synchronized (compile error).
+                    val completedJob = currentCoroutineContext()[Job]
                     synchronized(lock) {
                         trackedDisposables.remove(disposable)
-                        currentCoroutineContext()[Job]?.let { trackedJobs.remove(it) }
+                        completedJob?.let { trackedJobs.remove(it) }
                     }
                 }
             }
@@ -164,6 +178,7 @@ class ImagePrefetcher @Inject constructor(
                 }
             }
         }
+        return queuedAny
     }
 
     /** Caller holds [lock]. Cancels tracker jobs and disposes Coil work. */
