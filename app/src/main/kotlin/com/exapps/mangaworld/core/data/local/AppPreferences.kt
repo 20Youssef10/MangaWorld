@@ -139,7 +139,7 @@ class AppPreferences @Inject constructor(
                 notifyLikes = prefs[KEY_NOTIFY_LIKES] ?: true,
                 notifyFollowers = prefs[KEY_NOTIFY_FOLLOWERS] ?: true,
                 enabledSources = prefs[KEY_ENABLED_SOURCES]
-                    ?.split(",")?.toSet()
+                    ?.split(",")?.filter { it.isNotBlank() }?.toSet()
                     ?: com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.ALL,
                 onboardingCompleted = prefs[KEY_ONBOARDING_DONE] ?: false,
                 useDynamicColors = prefs[KEY_DYNAMIC_COLORS] ?: true,
@@ -182,7 +182,7 @@ class AppPreferences @Inject constructor(
                     ?.map { it.trim() }
                     ?.filter { it.isNotBlank() }
                     ?: emptyList(),
-                showLibraryPublic = prefs[KEY_SHOW_LIBRARY_PUBLIC] ?: true,
+                showLibraryPublic = prefs[KEY_SHOW_LIBRARY_PUBLIC] ?: false,
                 showFeaturedShelf = prefs[KEY_SHOW_FEATURED_SHELF] ?: true,
                 showSuggestedShelf = prefs[KEY_SHOW_SUGGESTED_SHELF] ?: true,
                 showTrendingShelf = prefs[KEY_SHOW_TRENDING_SHELF] ?: true,
@@ -394,8 +394,9 @@ class AppPreferences @Inject constructor(
             val tombstone = SyncTombstone(collection, documentId, deletedAt)
             val existing = tombstones[tombstone.key]
             if (existing == null || existing.deletedAt < deletedAt) tombstones[tombstone.key] = tombstone
-            // Bound the blob: keep the 500 newest, drop anything acknowledged
-            // more than 90 days ago. Unbounded growth slowed every sync read.
+            // Bound the blob: keep the 2000 newest (MAX_SYNC_TOMBSTONES), drop
+            // anything acknowledged more than 90 days ago. Unbounded growth
+            // slowed every sync read.
             val cutoff = System.currentTimeMillis() - TOMBSTONE_TTL_MS
             val pruned = tombstones.values
                 .filter { it.deletedAt >= cutoff }
@@ -494,9 +495,13 @@ class AppPreferences @Inject constructor(
      * two in step.
      *
      * Deliberately preserved (device-local, never reset here):
-     * `KEY_BIOMETRIC_LOCK` and `KEY_SHOW_LIBRARY_PUBLIC`. Removing the
+     * `KEY_BIOMETRIC_LOCK` only. Removing the
      * biometric key would materialise its flow default (lock off on a
-     * healthy store) for the incoming account. `KEY_SECURE_READER` is NOT
+     * healthy store) for the incoming account. `KEY_SHOW_LIBRARY_PUBLIC` IS
+     * removed (ACC-06): it is the previous account's privacy choice and must
+     * not carry into the next account — its flow default is now private
+     * (false, OVER-11), and an explicit cloud/profile value restores it.
+     * `KEY_SECURE_READER` is NOT
      * preserved (Round-3 C L-2): unlike biometric it is a synced
      * user-doc field, and the reset runs before first merge, so the
      * new account's doc restores it before any push. Also preserved
@@ -763,6 +768,10 @@ internal fun MutablePreferences.removeAccountScopedSettings() {
     remove(AppPreferences.KEY_CONTENT_BLACKLIST)
     remove(AppPreferences.KEY_SPOILER_COLLAPSE_DEFAULT)
     remove(AppPreferences.KEY_MUTED_USERS)
+    // ACC-06: the public-library flag is the outgoing account's privacy
+    // choice; removing it restores the private flow default for the next
+    // account instead of inheriting the previous account's exposure.
+    remove(AppPreferences.KEY_SHOW_LIBRARY_PUBLIC)
     // Reader-doc settings carried by cloud sync. Tap actions are not in the
     // reader doc the sync layer writes, so they stay device-local.
     remove(AppPreferences.KEY_READER_MODE)

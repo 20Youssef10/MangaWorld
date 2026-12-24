@@ -20,6 +20,21 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    // Named-owner write gate (L1, guest-cloud-access audit): anonymous
+    // sessions keep OWNER READS but must not WRITE the sync-subtree
+    // collections below — the stock client only ever writes them behind
+    // namedUid()-style gates (FirebaseSyncManager FS-13,
+    // ReadingPositionSyncManager, FirebaseSecurityRepository.uid()), so
+    // this is defence-in-depth against a crafted client holding a free
+    // anonymous token, mirroring the readMarks predicate further down.
+    // `devices` is deliberately NOT gated by this helper: the FCM
+    // registrar intentionally registers guest tokens for admin
+    // broadcasts (L2, accepted — tokens are targeting identifiers).
+    function namedOwnerWrite(uid) {
+      return owner(uid)
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
     // Privacy-flag gate shared by lists/items/favorites public reads.
     // FB-01 fail-closed: missing profile doc or missing flag means PRIVATE
     // (backfill-first deploy — see the header decision). The exists()
@@ -389,14 +404,16 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if owner(userId);
-      allow write: if owner(userId)
+      allow write: if namedOwnerWrite(userId)
         && !(request.resource.data.keys().hasAny(['role', 'isAdmin', 'isModerator']))
         && validUserSyncDoc();
       // FB-03: the write clause above dereferences request.resource.data,
       // which a delete does not carry — owner root-doc deletion (account
       // wipe) was therefore always denied. Grant delete separately; the
-      // write clause is unchanged.
-      allow delete: if owner(userId);
+      // write clause is unchanged. (L1: named owners only — the stock
+      // client has no anonymous root-doc writer; cloud deletion is owned
+      // server-side by the dashboard purge.)
+      allow delete: if namedOwnerWrite(userId);
 
       match /favorites/{favId} {
         // Public library: reading-status rows are visible when the owner
@@ -413,11 +430,17 @@ service cloud.firestore {
           publicFlag(userId, 'showLibraryPublic')
           && resource.data.get('readingStatus', null) in ['reading', 'completed', 'plan_to_read', 'on_hold', 'dropped']
         ));
-        allow write: if owner(userId);
+        allow write: if namedOwnerWrite(userId);
       }
 
       match /readingHistory/{document=**} {
-        allow read, write: if owner(userId);
+        allow read: if owner(userId);
+        // L1: named-only writes (sync lanes are namedUid()-gated). The
+        // guest-reachable clearHistory cloud wipe
+        // (Repositories.deleteCloudCollection) is best-effort/never-throws
+        // per-doc cleanup of docs the stock anon client never creates,
+        // so denial there degrades to logged no-ops, not a local failure.
+        allow write: if namedOwnerWrite(userId);
       }
 
       // Preference docs are DIRECT children only (reader, reading_positions_*
@@ -443,10 +466,17 @@ service cloud.firestore {
         // Create/update are split from delete so the stale-chunk cleanup
         // deletes and account wipes keep working (a delete carries no
         // request.resource.data to validate).
-        allow create, update: if owner(userId) && document != 'achievements'
+        // FB-04 residual (audit-25 Slice B): writable doc NAMES are now
+        // restricted to the two the app actually writes (`reader`,
+        // `reading_positions_<digits>` — grep-verified in app+dashboard;
+        // `achievements` stays frozen by the clause below + the dedicated
+        // match at /preferences/achievements). Previously any other doc
+        // name accepted arbitrary owner keys/types.
+        allow create, update: if namedOwnerWrite(userId) && document != 'achievements'
+          && (document == 'reader' || document.matches('^reading_positions_[0-9]+$'))
           && (document != 'reader' || validReaderPreferenceDoc())
           && (!document.matches('^reading_positions_[0-9]+$') || request.resource.data.keys().size() <= 1000);
-        allow delete: if owner(userId) && document != 'achievements';
+        allow delete: if namedOwnerWrite(userId) && document != 'achievements';
       }
 
       // Legacy achievements sync doc: frozen read-only history. The app no
@@ -485,29 +515,46 @@ service cloud.firestore {
       // instead — that move needs app + dashboard changes, not a rules-only
       // edit. Hash + metadata remain the owner-visible security-centre rows.
       match /devices/{document=**} {
+        // L1 exception (L2, accepted 2026-12-24): deliberately NOT
+        // namedOwnerWrite — FirebaseMessagingRegistrar intentionally
+        // registers anonymous devices so admin broadcasts (update-gate
+        // notices) can reach pre-gate builds. Tokens here are targeting
+        // identifiers, not credentials (FB-10 above).
         allow read, write: if owner(userId);
       }
 
       // Security centre: sign-in history + session registry. Owner-only;
       // createdAt pinned to number like the report docs (quota relies on it).
+      // L1: reads stay owner-only for every session; WRITES below are
+      // named-only — loginLogs/sessions are written solely by
+      // FirebaseSecurityRepository (uid() returns null for anonymous),
+      // notifications mark-read is a named cloud-inbox feature (server
+      // only ever writes notification docs to named recipients),
+      // readerAnnotations/syncTombstones solely by the namedUid()-gated
+      // sync lanes.
       match /loginLogs/{document=**} {
-        allow read, write: if owner(userId);
+        allow read: if owner(userId);
+        allow write: if namedOwnerWrite(userId);
       }
 
       match /sessions/{document=**} {
-        allow read, write: if owner(userId);
+        allow read: if owner(userId);
+        allow write: if namedOwnerWrite(userId);
       }
 
       match /notifications/{document=**} {
-        allow read, write: if owner(userId);
+        allow read: if owner(userId);
+        allow write: if namedOwnerWrite(userId);
       }
 
       match /readerAnnotations/{document=**} {
-        allow read, write: if owner(userId);
+        allow read: if owner(userId);
+        allow write: if namedOwnerWrite(userId);
       }
 
       match /syncTombstones/{document=**} {
-        allow read, write: if owner(userId);
+        allow read: if owner(userId);
+        allow write: if namedOwnerWrite(userId);
       }
 
       // FS-7 read marks (CODE-F7 F-2): the app syncs these DIRECTLY via the
@@ -534,14 +581,17 @@ service cloud.firestore {
           publicFlag(userId, 'showListsPublic')
           && resource.data.isPublic == true
         ));
-        allow write: if owner(userId);
+        // L1 symmetry: writes are named-only (the sole stock writers,
+        // CommunityWriteOps list ops, are anon-guarded since L3; reads
+        // above are unchanged).
+        allow write: if namedOwnerWrite(userId);
 
         match /items/{document=**} {
           allow read: if signedIn() && (owner(userId) || (
             publicFlag(userId, 'showListsPublic')
             && get(/databases/$(database)/documents/users/$(userId)/lists/$(listId)).data.isPublic == true
           ));
-          allow write: if owner(userId);
+          allow write: if namedOwnerWrite(userId);
         }
       }
     }
@@ -706,6 +756,25 @@ service cloud.firestore {
     }
 
     match /moderationReports/{reportId} {
+      // FB-05 (audit-25 Slice B): `reportedUid` is bound to the target's
+      // author whenever the target doc is addressable from the fields the
+      // app's reportContent actually writes (id/commentId/targetId/
+      // targetType/mangaId/chapterUrl/reportedUid/reporterUid — app
+      // CommunityWriteHelpers.reportContent, grep-verified):
+      //  - review: community_manga/{mangaId}/reviews/{commentId}
+      //    (targetId == commentId per the clause below) must exist and its
+      //    authorUid must equal reportedUid;
+      //  - manga-level comment (chapterUrl absent/null — the app writes
+      //    the key with a null value for these): same binding against
+      //    community_manga/{mangaId}/comments/{commentId};
+      //  - chapter-level comment (chapterUrl is a string): NOT bound —
+      //    the report carries the chapterUrl, not the chapterKey path
+      //    segment, and rules have no hash function to derive the
+      //    chapters/{chapterKey}/comments path from it, so no author doc
+      //    is addressable. Those keep the pre-FB-05 validation; the
+      //    dashboard moderation queue remains the backstop there.
+      // A missing target doc denies (exists() guard fails closed) rather
+      // than falling through to the unbound branch.
       allow create: if canWriteCommunity(request.resource.data.reporterUid)
         && request.resource.data.id == reportId
         && request.resource.data.targetType in ['comment', 'review']
@@ -716,6 +785,19 @@ service cloud.firestore {
         ))
         && request.resource.data.mangaId is string
         && request.resource.data.reportedUid is string
+        && (
+          (request.resource.data.targetType == 'review'
+            && exists(/databases/$(database)/documents/community_manga/$(request.resource.data.mangaId)/reviews/$(request.resource.data.commentId))
+            && get(/databases/$(database)/documents/community_manga/$(request.resource.data.mangaId)/reviews/$(request.resource.data.commentId)).data.get('authorUid', null)
+              == request.resource.data.reportedUid)
+          || (request.resource.data.targetType == 'comment'
+            && request.resource.data.get('chapterUrl', null) == null
+            && exists(/databases/$(database)/documents/community_manga/$(request.resource.data.mangaId)/comments/$(request.resource.data.commentId))
+            && get(/databases/$(database)/documents/community_manga/$(request.resource.data.mangaId)/comments/$(request.resource.data.commentId)).data.get('authorUid', null)
+              == request.resource.data.reportedUid)
+          || (request.resource.data.targetType == 'comment'
+            && request.resource.data.get('chapterUrl', null) != null)
+        )
         && request.resource.data.reason is string
         && request.resource.data.reason.size() <= 500
         && request.resource.data.createdAt is number

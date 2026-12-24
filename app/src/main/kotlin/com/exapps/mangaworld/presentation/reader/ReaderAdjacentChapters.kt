@@ -9,6 +9,7 @@ import com.exapps.mangaworld.core.source.plugins.SourceId
 import com.exapps.mangaworld.domain.model.Chapter
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.model.MangaDetail
+import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.repository.MangaRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -181,8 +182,13 @@ internal class ReaderAdjacentChapters(
             // DB-09: union over every existing manga root (canonical + legacy
             // plain), not just the single resolved root — chapters migrated
             // incompletely would otherwise vanish from the local list.
+            // Slice A2: title comes from the downloaded row (via the manager
+            // facade — no new DAO import here) so the title-based legacy
+            // root is enumerated too, not just id-derived roots.
             val mangaDirPaths = withContext(ioDispatcher) {
-                downloadQueueManager.getMangaDirPaths(mangaId)
+                val title = suspendRunCatching { downloadQueueManager.getDownloadedManga(mangaId) }
+                    .getOrNull()?.title?.takeIf { it.isNotBlank() }
+                downloadQueueManager.getMangaDirPaths(mangaId, title)
             }
             val orderedNames = mangaDirPaths.flatMap { path ->
                     java.io.File(path).listFiles()
@@ -220,9 +226,12 @@ internal class ReaderAdjacentChapters(
     suspend fun computeAdjacentLocalChaptersFor(mangaId: String, currentUrl: String) {
         try {
             // Reuse disk scan order from detail (metadata + .completed dirs).
-            // DB-09: union over all existing manga roots (see above).
+            // DB-09: union over all existing manga roots (see above), with
+            // the downloaded row's title for the title-based legacy root.
             val mangaDirPaths = withContext(ioDispatcher) {
-                downloadQueueManager.getMangaDirPaths(mangaId)
+                val title = suspendRunCatching { downloadQueueManager.getDownloadedManga(mangaId) }
+                    .getOrNull()?.title?.takeIf { it.isNotBlank() }
+                downloadQueueManager.getMangaDirPaths(mangaId, title)
             }
             val ordered = mangaDirPaths.flatMap { path ->
                     java.io.File(path).listFiles()

@@ -52,9 +52,9 @@ describe("GET /api/analytics/summary", () => {
     expect(body.overview.totalLists).toBe(6);
     expect(body.overview.roleDistribution).toEqual({ viewer: 1, moderator: 2, "super-admin": 1 });
     // FE-13: the series is profile updates per day, not daily-active users;
-    // `dailyActive` remains as a deprecated one-deploy alias of the same data.
+    // the one-deploy `dailyActive` alias was removed in audit-25 Slice B.
     expect(body.engagement.profileUpdatesPerDay).toHaveLength(7);
-    expect(body.engagement.dailyActive).toEqual(body.engagement.profileUpdatesPerDay);
+    expect(body.engagement.dailyActive).toBeUndefined();
   });
 
   it("clamps the period to the supported windows", async () => {

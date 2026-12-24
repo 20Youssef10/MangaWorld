@@ -81,10 +81,10 @@ export async function GET(request: NextRequest) {
         roleDistribution: roleCounts,
       },
       engagement: {
+        // FE-13 residual (audit-25 Slice B): the one-deploy `dailyActive`
+        // alias is REMOVED — the series was never daily actives, and both
+        // dashboard consumers now read the honest field name only.
         profileUpdatesPerDay,
-        // FE-13: legacy alias kept for one deploy so mixed API/UI versions
-        // keep rendering; the series is profile updates, not daily actives.
-        dailyActive: profileUpdatesPerDay,
         sourceUsage,
         avgReadingTime: 0,
         retentionRate: 0,

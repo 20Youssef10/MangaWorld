@@ -61,7 +61,15 @@ data class DetailUiState(
     val listAddFailed: Boolean = false,
     val chapterSearchQuery: String = "",
     /** Resolved display entry for the loaded source (null for local rows). */
-    val sourceEntry: SourceUiEntry? = null
+    val sourceEntry: SourceUiEntry? = null,
+    /**
+     * DB-11 (Slice A2): true when the shown detail came from the repository's
+     * cache fallback (network failed) rather than a fresh fetch;
+     * [cacheAgeDays] is that cache row's age in whole days. Both false/0 for
+     * fresh and local-disk loads. No TTL refusal — stale cache still serves.
+     */
+    val isCachedFallback: Boolean = false,
+    val cacheAgeDays: Long = 0
 )
 
 @HiltViewModel
@@ -134,9 +142,27 @@ class MangaDetailViewModel @Inject constructor(
 
         loadJob = viewModelScope.launch {
             val hasData = _state.value.manga != null
-            _state.update { it.copy(isLoading = !hasData, error = null) }
+            _state.update {
+                it.copy(isLoading = !hasData, error = null, isCachedFallback = false, cacheAgeDays = 0)
+            }
 
-            mangaRepo.getMangaDetail(slug, source)
+            // DB-11 (Slice A2): stamp the detail-cache row BEFORE the fetch;
+            // after a successful load an unchanged stamp means the repository
+            // served its cache fallback (a fresh fetch re-inserts the row).
+            // Read/written through the manager facade (census); no TTL refusal.
+            val cachedAtBefore = withContext(ioDispatcher) {
+                suspendRunCatching { downloadQueueManager.mangaCacheCachedAt(currentMangaId) }.getOrNull()
+            }
+            val detailResult = mangaRepo.getMangaDetail(slug, source)
+            val fallbackAgeDays = if (detailResult.isSuccess) {
+                withContext(ioDispatcher) {
+                    suspendRunCatching {
+                        downloadQueueManager.mangaCacheFallbackAgeDays(currentMangaId, cachedAtBefore)
+                    }.getOrNull()
+                }
+            } else null
+
+            detailResult
                 .onSuccess { detail ->
                     firebaseTelemetry.setActiveSource(detail.source.value)
                     // Preserve cached chapters when network returns empty
@@ -145,7 +171,11 @@ class MangaDetailViewModel @Inject constructor(
                     ) cachedChapters else detail.chapters
 
                     _state.update {
-                        it.copy(isLoading = false, manga = detail.copy(chapters = chapters))
+                        it.copy(
+                            isLoading = false, manga = detail.copy(chapters = chapters),
+                            isCachedFallback = fallbackAgeDays != null,
+                            cacheAgeDays = fallbackAgeDays ?: 0
+                        )
                     }
                     analyticsManager.logMangaViewed(
                         mangaId = currentMangaId,
@@ -243,8 +273,13 @@ class MangaDetailViewModel @Inject constructor(
 
     /** Check whether a manga directory with metadata.json exists on disk. */
     private suspend fun hasLocalData(mangaId: String): Boolean = withContext(ioDispatcher) {
-        // DB-09: any existing root (canonical + legacy) carrying metadata counts.
-        downloadQueueManager.getMangaDirPaths(mangaId)
+        // DB-09: any existing root (canonical + legacy) carrying metadata
+        // counts — including the title-based legacy root, named by the
+        // downloaded row (Slice A2 title-first; manager facade, no new DAO
+        // import), so a title-only library is not reported missing.
+        val title = suspendRunCatching { downloadQueueManager.getDownloadedManga(mangaId) }
+            .getOrNull()?.title?.takeIf { it.isNotBlank() }
+        downloadQueueManager.getMangaDirPaths(mangaId, title)
             .any { dir -> File(dir, "metadata.json").exists() }
     }
 
@@ -259,10 +294,15 @@ class MangaDetailViewModel @Inject constructor(
             withContext(ioDispatcher) {
             try {
                 // DB-09: union over every existing manga root (canonical +
-                // legacy plain), widened with the title-based legacy root
-                // once metadata names the title — a canonical-only or
-                // legacy-only generation must both stay visible.
-                var mangaDirPaths = downloadQueueManager.getMangaDirPaths(currentMangaId)
+                // legacy plain), widened with the title-based legacy root.
+                // Slice A2 title-first: the title comes from the downloaded
+                // row BEFORE enumeration (manager facade), so a manga living
+                // ONLY under a title-based root is found on the first pass —
+                // previously the empty-first-pass early return fired before
+                // any metadata title could widen the search.
+                val rowTitle = suspendRunCatching { downloadQueueManager.getDownloadedManga(currentMangaId) }
+                    .getOrNull()?.title?.takeIf { it.isNotBlank() }
+                var mangaDirPaths = downloadQueueManager.getMangaDirPaths(currentMangaId, rowTitle)
                 if (mangaDirPaths.isEmpty()) {
                     _state.update { it.copy(isLoading = false, error = context.getString(R.string.local_folder_missing)) }
                     return@withContext
@@ -341,7 +381,13 @@ class MangaDetailViewModel @Inject constructor(
                     url = ""
                 )
 
-                _state.update { it.copy(isLoading = false, manga = mangaDetail) }
+                _state.update {
+                    it.copy(
+                        isLoading = false, manga = mangaDetail,
+                        // DB-11: local-disk loads are never cache fallbacks.
+                        isCachedFallback = false, cacheAgeDays = 0
+                    )
+                }
 
                 // Start observers for favourite / read status / download state
                 observersJob?.cancel()

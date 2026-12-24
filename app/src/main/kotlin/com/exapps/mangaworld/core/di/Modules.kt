@@ -381,8 +381,10 @@ object CommunityWriteModule {
     @Provides
     @Singleton
     fun provideCommunityWriteExecutor(
-        firestore: FirebaseFirestore
-    ): CommunityWriteExecutor = FirestoreCommunityWriteExecutor(firestore)
+        firestore: FirebaseFirestore,
+        // ARCH-01: reply delivery rides the unified dashboard transport.
+        dashboardApiClient: com.exapps.mangaworld.core.firebase.DashboardApiClient
+    ): CommunityWriteExecutor = FirestoreCommunityWriteExecutor(firestore, dashboardApiClient)
 
     @Provides
     @Singleton

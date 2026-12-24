@@ -58,7 +58,8 @@ suspend fun CommunityRepository.ensureSocialProfile(
             upsertProfile(
                 username = candidate,
                 bio = existing?.bio ?: "",
-                isPublic = existing?.isPublic ?: true,
+                // OVER-11: provisioning a NEW profile defaults private.
+                isPublic = existing?.isPublic ?: false,
                 avatarUrl = existing?.avatarUrl,
                 bannerUrl = existing?.bannerUrl,
                 displayName = displayName.ifBlank { existing?.displayName ?: "" },

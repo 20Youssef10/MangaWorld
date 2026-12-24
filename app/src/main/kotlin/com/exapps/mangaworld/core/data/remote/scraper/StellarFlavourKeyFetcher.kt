@@ -1,6 +1,7 @@
 package com.exapps.mangaworld.core.data.remote.scraper
 
 import com.exapps.mangaworld.core.data.resolveCookieForUrl
+import com.exapps.mangaworld.core.util.encodeForHeader
 import com.exapps.mangaworld.core.source.plugins.CappedBytes
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
@@ -191,16 +192,11 @@ open class StellarFlavourKeyFetcher(
         key
     }
 
-    /**
-     * Identical to the deleted `BaseScraperImpl.encodeForHeader`:
-     * percent-encodes non-ASCII so the chapter URL is safe as a
-     * Referer header.
-     */
-    private fun String.encodeForHeader(): String = runCatching {
-        val u = java.net.URL(this)
-        java.net.URI(u.protocol, u.userInfo, u.host, u.port, u.path, u.query, u.ref)
-            .toASCIIString()
-    }.getOrDefault(this)
+    // OVER-07: String.encodeForHeader() is single-sourced in
+    // core.util.HeaderEncoding (imported above). Behaviour change vs the
+    // former file-local copy: the parse-failure fallback now strips CR/LF
+    // (header-injection guard) instead of returning the raw value — the
+    // download engine's variant, now canonical everywhere.
 
     companion object {
         /** MW-NET-04: chapter-document HTML cap (nonce extraction only). */

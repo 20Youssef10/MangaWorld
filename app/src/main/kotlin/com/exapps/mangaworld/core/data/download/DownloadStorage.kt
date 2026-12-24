@@ -361,11 +361,11 @@ internal object DownloadStorage {
     // Reach within this file: [stampOwnerUid] only ENRICHES an existing,
     // parseable sidecar (temp+rename, every other field preserved); it
     // never creates one, so an unstamped legacy directory reads as unknown
-    // (null) and existing guards apply unchanged. The persist-path call
-    // sites that write the sidecar (`DownloadQueueManager` download path,
-    // the import flow) are outside this file's Wave-2A slice — they adopt
-    // [stampOwnerUid] when they next touch metadata; until then the read
-    // side is inert for unstamped directories by design.
+    // (null) and existing guards apply unchanged. Slice A2 wired the
+    // persist-path call sites: `DownloadQueueManager.writeMetadataJson`
+    // (download path) and the import metadata writer both stamp via
+    // `DownloadQueueManager.stampCurrentOwnerUid` after writing the sidecar,
+    // so newly written directories carry the downloading account.
 
     const val METADATA_FILE_NAME = "metadata.json"
     const val OWNER_UID_KEY = "ownerUid"
@@ -466,9 +466,16 @@ internal object DownloadStorage {
     /**
      * Merge [entries] into the store (deduplicated by directory name,
      * earliest capture wins). Entries that are not a single path segment
-     * canonically under [downloadsRoot] are dropped. Never throws: a
-     * failed write is logged count-only and the caller's delete attempts
-     * still proceed (the metadata-inference boot lane remains as cover).
+     * canonically under [downloadsRoot] are dropped. Never throws.
+     *
+     * DB-07 (Slice A2 contract): returns true only when the merged store was
+     * durably persisted (temp+rename landed); false when persistence failed
+     * (failure is still logged count-only, temp cleaned, previous store kept
+     * intact — never a direct-write fallback). An empty valid entry set is
+     * vacuously durable and returns true (nothing outstanding to persist).
+     * The account-switch coordinator (Slice A1) aborts its wipe when this
+     * returns false, so a lost first-ever write can no longer strand
+     * previous-account directories untracked.
      *
      * File format: one `<epochMillis>\t<directoryName>` line per entry,
      * plus an additive third `<ownerUid>` column (DB-07) when known —
@@ -477,11 +484,11 @@ internal object DownloadStorage {
      * characters stripped at sanitisation), so the tab separator cannot
      * appear inside a name minted by the coordinator.
      */
-    fun recordPendingDeletes(storeFile: File, downloadsRoot: File, entries: List<PendingDeleteEntry>) {
-        try {
-            if (storeFile.path.isBlank()) return
+    fun recordPendingDeletes(storeFile: File, downloadsRoot: File, entries: List<PendingDeleteEntry>): Boolean {
+        return try {
+            if (storeFile.path.isBlank()) return false
             val validNew = entries.filter { isValidPendingName(downloadsRoot, it.directoryName) }
-            if (validNew.isEmpty()) return
+            if (validNew.isEmpty()) return true
             val merged = (readPendingDeletes(storeFile, downloadsRoot) + validNew)
                 .groupBy { it.directoryName }
                 .values
@@ -490,6 +497,7 @@ internal object DownloadStorage {
             writePendingDeletes(storeFile, merged)
         } catch (t: Throwable) {
             logPendingStoreFailure("record", entries.size, t)
+            false
         }
     }
 
@@ -570,10 +578,14 @@ internal object DownloadStorage {
         }.getOrDefault(false)
     }
 
-    private fun writePendingDeletes(storeFile: File, entries: List<PendingDeleteEntry>) {
+    /**
+     * DB-07: true only when the store durably landed (temp+rename success,
+     * or an emptied store whose file is gone). Failure leaves the previous
+     * store intact, cleans the temp sibling, logs count-only, returns false.
+     */
+    private fun writePendingDeletes(storeFile: File, entries: List<PendingDeleteEntry>): Boolean {
         if (entries.isEmpty()) {
-            runCatching { storeFile.delete() }
-            return
+            return runCatching { storeFile.delete() }.getOrDefault(false) || !storeFile.exists()
         }
         // Temp sibling + rename: a crash mid-write keeps the previous
         // store intact instead of truncating the only copy.
@@ -597,6 +609,7 @@ internal object DownloadStorage {
             if (!written) runCatching { tmp.delete() }
         }
         if (!written) logPendingStoreFailure("write", entries.size, null)
+        return written
     }
 
     private fun logPendingStoreFailure(operation: String, count: Int, throwable: Throwable?) {
@@ -625,6 +638,137 @@ internal object DownloadStorage {
 private val HEIF_AVIF_MAJOR_BRANDS = setOf(
     "heic", "heix", "mif1", "msf1", "heim", "heis", "avif", "avis"
 )
+
+/** NET-06 image formats distinguished by [File.hasCompleteImageStructure]. */
+internal enum class SniffedImageFormat { JPEG, PNG, GIF, WEBP, BMP, HEIF_AVIF, UNKNOWN }
+
+/**
+ * NET-06 (Slice A2) structural completeness check, pure Kotlin/JVM (no
+ * android.graphics): a header-valid but mid-scan-truncated body (the
+ * chunked/no-Content-Length case the bounds decode + declared-length
+ * checks cannot see) must not count as a complete page. Reads only the
+ * 12-byte head and the last 64 bytes (HEIF box headers via seeks) — the
+ * scan/mdat payload is never loaded.
+ *
+ * Format rules:
+ * - JPEG: ends with the EOI marker `FF D9` (last two bytes).
+ * - PNG: ends with the 12-byte IEND chunk (length 0 + `IEND` + CRC AE426082).
+ * - GIF: last byte is the `0x3B` trailer.
+ * - WebP: RIFF size field (uint32 LE at offset 4) equals fileSize − 8.
+ * - HEIF/AVIF: top-level ISO-BMFF box walk (8-byte headers, 64-bit
+ *   largesize honoured, size-0 = to-EOF) must consume the file EXACTLY and
+ *   include an `mdat` or `meta` box — a truncated final box or trailing
+ *   partial header fails. Boxes are skipped by seek, never read into memory.
+ * - BMP: magic-only (returns true) — BMP pages are not served by manga
+ *   sources in practice and some writers leave `bfSize` unset; the magic +
+ *   size-floor + bounds checks still apply upstream.
+ * - UNKNOWN (no recognised magic): false.
+ *
+ * Deliberately separate from [hasImageMagic] (semantics unchanged for its
+ * many read-path callers): this is the write-path gate only. A structurally
+ * complete trailer over corrupt scan data can still pass — full decode per
+ * page remains disproportionate; truncation (the realistic failure shape)
+ * is what this closes.
+ */
+internal fun File.hasCompleteImageStructure(): Boolean = runCatching {
+    if (!isFile) return false
+    val size = length()
+    if (size < 12L) return false
+    java.io.RandomAccessFile(this, "r").use { raf ->
+        val header = ByteArray(12)
+        raf.readFully(header)
+        fun asciiAt(i: Int, s: String): Boolean =
+            s.indices.all { k -> header[i + k] == s[k].code.toByte() }
+        val format = when {
+            header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() -> SniffedImageFormat.JPEG
+            header[0] == 0x89.toByte() && asciiAt(1, "PNG") -> SniffedImageFormat.PNG
+            asciiAt(0, "GIF8") -> SniffedImageFormat.GIF
+            asciiAt(0, "RIFF") && asciiAt(8, "WEBP") -> SniffedImageFormat.WEBP
+            asciiAt(0, "BM") -> SniffedImageFormat.BMP
+            asciiAt(4, "ftyp") && HEIF_AVIF_MAJOR_BRANDS.any { s ->
+                s.indices.all { k -> header[8 + k] == s[k].code.toByte() }
+            } -> SniffedImageFormat.HEIF_AVIF
+            else -> SniffedImageFormat.UNKNOWN
+        }
+        when (format) {
+            SniffedImageFormat.UNKNOWN -> false
+            SniffedImageFormat.BMP -> true // magic-only, documented above
+            SniffedImageFormat.HEIF_AVIF -> hasCompleteHeifBoxes(raf, size)
+            SniffedImageFormat.WEBP -> {
+                val riffSize = (header[4].toLong() and 0xFF) or
+                    ((header[5].toLong() and 0xFF) shl 8) or
+                    ((header[6].toLong() and 0xFF) shl 16) or
+                    ((header[7].toLong() and 0xFF) shl 24)
+                riffSize == size - 8L
+            }
+            else -> {
+                // JPEG / PNG / GIF: trailer lives in the last 64 bytes.
+                val tailLen = minOf(64L, size).toInt()
+                val tail = ByteArray(tailLen)
+                raf.seek(size - tailLen)
+                raf.readFully(tail)
+                when (format) {
+                    SniffedImageFormat.JPEG ->
+                        tailLen >= 2 &&
+                            tail[tailLen - 2] == 0xFF.toByte() && tail[tailLen - 1] == 0xD9.toByte()
+                    SniffedImageFormat.GIF -> tail[tailLen - 1] == 0x3B.toByte()
+                    SniffedImageFormat.PNG -> tailLen >= PNG_IEND_TAIL.size && PNG_IEND_TAIL.indices.all { i ->
+                        tail[tailLen - PNG_IEND_TAIL.size + i] == PNG_IEND_TAIL[i]
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+}.getOrDefault(false)
+
+/** NET-06: canonical PNG IEND chunk (length 0 + type + CRC), the file's last 12 bytes. */
+private val PNG_IEND_TAIL = byteArrayOf(
+    0, 0, 0, 0,
+    'I'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte(),
+    0xAE.toByte(), 0x42.toByte(), 0x60.toByte(), 0x82.toByte()
+)
+
+/**
+ * NET-06 HEIF/AVIF box walk: iterate top-level boxes by header+seek only.
+ * Complete iff boxes consume the file exactly (no overrun, no partial
+ * trailing header, sane sizes, bounded box count) and an `mdat` or `meta`
+ * box was seen. Size-0 boxes extend to EOF (legal only as the last box,
+ * which the exact-consumption check enforces).
+ */
+private fun hasCompleteHeifBoxes(raf: java.io.RandomAccessFile, fileSize: Long): Boolean {
+    fun u32be(b: ByteArray, off: Int): Long =
+        ((b[off].toLong() and 0xFF) shl 24) or ((b[off + 1].toLong() and 0xFF) shl 16) or
+            ((b[off + 2].toLong() and 0xFF) shl 8) or (b[off + 3].toLong() and 0xFF)
+    fun u64be(b: ByteArray, off: Int): Long =
+        (u32be(b, off) shl 32) or u32be(b, off + 4)
+
+    var offset = 0L
+    var boxes = 0
+    var sawMdatOrMeta = false
+    val header = ByteArray(16)
+    while (offset < fileSize) {
+        if (fileSize - offset < 8L || ++boxes > 64) return false
+        raf.seek(offset)
+        raf.readFully(header, 0, 8)
+        val type = String(header, 4, 4, Charsets.US_ASCII)
+        var boxSize = u32be(header, 0)
+        var headerLen = 8L
+        if (boxSize == 1L) {
+            if (fileSize - offset < 16L) return false
+            raf.readFully(header, 8, 8)
+            boxSize = u64be(header, 8)
+            headerLen = 16L
+            if (boxSize < 0L) return false
+        } else if (boxSize == 0L) {
+            boxSize = fileSize - offset
+        }
+        if (boxSize < headerLen || boxSize > fileSize - offset) return false
+        if (type == "mdat" || type == "meta") sawMdatOrMeta = true
+        offset += boxSize
+    }
+    return offset == fileSize && sawMdatOrMeta
+}
 
 /**
  * Sniffs JPEG/PNG/GIF/BMP/WEBP/HEIF magic bytes. An HTML error page saved

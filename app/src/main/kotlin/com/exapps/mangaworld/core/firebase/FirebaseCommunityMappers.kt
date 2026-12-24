@@ -156,10 +156,12 @@ internal fun DocumentSnapshot.toProfile(): CommunityProfile? = runCatching {
         bannerUrl = getString("bannerUrl"),
         badgeLabel = getString("badgeLabel") ?: "Beginner",
         role = getString("role") ?: "viewer",
-        isPublic = getBoolean("isPublic") ?: true,
-        showListsPublic = getBoolean("showListsPublic") ?: true,
-        showActivityPublic = getBoolean("showActivityPublic") ?: true,
-        showLibraryPublic = getBoolean("showLibraryPublic") ?: true,
+        // OVER-11: an absent flag reads PRIVATE (fail-closed), matching
+        // firestore.rules publicFlag(); explicit cloud values unchanged.
+        isPublic = getBoolean("isPublic") ?: false,
+        showListsPublic = getBoolean("showListsPublic") ?: false,
+        showActivityPublic = getBoolean("showActivityPublic") ?: false,
+        showLibraryPublic = getBoolean("showLibraryPublic") ?: false,
         bio = getString("bio") ?: "",
         location = getString("location") ?: "",
         birthday = getLong("birthday"),

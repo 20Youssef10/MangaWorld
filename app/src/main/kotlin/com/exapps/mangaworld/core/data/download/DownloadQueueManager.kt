@@ -2,8 +2,11 @@ package com.exapps.mangaworld.core.data.download
 
 import android.app.Application
 import androidx.room.withTransaction
+import com.exapps.mangaworld.core.data.cacheFallbackAgeDays
 import com.exapps.mangaworld.core.data.readCappedBackupText
 import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
+import com.exapps.mangaworld.core.firebase.FirebaseSessionManager
+import com.exapps.mangaworld.core.util.encodeForHeader
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.core.data.local.MangaDatabase
 import com.exapps.mangaworld.core.data.local.dao.DownloadTaskDao
@@ -62,7 +65,13 @@ class DownloadQueueManager @Inject constructor(
     // Slice 4 known-online inputs (nullable-with-default: manual test
     // constructions keep compiling; Hilt always supplies both).
     private val registry: com.exapps.mangaworld.core.source.plugins.SourceRegistry? = null,
-    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore? = null
+    private val indexStore: com.exapps.mangaworld.core.source.plugins.PluginIndexStore? = null,
+    // DB-07 (Slice A2): current-account seam for the metadata.json ownerUid
+    // stamp — mirrors ReadingPositionSyncManager/Repositories, which inject
+    // the same FirebaseSessionManager singleton in core.data. Nullable-with-
+    // default like the inputs above (Hilt always supplies it; manual test
+    // constructions keep compiling and simply never stamp).
+    private val sessionManager: FirebaseSessionManager? = null
 ) {
     private val queueMutex = Mutex()
 
@@ -341,10 +350,15 @@ class DownloadQueueManager @Inject constructor(
                 lastUpdatedAt = mangaMetadata.lastUpdatedAt
             )
             if (updated == 0) {
+                // DB-08 residual (Slice A2): the fallback must also preserve
+                // the cover lane's localCoverPath — a row recreated in the
+                // read→update window must not lose a concurrently written
+                // cover path to this stale caller snapshot.
                 downloadedMangaDao.upsert(
                     mangaMetadata.copy(
                         downloadedChapters = existing.downloadedChapters,
-                        downloadedAt = existing.downloadedAt
+                        downloadedAt = existing.downloadedAt,
+                        localCoverPath = existing.localCoverPath
                     )
                 )
             }
@@ -878,6 +892,12 @@ class DownloadQueueManager @Inject constructor(
         if (metadata.coverUrl.isNotBlank() && (!coverFile.exists() || !coverFile.hasImageMagic())) {
             if (coverFile.exists()) coverFile.delete()
             suspendRunCatching {
+                // NET-11 residual (Slice A2): cover copies honour the same
+                // 500 MiB reserve floor as page downloads. Throwing the
+                // typed InsufficientStorageException here aborts only the
+                // (cosmetic) cover — suspendRunCatching's onFailure below
+                // cleans the .part file and metadata.json is still written.
+                assertStorageReserve(dir)
                 val reqBuilder = Request.Builder().url(metadata.coverUrl)
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Mobile Safari/537.36")
                     .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
@@ -951,7 +971,25 @@ class DownloadQueueManager @Inject constructor(
                 put("downloadedChapters", chapters)
             }
             File(dir, "metadata.json").writeText(obj.toString(2))
+            // DB-07 (Slice A2): stamp the downloading account into the sidecar
+            // just written (temp+rename enrichment in DownloadStorage; a
+            // missing session (tests) or unparseable sidecar simply leaves
+            // the directory unstamped, which readers treat as unknown).
+            stampCurrentOwnerUid(dir)
         }
+    }
+
+    /**
+     * DB-07: stamp [dir]'s existing metadata.json with the current account's
+     * uid (any session, incl. anonymous — the stamp names WHO downloaded
+     * into this directory, whoever they are). Returns false when no session
+     * is wired or the sidecar cannot be enriched. Shared by the download
+     * path ([writeMetadataJson]) and, via the import ViewModel facade, the
+     * import metadata writer.
+     */
+    fun stampCurrentOwnerUid(dir: File): Boolean {
+        val uid = sessionManager?.currentUserId()?.takeIf { it.isNotBlank() } ?: return false
+        return DownloadStorage.stampOwnerUid(dir, uid)
     }
 
     fun getMangaDirPath(mangaId: String, title: String? = null): String =
@@ -971,13 +1009,75 @@ class DownloadQueueManager @Inject constructor(
 
     // ─── DB helpers ────────────────────────────────────────────────────────
 
+    /**
+     * DB-08 residual (Slice A2): the public upsert (sole caller: import)
+     * routes through the targeted lanes instead of whole-entity REPLACE —
+     * insert-if-absent for a new row, descriptive-only [updateMetadata] for
+     * an existing one, so a stale snapshot can never revert the counter
+     * lane (downloadedChapters/downloadedAt) or the cover lane
+     * (localCoverPath). Fresh-row inserts keep the entity's own counters
+     * (the import path's real .completed count).
+     */
     suspend fun upsertDownloadedManga(entity: DownloadedMangaEntity) {
-        downloadedMangaDao.upsert(entity)
+        val existing = downloadedMangaDao.get(entity.mangaId)
+        if (existing == null) {
+            downloadedMangaDao.insertIfAbsent(entity)
+            return
+        }
+        val updated = downloadedMangaDao.updateMetadata(
+            mangaId = entity.mangaId,
+            slug = entity.slug,
+            title = entity.title,
+            coverUrl = entity.coverUrl,
+            sourceId = entity.sourceId,
+            totalChapters = entity.totalChapters,
+            genresJson = entity.genresJson,
+            statusStr = entity.statusStr,
+            typeStr = entity.typeStr,
+            description = entity.description,
+            lastUpdatedAt = entity.lastUpdatedAt
+        )
+        if (updated == 0) {
+            downloadedMangaDao.upsert(
+                entity.copy(
+                    downloadedChapters = existing.downloadedChapters,
+                    downloadedAt = existing.downloadedAt,
+                    localCoverPath = existing.localCoverPath
+                )
+            )
+        }
     }
 
     /** Local/imported manga metadata for history + titles (null when unknown). */
     suspend fun getDownloadedManga(mangaId: String): DownloadedMangaEntity? =
         downloadedMangaDao.get(mangaId)
+
+    /**
+     * DB-11 (Slice A2) detail-cache seam: the `manga_cache.cachedAt` stamp
+     * for [mangaId], or null when no detail was ever cached. The detail
+     * ViewModel reads it BEFORE the network fetch and again through
+     * [mangaCacheFallbackAgeDays] after: an unchanged stamp after a
+     * successful load means the repository served its cache fallback (a
+     * fresh fetch re-inserts with a new stamp), so staleness can surface in
+     * the UI without touching the domain model or repository interface.
+     * Presentation reaches this through this manager (already imported)
+     * instead of the cache DAO directly — import census.
+     */
+    suspend fun mangaCacheCachedAt(mangaId: String): Long? =
+        database.mangaCacheDao().get(mangaId)?.cachedAt
+
+    /**
+     * DB-11: whole-day age of the cached detail for [mangaId] IFF it is
+     * still the same row the caller stamped with [cachedAtBefore] (i.e. the
+     * network fetch failed and the cache fallback was served); null when a
+     * fresh fetch replaced the row or no row exists. Age arithmetic is the
+     * shared pure seam in Repositories.kt (`cacheFallbackAgeDays`).
+     */
+    suspend fun mangaCacheFallbackAgeDays(mangaId: String, cachedAtBefore: Long?): Long? {
+        if (cachedAtBefore == null) return null
+        val cachedAtAfter = database.mangaCacheDao().get(mangaId)?.cachedAt
+        return cacheFallbackAgeDays(cachedAtBefore, cachedAtAfter, System.currentTimeMillis())
+    }
 
     /**
      * Scan the downloads directory for manga folders that have a metadata.json
@@ -1055,6 +1155,34 @@ class DownloadQueueManager @Inject constructor(
     companion object {
         /** Presentation facade for the import path's image-magic check (U-36 census: screens depend on this manager, not on DownloadStorage internals). */
         fun hasImageMagic(file: File): Boolean = file.hasImageMagic()
+
+        /**
+         * NET-11 (Slice A2) floor probe seam: available bytes on [File]'s
+         * volume. Production default is [availableBytesOnVolume] (StatFs →
+         * usableSpace); tests pin it to force the below-floor branch without
+         * a device (mirrors ChapterDownloadEngine.availableBytesProvider).
+         * Internal var, never set in production paths.
+         */
+        internal var availableBytesProbe: (File) -> Long = { file -> availableBytesOnVolume(file) }
+
+        /**
+         * NET-11 presentation facade for the import path (census: the screen
+         * already depends on this manager, not on the download engine):
+         * true when [file]'s volume is at/above the engine's 500 MiB reserve
+         * floor ([ChapterDownloadEngine.MIN_FREE_BYTES]). [file] must exist.
+         */
+        fun hasFreeSpaceReserve(file: File): Boolean =
+            availableBytesProbe(file) >= ChapterDownloadEngine.MIN_FREE_BYTES
+
+        /**
+         * NET-11: throws [InsufficientStorageException] (the existing stable
+         * `insufficient_storage` token) when [file]'s volume is below the
+         * reserve floor. Used by the cover copy here and by the import
+         * copyBounded entry (presentation facade for census reasons).
+         */
+        fun assertStorageReserve(file: File) {
+            if (!hasFreeSpaceReserve(file)) throw InsufficientStorageException()
+        }
 
         /** Terminal download_batches rows are kept 7 days for debugging, then GC'd. */
         const val BATCH_GC_RETENTION_MS = 7L * 24L * 60L * 60L * 1000L

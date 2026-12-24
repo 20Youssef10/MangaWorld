@@ -99,9 +99,9 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
+      // FE-13 residual (audit-25 Slice B): `dailyActive` alias removed
+      // (see summary route) — profile updates only, honestly named.
       profileUpdatesPerDay,
-      // FE-13: legacy alias kept for one deploy (see summary route).
-      dailyActive: profileUpdatesPerDay,
       topManga,
       readingDistribution,
     });

@@ -10,6 +10,46 @@ import kotlinx.coroutines.flow.Flow
  */
 data class DownloadTaskStatusRow(val mangaId: String, val status: String)
 
+/**
+ * SYNC-06 push-fingerprint projections: every column the local-push
+ * fingerprint mixes (see `computeLocalPushFingerprintFromProjections`),
+ * none of the payload columns it does not (slug/title/coverUrl/sourceId,
+ * history lastChapterUrl). The fingerprint therefore hashes identical
+ * values without materialising full entity rows.
+ */
+data class FavoritePushProjection(
+    val mangaId: String,
+    val addedAt: Long,
+    val readChapters: Int,
+    val totalChapters: Int,
+    val readingStatus: String?,
+    val isFavorite: Boolean
+)
+
+data class HistoryPushProjection(
+    val mangaId: String,
+    val lastReadAt: Long,
+    val lastChapterNumberMilli: Long,
+    val readChapters: Int,
+    val totalChapters: Int,
+    val durationMs: Long
+)
+
+data class AnnotationPushProjection(
+    val mangaId: String,
+    val chapterUrl: String,
+    val pageIndex: Int,
+    val updatedAt: Long,
+    val note: String,
+    val isBookmarked: Boolean
+)
+
+data class ReadMarkPushProjection(
+    val mangaId: String,
+    val chapterNumberMilli: Long,
+    val readAt: Long
+)
+
 @Dao
 interface FavoriteDao {
     @Query("SELECT * FROM favorites WHERE isFavorite = 1 ORDER BY addedAt DESC")
@@ -82,6 +122,18 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorites ORDER BY addedAt DESC")
     suspend fun getAllLibraryEntries(): List<FavoriteEntity>
 
+    /** SYNC-06: fingerprint-only columns for the paged push (see [FavoritePushProjection]). */
+    @Query("SELECT mangaId, addedAt, readChapters, totalChapters, readingStatus, isFavorite FROM favorites")
+    suspend fun getFavoritePushProjections(): List<FavoritePushProjection>
+
+    /**
+     * SYNC-06: stable-ordered page for the paged push. The mangaId tiebreak
+     * keeps LIMIT/OFFSET pages disjoint when `addedAt` ties (the plain
+     * `getAllLibraryEntries` order has none).
+     */
+    @Query("SELECT * FROM favorites ORDER BY addedAt DESC, mangaId ASC LIMIT :limit OFFSET :offset")
+    suspend fun getAllLibraryEntriesPaged(limit: Int, offset: Int): List<FavoriteEntity>
+
     @Query("SELECT * FROM favorites WHERE isFavorite = 1 ORDER BY addedAt DESC")
     suspend fun getFavoritesList(): List<FavoriteEntity>
 
@@ -129,6 +181,14 @@ interface ReadingHistoryDao {
 
     @Query("SELECT * FROM reading_history ORDER BY lastReadAt DESC LIMIT 1")
     suspend fun getLatest(): ReadingHistoryEntity?
+
+    /** SYNC-06: fingerprint-only columns for the paged push (see [HistoryPushProjection]). */
+    @Query("SELECT mangaId, lastReadAt, lastChapterNumberMilli, readChapters, totalChapters, durationMs FROM reading_history")
+    suspend fun getHistoryPushProjections(): List<HistoryPushProjection>
+
+    /** SYNC-06: stable-ordered page for the paged push (mangaId tiebreak). */
+    @Query("SELECT * FROM reading_history ORDER BY lastReadAt DESC, mangaId ASC LIMIT :limit OFFSET :offset")
+    suspend fun getAllPaged(limit: Int, offset: Int): List<ReadingHistoryEntity>
 }
 
 @Dao
@@ -165,6 +225,14 @@ interface ReadChapterDao {
 
     @Query("SELECT * FROM read_chapters ORDER BY readAt DESC")
     suspend fun getAll(): List<ReadChapterEntity>
+
+    /** SYNC-06: fingerprint-only columns for the paged push (see [ReadMarkPushProjection]). */
+    @Query("SELECT mangaId, chapterNumberMilli, readAt FROM read_chapters")
+    suspend fun getReadMarkPushProjections(): List<ReadMarkPushProjection>
+
+    /** SYNC-06: stable-ordered page for the paged push (PK tiebreak). */
+    @Query("SELECT * FROM read_chapters ORDER BY readAt DESC, mangaId ASC, chapterNumberMilli ASC LIMIT :limit OFFSET :offset")
+    suspend fun getAllPaged(limit: Int, offset: Int): List<ReadChapterEntity>
 }
 
 @Dao
@@ -199,6 +267,14 @@ interface ReaderAnnotationDao {
 
     @Query("SELECT * FROM reader_annotations ORDER BY updatedAt DESC")
     suspend fun getAll(): List<ReaderAnnotationEntity>
+
+    /** SYNC-06: fingerprint-only columns for the paged push (see [AnnotationPushProjection]). */
+    @Query("SELECT mangaId, chapterUrl, pageIndex, updatedAt, note, isBookmarked FROM reader_annotations")
+    suspend fun getAnnotationPushProjections(): List<AnnotationPushProjection>
+
+    /** SYNC-06: stable-ordered page for the paged push (PK tiebreak). */
+    @Query("SELECT * FROM reader_annotations ORDER BY updatedAt DESC, mangaId ASC, chapterUrl ASC, pageIndex ASC LIMIT :limit OFFSET :offset")
+    suspend fun getAllPaged(limit: Int, offset: Int): List<ReaderAnnotationEntity>
 
     @Query("SELECT * FROM reader_annotations WHERE mangaId = :mangaId AND chapterUrl = :chapterUrl AND pageIndex = :pageIndex LIMIT 1")
     suspend fun get(mangaId: String, chapterUrl: String, pageIndex: Int): ReaderAnnotationEntity?

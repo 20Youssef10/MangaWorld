@@ -27,9 +27,9 @@ export default function AnalyticsPage() {
     recentSignUps?: number; roleDistribution?: Record<string, number>;
   }
   interface SummaryEngagement {
-    // FE-13: profile updates per day (primary name); dailyActive is the legacy alias.
+    // FE-13: profile updates per day — the honest field name only
+    // (the `dailyActive` alias was removed from the API in Slice B).
     profileUpdatesPerDay?: { date: string; users: number }[];
-    dailyActive?: { date: string; count: number }[];
     sourceUsage?: { source: string; count: number }[];
     avgReadingTime?: number; retentionRate?: number; avgPagesPerSession?: number;
   }

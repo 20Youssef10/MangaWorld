@@ -1,6 +1,6 @@
 package com.exapps.mangaworld.core.firebase.work
 
-import com.exapps.mangaworld.core.firebase.CloudinaryUploader
+import com.exapps.mangaworld.core.firebase.DashboardApiClient
 import com.exapps.mangaworld.core.firebase.REPLIES_ENDPOINT_PATH
 import com.exapps.mangaworld.core.firebase.buildReplyRequestPayload
 import com.exapps.mangaworld.core.firebase.toMap
@@ -47,7 +47,9 @@ interface CommunityWriteExecutor {
  */
 @Singleton
 class FirestoreCommunityWriteExecutor @Inject constructor(
-    private val firestore: FirebaseFirestore
+    private val firestore: FirebaseFirestore,
+    // ARCH-01: single dashboard transport (mirrors the foreground path).
+    private val dashboardApiClient: DashboardApiClient
 ) : CommunityWriteExecutor {
 
     override suspend fun execute(write: PendingCommunityWrite): String = when (write.kind) {
@@ -113,33 +115,24 @@ class FirestoreCommunityWriteExecutor @Inject constructor(
                     }
                 }
             }
-            val conn = java.net.URL("${CloudinaryUploader.DASHBOARD_BASE_URL}$REPLIES_ENDPOINT_PATH")
-                .openConnection() as java.net.HttpURLConnection
-            try {
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("Authorization", "Bearer $token")
-                conn.doOutput = true
-                conn.connectTimeout = 5_000
-                conn.readTimeout = 5_000
-                conn.outputStream.use { output -> output.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                if (code in 200..299) {
-                    // Strict read, mirroring the foreground path: a 2xx body
-                    // without the server-issued reply id is a failed create.
-                    // Retryable (IOException): the replyId makes the replay a
-                    // duplicate ack if the server did commit.
-                    val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                    if (json.optString("id", "").isBlank()) {
-                        throw IOException("reply write ${write.id}: response carries no reply id")
-                    }
-                } else if (isRetryableReplyHttpStatus(code)) {
-                    throw IOException("reply write ${write.id}: endpoint HTTP $code")
-                } else {
-                    throw IllegalArgumentException("reply write ${write.id}: endpoint HTTP $code")
+            // ARCH-01: unified transport (DashboardApiClient); the
+            // retryable/terminal classification below is unchanged.
+            // Transport IOExceptions propagate as retryable, as before.
+            val response = dashboardApiClient.postJson(REPLIES_ENDPOINT_PATH, token, body.toString())
+            val code = response.code
+            if (code in 200..299) {
+                // Strict read, mirroring the foreground path: a 2xx body
+                // without the server-issued reply id is a failed create.
+                // Retryable (IOException): the replyId makes the replay a
+                // duplicate ack if the server did commit.
+                val json = org.json.JSONObject(response.body)
+                if (json.optString("id", "").isBlank()) {
+                    throw IOException("reply write ${write.id}: response carries no reply id")
                 }
-            } finally {
-                conn.disconnect()
+            } else if (isRetryableReplyHttpStatus(code)) {
+                throw IOException("reply write ${write.id}: endpoint HTTP $code")
+            } else {
+                throw IllegalArgumentException("reply write ${write.id}: endpoint HTTP $code")
             }
         }
         return write.id

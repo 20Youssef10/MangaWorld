@@ -143,7 +143,8 @@ class LoginViewModel @Inject constructor(
                         communityRepository.upsertProfile(
                             username = normalizedUsername,
                             bio = "",
-                            isPublic = true,
+                            // OVER-11: signup-created profiles start private.
+                            isPublic = false,
                             displayName = displayName.trim()
                         )
                     }

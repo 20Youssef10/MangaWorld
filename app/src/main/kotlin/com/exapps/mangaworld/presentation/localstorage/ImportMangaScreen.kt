@@ -324,7 +324,9 @@ fun ImportMangaScreen(
                                 description = mangaDescription,
                                 genres = mangaGenres.split(",").map { it.trim() }.filter { it.isNotBlank() },
                                 chapters = chapters,
-                                onProgress = { importProgress = it }
+                                onProgress = { importProgress = it },
+                                // DB-07: import metadata writer stamps the owner uid.
+                                stampOwner = { dir -> viewModel.stampCurrentOwnerUid(dir) }
                             )
                             // Persist to Room DB so LocalStorageScreen can display it
                             if (entity != null) {
@@ -429,6 +431,14 @@ private suspend fun scanFolderForChapters(context: Context, folderUri: Uri): Lis
     }
 }
 
+/**
+ * NET-11 (Slice A2): stable token carried by the download engine's
+ * InsufficientStorageException (core.data.download) — matched by message so
+ * this screen needs no new core.data import (census). Mirrors
+ * ChapterDownloadWorker.ERROR_INSUFFICIENT_STORAGE.
+ */
+private const val INSUFFICIENT_STORAGE_TOKEN = "insufficient_storage"
+
 private suspend fun importManga(
     context: Context,
     folderUri: Uri,
@@ -437,7 +447,8 @@ private suspend fun importManga(
     description: String,
     genres: List<String>,
     chapters: List<ImportedChapter>,
-    onProgress: (ImportProgress) -> Unit
+    onProgress: (ImportProgress) -> Unit,
+    stampOwner: (File) -> Unit
 ): DownloadedMangaEntity? {
     return withContext(Dispatchers.IO) {
         try {
@@ -461,6 +472,12 @@ private suspend fun importManga(
             val maxImageBytes = 25L * 1024L * 1024L
             val maxChapterBytes = 500L * 1024L * 1024L
             fun copyBounded(input: InputStream, output: OutputStream, maxBytes: Long): Long {
+                // NET-11 (Slice A2): free-space floor at copy entry — below the
+                // 500 MiB reserve this throws the typed InsufficientStorage-
+                // Exception (via the manager facade; census), which the lanes
+                // below rethrow by token to the outer catch's storage message
+                // instead of stamping a partial chapter as imported.
+                DownloadQueueManager.assertStorageReserve(mangaDir)
                 val buf = ByteArray(32 * 1024)
                 var total = 0L
                 while (true) {
@@ -486,8 +503,11 @@ private suspend fun importManga(
                         }
                         if (copied < 0L || !DownloadQueueManager.hasImageMagic(coverFile)) coverFile.delete()
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     coverFile.delete()
+                    // NET-11: a storage-floor failure aborts the whole import
+                    // with its own message (outer catch), not a missing cover.
+                    if (e.message == INSUFFICIENT_STORAGE_TOKEN) throw e
                 }
             }
 
@@ -636,6 +656,8 @@ private suspend fun importManga(
                                                     }
                                                 }.onFailure {
                                                     outputFile.delete()
+                                                    // NET-11: storage-floor propagates to the outer catch.
+                                                    if (it.message == INSUFFICIENT_STORAGE_TOKEN) throw it
                                                     chapterFailed = true
                                                 }
                                             }
@@ -656,7 +678,11 @@ private suspend fun importManga(
                         } else {
                             chapterFailed = true
                         }
-                    } catch (_: Exception) { chapterFailed = true }
+                    } catch (e: Exception) {
+                        // NET-11: storage-floor propagates to the outer catch.
+                        if (e.message == INSUFFICIENT_STORAGE_TOKEN) throw e
+                        chapterFailed = true
+                    }
                 } else if (entry.isDirectory) {
                     // Copy images from directory, preserving original names.
                     // DB-03: bounded counting copies (per-image + per-chapter
@@ -697,8 +723,10 @@ private suspend fun importManga(
                                     chapterBytes += copied
                                 }
                             }
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
                             outputFile.delete()
+                            // NET-11: storage-floor propagates to the outer catch.
+                            if (e.message == INSUFFICIENT_STORAGE_TOKEN) throw e
                             chapterFailed = true
                         }
                     }
@@ -757,6 +785,8 @@ private suspend fun importManga(
                 put("isImported", true)
             }
             File(mangaDir, "metadata.json").writeText(metadata.toString())
+            // DB-07 (Slice A2): stamp the importing account into the sidecar.
+            stampOwner(mangaDir)
 
             // Partial success is reported, not swallowed: empty/corrupt
             // chapters lack .completed and the count reaches the user.
@@ -784,7 +814,13 @@ private suspend fun importManga(
                 description = description
             )
         } catch (e: Exception) {
-            onProgress(ImportProgress(error = context.getString(R.string.unknown_error)))
+            // NET-11: the storage-floor token renders its own message.
+            val message = if (e.message == INSUFFICIENT_STORAGE_TOKEN) {
+                context.getString(R.string.download_insufficient_storage)
+            } else {
+                context.getString(R.string.unknown_error)
+            }
+            onProgress(ImportProgress(error = message))
             null
         }
     }

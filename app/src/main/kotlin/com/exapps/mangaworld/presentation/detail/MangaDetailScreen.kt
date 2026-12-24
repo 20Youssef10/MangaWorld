@@ -115,6 +115,8 @@ fun MangaDetailScreen(
                 filteredChapters = filteredChapters,
                 chapterSearchQuery = state.chapterSearchQuery,
                 downloadingChapters = state.downloadingChapters,
+                isCachedFallback = state.isCachedFallback,
+                cacheAgeDays = state.cacheAgeDays,
                 showCommunity = communityEnabled,
                 isLocalManga = communityEnabled.not(),
                 onToggleFav = viewModel::toggleFavorite,
@@ -305,7 +307,11 @@ private fun DetailContent(
     onChapterSearch: (String) -> Unit,
     onToggleChapterRead: (Chapter) -> Unit,
     onMarkAllRead: () -> Unit,
-    onMarkAllUnread: () -> Unit
+    onMarkAllUnread: () -> Unit,
+    // DB-11 (Slice A2): cache-fallback surfacing (defaults keep previews/other
+    // call sites compiling; only the network-load path sets them).
+    isCachedFallback: Boolean = false,
+    cacheAgeDays: Long = 0
 ) {
     val ctx = LocalContext.current
     var descExpanded by remember { mutableStateOf(false) }
@@ -440,6 +446,17 @@ private fun DetailContent(
                                 ImportedSourceBadge()
                             } else {
                                 SourceBadge(sourceNames[manga.source.value] ?: stringResource(R.string.unknown))
+                            }
+                            // DB-11: stale-cache note, inside this header item
+                            // (a separate LazyColumn item would shift the
+                            // scroll-to-chapter offset computed above).
+                            if (isCachedFallback) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    stringResource(R.string.detail_cached_fallback, cacheAgeDays),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MangaColors.OnSurfaceVariant
+                                )
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

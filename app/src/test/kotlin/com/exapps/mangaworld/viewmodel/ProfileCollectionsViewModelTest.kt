@@ -650,9 +650,15 @@ class ProfileCollectionsViewModelTest {
 
     // ─── test data ───────────────────────────────────────────────────────────
 
+    // Explicit public flags: these cases model a pre-existing PUBLIC user;
+    // OVER-11 flipped only the creation default in CommunityProfile.
     private fun testProfile(uid: String = "u1", username: String = "tester") = CommunityProfile(
         uid = uid,
-        username = username
+        username = username,
+        isPublic = true,
+        showListsPublic = true,
+        showActivityPublic = true,
+        showLibraryPublic = true
     )
 
     private fun testFavorite(id: String) = FavoriteManga(

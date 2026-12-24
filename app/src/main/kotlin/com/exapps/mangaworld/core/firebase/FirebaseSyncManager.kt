@@ -7,8 +7,12 @@ import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.data.local.AppPreferences
 import com.exapps.mangaworld.core.data.local.MangaDatabase
 import com.exapps.mangaworld.core.data.local.SyncTombstone
+import com.exapps.mangaworld.core.data.local.dao.AnnotationPushProjection
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
+import com.exapps.mangaworld.core.data.local.dao.FavoritePushProjection
+import com.exapps.mangaworld.core.data.local.dao.HistoryPushProjection
 import com.exapps.mangaworld.core.data.local.dao.ReadChapterDao
+import com.exapps.mangaworld.core.data.local.dao.ReadMarkPushProjection
 import com.exapps.mangaworld.core.data.local.dao.ReaderAnnotationDao
 import com.exapps.mangaworld.core.data.local.dao.ReadingHistoryDao
 import com.exapps.mangaworld.core.data.local.dao.ReadingProgressDao
@@ -112,10 +116,13 @@ class FirebaseSyncManager @Inject constructor(
         // ACC-01: a pending account gate for another uid freezes sync lanes
         // (worker/voluntary pushes included) until the gate passes.
         if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) return@withLock
-        val favorites = favoriteDao.getAllLibraryEntries()
-        val history = historyDao.getAll()
-        val annotations = readerAnnotationDao.getAll()
-        val readMarks = readChapterDao.getAll()
+        // SYNC-06: fingerprint from lightweight projections (every column the
+        // fingerprint mixes, no payload columns) instead of four full-row
+        // table loads; full rows are paged in below only when a push runs.
+        val favoriteProjections = favoriteDao.getFavoritePushProjections()
+        val historyProjections = historyDao.getHistoryPushProjections()
+        val annotationProjections = readerAnnotationDao.getAnnotationPushProjections()
+        val readMarkProjections = readChapterDao.getReadMarkPushProjections()
         val tombstones = prefs.getSyncTombstones()
         val settings = settingsRepository.getAppSettings().first()
         // U-10: push the *stored* set, not the RC-filtered view. A temporarily
@@ -135,12 +142,12 @@ class FirebaseSyncManager @Inject constructor(
         // (worker/manual/restore) always run the full path, so a silently
         // failed Firestore chunk is still retried by the next forced push
         // -- debounce and force-bypass gating semantics are untouched.
-        val fingerprint = computeLocalPushFingerprint(
+        val fingerprint = computeLocalPushFingerprintFromProjections(
             uid = uid,
-            favorites = favorites,
-            history = history,
-            annotations = annotations,
-            readMarks = readMarks,
+            favorites = favoriteProjections,
+            history = historyProjections,
+            annotations = annotationProjections,
+            readMarks = readMarkProjections,
             tombstones = tombstones,
             settings = settings,
             reader = reader,
@@ -156,23 +163,25 @@ class FirebaseSyncManager @Inject constructor(
         firebaseTelemetry.traceDatabaseSync(
             operation = "push",
             metrics = mapOf(
-                "favorites" to favorites.size.toLong(),
-                "history" to history.size.toLong(),
-                "annotations" to annotations.size.toLong(),
-                "readMarks" to readMarks.size.toLong()
+                "favorites" to favoriteProjections.size.toLong(),
+                "history" to historyProjections.size.toLong(),
+                "annotations" to annotationProjections.size.toLong(),
+                "readMarks" to readMarkProjections.size.toLong()
             )
         ) {
             val userRef = firestore.collection("users").document(uid)
             // FS-1: read remote timestamps first — a stale device must never
             // regress newer cloud rows. Ties keep the cloud row (skip).
-            // SYNC-01 (hot path, U3 hybrid): the 10k cap stays here — a
-            // truncated guard read cannot delete anything — but it must not
-            // be silent: a truncated tail disables the FS-1 guard for tail
-            // rows, so surface it to telemetry instead of discarding it.
-            val remoteFavs = fetchAllCollection(userRef.collection("favorites"))
-            val remoteHist = fetchAllCollection(userRef.collection("readingHistory"))
-            val remoteAnnos = fetchAllCollection(userRef.collection("readerAnnotations"))
-            val remoteMarks = fetchAllCollection(userRef.collection("readMarks"))
+            // SYNC-01 residual / SYNC-07: the guard reads page to completion
+            // at the destructive 100k cap (same machinery as merge) instead
+            // of the old 10k hot cap, so the FS-1 guard covers the tail. A
+            // truncation beyond 100k still cannot delete anything — but it
+            // must not be silent: it disables the guard for tail rows, so
+            // surface it to telemetry instead of discarding it.
+            val remoteFavs = fetchAllCollection(userRef.collection("favorites"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val remoteHist = fetchAllCollection(userRef.collection("readingHistory"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val remoteAnnos = fetchAllCollection(userRef.collection("readerAnnotations"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val remoteMarks = fetchAllCollection(userRef.collection("readMarks"), DESTRUCTIVE_FETCH_CAP_DOCS)
             if (FirebaseSyncMerge.anyTruncated(
                     listOf(remoteFavs.truncated, remoteHist.truncated, remoteAnnos.truncated, remoteMarks.truncated)
                 )
@@ -257,35 +266,33 @@ class FirebaseSyncManager @Inject constructor(
                 "volumeButtonPageTurn" to reader.volumeButtonPageTurn,
                 "doubleTapZoom" to reader.doubleTapZoom
             )
-            val overwrites = mutableListOf<Pair<DocumentReference, Any>>()
-            favorites.forEach { favorite ->
-                if (shouldPushLocal(favorite.addedAt, remoteFavTs[favorite.mangaId])) {
-                    overwrites += userRef.collection("favorites").document(favorite.mangaId) to
-                        FirebaseSyncMerge.favoriteToMap(favorite)
+            // SYNC-06: full rows are paged (stable tie-broken order) instead
+            // of materialised whole-table. Read-mark writes accumulate into
+            // the shared `writes` list and flush through the existing
+            // 400-doc chunking whenever it fills; the entity overwrites
+            // commit page-by-page after every merged write, exactly as the
+            // single-list version ordered them. Written values are
+            // identical — only batch grouping and peak memory change.
+            var readMarkOffset = 0
+            while (true) {
+                val page = readChapterDao.getAllPaged(PUSH_PAGE_SIZE, readMarkOffset)
+                if (page.isEmpty()) break
+                page.forEach { mark ->
+                    val key = FirebaseSyncMerge.readMarkDocIdMilli(mark.mangaId, mark.chapterNumberMilli)
+                    if (shouldPushLocal(mark.readAt, remoteMarkTs[key])) {
+                        writes += userRef.collection("readMarks").document(key) to mapOf(
+                            "mangaId" to mark.mangaId,
+                            "chapterNumber" to ChapterNumberMilli.toDouble(mark.chapterNumberMilli),
+                            "readAt" to mark.readAt
+                        )
+                    }
                 }
-            }
-            history.forEach { item ->
-                if (shouldPushLocal(item.lastReadAt, remoteHistTs[item.mangaId])) {
-                    overwrites += userRef.collection("readingHistory").document(item.mangaId) to
-                        FirebaseSyncMerge.historyToMap(item)
+                if (writes.size >= 400) {
+                    commitChunked(writes)
+                    writes.clear()
                 }
-            }
-            annotations.forEach { annotation ->
-                val key = annotationDocId(annotation)
-                if (shouldPushLocal(annotation.updatedAt, remoteAnnoTs[key])) {
-                    overwrites += userRef.collection("readerAnnotations").document(key) to
-                        FirebaseSyncMerge.annotationToMap(annotation)
-                }
-            }
-            readMarks.forEach { mark ->
-                val key = FirebaseSyncMerge.readMarkDocIdMilli(mark.mangaId, mark.chapterNumberMilli)
-                if (shouldPushLocal(mark.readAt, remoteMarkTs[key])) {
-                    writes += userRef.collection("readMarks").document(key) to mapOf(
-                        "mangaId" to mark.mangaId,
-                        "chapterNumber" to ChapterNumberMilli.toDouble(mark.chapterNumberMilli),
-                        "readAt" to mark.readAt
-                    )
-                }
+                if (page.size < PUSH_PAGE_SIZE) break
+                readMarkOffset += page.size
             }
             tombstones.forEach { tombstone ->
                 writes += userRef.collection("syncTombstones").document(tombstoneDocumentId(tombstone)) to tombstone
@@ -298,12 +305,57 @@ class FirebaseSyncManager @Inject constructor(
             commitChunked(writes)
             // Entity snapshots overwrite (see above) — merged writes would keep
             // the obfuscated legacy keys alive next to the clean fields.
-            commitOverwrite(overwrites)
+            var favoriteOffset = 0
+            while (true) {
+                val page = favoriteDao.getAllLibraryEntriesPaged(PUSH_PAGE_SIZE, favoriteOffset)
+                if (page.isEmpty()) break
+                val pageOverwrites = mutableListOf<Pair<DocumentReference, Any>>()
+                page.forEach { favorite ->
+                    if (shouldPushLocal(favorite.addedAt, remoteFavTs[favorite.mangaId])) {
+                        pageOverwrites += userRef.collection("favorites").document(favorite.mangaId) to
+                            FirebaseSyncMerge.favoriteToMap(favorite)
+                    }
+                }
+                commitOverwrite(pageOverwrites)
+                if (page.size < PUSH_PAGE_SIZE) break
+                favoriteOffset += page.size
+            }
+            var historyOffset = 0
+            while (true) {
+                val page = historyDao.getAllPaged(PUSH_PAGE_SIZE, historyOffset)
+                if (page.isEmpty()) break
+                val pageOverwrites = mutableListOf<Pair<DocumentReference, Any>>()
+                page.forEach { item ->
+                    if (shouldPushLocal(item.lastReadAt, remoteHistTs[item.mangaId])) {
+                        pageOverwrites += userRef.collection("readingHistory").document(item.mangaId) to
+                            FirebaseSyncMerge.historyToMap(item)
+                    }
+                }
+                commitOverwrite(pageOverwrites)
+                if (page.size < PUSH_PAGE_SIZE) break
+                historyOffset += page.size
+            }
+            var annotationOffset = 0
+            while (true) {
+                val page = readerAnnotationDao.getAllPaged(PUSH_PAGE_SIZE, annotationOffset)
+                if (page.isEmpty()) break
+                val pageOverwrites = mutableListOf<Pair<DocumentReference, Any>>()
+                page.forEach { annotation ->
+                    val key = annotationDocId(annotation)
+                    if (shouldPushLocal(annotation.updatedAt, remoteAnnoTs[key])) {
+                        pageOverwrites += userRef.collection("readerAnnotations").document(key) to
+                            FirebaseSyncMerge.annotationToMap(annotation)
+                    }
+                }
+                commitOverwrite(pageOverwrites)
+                if (page.size < PUSH_PAGE_SIZE) break
+                annotationOffset += page.size
+            }
             // Tombstoned rows must disappear from cloud too — otherwise new
             // devices resurrect them on first pull (their tombstones are local).
             commitChunkedDeletes(tombstones.map { userRef.collection(it.collection).document(it.documentId) })
             // FS-10: expired cloud tombstones are dead weight (local copies
-            // pruned at TTL) — reap them so the 10k cap never drops live ones.
+            // pruned at TTL) — reap them so the fetch caps never drop live ones.
             pruneExpiredCloudTombstones(userRef)
         }
         lastLocalFingerprint = fingerprint
@@ -323,10 +375,11 @@ class FirebaseSyncManager @Inject constructor(
      * code flagged every exactly-at-cap collection, which would have made
      * refuse-on-truncated paths unusable for precisely-at-cap libraries).
      *
-     * U3 hybrid (owner-resolved): hot paths (push guard, pull, merge) keep
-     * the 10k cap; DESTRUCTIVE paths (REMOTE_OVERWRITE staging,
-     * KEEP_LOCAL sweep) pass [DESTRUCTIVE_FETCH_CAP_DOCS] to paginate to
-     * completion, and refuse when even that cap truncates.
+     * U3 hybrid (owner-resolved): the merge and push-guard reads page to
+     * completion at [DESTRUCTIVE_FETCH_CAP_DOCS] (SYNC-07/SYNC-01 residual);
+     * the caller-less union pull and the restore preview keep the 10k hot
+     * cap. DESTRUCTIVE paths (REMOTE_OVERWRITE staging, KEEP_LOCAL sweep)
+     * pass the same cap and refuse when even that cap truncates.
      */
     private suspend fun fetchAllCollection(
         ref: CollectionReference,
@@ -399,9 +452,11 @@ class FirebaseSyncManager @Inject constructor(
             val parsedAnnotations = annotations.mapNotNull { FirebaseSyncMerge.annotation(it) }
                 .filterNot { isAnnotationTombstoned(it, tombstones) }
             // FS-7: read marks ride along (union — read is monotonic; unmarks
-            // arrive as tombstones and are filtered here).
+            // arrive as tombstones and are filtered here). SYNC-08: the
+            // equivalence index is built once (O(1) lookup per mark).
+            val readMarkTombstoneIndex = ReadMarkTombstoneIndex(tombstones)
             val parsedReadMarks = readMarks.mapNotNull { parseReadMark(it) }
-                .filterNot { (id, _, readAt) -> isReadMarkTombstoned(id, readAt, tombstones) }
+                .filterNot { (id, _, readAt) -> readMarkTombstoneIndex.isTombstoned(id, readAt) }
             // U-11: one Room transaction for the whole multi-table apply — a
             // crash mid-apply must not leave torn state the next push uploads.
             database.withTransaction {
@@ -696,8 +751,9 @@ class FirebaseSyncManager @Inject constructor(
                 .filterNot { isTombstoned("readingHistory", it.mangaId, it.lastReadAt, combinedTombstones) }
             val stagedAnnotations = parsedAnnotations
                 .filterNot { isAnnotationTombstoned(it, combinedTombstones) }
+            val overwriteReadMarkIndex = ReadMarkTombstoneIndex(combinedTombstones)
             val stagedReadMarks = parsedReadMarks
-                .filterNot { (id, _, readAt) -> isReadMarkTombstoned(id, readAt, combinedTombstones) }
+                .filterNot { (id, _, readAt) -> overwriteReadMarkIndex.isTombstoned(id, readAt) }
 
             // ── Apply atomically ──
             database.withTransaction {
@@ -738,12 +794,14 @@ class FirebaseSyncManager @Inject constructor(
     /**
      * Merge remote state into local (safe both directions — last-write-wins + tombstones).
      *
-     * SYNC-07: any truncated fetch THROWS before anything is applied — a
-     * partial merge must not look successful. The startup coordinator
-     * stamps its once-per-uid `initial_merge_done` flag (and pushes) only
-     * on a normal return, so throwing here means a truncated first merge
-     * is retried on the next launch instead of suppressing every later
-     * merge for that uid forever.
+     * SYNC-07: the five fetches page to completion at the destructive 100k
+     * cap (see [fetchAllCollection]) instead of refusing above the old 10k
+     * hot cap; only a truncation beyond 100k THROWS, before anything is
+     * applied — a partial merge must not look successful. The startup
+     * coordinator stamps its once-per-uid `initial_merge_done` flag (and
+     * pushes) only on a normal return, so throwing here means a truncated
+     * first merge is retried on the next launch instead of suppressing
+     * every later merge for that uid forever.
      */
     suspend fun mergeRemoteSnapshot() = syncMutex.withLock {
         val uid = namedUid() ?: return@withLock
@@ -753,16 +811,16 @@ class FirebaseSyncManager @Inject constructor(
         if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) return@withLock
         firebaseTelemetry.traceDatabaseSync(operation = "merge") {
             val userRef = firestore.collection("users").document(uid)
-            val favFetch = fetchAllCollection(userRef.collection("favorites"))
-            val histFetch = fetchAllCollection(userRef.collection("readingHistory"))
-            val annoFetch = fetchAllCollection(userRef.collection("readerAnnotations"))
-            val markFetch = fetchAllCollection(userRef.collection("readMarks"))
-            val tombFetch = fetchAllCollection(userRef.collection("syncTombstones"))
+            val favFetch = fetchAllCollection(userRef.collection("favorites"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val histFetch = fetchAllCollection(userRef.collection("readingHistory"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val annoFetch = fetchAllCollection(userRef.collection("readerAnnotations"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val markFetch = fetchAllCollection(userRef.collection("readMarks"), DESTRUCTIVE_FETCH_CAP_DOCS)
+            val tombFetch = fetchAllCollection(userRef.collection("syncTombstones"), DESTRUCTIVE_FETCH_CAP_DOCS)
             if (FirebaseSyncMerge.anyTruncated(
                     listOf(favFetch.truncated, histFetch.truncated, annoFetch.truncated, markFetch.truncated, tombFetch.truncated)
                 )
             ) {
-                error("mergeRemoteSnapshot refused: a collection fetch was truncated at the $FETCH_CAP_DOCS-doc cap")
+                error("mergeRemoteSnapshot refused: a collection fetch was truncated at the $DESTRUCTIVE_FETCH_CAP_DOCS-doc cap")
             }
             val remoteFavorites = favFetch.docs
                 .mapNotNull { FirebaseSyncMerge.favorite(it) }
@@ -786,8 +844,9 @@ class FirebaseSyncManager @Inject constructor(
             // tombstones and are filtered here).
             val localMarkIds = readChapterDao.getAll()
                 .associate { FirebaseSyncMerge.readMarkDocIdMilli(it.mangaId, it.chapterNumberMilli) to it.readAt }
+            val mergeReadMarkIndex = ReadMarkTombstoneIndex(tombstones)
             val mergedReadMarks = remoteReadMarks
-                .filterNot { (id, _, readAt) -> isReadMarkTombstoned(id, readAt, tombstones) }
+                .filterNot { (id, _, readAt) -> mergeReadMarkIndex.isTombstoned(id, readAt) }
             // U-11: single transaction (reads above feed the computation; the
             // writes below are atomic).
             database.withTransaction {
@@ -1143,6 +1202,9 @@ class FirebaseSyncManager @Inject constructor(
         /** FS-12: UI-toggle pushes closer than this are coalesced (force bypasses). */
         const val PUSH_DEBOUNCE_MS = 60_000L
 
+        /** SYNC-06: full-row page size for the paged push (writes flush per page). */
+        const val PUSH_PAGE_SIZE = 500
+
         /** Hot-path fetch cap (push guard / pull / merge). */
         const val FETCH_CAP_DOCS = 10_000
 
@@ -1216,16 +1278,41 @@ internal fun isReadMarkTombstoned(
     computedDocId: String,
     updatedAt: Long,
     tombstones: Map<String, SyncTombstone>
-): Boolean {
-    if (FirebaseSyncMerge.isTombstoned("readMarks", computedDocId, updatedAt, tombstones)) return true
-    val (mangaId, chapter) = FirebaseSyncMerge.parseReadMarkDocId(computedDocId) ?: return false
-    val milli = ChapterNumberMilli.fromFloat(chapter) ?: return false
-    return tombstones.values.any { tombstone ->
-        tombstone.collection == "readMarks" &&
-            tombstone.deletedAt >= updatedAt &&
-            FirebaseSyncMerge.parseReadMarkDocId(tombstone.documentId)?.let { (tombMangaId, tombChapter) ->
-                tombMangaId == mangaId && ChapterNumberMilli.fromFloat(tombChapter) == milli
-            } == true
+): Boolean = ReadMarkTombstoneIndex(tombstones).isTombstoned(computedDocId, updatedAt)
+
+/**
+ * SYNC-08: prebuilt read-mark tombstone index for the pull/merge/overwrite
+ * filters. The equivalence half of [isReadMarkTombstoned] used to linearly
+ * scan every tombstone (re-parsing each id) for every remote mark —
+ * O(marks × tombstones). Here the parseable readMarks tombstones are
+ * folded ONCE into a `(mangaId, chapterMilli) -> max deletedAt` map, so
+ * each lookup is O(1). Semantics are identical to the scan: the
+ * exact-string check runs first (via the caller's map), then milli
+ * equivalence with `deletedAt >= updatedAt`; unparseable ids never match
+ * by equivalence. Pure and JVM-testable.
+ */
+internal class ReadMarkTombstoneIndex(private val tombstones: Map<String, SyncTombstone>) {
+
+    private val equivalenceMaxDeletedAt: Map<Pair<String, Long>, Long> = buildMap {
+        tombstones.values.forEach { tombstone ->
+            if (tombstone.collection != "readMarks") return@forEach
+            val (tombMangaId, tombChapter) =
+                FirebaseSyncMerge.parseReadMarkDocId(tombstone.documentId) ?: return@forEach
+            val tombMilli = ChapterNumberMilli.fromFloat(tombChapter) ?: return@forEach
+            val key = tombMangaId to tombMilli
+            val previous = get(key)
+            if (previous == null || tombstone.deletedAt > previous) {
+                put(key, tombstone.deletedAt)
+            }
+        }
+    }
+
+    fun isTombstoned(computedDocId: String, updatedAt: Long): Boolean {
+        if (FirebaseSyncMerge.isTombstoned("readMarks", computedDocId, updatedAt, tombstones)) return true
+        val (mangaId, chapter) = FirebaseSyncMerge.parseReadMarkDocId(computedDocId) ?: return false
+        val milli = ChapterNumberMilli.fromFloat(chapter) ?: return false
+        val deletedAt = equivalenceMaxDeletedAt[mangaId to milli] ?: return false
+        return deletedAt >= updatedAt
     }
 }
 
@@ -1237,13 +1324,19 @@ internal fun isReadMarkTombstoned(
  * `ORDER BY <ts>` tie order can vary between reads); all pushed scalar/map
  * fields are included so any user-visible change fails the match. Pure
  * function (no Android/Firestore) → unit-tested.
+ *
+ * SYNC-06: the production path feeds this from lightweight push
+ * projections (every fingerprinted column, no payload columns) so the
+ * fingerprint never materialises full entity rows; the entity overload
+ * below maps 1:1 and produces identical hashes (pinned by
+ * LocalPushFingerprintTest).
  */
-internal fun computeLocalPushFingerprint(
+internal fun computeLocalPushFingerprintFromProjections(
     uid: String,
-    favorites: List<FavoriteEntity>,
-    history: List<ReadingHistoryEntity>,
-    annotations: List<ReaderAnnotationEntity>,
-    readMarks: List<ReadChapterEntity>,
+    favorites: List<FavoritePushProjection>,
+    history: List<HistoryPushProjection>,
+    annotations: List<AnnotationPushProjection>,
+    readMarks: List<ReadMarkPushProjection>,
     tombstones: List<SyncTombstone>,
     settings: AppSettings,
     reader: ReaderSettings,
@@ -1387,3 +1480,43 @@ internal fun computeLocalPushFingerprint(
     reader.volumeButtonPageTurn.mix(); reader.doubleTapZoom.mix()
     return h
     }
+
+/**
+ * Entity-typed delegate of [computeLocalPushFingerprintFromProjections]:
+ * maps each entity to its push projection (every fingerprinted field,
+ * same names/order), so hashes are identical. Kept for the existing
+ * JVM pin (LocalPushFingerprintTest) and any entity-shaped caller.
+ */
+internal fun computeLocalPushFingerprint(
+    uid: String,
+    favorites: List<FavoriteEntity>,
+    history: List<ReadingHistoryEntity>,
+    annotations: List<ReaderAnnotationEntity>,
+    readMarks: List<ReadChapterEntity>,
+    tombstones: List<SyncTombstone>,
+    settings: AppSettings,
+    reader: ReaderSettings,
+    storedEnabledSources: Set<String>,
+    totalReadingTimeMs: Long,
+    totalMangaRead: Int,
+): Long = computeLocalPushFingerprintFromProjections(
+    uid = uid,
+    favorites = favorites.map {
+        FavoritePushProjection(it.mangaId, it.addedAt, it.readChapters, it.totalChapters, it.readingStatus, it.isFavorite)
+    },
+    history = history.map {
+        HistoryPushProjection(it.mangaId, it.lastReadAt, it.lastChapterNumberMilli, it.readChapters, it.totalChapters, it.durationMs)
+    },
+    annotations = annotations.map {
+        AnnotationPushProjection(it.mangaId, it.chapterUrl, it.pageIndex, it.updatedAt, it.note, it.isBookmarked)
+    },
+    readMarks = readMarks.map {
+        ReadMarkPushProjection(it.mangaId, it.chapterNumberMilli, it.readAt)
+    },
+    tombstones = tombstones,
+    settings = settings,
+    reader = reader,
+    storedEnabledSources = storedEnabledSources,
+    totalReadingTimeMs = totalReadingTimeMs,
+    totalMangaRead = totalMangaRead,
+)

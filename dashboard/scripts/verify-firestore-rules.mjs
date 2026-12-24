@@ -342,6 +342,126 @@ async function main() {
     }));
     check("username update to an invalid/mismatched field is denied (FB-08)", true);
 
+    // 14. FB-04 residual + FB-05 (audit-25 Slice B):
+    //  - preferences writable doc names restricted to `reader` +
+    //    `reading_positions_<digits>` (arbitrary doc names denied);
+    //  - moderationReports.reportedUid bound to the target author for
+    //    manga-level comments and reviews (exists + authorUid equality),
+    //    with the documented chapter-level fallback (chapterUrl string —
+    //    no chapterKey derivable in rules) keeping legacy validation.
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "garbage"), { arbitrary: true })
+    );
+    check("arbitrary preferences doc name is denied (FB-04 residual)", true);
+    await assertSucceeds(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reading_positions_0"), {
+        "m1_1": { mangaId: "m1", chapterNumber: 1, currentPage: 3, totalPages: 20, updatedAt: 1 },
+      })
+    );
+    check("reading_positions_0 chunk write succeeds (FB-04 residual control)", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reading_positions_abc"), { k: 1 })
+    );
+    check("non-numeric reading_positions suffix is denied (FB-04 residual)", true);
+    await assertFails(
+      setDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reader"), { mode: 42 })
+    );
+    check("shape-invalid reader preference is denied (FB-04)", true);
+    await assertSucceeds(
+      deleteDoc(doc(ownerDb, "users", "owner-uid", "preferences", "reading_positions_0"))
+    );
+    check("owner chunk delete still succeeds (FB-04 split) (control)", true);
+
+    const honestReport = {
+      targetType: "comment", commentId: "c-honest", targetId: "c-honest",
+      mangaId: "m1", chapterUrl: null, reportedUid: "visitor-uid",
+      reporterUid: "visitor-uid", reason: "spam", createdAt: 1, status: "open",
+    };
+    const reportRef = (id) => doc(visitorDb, "moderationReports", id);
+    await assertSucceeds(setDoc(reportRef("r-honest"), { ...honestReport, id: "r-honest" }));
+    check("report naming the comment's actual author succeeds (FB-05 control)", true);
+    await assertFails(setDoc(reportRef("r-forged"), {
+      ...honestReport, id: "r-forged", reportedUid: "owner-uid",
+    }));
+    check("report with reportedUid != comment author is denied (FB-05)", true);
+    await assertFails(setDoc(reportRef("r-missing"), {
+      ...honestReport, id: "r-missing", commentId: "c-nope", targetId: "c-nope",
+    }));
+    check("report against a missing manga-level comment is denied (FB-05)", true);
+    await assertSucceeds(setDoc(reportRef("r-review"), {
+      ...honestReport, id: "r-review", targetType: "review",
+      commentId: "visitor-uid", targetId: "visitor-uid", chapterUrl: null,
+    }));
+    check("report naming the review's actual author succeeds (FB-05 control)", true);
+    await assertFails(setDoc(reportRef("r-review-forged"), {
+      ...honestReport, id: "r-review-forged", targetType: "review",
+      commentId: "visitor-uid", targetId: "visitor-uid", chapterUrl: null,
+      reportedUid: "owner-uid",
+    }));
+    check("report with reportedUid != review author is denied (FB-05)", true);
+    await assertSucceeds(setDoc(reportRef("r-chapter"), {
+      ...honestReport, id: "r-chapter", chapterUrl: "https://example.test/ch1",
+      reportedUid: "owner-uid",
+    }));
+    check("chapter-level report keeps legacy validation (FB-05 documented fallback)", true);
+
+    // 15. L1 (guest-cloud-access audit): anonymous sessions keep OWNER
+    // READS on the sync subtree (unchanged — pinned below) but must not
+    // WRITE it — the stock client only writes these collections behind
+    // namedUid()-style gates (FirebaseSyncManager FS-13,
+    // ReadingPositionSyncManager, FirebaseSecurityRepository.uid()).
+    // devices is the documented exception (L2): FirebaseMessagingRegistrar
+    // intentionally registers guest tokens for admin broadcasts.
+    const anonFavRef = doc(anonOwnerDb, "users", "owner-uid", "favorites", "m1");
+    await assertSucceeds(getDoc(anonFavRef));
+    check("anonymous owner still reads own favorites (read behaviour pinned)", true);
+    await assertFails(setDoc(anonFavRef, { mangaId: "m1", title: "Forged" }));
+    check("anonymous owner favorites write is denied (L1)", true);
+    await assertFails(deleteDoc(anonFavRef));
+    check("anonymous owner favorites delete is denied (L1)", true);
+    await assertSucceeds(getDoc(doc(anonOwnerDb, "users", "owner-uid", "preferences", "reader")));
+    check("anonymous owner still reads own reader preference (read pinned)", true);
+    await assertFails(
+      setDoc(doc(anonOwnerDb, "users", "owner-uid", "preferences", "reader"), { mode: "GRID" })
+    );
+    check("anonymous owner reader-preference write is denied (L1)", true);
+    await assertFails(setDoc(doc(anonOwnerDb, "users", "owner-uid"), { updatedAt: 999 }));
+    check("anonymous owner root sync-doc write is denied (L1)", true);
+    await assertSucceeds(
+      setDoc(doc(visitorDb, "users", "visitor-uid", "favorites", "v1"), {
+        mangaId: "v1", readingStatus: "reading", addedAt: 1,
+      })
+    );
+    check("named owner favorites write still succeeds (control)", true);
+    await assertSucceeds(
+      setDoc(doc(anonDb, "users", "anon-uid", "devices", "dev1"), { token: "tok", platform: "android" })
+    );
+    check("anonymous device registration still succeeds (L2 intentional)", true);
+    // Lists symmetry (L1 follow-up): list/item writes are named-only —
+    // the sole stock writers (CommunityWriteOps list ops) are anon-guarded
+    // since L3. Reads are unchanged: an anonymous owner still reads their
+    // own list doc (pinned).
+    await assertFails(
+      setDoc(doc(anonOwnerDb, "users", "owner-uid", "lists", "anonlist"), {
+        id: "anonlist", name: "Guest list", description: "", coverUrl: "", rating: 0,
+        genres: [], isPublic: false, itemCount: 0, createdAt: 1, updatedAt: 2,
+      })
+    );
+    check("anonymous owner list create is denied (L1 symmetry)", true);
+    await assertFails(
+      setDoc(doc(anonOwnerDb, "users", "owner-uid", "lists", "l1", "items", "m1"), { mangaId: "m1" })
+    );
+    check("anonymous owner list-item write is denied (L1 symmetry)", true);
+    await assertSucceeds(
+      setDoc(doc(visitorDb, "users", "visitor-uid", "lists", "vlist"), {
+        id: "vlist", name: "Visitor list", description: "", coverUrl: "", rating: 0,
+        genres: [], isPublic: false, itemCount: 0, createdAt: 1, updatedAt: 2,
+      })
+    );
+    check("named owner list create still succeeds (control)", true);
+    await assertSucceeds(getDoc(doc(anonOwnerDb, "users", "owner-uid", "lists", "l1")));
+    check("anonymous owner still reads own list (read behaviour pinned)", true);
+
     await testEnv.clearFirestore();
   } finally {
     await testEnv.cleanup();

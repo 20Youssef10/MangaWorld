@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.firebase
 
+import com.exapps.mangaworld.core.util.sha256
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import android.content.Context
 import android.os.Build
@@ -16,7 +17,6 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.security.MessageDigest
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -283,9 +283,5 @@ class FirebaseSecurityRepository @Inject constructor(
     }
 }
 
-private fun String.sha256(): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(toByteArray())
-    return buildString(digest.size * 2) {
-        digest.forEach { byte -> append(String.format("%02x", byte.toInt() and 0xff)) }
-    }
-}
+// OVER-07: String.sha256() is single-sourced in core.util.Sha256 (the
+// former file-local copy is deleted; call sites are unchanged).

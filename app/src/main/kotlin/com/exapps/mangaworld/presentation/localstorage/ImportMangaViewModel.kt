@@ -17,4 +17,12 @@ class ImportMangaViewModel @Inject constructor(
     suspend fun upsertImportedManga(entity: com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity) {
         downloadQueueManager.upsertDownloadedManga(entity)
     }
+
+    /**
+     * DB-07 (Slice A2): stamp the current account's uid into an imported
+     * manga's metadata.json sidecar (via the manager's existing session
+     * seam — the screen never touches the session/storage internals).
+     */
+    fun stampCurrentOwnerUid(dir: java.io.File): Boolean =
+        downloadQueueManager.stampCurrentOwnerUid(dir)
 }

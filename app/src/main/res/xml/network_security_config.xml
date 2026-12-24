@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MOB-01 (Slice A2 follow-up): certificate pinning for the FIRST-PARTY
+  dashboard host ONLY (mangaworld-admin.vercel.app). Source/CDN hosts are
+  deliberately NOT pinned (third-party rotation would brick scraping);
+  they keep platform trust + the U-23 host gate.
+
+  Pins are base64 SHA-256 of the DER SubjectPublicKeyInfo, computed
+  2026-12-24 via `openssl s_client -showcerts` against the live host and
+  verified by independent recomputation:
+  - Leaf pin: CN=*.vercel.app issued by Google Trust Services WR1
+    (current leaf valid 2026-10-31 → 2027-01-29). Leaf keys ROTATE on
+    reissue (~90-day managed certs), so this pin alone would break at the
+    January 2027 rotation.
+  - Backup pin: WR1 intermediate SPKI (valid to 2029-02-20). This is the
+    pin that survives leaf rotation: trust passes when ANY pin in the set
+    matches any certificate in the chain, so future WR1-issued leaves keep
+    validating without an app update.
+
+  pin-set expiration="2027-06-30" is the safety valve: after that date
+  Android stops enforcing these pins (falls back to system trust), so a
+  WR1 rotation/reissue before then cannot brick dashboard traffic forever
+  — but the app MUST ship refreshed pins well before 2027-06-30.
+
+  ROTATION WARNING: when Vercel/Google Trust Services rotate the issuer
+  (WR1 → successor) or the leaf key, recompute BOTH pins from the live
+  chain (`openssl s_client -connect ... -showcerts`, leaf = first cert,
+  intermediate = second; SPKI hash per the header above), update this
+  file, and extend the expiration. Track alongside the plugin-anchor
+  calendar (next anchor wave ~2027-03).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">mangaworld-admin.vercel.app</domain>
+        <pin-set expiration="2027-06-30">
+            <!-- Leaf SPKI: CN=*.vercel.app (WR1-issued, expires 2027-01-29) -->
+            <pin digest="SHA-256">ED02jY6POswcMjticCshf50ywurppjVGa00Y+Oqf8ho=</pin>
+            <!-- Backup intermediate SPKI: Google Trust Services WR1 (expires 2029-02-20) -->
+            <pin digest="SHA-256">yDu9og255NN5GEf+Bwa9rTrqFQ0EydZ0r1FCh9TdAW4=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

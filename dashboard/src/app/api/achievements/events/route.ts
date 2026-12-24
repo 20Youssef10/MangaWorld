@@ -6,7 +6,9 @@ import { genericErrorResponse, logSecurityEvent } from "@/lib/security";
 import {
   applyEventToMetrics,
   badgeForMetrics,
+  clampClaimToEvidence,
   loadEffectiveDefinitions,
+  loadEvidenceTotals,
   loadSeedMetrics,
   metricValue,
   parseMetrics,
@@ -30,9 +32,19 @@ export const dynamic = "force-dynamic";
  *    Phase 1) } — anything else 400
  *  - count-weighted budgets (SEC-03 Phase 1): PAGE_READ is charged by its
  *    claimed `count`, CHAPTER_READ by 1, against per-minute AND per-day
- *    ceilings; a cap hit is audited. This bounds farming speed; it does not
- *    verify the counts (the deferred metrics redesign would derive them
- *    from server-observed reading evidence instead).
+ *    ceilings; a cap hit is audited. Charged on the CLAIMED amount —
+ *    a later evidence clamp never refunds budget.
+ *  - evidence clamp (SEC-05 Phase 2, audit-25 Slice B): the claimed delta
+ *    is cross-checked against server-observed evidence (synced reading
+ *    positions — the same derivation seeding uses) recomputed on EVERY
+ *    event: cumulative credit may not exceed evidence + slack
+ *    (see clampClaimToEvidence in lib/achievement-definitions for the
+ *    derivation and slack rationale). A clamped claim is credited
+ *    partially (possibly 0 — the dedupe doc is still written, no streak
+ *    or counter moves) and audited as `achievement_evidence_clamp`.
+ *    Streak/day metrics have no independent evidence derivation; they
+ *    only move when a positive amount is credited, so they inherit the
+ *    clamp of the underlying page/chapter counters.
  *  - idempotent retries: a replayed eventId is acknowledged without a second
  *    increment (dedupe doc written in the same transaction)
  *  - idempotent awards: crossing a threshold writes awarded/awardedAt once;
@@ -129,14 +141,36 @@ export async function POST(request: NextRequest) {
       ? null
       : await loadSeedMetrics(db, user.uid, now);
 
+    // SEC-05 Phase 2: server-observed evidence, recomputed on every event
+    // (reads only, outside the transaction — same staleness posture as
+    // the seed). Concurrent events sharing one evidence snapshot cannot
+    // collectively exceed the ceiling: the transaction re-reads the
+    // lifetime total, so headroom shrinks as each grant lands. A read
+    // failure inside loadSeedMetrics degrades to zero evidence, leaving
+    // only the cumulative slack floor — fail-bounded, never fail-open
+    // to the full claim. Note the evidence itself is the owner-synced
+    // reading positions (the seeding precedent): a determined farmer
+    // must fabricate position evidence too, which the per-day claimed
+    // budgets still bound — the clamp raises the cost, it is not proof.
+    const evidence = await loadEvidenceTotals(db, user.uid, now);
+
     const result = await db.runTransaction(async (transaction) => {
       const seen = await transaction.get(eventRef);
       if (seen.exists) {
-        return { duplicate: true, newlyAwarded: [] as string[], awarded: [] as string[], metrics: null as AchievementMetricsState | null };
+        return { duplicate: true, newlyAwarded: [] as string[], awarded: [] as string[], metrics: null as AchievementMetricsState | null, granted: 0, allowedTotal: 0 };
       }
       const metricsSnap = await transaction.get(metricsRef);
       const base = metricsSnap.exists ? parseMetrics(metricsSnap.data()) : (seedBase ?? parseMetrics(undefined));
-      const metrics = applyEventToMetrics(base, event, count, now);
+      // SEC-05 Phase 2: credit at most the evidence headroom. A fully
+      // clamped claim still writes its dedupe doc (below) so a retry is
+      // idempotent, but moves no counter and no streak day.
+      const clamp = clampClaimToEvidence(base, event, count, evidence);
+      const granted = clamp.granted;
+      const metrics: AchievementMetricsState = granted > 0
+        ? applyEventToMetrics(base, event, granted, now)
+        : { ...base, updatedAt: now };
+      metrics.evidencePagesBaseline = evidence.pages;
+      metrics.evidenceChaptersBaseline = evidence.chapters;
 
       const awarded: string[] = [];
       const newlyAwarded: string[] = [];
@@ -178,7 +212,14 @@ export async function POST(request: NextRequest) {
       for (const write of progressWrites) {
         transaction.set(userRef.collection("achievements").doc(write.id), write.doc);
       }
-      transaction.set(eventRef, { event, count, createdAt: now });
+      transaction.set(eventRef, {
+        event,
+        count,
+        granted,
+        evidencePages: evidence.pages,
+        evidenceChapters: evidence.chapters,
+        createdAt: now,
+      });
 
       // Badge follows the server counters/awards. Only an existing profile is
       // updated — provisioning a partial profile here would shadow signup.
@@ -189,12 +230,28 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      return { duplicate: false, newlyAwarded, awarded, metrics };
+      return { duplicate: false, newlyAwarded, awarded, metrics, granted, allowedTotal: clamp.allowedTotal };
     });
+
+    // SEC-05 Phase 2: audit every clamp (partial or total), mirroring the
+    // Phase-1 cap-hit pattern. Duplicates credited nothing by design and
+    // are not clamp events.
+    if (!result.duplicate && result.granted < count) {
+      await logSecurityEvent("achievement_evidence_clamp", {
+        uid: user.uid,
+        event,
+        claimed: count,
+        granted: result.granted,
+        allowedTotal: result.allowedTotal,
+        evidencePages: evidence.pages,
+        evidenceChapters: evidence.chapters,
+      });
+    }
 
     return NextResponse.json({
       success: true,
       duplicate: result.duplicate,
+      granted: result.granted,
       newlyAwarded: result.newlyAwarded,
       awarded: result.awarded,
       metrics: result.metrics

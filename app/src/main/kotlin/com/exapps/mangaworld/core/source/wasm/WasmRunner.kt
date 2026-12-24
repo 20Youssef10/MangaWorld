@@ -363,15 +363,11 @@ class WasmRunnerFactory @Inject constructor(
 
     companion object {
         /**
-         * Local mirror of `ScriptPluginLoader.sha256Hex` (plugins) — the same
-         * duplication `ScriptScraper` already carries (ScriptRunner.kt:532):
-         * the loader's pin helper is the canonical one; this copy keeps the
-         * runner free of a loader dependency in slice 1. Slice 2 should
-         * unify on one helper when the loader gains its Wasm twin.
+         * OVER-07: delegates to the single-sourced `core.util.sha256Hex`;
+         * kept as the factory's pin-helper API for existing callers
+         * (`WasmPluginLoader`, tests).
          */
-        internal fun sha256Hex(bytes: ByteArray): String {
-            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-            return digest.joinToString("") { "%02x".format(it) }
-        }
+        internal fun sha256Hex(bytes: ByteArray): String =
+            com.exapps.mangaworld.core.util.sha256Hex(bytes)
     }
 }

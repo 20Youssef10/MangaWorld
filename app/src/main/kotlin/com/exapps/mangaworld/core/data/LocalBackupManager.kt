@@ -284,19 +284,20 @@ class LocalBackupManager @Inject constructor(
      *
      * DB-06: a NON-EMPTY existing target is refused BEFORE the output
      * stream is opened (opening would truncate the user's file), using the
-     * same provider-SIZE pre-query as the import path. On any failure the
-     * target is left in place — never deleted: deleting a partial write is
-     * only safe for a document this call provably created empty, and the
-     * pre-existing sole caller uses CreateDocument (a fresh placeholder,
-     * whose partial the user can simply discard).
+     * same provider-SIZE pre-query as the import path. Slice A2 residual:
+     * an UNKNOWN size (-1/absent — common for cloud SAF providers) is
+     * treated as non-empty and refused too, UNLESS [createdByPicker] is
+     * true (the Uri came from this call's own CreateDocument result, a
+     * fresh placeholder whose partial the user can simply discard). On any
+     * failure the target is left in place — never deleted.
      */
-    suspend fun exportTo(uri: Uri): Boolean {
+    suspend fun exportTo(uri: Uri, createdByPicker: Boolean = false): Boolean {
         val existingSize = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L } ?: -1L
         }.getOrDefault(-1L)
-        if (existingSize > 0L) {
-            runCatching { Log.w(TAG, "Backup export refused: target already has $existingSize bytes") }
+        if (shouldRefuseBackupExport(existingSize, createdByPicker)) {
+            runCatching { Log.w(TAG, "Backup export refused: existingSize=$existingSize createdByPicker=$createdByPicker") }
             return false
         }
         val root = buildExportJson()
@@ -913,7 +914,8 @@ class LocalBackupManager @Inject constructor(
         mutedUserIds = optJSONArray("mutedUserIds")?.toStringSet() ?: emptySet(),
         readingListStatus = optString("readingListStatus").take(MAX_TEXT_SHORT).takeIf { it.isNotBlank() },
         favoriteGenres = optJSONArray("favoriteGenres")?.toStringList() ?: emptyList(),
-        showLibraryPublic = optBoolean("showLibraryPublic", true),
+        // OVER-11: a backup predating the flag imports PRIVATE (absent ⇒ private).
+        showLibraryPublic = optBoolean("showLibraryPublic", false),
         showFeaturedShelf = optBoolean("showFeaturedShelf", true),
         showSuggestedShelf = optBoolean("showSuggestedShelf", true),
         showTrendingShelf = optBoolean("showTrendingShelf", true),
@@ -1028,6 +1030,16 @@ class LocalBackupManager @Inject constructor(
         const val MAX_RESTORE_SNAPSHOTS = 3
     }
 }
+
+/**
+ * DB-06 (Slice A2) pure seam for [LocalBackupManager.exportTo]: refuse when
+ * the target already has content ([existingSize] > 0), or when its size is
+ * UNKNOWN (< 0 — cloud SAF providers commonly report no SIZE) and the Uri
+ * did not come from this call's own CreateDocument picker result
+ * ([createdByPicker]). A known-empty target (0) is always writable.
+ */
+internal fun shouldRefuseBackupExport(existingSize: Long, createdByPicker: Boolean): Boolean =
+    existingSize > 0L || (existingSize < 0L && !createdByPicker)
 
 // ─── Plugin references (§11A backup-by-reference) ────────────────────────────
 // Top-level (no manager instance needed) so the codec is unit-testable without

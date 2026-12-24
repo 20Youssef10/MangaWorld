@@ -49,6 +49,48 @@ object Bench {
     /** Host of [DEFAULT_SOURCE_ID] (hijala -> https://hijala.com). */
     const val DEFAULT_SOURCE_HOST = "hijala.com"
 
+    /**
+     * Fixture source preference list (hardened 2026-12-24): `hijala` stays
+     * first (APK-floor pilot; its host is also the MB-5 exact counter's
+     * attribution host). Fallbacks are published ids
+     * (`dashboard/scripts/sign-plugin.py` EXPECTED_PUBLISHED_IDS, all in
+     * `BuiltinSourceIds.ALL` so fresh installs carry APK floor assets)
+     * chosen for infra diversity — different sites/guests, so one site's
+     * outage or Cloudflare wall does not sink every reader case:
+     * hijala + lavascans (MangaReader guests, different sites), then
+     * azora + olympus (custom guests). The first source whose browse grid
+     * renders a cover wins; the reader-entry steps after that are
+     * unchanged.
+     */
+    val SOURCE_PREFERENCE: List<String> = listOf("hijala", "lavascans", "azora", "olympus")
+
+    /**
+     * Cover-poll budget for the FIRST source tried in [openReader] (ms).
+     * The remaining fallbacks get [FALLBACK_COVER_POLL_MS] each. Sized
+     * against the CI suite budget: the macrobenchmark instrumentation
+     * call runs under `timeout 900` for ALL SIX tests
+     * (`.github/workflows/build.yml`), and four tests acquire this
+     * fixture. Worst all-fail burn per test ≈ ensureAppReady (~37 s of
+     * full-timeout waits on a warm app) + 50 s + 3×25 s polls ≈ 162 s;
+     * ×4 ≈ 648 s — the honest all-sources-down outcome stays a reported
+     * skip per test instead of a suite-level timeout kill that would
+     * swallow the remaining tests' results. The positive cache
+     * ([resolvedSourceId]) keeps the common case near-instant after the
+     * first successful acquisition.
+     */
+    const val FIRST_COVER_POLL_MS = 50_000L
+    const val FALLBACK_COVER_POLL_MS = 25_000L
+
+    /**
+     * First source whose browse rendered a cover this process, or null.
+     * Instrumentation runs the suite's tests sequentially in one process,
+     * so later reader cases skip the dead-source search once one source
+     * has proven reachable. Positive-only caching: an all-fail sweep is
+     * never cached (a later test may still succeed if the network
+     * recovers mid-suite).
+     */
+    private var resolvedSourceId: String? = null
+
     // Arabic labels the app actually renders (app/src/main/res/values/strings.xml).
     const val LABEL_PAGE = "صفحة"                    // accessibility_page -> "صفحة %d"
     const val LABEL_CHAPTER = "الفصل"                // fmt_059           -> "الفصل %s"
@@ -402,6 +444,18 @@ object Bench {
         }
 
     /**
+     * Diagnostic for the MB-5 exact counter (2026-12-24, run
+     * 51427071310: zero logged requests in the measured window): counts
+     * ANY OkHttp-tagged line in [log], request lines or not. Comparing
+     * the fixture-load window against the measured window distinguishes
+     * "the logger never emitted" (wrong build type / tag-format drift)
+     * from "the logger was active but the scroll issued no requests"
+     * (paging/memo served the scroll from already-fetched windows).
+     */
+    fun countOkHttpLogLines(log: String): Int =
+        log.lineSequence().count { isOkHttpLogLine(it) }
+
+    /**
      * Parses the app's OkHttp request log into per-host request counts.
      * Only meaningful for DEBUG builds (the logger is disabled otherwise).
      */
@@ -473,7 +527,10 @@ object Bench {
             ?: return "the filter sheet has no apply button"
         runCatching { apply.click() }
         Thread.sleep(3_000)
-        return if (waitForLargestCover(30_000) == null) {
+        // Hardened (2026-12-24): bounded backoff poll, 60 s — the filtered
+        // grid fans out across every enabled source, so first paint on the
+        // CI emulator can take far longer than the old flat 30 s wait.
+        return if (waitForCoverWithBackoff(60_000) == null) {
             "the filtered browse grid never rendered a cover${pollFailureSuffix()}"
         } else {
             null
@@ -523,32 +580,64 @@ object Bench {
      * the filter and again for the area maximum.
      */
     fun waitForLargestCover(timeoutMs: Long): UiObject2? {
-        val device = device()
         val deadline = System.currentTimeMillis() + timeoutMs
         lastCoverPollFailure = null
         while (System.currentTimeMillis() < deadline) {
-            val largest = runCatching {
-                val candidates = device.findObjects(By.desc(ANY_DESCRIPTION)) +
-                    device.findObjects(By.clazz("android.widget.ImageView"))
-                candidates
-                    .map { candidate -> candidate to candidate.visibleBounds }
-                    .filter { (_, bounds) ->
-                        bounds.width() > MIN_COVER_EDGE_PX &&
-                            bounds.height() > MIN_COVER_EDGE_PX
-                    }
-                    .maxByOrNull { (_, bounds) -> bounds.width() * bounds.height() }
-                    ?.first
-            }.onFailure { error ->
-                lastCoverPollFailure = error.javaClass.simpleName
-                Log.w(
-                    TAG,
-                    "waitForLargestCover poll failed ($lastCoverPollFailure): ${error.message}"
-                )
-            }.getOrNull()
-            if (largest != null) return largest
+            findLargestCoverOnce()?.let { return it }
             Thread.sleep(500)
         }
         return null
+    }
+
+    /**
+     * One guarded cover probe (see [waitForLargestCover]'s KDoc for why
+     * the whole find+bounds body must stay inside one `runCatching`).
+     */
+    private fun findLargestCoverOnce(): UiObject2? {
+        val device = device()
+        return runCatching {
+            val candidates = device.findObjects(By.desc(ANY_DESCRIPTION)) +
+                device.findObjects(By.clazz("android.widget.ImageView"))
+            candidates
+                .map { candidate -> candidate to candidate.visibleBounds }
+                .filter { (_, bounds) ->
+                    bounds.width() > MIN_COVER_EDGE_PX &&
+                        bounds.height() > MIN_COVER_EDGE_PX
+                }
+                .maxByOrNull { (_, bounds) -> bounds.width() * bounds.height() }
+                ?.first
+        }.onFailure { error ->
+            lastCoverPollFailure = error.javaClass.simpleName
+            Log.w(
+                TAG,
+                "waitForLargestCover poll failed ($lastCoverPollFailure): ${error.message}"
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Cover poll with bounded exponential backoff (500 ms doubling to a
+     * 4 s cap) up to [timeoutMs]. Fixture hardening (2026-12-24): on the
+     * CI emulator the browse grid can take far longer than the old flat
+     * 30 s wait to first paint (cold plugin registration + network +
+     * cover decode under swiftshader), and hammering UiAutomator every
+     * 500 ms for a minute-plus only adds churn. The deadline is checked
+     * before every probe and sleeps are clamped to the remaining time,
+     * so the total never exceeds [timeoutMs] by more than one probe.
+     * Returns the cover node, or null on timeout (same contract and
+     * [lastCoverPollFailure] diagnostics as [waitForLargestCover]).
+     */
+    fun waitForCoverWithBackoff(timeoutMs: Long): UiObject2? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        lastCoverPollFailure = null
+        var intervalMs = 500L
+        while (true) {
+            findLargestCoverOnce()?.let { return it }
+            val remainingMs = deadline - System.currentTimeMillis()
+            if (remainingMs <= 0L) return null
+            Thread.sleep(minOf(intervalMs, remainingMs))
+            intervalMs = (intervalMs * 2).coerceAtMost(4_000L)
+        }
     }
 
     /**
@@ -565,13 +654,13 @@ object Bench {
         lastCoverPollFailure?.let { " (last poll failure: $it)" } ?: ""
 
     /**
-     * Opens the browse screen of [sourceId] and waits for the grid to
-     * render. Returns null on success, or the reason it failed.
+     * Opens the browse screen of [sourceId] (app already ready) and polls
+     * for the grid with bounded backoff up to [pollBudgetMs]. Returns
+     * null on success, or the reason it failed.
      */
-    fun openBrowse(sourceId: String = DEFAULT_SOURCE_ID): String? {
-        ensureAppReady()
+    private fun openBrowseAfterReady(sourceId: String, pollBudgetMs: Long): String? {
         shell("am start -a android.intent.action.VIEW -d mangaworld://screen/source_browse/$sourceId")
-        return if (waitForLargestCover(30_000) == null) {
+        return if (waitForCoverWithBackoff(pollBudgetMs) == null) {
             "source browse screen for $sourceId never rendered a cover${pollFailureSuffix()}"
         } else {
             null
@@ -579,19 +668,73 @@ object Bench {
     }
 
     /**
+     * Opens the browse screen of [sourceId] and waits for the grid to
+     * render. Returns null on success, or the reason it failed.
+     */
+    fun openBrowse(sourceId: String = DEFAULT_SOURCE_ID): String? {
+        ensureAppReady()
+        return openBrowseAfterReady(sourceId, 30_000)
+    }
+
+    /**
+     * Source attempt order for [openReader]: the positively-cached
+     * working source first (when any), then [SOURCE_PREFERENCE]; an
+     * explicitly requested [preferred] source leads when it is not the
+     * default. Duplicates removed, order preserved.
+     */
+    private fun sourceAttemptOrder(preferred: String): List<String> {
+        val cached = resolvedSourceId
+        val base = if (cached != null) listOf(cached) + SOURCE_PREFERENCE else SOURCE_PREFERENCE
+        return if (preferred == DEFAULT_SOURCE_ID) base.distinct()
+        else (listOf(preferred) + base).distinct()
+    }
+
+    /**
      * Drives the app to the reader: source browse grid -> first manga ->
      * first chapter.
      *
+     * Fixture hardening (2026-12-24, run 51427071310: MB-1/MB-2/MB-4
+     * skipped because hijala's browse never rendered a cover on the CI
+     * emulator): the browse step now polls with bounded backoff and
+     * falls back across [SOURCE_PREFERENCE] — first source (hijala)
+     * gets [FIRST_COVER_POLL_MS], later fallbacks
+     * [FALLBACK_COVER_POLL_MS] each; budgets sized so the all-sources-
+     * down worst case still reports honest skips within the suite's
+     * `timeout 900`. A source that renders a cover is positively cached
+     * for later tests in this process. The reader-entry steps after
+     * browse acquisition are unchanged, and a failure there does NOT
+     * fall through to the next source (the browse rendered — the
+     * failure is the fixture's, reported as-is).
+     *
      * Returns null on success, or a human readable reason why the fixture
      * could not be reached (site unreachable, empty list, Cloudflare wall,
-     * ...). Callers turn a non-null reason into a JUnit skip: a benchmark
-     * that cannot reach its fixture must not report a green number.
+     * ...). When every source fails, the reason names every source tried
+     * and its failure. Callers turn a non-null reason into a JUnit skip:
+     * a benchmark that cannot reach its fixture must not report a green
+     * number.
      */
     fun openReader(sourceId: String = DEFAULT_SOURCE_ID): String? {
-        val browseFailure = openBrowse(sourceId)
-        if (browseFailure != null) return browseFailure
+        ensureAppReady()
+        val tried = mutableListOf<String>()
+        val failures = mutableListOf<String>()
+        var winningSourceId: String? = null
+        for ((index, candidate) in sourceAttemptOrder(sourceId).withIndex()) {
+            tried += candidate
+            val budgetMs = if (index == 0) FIRST_COVER_POLL_MS else FALLBACK_COVER_POLL_MS
+            val browseFailure = openBrowseAfterReady(candidate, budgetMs)
+            if (browseFailure == null) {
+                winningSourceId = candidate
+                break
+            }
+            failures += "$candidate: $browseFailure"
+            Log.w(TAG, "reader fixture: $browseFailure (tried so far: $tried)")
+        }
+        val winning = winningSourceId
+            ?: return "reader fixture unavailable: no cover rendered for any source " +
+                "tried $tried (${failures.joinToString("; ")})"
+        resolvedSourceId = winning
         val cover = waitForLargestCover(10_000)
-            ?: return "source browse screen for $sourceId lost its covers${pollFailureSuffix()}"
+            ?: return "source browse screen for $winning lost its covers${pollFailureSuffix()}"
         val openManga = runCatching { cover.click() }
         if (openManga.isFailure) {
             return "could not open the first manga: ${openManga.exceptionOrNull()?.message}"

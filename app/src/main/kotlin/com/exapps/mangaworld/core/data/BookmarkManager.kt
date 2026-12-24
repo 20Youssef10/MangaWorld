@@ -53,7 +53,13 @@ class BookmarkManager @Inject constructor(
         }
     }
 
-    fun addBookmark(mangaId: String, chapterUrl: String, pageIndex: Int, note: String = ""): Bookmark {
+    /**
+     * DB-14 (Slice A2): bounded at [MAX_BOOKMARKS_PER_MANGA] per manga —
+     * returns null (writing nothing) at the cap instead of growing the
+     * stored JSON unboundedly. No production caller currently surfaces the
+     * result; R.string.bookmarks_limit_reached is defined for that wiring.
+     */
+    fun addBookmark(mangaId: String, chapterUrl: String, pageIndex: Int, note: String = ""): Bookmark? {
         // U-36: UUID ids — the old "bm_<currentTimeMillis>" collided for two
         // bookmarks created in the same millisecond (mergeBookmarks is keyed
         // by id, so the collision would silently drop one).
@@ -66,6 +72,7 @@ class BookmarkManager @Inject constructor(
         )
         synchronized(bookmarksLock) {
             val current = getBookmarks(mangaId).toMutableList()
+            if (current.size >= MAX_BOOKMARKS_PER_MANGA) return null
             current.add(bookmark)
             saveBookmarks(mangaId, current)
         }
@@ -124,12 +131,17 @@ class BookmarkManager @Inject constructor(
         val byId = existing.associateBy { it.id }.toMutableMap()
         incoming.forEach { byId[it.id] = it }
         val existingIds = existing.map { it.id }.toSet()
-        return existing.mapNotNull { byId[it.id] } +
-            incoming.filter { it.id !in existingIds }
+        // DB-14 (Slice A2): restore merges honour the same per-manga cap.
+        return (existing.mapNotNull { byId[it.id] } +
+            incoming.filter { it.id !in existingIds })
+            .take(MAX_BOOKMARKS_PER_MANGA)
     }
 
     private companion object {
         const val BOOKMARK_PREFIX = "bookmarks_"
+
+        /** DB-14: hard cap on bookmarks per manga (bounded SharedPreferences JSON). */
+        const val MAX_BOOKMARKS_PER_MANGA = 5000
     }
 
     private fun saveBookmarks(mangaId: String, bookmarks: List<Bookmark>) {

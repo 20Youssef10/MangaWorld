@@ -2,7 +2,6 @@ package com.exapps.mangaworld.core.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.exapps.mangaworld.core.data.local.catchCorruptionToEmpty
@@ -25,7 +24,6 @@ class CollectionManager @Inject constructor(
 ) {
     private val dataStore = context.collectionsDataStore
     private val collectionsKey = stringPreferencesKey("collections")
-    private val nextIdKey = intPreferencesKey("next_collection_id")
 
     // M-11: uniform corruption policy — same operator as AppPreferences.
     private val safeData = dataStore.data.catchCorruptionToEmpty("CollectionManager")
@@ -35,15 +33,30 @@ class CollectionManager @Inject constructor(
         parseCollections(json)
     }
 
-    suspend fun createCollection(name: String, description: String = ""): MangaCollection {
-        val id = generateId()
+    /**
+     * DB-14 (Slice A2): bounded at [MAX_COLLECTIONS] — returns null (writing
+     * nothing) at the cap instead of growing the stored JSON unboundedly.
+     * Callers that discard the result (CollectionsViewModel) keep compiling;
+     * surfacing R.string.collections_limit_reached needs a message slot in
+     * that ViewModel (frontend slice), so at-cap creation is a silent no-op
+     * until then — the cap itself is the audit's bounded-growth fix.
+     */
+    suspend fun createCollection(name: String, description: String = ""): MangaCollection? {
         val collection = MangaCollection(
-            id = id,
+            id = generateId(),
             name = name,
             description = description
         )
-        addCollection(collection)
-        return collection
+        var added = false
+        dataStore.edit { prefs ->
+            val collections = parseCollections(prefs[collectionsKey] ?: "[]").toMutableList()
+            if (collections.size < MAX_COLLECTIONS) {
+                collections.add(collection)
+                prefs[collectionsKey] = collectionsToJson(collections)
+                added = true
+            }
+        }
+        return collection.takeIf { added }
     }
 
     suspend fun updateCollection(id: String, name: String? = null, description: String? = null, isPublic: Boolean? = null) {
@@ -137,16 +150,16 @@ class CollectionManager @Inject constructor(
             if (cur == null || inc.updatedAt >= cur.updatedAt) byId[inc.id] = inc
         }
         val existingIds = existing.map { it.id }.toSet()
-        return existing.mapNotNull { byId[it.id] } +
-            incoming.filter { it.id !in existingIds }.mapNotNull { byId[it.id] }
+        // DB-14 (Slice A2): restore merges honour the same cap as creation
+        // (existing order kept first, so truncation drops the newest tail).
+        return (existing.mapNotNull { byId[it.id] } +
+            incoming.filter { it.id !in existingIds }.mapNotNull { byId[it.id] })
+            .take(MAX_COLLECTIONS)
     }
 
-    private suspend fun addCollection(collection: MangaCollection) {
-        dataStore.edit { prefs ->
-            val collections = parseCollections(prefs[collectionsKey] ?: "[]").toMutableList()
-            collections.add(collection)
-            prefs[collectionsKey] = collectionsToJson(collections)
-        }
+    companion object {
+        /** DB-14: hard cap on stored collections (bounded DataStore JSON). */
+        const val MAX_COLLECTIONS = 500
     }
 
     private fun generateId(): String {

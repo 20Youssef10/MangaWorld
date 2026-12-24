@@ -59,10 +59,11 @@ internal abstract class CommunityOpsBase(
             avatarUrl = firebaseUser?.photoUrl?.toString(),
             badgeLabel = badge,
             role = "viewer",
-            isPublic = true,
-            showListsPublic = true,
-            showActivityPublic = true,
-            showLibraryPublic = true,
+            // OVER-11: a freshly provisioned profile is private by default.
+            isPublic = false,
+            showListsPublic = false,
+            showActivityPublic = false,
+            showLibraryPublic = false,
             bio = "",
             createdAt = now
         )

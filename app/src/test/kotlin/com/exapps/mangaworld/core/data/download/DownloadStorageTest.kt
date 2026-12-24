@@ -349,9 +349,12 @@ class DownloadStorageTest {
         val root = temporaryDirectory()
         try {
             val store = File(root, "pending.txt")
-            DownloadStorage.recordPendingDeletes(
-                store, root,
-                listOf(DownloadStorage.PendingDeleteEntry(100L, "manga_a", "uA"))
+            // DB-07 (Slice A2): a durable record reports true.
+            assertTrue(
+                DownloadStorage.recordPendingDeletes(
+                    store, root,
+                    listOf(DownloadStorage.PendingDeleteEntry(100L, "manga_a", "uA"))
+                )
             )
             val read = DownloadStorage.readPendingDeletes(store, root)
             assertEquals(1, read.size)
@@ -362,6 +365,42 @@ class DownloadStorageTest {
             val legacy = DownloadStorage.readPendingDeletes(store, root)
             assertEquals(listOf("manga_b"), legacy.map { it.directoryName })
             assertEquals(null, legacy.single().ownerUid)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // DB-07 (Slice A2): recordPendingDeletes reports durable persistence —
+    // true only when the temp+rename write landed (or nothing was owed);
+    // false when the store cannot be written, with no direct-write fallback
+    // resurrecting a truncated store (the coordinator aborts its wipe on
+    // false — Slice A1 contract).
+    @Test
+    fun pendingDeleteRecordReportsDurabilityHonestly() {
+        val root = temporaryDirectory()
+        try {
+            val store = File(root, "pending.txt")
+            // Nothing valid to record: vacuously durable.
+            assertTrue(DownloadStorage.recordPendingDeletes(store, root, emptyList()))
+            assertTrue(
+                DownloadStorage.recordPendingDeletes(
+                    store, root,
+                    listOf(DownloadStorage.PendingDeleteEntry(100L, "manga_a", "uA"))
+                )
+            )
+            assertTrue(store.isFile)
+
+            // Store parent is a regular file: mkdirs/write/rename all fail.
+            val blocker = File(root, "blocker").apply { writeText("x") }
+            val badStore = File(blocker, "pending.txt")
+            assertTrue(
+                !DownloadStorage.recordPendingDeletes(
+                    badStore, root,
+                    listOf(DownloadStorage.PendingDeleteEntry(200L, "manga_b", "uA"))
+                )
+            )
+            // No truncated fallback file was created under the blocker.
+            assertTrue(!badStore.exists())
         } finally {
             root.deleteRecursively()
         }
@@ -408,6 +447,72 @@ class DownloadStorageTest {
             }
             assertTrue(twelve.hasImageMagic())
             assertTrue(!four.hasImageMagic())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // NET-06 (Slice A2): structural completeness per format — header-valid
+    // but trailer-less (truncated) bodies fail; complete minimal bodies pass.
+    // Fixtures are minimal byte strings built in-test (no decoders involved).
+    @Test
+    fun imageStructureChecksTrailersPerFormat() {
+        val root = temporaryDirectory()
+        try {
+            fun file(name: String, bytes: ByteArray) = File(root, name).apply { writeBytes(bytes) }
+            fun le32(v: Int) = byteArrayOf(
+                (v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte(),
+                ((v shr 16) and 0xFF).toByte(), ((v shr 24) and 0xFF).toByte()
+            )
+            fun be32(v: Int) = byteArrayOf(
+                ((v shr 24) and 0xFF).toByte(), ((v shr 16) and 0xFF).toByte(),
+                ((v shr 8) and 0xFF).toByte(), (v and 0xFF).toByte()
+            )
+
+            // JPEG: EOI FF D9 tail required.
+            val jpegHead = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+            val jpegComplete = jpegHead + ByteArray(100) { 0x11 } + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+            val jpegTruncated = jpegHead + ByteArray(100) { 0x11 }
+            assertTrue(file("ok.jpg", jpegComplete).hasCompleteImageStructure())
+            assertTrue(!file("cut.jpg", jpegTruncated).hasCompleteImageStructure())
+
+            // PNG: 12-byte IEND chunk tail required.
+            val pngSig = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A)
+            val pngIend = byteArrayOf(0, 0, 0, 0, 'I'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte(), 0xAE.toByte(), 0x42.toByte(), 0x60.toByte(), 0x82.toByte())
+            assertTrue(file("ok.png", pngSig + ByteArray(50) { 0x22 } + pngIend).hasCompleteImageStructure())
+            assertTrue(!file("cut.png", pngSig + ByteArray(50) { 0x22 }).hasCompleteImageStructure())
+
+            // GIF: 0x3B trailer byte required.
+            val gifHead = "GIF89a".toByteArray(Charsets.US_ASCII)
+            assertTrue(file("ok.gif", gifHead + ByteArray(50) { 0x33 } + byteArrayOf(0x3B)).hasCompleteImageStructure())
+            assertTrue(!file("cut.gif", gifHead + ByteArray(50) { 0x33 }).hasCompleteImageStructure())
+
+            // WebP: RIFF size (LE32 @4) must equal fileSize - 8.
+            val webpPayload = ByteArray(40) { 0x44 }
+            val webpTotal = 12 + webpPayload.size
+            val webpOk = "RIFF".toByteArray(Charsets.US_ASCII) + le32(webpTotal - 8) +
+                "WEBP".toByteArray(Charsets.US_ASCII) + webpPayload
+            val webpBad = "RIFF".toByteArray(Charsets.US_ASCII) + le32(webpTotal - 8 + 16) +
+                "WEBP".toByteArray(Charsets.US_ASCII) + webpPayload
+            assertTrue(file("ok.webp", webpOk).hasCompleteImageStructure())
+            assertTrue(!file("bad.webp", webpBad).hasCompleteImageStructure())
+
+            // HEIF/AVIF: exact top-level box walk with an mdat/meta box.
+            fun box(type: String, payload: ByteArray): ByteArray =
+                be32(8 + payload.size) + type.toByteArray(Charsets.US_ASCII) + payload
+            val ftyp = box("ftyp", "heic".toByteArray(Charsets.US_ASCII) + ByteArray(8))
+            val heifOk = ftyp + box("mdat", ByteArray(24) { 0x55 })
+            val heifCut = ftyp + be32(500) + "mdat".toByteArray(Charsets.US_ASCII) + ByteArray(10) { 0x55 }
+            val heifNoMdat = ftyp + box("free", ByteArray(8))
+            assertTrue(file("ok.heic", heifOk).hasCompleteImageStructure())
+            assertTrue(!file("cut.heic", heifCut).hasCompleteImageStructure())
+            assertTrue(!file("nomdat.heic", heifNoMdat).hasCompleteImageStructure())
+
+            // BMP: magic-only by design (documented in the validator).
+            assertTrue(file("x.bmp", "BM".toByteArray(Charsets.US_ASCII) + ByteArray(50)).hasCompleteImageStructure())
+            // Unknown magic and short files never pass.
+            assertTrue(!file("x.bin", ByteArray(50) { 0x00 }).hasCompleteImageStructure())
+            assertTrue(!file("tiny.jpg", byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())).hasCompleteImageStructure())
         } finally {
             root.deleteRecursively()
         }

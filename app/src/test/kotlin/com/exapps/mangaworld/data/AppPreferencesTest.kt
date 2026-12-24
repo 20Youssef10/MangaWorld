@@ -58,6 +58,9 @@ class AppPreferencesTest {
             AppPreferences.KEY_SETTINGS_READER_APPLIED_AT to 456L,
             AppPreferences.KEY_LAST_POSITIONS_PUSH to 789L,
             AppPreferences.KEY_SYNC_TOMBSTONES to "[]",
+            // ACC-06: the public-library flag is the outgoing account's
+            // privacy choice — removed, restoring the private default.
+            AppPreferences.KEY_SHOW_LIBRARY_PUBLIC to true,
             // ACC-06: site session cookies are per-account bearer state.
             AppPreferences.cookieKey("example.com") to "session-cookie",
             AppPreferences.cookieKey("cdn.example.net") to "cf-clearance"
@@ -87,6 +90,7 @@ class AppPreferencesTest {
         assertNull(prefs[AppPreferences.KEY_SETTINGS_READER_APPLIED_AT])
         assertNull(prefs[AppPreferences.KEY_LAST_POSITIONS_PUSH])
         assertNull(prefs[AppPreferences.KEY_SYNC_TOMBSTONES])
+        assertNull(prefs[AppPreferences.KEY_SHOW_LIBRARY_PUBLIC])
         assertNull(prefs[AppPreferences.cookieKey("example.com")])
         assertNull(prefs[AppPreferences.cookieKey("cdn.example.net")])
     }
@@ -95,7 +99,6 @@ class AppPreferencesTest {
     fun removeAccountScopedSettings_preservesDeviceLocalKeys() {
         val prefs = preferencesOf(
             AppPreferences.KEY_BIOMETRIC_LOCK to true,
-            AppPreferences.KEY_SHOW_LIBRARY_PUBLIC to false,
             AppPreferences.KEY_ONBOARDING_DONE to true,
             AppPreferences.KEY_DOWNLOAD_WIFI_ONLY to false,
             AppPreferences.KEY_NOTIFICATIONS to false,
@@ -111,7 +114,8 @@ class AppPreferencesTest {
         prefs.removeAccountScopedSettings()
 
         assertEquals(true, prefs[AppPreferences.KEY_BIOMETRIC_LOCK])
-        assertEquals(false, prefs[AppPreferences.KEY_SHOW_LIBRARY_PUBLIC])
+        // KEY_SHOW_LIBRARY_PUBLIC is no longer preserved (ACC-06) — its
+        // removal is asserted in the synced-keys test above.
         assertEquals(true, prefs[AppPreferences.KEY_ONBOARDING_DONE])
         assertEquals(false, prefs[AppPreferences.KEY_DOWNLOAD_WIFI_ONLY])
         assertEquals(false, prefs[AppPreferences.KEY_NOTIFICATIONS])

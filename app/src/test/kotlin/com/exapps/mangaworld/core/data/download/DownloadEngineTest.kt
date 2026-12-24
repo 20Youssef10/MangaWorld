@@ -1154,6 +1154,72 @@ class DownloadEngineTest {
         assertTrue(File(dir, "metadata.json").exists())
     }
 
+    // NET-11 residual (Slice A2): the cover copy honours the 500 MiB reserve
+    // floor — below it the cover is skipped BEFORE any request is issued,
+    // and metadata.json is still written (cover is cosmetic).
+    @Test
+    fun `cover below storage floor is skipped before any request and metadata still written`() = runBlocking(Dispatchers.Default) {
+        httpResponses[coverUrl] = 200 to jpegBytes
+        val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
+        val metadata = mangaRow().copy(coverUrl = coverUrl, downloadedChapters = 0)
+        mangaDao.upsert(metadata)
+
+        val originalProbe = DownloadQueueManager.availableBytesProbe
+        DownloadQueueManager.availableBytesProbe = { 0L }
+        try {
+            manager.saveCoverAndMetadata(dir, metadata)
+        } finally {
+            DownloadQueueManager.availableBytesProbe = originalProbe
+        }
+
+        assertFalse(File(dir, "cover.jpg").exists())
+        assertFalse(File(dir, "cover.jpg.part").exists())
+        assertTrue(File(dir, "metadata.json").exists())
+        assertTrue(interceptor.requestedUrls.isEmpty())
+        assertNull(mangaDao.get("azora_solo")?.localCoverPath)
+    }
+
+    // DB-07 (Slice A2): with no session wired (the JVM harness manager) the
+    // owner stamp honestly reports false and writeMetadataJson leaves the
+    // sidecar unstamped instead of inventing an owner.
+    @Test
+    fun `stampCurrentOwnerUid without a session writes nothing`() = runBlocking(Dispatchers.Default) {
+        val dir = DownloadStorage.canonicalMangaDir(downloadsRoot(), "azora_solo")
+        val metadata = mangaRow().copy(coverUrl = "", downloadedChapters = 0)
+        mangaDao.upsert(metadata)
+
+        manager.saveCoverAndMetadata(dir, metadata)
+
+        assertTrue(!manager.stampCurrentOwnerUid(dir))
+        val json = JSONObject(File(dir, "metadata.json").readText())
+        assertTrue(!json.has("ownerUid"))
+    }
+
+    // DB-08 residual (Slice A2): the public upsert (import path) routes
+    // through insert-if-absent / targeted update — a stale import snapshot
+    // updates descriptive fields but never reverts the counter or cover lanes.
+    @Test
+    fun `upsertDownloadedManga routes targeted updates and preserves counters and cover`() = runBlocking(Dispatchers.Default) {
+        mangaDao.upsert(
+            mangaRow(downloadedChapters = 7).copy(title = "Old Title", localCoverPath = "/covers/real.jpg")
+        )
+
+        manager.upsertDownloadedManga(
+            mangaRow(downloadedChapters = 0).copy(title = "New Title", localCoverPath = "/covers/stale.jpg")
+        )
+
+        val row = mangaDao.get("azora_solo")!!
+        assertEquals("New Title", row.title)
+        assertEquals(7, row.downloadedChapters)
+        assertEquals("/covers/real.jpg", row.localCoverPath)
+
+        // Fresh-row path: insert-if-absent keeps the entity's own counters.
+        manager.upsertDownloadedManga(
+            mangaRow(downloadedChapters = 3).copy(mangaId = "azora_fresh", slug = "fresh")
+        )
+        assertEquals(3, mangaDao.get("azora_fresh")!!.downloadedChapters)
+    }
+
     // ─── Orphan-task recovery ordering (DB side only) ─────────────────────
     // recoverOrphanTasks resets running→queued BEFORE any work is scheduled;
     // that ordering is the crash-recovery contract. The scheduler is a seam

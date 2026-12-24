@@ -111,7 +111,8 @@ class UserProfileViewModel @Inject constructor(
                     communityRepository.upsertProfile(
                         username = current?.username ?: "",
                         bio = current?.bio ?: "",
-                        isPublic = current?.isPublic ?: true,
+                        // OVER-11: no existing profile here = first write = creation → private.
+                        isPublic = current?.isPublic ?: false,
                         avatarUrl = result.url,
                         bannerUrl = current?.bannerUrl,
                         displayName = current?.displayName ?: ""
@@ -138,7 +139,7 @@ class UserProfileViewModel @Inject constructor(
                     communityRepository.upsertProfile(
                         username = current?.username ?: "",
                         bio = current?.bio ?: "",
-                        isPublic = current?.isPublic ?: true,
+                        isPublic = current?.isPublic ?: false,
                         avatarUrl = current?.avatarUrl,
                         bannerUrl = result.url,
                         displayName = current?.displayName ?: ""

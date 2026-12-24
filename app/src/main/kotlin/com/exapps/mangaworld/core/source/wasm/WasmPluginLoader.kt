@@ -92,8 +92,9 @@ class WasmPluginLoader @Inject constructor(
     }
 
     companion object {
-        /** Local mirror of the runner factory's pin helper (see WasmRunner). */
-        fun sha256Hex(bytes: ByteArray): String = WasmRunnerFactory.sha256Hex(bytes)
+        /** OVER-07: delegates to the single-sourced `core.util.sha256Hex`. */
+        fun sha256Hex(bytes: ByteArray): String =
+            com.exapps.mangaworld.core.util.sha256Hex(bytes)
 
         /**
          * Sibling payload for a manifest URL (`…/plugin.json` →

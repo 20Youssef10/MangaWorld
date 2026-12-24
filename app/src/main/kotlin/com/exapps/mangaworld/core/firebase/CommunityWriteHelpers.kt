@@ -42,7 +42,10 @@ internal abstract class CommunityWriteHelpers(
     protected val settingsRepository: com.exapps.mangaworld.domain.repository.SettingsRepository,
     protected val communityWriteOutbox: com.exapps.mangaworld.core.firebase.work.CommunityWriteOutbox,
     protected val communityWriteExecutor: com.exapps.mangaworld.core.firebase.work.CommunityWriteExecutor,
-    protected val communityWriteScheduler: com.exapps.mangaworld.core.firebase.work.CommunityWriteScheduler
+    protected val communityWriteScheduler: com.exapps.mangaworld.core.firebase.work.CommunityWriteScheduler,
+    // ARCH-01: single dashboard transport (replaces the former raw
+    // HttpURLConnection blocks in this file); result mapping stays here.
+    protected val dashboardApiClient: DashboardApiClient
 ) : CommunityOpsBase(firestore, realtimeDb, sessionManager, readChapterDao) {
     protected suspend fun softDeleteComment(docRef: com.google.firebase.firestore.DocumentReference) {
         docRef.update(
@@ -318,23 +321,14 @@ internal abstract class CommunityWriteHelpers(
                         }
                     }
                 }
-                val conn = java.net.URL("${CloudinaryUploader.DASHBOARD_BASE_URL}$REPLIES_ENDPOINT_PATH").openConnection() as java.net.HttpURLConnection
-                try {
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.setRequestProperty("Authorization", "Bearer $token")
-                    conn.doOutput = true
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 5000
-                    conn.outputStream.use { output -> output.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                    check(conn.responseCode in 200..299) { context.getString(R.string.community_error_post) }
-                    // Strict read — a body without the server-issued reply id
-                    // is a failed create like any other non-2xx.
-                    val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                    check(json.optString("id", "").isNotBlank()) { context.getString(R.string.community_error_post) }
-                } finally {
-                    conn.disconnect()
-                }
+                // ARCH-01: unified transport (DashboardApiClient); the
+                // strict interpretation below is unchanged.
+                val response = dashboardApiClient.postJson(REPLIES_ENDPOINT_PATH, token, body.toString())
+                check(response.code in 200..299) { context.getString(R.string.community_error_post) }
+                // Strict read — a body without the server-issued reply id
+                // is a failed create like any other non-2xx.
+                val json = org.json.JSONObject(response.body)
+                check(json.optString("id", "").isNotBlank()) { context.getString(R.string.community_error_post) }
             }
         }
     }
@@ -348,19 +342,9 @@ internal abstract class CommunityWriteHelpers(
                     put("commentId", commentId)
                     if (chapterUrl != null) put("chapterUrl", chapterUrl)
                 }
-                val conn = java.net.URL("${CloudinaryUploader.DASHBOARD_BASE_URL}/api/notifications/push-reply").openConnection() as java.net.HttpURLConnection
-                try {
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.setRequestProperty("Authorization", "Bearer $token")
-                    conn.doOutput = true
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 5000
-                    conn.outputStream.use { os -> os.write(body.toString().toByteArray()) }
-                    conn.responseCode // just trigger the request
-                } finally {
-                    conn.disconnect()
-                }
+                // ARCH-01: fire-and-forget as before (code/body ignored);
+                // transport failures land in the catch below (best-effort).
+                dashboardApiClient.postJson("/api/notifications/push-reply", token, body.toString())
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -388,19 +372,8 @@ internal abstract class CommunityWriteHelpers(
                 if (commentId != null) put("commentId", commentId)
                 if (reviewId != null) put("reviewId", reviewId)
             }
-            val conn = java.net.URL("${CloudinaryUploader.DASHBOARD_BASE_URL}/api/notifications/push-edit").openConnection() as java.net.HttpURLConnection
-            try {
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("Authorization", "Bearer $token")
-                conn.doOutput = true
-                conn.connectTimeout = 5000
-                conn.readTimeout = 5000
-                conn.outputStream.use { os -> os.write(body.toString().toByteArray()) }
-                conn.responseCode
-            } finally {
-                conn.disconnect()
-            }
+            // ARCH-01: fire-and-forget as before (code/body ignored).
+            dashboardApiClient.postJson("/api/notifications/push-edit", token, body.toString())
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
@@ -418,19 +391,8 @@ internal abstract class CommunityWriteHelpers(
             try {
                 val token = sessionManager.currentIdToken() ?: return@withContext
                 val body = org.json.JSONObject().apply { put("targetUid", targetUid) }
-                val conn = java.net.URL("${CloudinaryUploader.DASHBOARD_BASE_URL}/api/notifications/follow").openConnection() as java.net.HttpURLConnection
-                try {
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.setRequestProperty("Authorization", "Bearer $token")
-                    conn.doOutput = true
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 5000
-                    conn.outputStream.use { os -> os.write(body.toString().toByteArray()) }
-                    conn.responseCode
-                } finally {
-                    conn.disconnect()
-                }
+                // ARCH-01: fire-and-forget as before (code/body ignored).
+                dashboardApiClient.postJson("/api/notifications/follow", token, body.toString())
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -450,30 +412,20 @@ internal abstract class CommunityWriteHelpers(
                 if (mangaId != null) put("mangaId", mangaId)
                 put("vote", vote)
             }
-            val conn = java.net.URL("${CloudinaryUploader.DASHBOARD_BASE_URL}/api/community/vote").openConnection() as java.net.HttpURLConnection
-            try {
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("Authorization", "Bearer $token")
-                conn.doOutput = true
-                conn.connectTimeout = 5000
-                conn.readTimeout = 5000
-                conn.outputStream.use { output -> output.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                check(conn.responseCode in 200..299) { context.getString(R.string.community_error_vote) }
-                // Authoritative post-vote state (rec-2): drives the optimistic
-                // echo reconcile. Strict read — a body without counts is a
-                // failed vote like any other non-2xx.
-                val json = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                val action = json.optString("action", "added")
-                com.exapps.mangaworld.domain.model.VoteOutcome(
-                    likes = json.getInt("likes"),
-                    dislikes = json.getInt("dislikes"),
-                    myVote = if (action == "removed") null else vote,
-                    action = action
-                )
-            } finally {
-                conn.disconnect()
-            }
+            // ARCH-01: unified transport; strict interpretation unchanged.
+            val response = dashboardApiClient.postJson("/api/community/vote", token, body.toString())
+            check(response.code in 200..299) { context.getString(R.string.community_error_vote) }
+            // Authoritative post-vote state (rec-2): drives the optimistic
+            // echo reconcile. Strict read — a body without counts is a
+            // failed vote like any other non-2xx.
+            val json = org.json.JSONObject(response.body)
+            val action = json.optString("action", "added")
+            com.exapps.mangaworld.domain.model.VoteOutcome(
+                likes = json.getInt("likes"),
+                dislikes = json.getInt("dislikes"),
+                myVote = if (action == "removed") null else vote,
+                action = action
+            )
         }
         }
     }
@@ -672,39 +624,38 @@ internal abstract class CommunityWriteHelpers(
      * Admin SDK, which a repackaged APK cannot skip (H-review). The former
      * client-side Layer-1 check read the same parameter locally — redundant
      * with the server gate and trivially bypassed — so it was removed; the
-     * server remains the single source of truth. Server check is fail-open
-     * so an outage can't silence the whole community; post-hoc
-     * moderationReports remain the backstop.
+     * server remains the single source of truth.
+     *
+     * Fail-open is scoped to TRANSPORT failure only (audit-25 bundle
+     * Item 1): no token, non-2xx, network exception or unparseable body
+     * never blocks posting, so an outage can't silence the community.
+     * An explicit server verdict `allowed=false` DOES block — the require
+     * below sits OUTSIDE the fail-open catch (previously it was inside the
+     * try, so its IllegalArgumentException was swallowed by
+     * `catch (Exception)` and banned content posted). Callers invoke this
+     * before any write, outside their own try blocks, so the exception
+     * propagates exactly like the other require() guards (empty content,
+     * author checks) to the existing blocked-result UI path.
+     * CancellationException always propagates.
      */
     protected suspend fun validateModeration(text: String) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            var blocked = false
             try {
                 val token = sessionManager.currentIdToken() ?: return@withContext
                 val body = org.json.JSONObject().apply { put("text", text) }
-                val conn = java.net.URL("${CloudinaryUploader.DASHBOARD_BASE_URL}/api/community/moderate").openConnection() as java.net.HttpURLConnection
-                try {
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.setRequestProperty("Authorization", "Bearer $token")
-                    conn.doOutput = true
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 5000
-                    conn.outputStream.use { os -> os.write(body.toString().toByteArray()) }
-                    val code = conn.responseCode
-                    if (code in 200..299) {
-                        val response = org.json.JSONObject(conn.inputStream.bufferedReader().readText())
-                        require(response.optBoolean("allowed", true)) {
-                            context.getString(R.string.community_error_banned_content)
-                        }
-                    }
-                    // Non-2xx → fail-open (server outage must not block posting).
-                } finally {
-                    conn.disconnect()
-                }
+                // ARCH-01: unified transport. Interpretation lives in the
+                // pure [moderationVerdictBlocks] seam so the fail-open vs
+                // blocked split is unit-testable without Android/Firebase.
+                val response = dashboardApiClient.postJson("/api/community/moderate", token, body.toString())
+                blocked = moderationVerdictBlocks(response.code, response.body)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
-                // Network/parse failure → fail-open, matching the endpoint's contract.
+                // Network/transport failure → fail-open (blocked stays false).
+            }
+            require(!blocked) {
+                context.getString(R.string.community_error_banned_content)
             }
         }
     }
@@ -718,3 +669,20 @@ internal abstract class CommunityWriteHelpers(
 
 /** Probe cap: quota math only needs to know "more than 10 in the window". */
 private const val REPORT_QUOTA_PROBE = 25L
+
+/**
+ * Moderation verdict interpretation (audit-25 bundle Item 1) — pure and
+ * JVM-testable (org.json is a real test dependency here). True ONLY for a
+ * 2xx response whose body explicitly parses to `allowed=false`. Every
+ * other shape fails open: non-2xx (server outage), missing `allowed`
+ * field (defaults true, the pre-existing endpoint contract), and
+ * unparseable bodies.
+ */
+internal fun moderationVerdictBlocks(code: Int, body: String): Boolean {
+    if (code !in 200..299) return false
+    return try {
+        !org.json.JSONObject(body).optBoolean("allowed", true)
+    } catch (_: Exception) {
+        false
+    }
+}
