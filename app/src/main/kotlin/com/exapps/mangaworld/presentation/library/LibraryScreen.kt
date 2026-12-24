@@ -26,6 +26,8 @@ import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.components.glassSurface
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 
 @Composable
 fun LibraryScreen(
@@ -39,7 +41,7 @@ fun LibraryScreen(
     Column(Modifier.fillMaxSize().background(MangaColors.Background)) {
         // Header
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().padding(horizontal = Spacing.xxl, vertical = Spacing.xl),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -53,30 +55,12 @@ fun LibraryScreen(
         }
 
         // Tabs
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            LibraryTab.entries.forEach { tab ->
-                val active = state.activeTab == tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) MangaColors.Primary else MangaColors.SurfaceContainer)
-                        .clickable { viewModel.selectTab(tab) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        stringResource(tab.labelRes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                        color = if (active) Color.White else MangaColors.MutedLight
-                    )
-                }
-            }
-        }
+        AppTabs(
+            labels = LibraryTab.entries.map { stringResource(it.labelRes) },
+            selectedIndex = state.activeTab.ordinal,
+            onSelect = { viewModel.selectTab(LibraryTab.entries[it]) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
 
         Spacer(Modifier.height(12.dp))
 
@@ -84,6 +68,8 @@ fun LibraryScreen(
         when (state.activeTab) {
             LibraryTab.FAVORITES -> FavoritesContent(
                 favorites = state.favorites,
+                statusFilter = state.statusFilter,
+                onStatusFilterChange = viewModel::setStatusFilter,
                 onMangaClick = { fav -> onMangaClick(fav.source.value, fav.slug) },
                 onRemove = { viewModel.removeFavorite(it.mangaId) },
                 onBrowse = onBrowseClick
@@ -103,23 +89,16 @@ fun LibraryScreen(
     }
 
     if (showClearHistoryConfirm) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { showClearHistoryConfirm = false },
-            containerColor = MangaColors.Background,
-            title = { Text(stringResource(R.string.clear_history), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold) },
-            text = { Text(stringResource(R.string.clear_history_confirm), color = MangaColors.OnSurfaceVariant) },
-            confirmButton = {
-                Button(onClick = { viewModel.clearHistory(); showClearHistoryConfirm = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Error)) {
-                    Text(stringResource(R.string.delete), color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearHistoryConfirm = false }) {
-                    Text(stringResource(R.string.cancel), color = MangaColors.Muted)
-                }
-            }
-        )
+            title = stringResource(R.string.clear_history),
+            confirmText = stringResource(R.string.delete),
+            onConfirm = { viewModel.clearHistory(); showClearHistoryConfirm = false },
+            confirmColor = MaterialTheme.colorScheme.error,
+            dismissText = stringResource(R.string.cancel)
+        ) {
+            Text(stringResource(R.string.clear_history_confirm), color = MangaColors.OnSurfaceVariant)
+        }
     }
 }
 
@@ -128,6 +107,8 @@ fun LibraryScreen(
 @Composable
 private fun FavoritesContent(
     favorites: List<FavoriteManga>,
+    statusFilter: String?,
+    onStatusFilterChange: (String?) -> Unit,
     onMangaClick: (FavoriteManga) -> Unit,
     onRemove: (FavoriteManga) -> Unit,
     onBrowse: () -> Unit
@@ -138,20 +119,66 @@ private fun FavoritesContent(
             title = stringResource(R.string.library_empty_favorites),
             subtitle = stringResource(R.string.library_empty_favorites_hint),
             action = { GradientButton(stringResource(R.string.browse_manga), onBrowse) },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            illustrationRes = R.drawable.ic_empty_book
         )
         return
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        items(favorites, key = { it.mangaId }) { fav ->
-            FavoriteCard(fav = fav, onClick = { onMangaClick(fav) }, onRemove = { onRemove(fav) })
+    // Reading-status filter: statuses set on the detail sheet (Reading /
+    // Completed / Plan / On hold / Dropped) are finally visible in Library.
+    val filtered = if (statusFilter == null) favorites
+    else favorites.filter { it.readingStatus == statusFilter }
+
+    Column(Modifier.fillMaxSize()) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                FilterChip(
+                    selected = statusFilter == null,
+                    onClick = { onStatusFilterChange(null) },
+                    label = { Text(stringResource(R.string.browse_all)) },
+                    shape = RoundedCornerShape(MangaCorner.pill)
+                )
+            }
+            items(ReadingListStatus.entries, key = { it.label }) { status ->
+                FilterChip(
+                    selected = statusFilter == status.label,
+                    onClick = { onStatusFilterChange(status.label) },
+                    label = { Text(stringResource(status.labelRes)) },
+                    shape = RoundedCornerShape(MangaCorner.pill)
+                )
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            EmptyState(
+                icon = Icons.Filled.BookmarkBorder,
+                title = stringResource(R.string.library_status_empty_title),
+                action = {
+                    GradientButton(
+                        text = stringResource(R.string.browse_filter_reset),
+                        onClick = { onStatusFilterChange(null) }
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+                illustrationRes = R.drawable.ic_empty_book
+            )
+            return@Column
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 150.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(filtered, key = { it.mangaId }) { fav ->
+                FavoriteCard(fav = fav, onClick = { onMangaClick(fav) }, onRemove = { onRemove(fav) })
+            }
         }
     }
 }
@@ -165,7 +192,8 @@ private fun FavoriteCard(fav: FavoriteManga, onClick: () -> Unit, onRemove: () -
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 12.dp,
         glowColors = MangaColors.GradientPurpleCyan,
-        onClick = onClick
+        onClick = onClick,
+        glowIntensity = 0.5f
     ) {
         Box {
             MangaCover(
@@ -173,13 +201,23 @@ private fun FavoriteCard(fav: FavoriteManga, onClick: () -> Unit, onRemove: () -
                 contentDescription = fav.title,
                 modifier = Modifier.fillMaxWidth().aspectRatio(0.67f)
             )
-            Box(
-                Modifier.align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(6.dp))
-            ) {
-                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Filled.MoreVert, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Box(Modifier.align(Alignment.TopEnd).padding(Spacing.sm)) {
+                // 48dp touch target with the original 28dp visual chip.
+                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(MangaCorner.sm))
+                            .background(Color(0x99000000)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            stringResource(R.string.options),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false },
                     modifier = Modifier.background(MangaColors.SurfaceContainer)) {
@@ -191,7 +229,7 @@ private fun FavoriteCard(fav: FavoriteManga, onClick: () -> Unit, onRemove: () -
                 }
             }
         }
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(horizontal = Spacing.md, vertical = 6.dp)) {
             LocalizedText(fav.title, style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold, color = MangaColors.OnSurface,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -226,7 +264,8 @@ private fun HistoryContent(
             title = stringResource(R.string.library_empty_history),
             subtitle = stringResource(R.string.start_reading_to_appear),
             action = { GradientButton(stringResource(R.string.browse_manga), onBrowse) },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            illustrationRes = R.drawable.ic_empty_book
         )
         return
     }
@@ -250,19 +289,19 @@ private fun HistoryItem(item: ReadingHistoryItem, onClick: () -> Unit, onRemove:
         modifier = Modifier.fillMaxWidth()
             .glassSurface(
                 cornerRadius = 12.dp,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = listOf(MangaColors.PrimaryLight, MangaColors.PrimaryLight),
                 baseAlpha = 0.6f,
                 glowIntensity = 0.5f
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         MangaCover(url = item.coverUrl, contentDescription = item.title,
-            modifier = Modifier.size(60.dp, 84.dp).clip(RoundedCornerShape(8.dp)))
+            modifier = Modifier.size(60.dp, 84.dp).clip(RoundedCornerShape(MangaCorner.md)))
         Column(Modifier.weight(1f)) {
             LocalizedText(item.title, style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold, color = MangaColors.OnSurface,
@@ -289,7 +328,7 @@ private fun HistoryItem(item: ReadingHistoryItem, onClick: () -> Unit, onRemove:
         }
         Box {
             IconButton(onClick = { showMenu = true }) {
-                Icon(Icons.Filled.MoreVert, null, tint = MangaColors.Muted)
+                Icon(Icons.Filled.MoreVert, stringResource(R.string.options), tint = MangaColors.Muted)
             }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false },
                 modifier = Modifier.background(MangaColors.SurfaceContainer)) {

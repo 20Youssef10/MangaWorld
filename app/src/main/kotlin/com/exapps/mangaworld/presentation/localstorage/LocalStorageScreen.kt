@@ -35,6 +35,8 @@ import com.exapps.mangaworld.core.firebase.FirebaseAnalyticsManager
 import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.presentation.components.GradientDivider
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -149,7 +151,7 @@ fun LocalStorageScreen(
     Box(Modifier.fillMaxSize().background(MangaColors.Background)) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.xl),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Filled.FolderOpen, null,
@@ -166,13 +168,13 @@ fun LocalStorageScreen(
                         color = MangaColors.Muted)
                 }
             }
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            GradientDivider(Modifier.padding(horizontal = Spacing.xl))
 
             if (mangas.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.padding(32.dp)) {
+                        modifier = Modifier.padding(Spacing.huge)) {
                         Icon(Icons.Filled.FolderOff, null,
                             modifier = Modifier.size(72.dp), tint = MangaColors.Muted)
                         Text(stringResource(R.string.no_manga_loaded), style = MaterialTheme.typography.titleMedium,
@@ -265,9 +267,10 @@ private fun LocalMangaCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 14.dp,
         glowColors = MangaColors.GradientPurpleCyan,
-        onClick = onClick
+        onClick = onClick,
+        glowIntensity = 0.5f
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             AsyncImage(
                 model = ImageRequest.Builder(ctx).data(coverPath ?: coverUrl)
@@ -276,7 +279,7 @@ private fun LocalMangaCard(
                     .build(),
                 imageLoader = ctx.imageLoader,
                 contentDescription = title, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(72.dp, 100.dp).clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.size(72.dp, 100.dp).clip(RoundedCornerShape(MangaCorner.lg))
                     .background(MangaColors.SurfaceContainer)
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -353,9 +356,9 @@ private fun TagChip(label: String, highlighted: Boolean = false) {
         Modifier
             .background(
                 if (highlighted) MangaColors.Cyan.copy(alpha = 0.14f) else MangaColors.SurfaceContainer,
-                RoundedCornerShape(100.dp)
+                RoundedCornerShape(MangaCorner.pill)
             )
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .padding(horizontal = Spacing.md, vertical = 3.dp)
     ) {
         Text(
             label,

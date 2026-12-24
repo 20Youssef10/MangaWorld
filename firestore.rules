@@ -352,9 +352,10 @@ service cloud.firestore {
     // next push — the owner-delete clause below is the self-heal (delete
     // the doc; the next push recreates it clean).
     function validReaderPreferenceDoc() {
-      return request.resource.data.keys().hasOnly(['updatedAt', 'mode', 'brightness', 'pageSpacing', 'keepScreenOn', 'showPageNumber', 'autoWebtoonDetection', 'incognitoMode', 'smartPrefetchEnabled', 'hapticsEnabled', 'imageFilter', 'autoOpenNextChapter', 'showLiveReadersOverlay', 'showReactionOverlay', 'dualPageLandscape', 'webtoonAutoStitch', 'volumeButtonPageTurn', 'doubleTapZoom'])
+      return request.resource.data.keys().hasOnly(['updatedAt', 'mode', 'fitMode', 'brightness', 'pageSpacing', 'keepScreenOn', 'showPageNumber', 'autoWebtoonDetection', 'incognitoMode', 'smartPrefetchEnabled', 'hapticsEnabled', 'imageFilter', 'autoOpenNextChapter', 'showLiveReadersOverlay', 'showReactionOverlay', 'dualPageLandscape', 'webtoonAutoStitch', 'volumeButtonPageTurn', 'doubleTapZoom'])
         && (!request.resource.data.keys().hasAny(['updatedAt']) || request.resource.data.updatedAt is number)
         && (!request.resource.data.keys().hasAny(['mode']) || (request.resource.data.mode is string && request.resource.data.mode.size() <= 32))
+        && (!request.resource.data.keys().hasAny(['fitMode']) || (request.resource.data.fitMode is string && request.resource.data.fitMode.size() <= 32))
         && (!request.resource.data.keys().hasAny(['brightness']) || request.resource.data.brightness is number)
         && (!request.resource.data.keys().hasAny(['pageSpacing']) || request.resource.data.pageSpacing is number)
         && (!request.resource.data.keys().hasAny(['imageFilter']) || (request.resource.data.imageFilter is string && request.resource.data.imageFilter.size() <= 32))

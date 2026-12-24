@@ -75,6 +75,10 @@ class SettingsViewModel @Inject constructor(
     fun setImageCacheLimit(limitMb: Int) = saveAndSync { repo.setImageCacheLimitMb(limitMb) }
     fun setContentBlacklist(values: Set<String>) = saveAndSync { repo.setContentBlacklist(values) }
     fun setSpoilerCollapseDefault(enabled: Boolean) = saveAndSync { repo.setSpoilerCollapseDefault(enabled) }
+    fun setShowFeaturedShelf(v: Boolean) = saveAndSync { repo.setShowFeaturedShelf(v) }
+    fun setShowSuggestedShelf(v: Boolean) = saveAndSync { repo.setShowSuggestedShelf(v) }
+    fun setShowTrendingShelf(v: Boolean) = saveAndSync { repo.setShowTrendingShelf(v) }
+    fun setHomeShelfOrder(order: List<HomeShelf>) = saveAndSync { repo.setHomeShelfOrder(order) }
     fun setMutedUserIds(values: Set<String>) = saveAndSync { repo.setMutedUserIds(values) }
     fun toggleSource(id: String, enabled: Boolean) = viewModelScope.launch {
         // D6: same funnel as the Sources toggle — enabling a held row runs

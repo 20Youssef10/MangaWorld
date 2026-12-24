@@ -28,6 +28,8 @@ data class LibraryUiState(
     val activeTab: LibraryTab = LibraryTab.FAVORITES,
     val favorites: List<FavoriteManga> = emptyList(),
     val history: List<ReadingHistoryItem> = emptyList(),
+    /** Reading-list status filter for the Favorites grid (null = all). */
+    val statusFilter: String? = null,
     val isLoading: Boolean = false
 )
 
@@ -57,6 +59,7 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun selectTab(tab: LibraryTab) = _state.update { it.copy(activeTab = tab) }
+    fun setStatusFilter(status: String?) = _state.update { it.copy(statusFilter = status) }
     fun removeFavorite(id: String) = viewModelScope.launch {
         repo.removeFavorite(id)
         suspendRunCatching { firebaseTopicManager.unsubscribeFromManga(id) }

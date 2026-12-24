@@ -141,6 +141,12 @@ jobs:
           # swallows a cancellation hides a real bug in the code it exercises).
           python3 scripts/cancellation_gate.py app/src/test
 
+      - name: Design-system gate (audit)
+        # Directional icons must be AutoMirrored.* (RTL), detail chapter rows
+        # must stay semantic controls, and Components.kt cover decoding must
+        # not regress to RGB_565 / software bitmaps.
+        run: python3 scripts/design_gate.py app/src/main/kotlin/com/exapps/mangaworld/presentation
+
       - name: 900-line gate for NEW files (U-35)
         # New files (added in this diff) must be <=900 lines. Existing files
         # over 900 are grandfathered (tracking splits in
@@ -332,7 +338,6 @@ jobs:
         # via the always() results step) instead of burning the 6h job limit.
         timeout-minutes: 30
         run: ./gradlew :app:testDebugUnitTest --stacktrace
-
 
       - name: Upload Lint Results
         if: always()

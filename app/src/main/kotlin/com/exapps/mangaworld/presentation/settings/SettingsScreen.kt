@@ -2,8 +2,6 @@ package com.exapps.mangaworld.presentation.settings
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 
-import android.app.Activity
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -18,14 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.exapps.mangaworld.core.data.CookieCache
 import com.exapps.mangaworld.domain.model.*
-import com.exapps.mangaworld.presentation.webview.WebViewSolverActivity
 import com.exapps.mangaworld.presentation.components.GradientDivider
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
@@ -34,26 +29,14 @@ import com.exapps.mangaworld.presentation.utils.normalizeBlacklistInput
 @Composable
 fun SettingsScreen(
     onOpenDiagnostics: () -> Unit,
-    onOpenCloudSync: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val app by viewModel.appSettings.collectAsStateWithLifecycle()
     val reader by viewModel.readerSettings.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.imageCacheSizeBytes.collectAsStateWithLifecycle()
     val backupMessage by viewModel.backupMessage.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var blacklistDialog by remember { mutableStateOf(false) }
     var blacklistText by remember(app.contentBlacklist) { mutableStateOf(app.contentBlacklist.joinToString("\n")) }
-    val cfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val cookies = result.data?.getStringExtra(WebViewSolverActivity.RESULT_COOKIES).orEmpty()
-            val domain = result.data?.getStringExtra(WebViewSolverActivity.EXTRA_DOMAIN).orEmpty()
-            if (cookies.isNotBlank() && domain.isNotBlank()) {
-                CookieCache.put(domain, cookies)
-                viewModel.saveCookies(domain, cookies)
-            }
-        }
-    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(viewModel::exportBackup)
     }
@@ -107,6 +90,83 @@ fun SettingsScreen(
                 checked = app.useDynamicColors,
                 onCheckedChange = viewModel::setDynamicColors
             )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            SwitchItem(
+                icon = Icons.Filled.Star,
+                title = stringResource(R.string.home_section_featured),
+                checked = app.showFeaturedShelf,
+                onCheckedChange = viewModel::setShowFeaturedShelf
+            )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            SwitchItem(
+                icon = Icons.Filled.AutoAwesome,
+                title = stringResource(R.string.home_suggested),
+                checked = app.showSuggestedShelf,
+                onCheckedChange = viewModel::setShowSuggestedShelf
+            )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            SwitchItem(
+                icon = Icons.Filled.Whatshot,
+                title = stringResource(R.string.home_trending),
+                checked = app.showTrendingShelf,
+                onCheckedChange = viewModel::setShowTrendingShelf
+            )
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            Text(
+                stringResource(R.string.sort),
+                style = MaterialTheme.typography.labelLarge,
+                color = MangaColors.Cyan,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+            )
+            app.homeShelfOrder.forEachIndexed { index, shelf ->
+                SettingsItem(
+                    icon = when (shelf) {
+                        HomeShelf.FEATURED -> Icons.Filled.Star
+                        HomeShelf.LATEST -> Icons.Filled.NewReleases
+                        HomeShelf.SUGGESTED -> Icons.Filled.AutoAwesome
+                        HomeShelf.TRENDING -> Icons.Filled.Whatshot
+                    },
+                    title = stringResource(shelf.labelRes)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = {
+                                val reordered = app.homeShelfOrder.toMutableList()
+                                val other = reordered[index - 1]
+                                reordered[index - 1] = shelf
+                                reordered[index] = other
+                                viewModel.setHomeShelfOrder(reordered)
+                            },
+                            enabled = index > 0
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.settings_move_up),
+                                tint = if (index > 0) MangaColors.PrimaryLight else MangaColors.Muted
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val reordered = app.homeShelfOrder.toMutableList()
+                                val other = reordered[index + 1]
+                                reordered[index + 1] = shelf
+                                reordered[index] = other
+                                viewModel.setHomeShelfOrder(reordered)
+                            },
+                            enabled = index < app.homeShelfOrder.lastIndex
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.settings_move_down),
+                                tint = if (index < app.homeShelfOrder.lastIndex) MangaColors.PrimaryLight else MangaColors.Muted
+                            )
+                        }
+                    }
+                }
+                if (index < app.homeShelfOrder.lastIndex) {
+                    GradientDivider(Modifier.padding(horizontal = 16.dp))
+                }
+            }
         }
 
         SettingsSection(stringResource(R.string.privacy_security)) {
@@ -166,12 +226,9 @@ fun SettingsScreen(
                 checked = reader.keepScreenOn,
                 onCheckedChange = viewModel::setKeepScreen)
             GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SwitchItem(icon = Icons.Filled.AutoAwesome,
-                title = stringResource(R.string.auto_webtoon_detection),
-                subtitle = stringResource(R.string.auto_read_mode),
-                checked = reader.autoWebtoonDetection,
-                onCheckedChange = viewModel::setAutoWebtoon)
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
+            // NOTE: the former "auto webtoon detection" toggle was removed — it
+            // persisted a preference the reader never consumed (dead setting).
+            // The stored preference is retained for backup compatibility.
             SwitchItem(
                 icon = Icons.Filled.VisibilityOff,
                 title = stringResource(R.string.incognito_browse),
@@ -258,50 +315,6 @@ fun SettingsScreen(
             )
         }
 
-        // ── Sources ───────────────────────────────────────────────────────────
-        SettingsSection(stringResource(R.string.more_sources)) {
-            val entries = viewModel.sourceEntries.collectAsStateWithLifecycle().value
-            entries.forEachIndexed { i, source ->
-                val enabled = app.enabledSources.contains(source.id)
-                SwitchItem(
-                    icon = Icons.Filled.Language,
-                    title = source.name,
-                    subtitle = viewModel.solverTarget(source.id)?.first ?: source.id,
-                    checked = enabled,
-                    onCheckedChange = { viewModel.toggleSource(source.id, it) }
-                )
-                if (i < entries.size - 1)
-                    GradientDivider(Modifier.padding(horizontal = 16.dp))
-            }
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SettingsItem(
-                icon = Icons.Filled.Shield,
-                title = stringResource(R.string.str_265),
-                subtitle = "Olympus / Starz"
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = {
-                        cfLauncher.launch(
-                            Intent(
-                                context,
-                                WebViewSolverActivity::class.java
-                            ).putExtra(WebViewSolverActivity.EXTRA_URL, viewModel.solverTarget("olympus")?.first ?: "https://olympustaff.com")
-                                .putExtra(WebViewSolverActivity.EXTRA_DOMAIN, viewModel.solverTarget("olympus")?.second ?: "olympustaff.com")
-                        )
-                    }) { Text("Olympus") }
-                    OutlinedButton(onClick = {
-                        cfLauncher.launch(
-                            Intent(
-                                context,
-                                WebViewSolverActivity::class.java
-                            ).putExtra(WebViewSolverActivity.EXTRA_URL, viewModel.solverTarget("starz")?.first ?: "https://starzmanga.com")
-                                .putExtra(WebViewSolverActivity.EXTRA_DOMAIN, viewModel.solverTarget("starz")?.second ?: "starzmanga.com")
-                        )
-                    }) { Text("Starz") }
-                }
-            }
-        }
-
         // ── Downloads ─────────────────────────────────────────────────────────
         SettingsSection(stringResource(R.string.more_downloads)) {
             SwitchItem(icon = Icons.Filled.Wifi,
@@ -336,7 +349,7 @@ fun SettingsScreen(
                         FilterChip(
                             selected = app.cleanupAfterHours == hours,
                             onClick = { viewModel.setCleanupHours(hours) },
-                            label = { Text("$hours") }
+                            label = { Text(stringResource(R.string.settings_cleanup_hours_value, hours)) }
                         )
                     }
                 }
@@ -353,14 +366,14 @@ fun SettingsScreen(
             SettingsItem(
                 icon = Icons.Filled.Storage,
                 title = stringResource(R.string.str_256),
-                subtitle = "${app.imageCacheLimitMb} MB"
+                subtitle = stringResource(R.string.settings_cache_mb_value, app.imageCacheLimitMb)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(128, 250, 500).forEach { size ->
                         FilterChip(
                             selected = app.imageCacheLimitMb == size,
                             onClick = { viewModel.setImageCacheLimit(size) },
-                            label = { Text("$size") }
+                            label = { Text(stringResource(R.string.settings_cache_mb_value, size)) }
                         )
                     }
                 }
@@ -386,6 +399,12 @@ fun SettingsScreen(
         }
 
         SettingsSection(stringResource(R.string.settings_notifications)) {
+            SwitchItem(icon = Icons.Filled.Notifications,
+                title = stringResource(R.string.settings_notifications_new_chapters),
+                subtitle = stringResource(R.string.str_315),
+                checked = app.enableNotifications,
+                onCheckedChange = viewModel::setNotifications)
+            GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(
                 icon = Icons.Filled.Notifications,
                 title = stringResource(R.string.alert_mode),
@@ -434,25 +453,9 @@ fun SettingsScreen(
             }
         }
 
-        // ── Notifications ─────────────────────────────────────────────────────
-        SettingsSection(stringResource(R.string.settings_notifications)) {
-            SwitchItem(icon = Icons.Filled.Notifications,
-                title = stringResource(R.string.settings_notifications_new_chapters),
-                subtitle = stringResource(R.string.str_315),
-                checked = app.enableNotifications,
-                onCheckedChange = viewModel::setNotifications)
-        }
-
         // ── About ─────────────────────────────────────────────────────────────
         SettingsSection(stringResource(R.string.about_app)) {
             SettingsItem(icon = Icons.Filled.Info, title = stringResource(R.string.settings_version), subtitle = com.exapps.mangaworld.BuildConfig.VERSION_NAME) {}
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SettingsItem(icon = Icons.Filled.Code, title = "com.exapps.mangaworld",
-                subtitle = stringResource(R.string.str_384)) {}
-            GradientDivider(Modifier.padding(horizontal = 16.dp))
-            SettingsItem(icon = Icons.Filled.CloudSync, title = stringResource(R.string.str_159), subtitle = stringResource(R.string.str_151)) {
-                OutlinedButton(onClick = onOpenCloudSync) { Text(stringResource(R.string.open)) }
-            }
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(icon = Icons.Filled.BugReport, title = stringResource(R.string.diagnostics_sources_health), subtitle = stringResource(R.string.str_330)) {
                 OutlinedButton(onClick = onOpenDiagnostics) { Text(stringResource(R.string.open)) }

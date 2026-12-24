@@ -72,6 +72,8 @@ import com.exapps.mangaworld.domain.model.FavoriteManga
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.domain.repository.LibraryRepository
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -411,7 +413,7 @@ private fun PublicProfileHero(
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
-                    .padding(12.dp)
+                    .padding(Spacing.lg)
                     .size(38.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.36f))
@@ -425,7 +427,7 @@ private fun PublicProfileHero(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = HeroCoverHeight - HeroOverlap)
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = Spacing.xxl)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -461,7 +463,7 @@ private fun PublicProfileHero(
                     text = stringResource(R.string.profile_username_handle, profile.username),
                     color = MangaColors.Cyan,
                     style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = Spacing.sm),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -472,7 +474,7 @@ private fun PublicProfileHero(
                     text = profile.bio,
                     color = MangaColors.OnSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-                    modifier = Modifier.padding(top = 8.dp, end = 24.dp),
+                    modifier = Modifier.padding(top = Spacing.md, end = Spacing.xxxl),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -540,9 +542,9 @@ private fun BadgePill(text: String, tint: Color, tintBg: Color) {
         fontWeight = FontWeight.Bold,
         style = MaterialTheme.typography.labelSmall,
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(MangaCorner.md))
             .background(tintBg)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 10.dp, vertical = Spacing.sm)
     )
 }
 
@@ -550,9 +552,9 @@ private fun BadgePill(text: String, tint: Color, tintBg: Color) {
 private fun StatChip(modifier: Modifier = Modifier, value: String, label: String) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxl))
             .background(MangaColors.SurfaceContainer)
-            .padding(vertical = 12.dp),
+            .padding(vertical = Spacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(value, color = MangaColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
@@ -593,9 +595,9 @@ private fun FollowButton(isFollowing: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun SectionHeader(title: String, subtitle: String) {
-    Column(Modifier.padding(horizontal = 20.dp)) {
+    Column(Modifier.padding(horizontal = Spacing.xxl)) {
         Text(title, color = MangaColors.OnSurface, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-        Text(subtitle, color = MangaColors.Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 2.dp))
+        Text(subtitle, color = MangaColors.Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = Spacing.xs))
     }
 }
 
@@ -607,7 +609,7 @@ private fun PublicListsSection(
     onToggleExpand: (String) -> Unit,
     onItemClick: (sourceId: String, slug: String) -> Unit
 ) {
-    Column(Modifier.padding(top = 32.dp)) {
+    Column(Modifier.padding(top = Spacing.huge)) {
         SectionHeader(title = stringResource(R.string.public_lists), subtitle = stringResource(R.string.fmt_032, lists.size))
         Spacer(Modifier.height(14.dp))
         lists.forEach { list ->
@@ -638,7 +640,7 @@ private fun PublicListCard(
     Column(
         modifier = Modifier
             .width(200.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(MangaCorner.huge))
             .background(MangaColors.SurfaceContainer)
     ) {
         Box(modifier = Modifier.fillMaxWidth().height(120.dp)) {
@@ -676,7 +678,7 @@ private fun PublicListCard(
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(MangaCorner.sm))
                             .background(Color.Black.copy(alpha = 0.5f))
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     )
@@ -687,7 +689,7 @@ private fun PublicListCard(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(MangaCorner.sm))
                             .background(Color.Black.copy(alpha = 0.5f))
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
@@ -698,7 +700,7 @@ private fun PublicListCard(
                 }
             }
         }
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(Spacing.lg)) {
             Text(
                 text = list.name,
                 color = MangaColors.OnSurface,
@@ -714,14 +716,14 @@ private fun PublicListCard(
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier.padding(top = Spacing.sm)
                 )
             }
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(MangaCorner.md))
                     .clickable(onClick = onToggleExpand)
                     .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.Center,
@@ -738,7 +740,7 @@ private fun PublicListCard(
             if (isExpanded && listItems.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Adaptive(minSize = 104.dp),
                     modifier = Modifier.heightIn(max = 400.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -752,7 +754,7 @@ private fun PublicListCard(
                     stringResource(R.string.list_empty),
                     color = MangaColors.Muted,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = Spacing.md)
                 )
             }
         }
@@ -765,7 +767,7 @@ private fun PublicListCard(
 
 @Composable
 private fun LibraryUnavailableSection() {
-    Column(Modifier.padding(top = 32.dp)) {
+    Column(Modifier.padding(top = Spacing.huge)) {
         SectionHeader(
             title = stringResource(R.string.library_section_title),
             subtitle = stringResource(R.string.library_temporarily_unavailable)
@@ -773,11 +775,11 @@ private fun LibraryUnavailableSection() {
         Spacer(Modifier.height(14.dp))
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = Spacing.xxl)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(MangaCorner.huge))
                 .background(MangaColors.SurfaceContainer)
-                .padding(20.dp),
+                .padding(Spacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
@@ -814,7 +816,7 @@ private fun PublicLibrarySection(
 
     val hasAnyItems = readingLists.values.any { it.isNotEmpty() }
 
-    Column(Modifier.padding(top = 32.dp)) {
+    Column(Modifier.padding(top = Spacing.huge)) {
         SectionHeader(
             title = stringResource(R.string.library_section_title),
             subtitle = if (hasAnyItems) stringResource(R.string.reading_lists) else stringResource(R.string.library_public_visible)
@@ -824,11 +826,11 @@ private fun PublicLibrarySection(
         if (hasAnyItems) {
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = Spacing.xxl)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(MangaCorner.huge))
                     .background(MangaColors.SurfaceContainer)
-                    .padding(16.dp)
+                    .padding(Spacing.xl)
             ) {
                 statusLabels.forEach { (status, label) ->
                     val items = readingLists[status] ?: emptyList()
@@ -855,11 +857,11 @@ private fun PublicLibrarySection(
         } else {
             Column(
                 modifier = Modifier
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = Spacing.xxl)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(MangaCorner.huge))
                     .background(MangaColors.SurfaceContainer)
-                    .padding(20.dp),
+                    .padding(Spacing.xxl),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
@@ -890,7 +892,7 @@ private fun PublicLibraryMangaCard(
         modifier = Modifier
             .width(110.dp)
             .height(160.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .background(MangaColors.SurfaceHigh)
             .clickable(onClick = onClick)
     ) {
@@ -914,7 +916,7 @@ private fun PublicLibraryMangaCard(
                     )
                 )
             }
-            Column(modifier = Modifier.padding(8.dp)) {
+            Column(modifier = Modifier.padding(Spacing.md)) {
                 Text(
                     manga.title,
                     color = MangaColors.OnSurface,
@@ -940,7 +942,7 @@ private fun PublicLibraryMangaCard(
 private fun PublicListItemCard(item: CustomUserListItem, onItemClick: () -> Unit) {
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .background(MangaColors.SurfaceHigh)
             .clickable(onClick = onItemClick)
     ) {
@@ -961,7 +963,7 @@ private fun PublicListItemCard(item: CustomUserListItem, onItemClick: () -> Unit
                 }
             }
         }
-        Column(Modifier.padding(8.dp)) {
+        Column(Modifier.padding(Spacing.md)) {
             Text(
                 item.title, color = MangaColors.OnSurface, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
@@ -982,7 +984,7 @@ private fun PublicListItemCard(item: CustomUserListItem, onItemClick: () -> Unit
 
 @Composable
 private fun ActivitySection(activity: List<CommunityComment>, username: String?) {
-    Column(Modifier.padding(top = 32.dp)) {
+    Column(Modifier.padding(top = Spacing.huge)) {
         SectionHeader(
             title = stringResource(R.string.recent_activity),
             subtitle = if (!username.isNullOrBlank()) stringResource(R.string.fmt_044, username) else stringResource(R.string.last_updates)
@@ -990,9 +992,9 @@ private fun ActivitySection(activity: List<CommunityComment>, username: String?)
         Spacer(Modifier.height(14.dp))
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = Spacing.xxl)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(MangaCorner.huge))
                 .background(MangaColors.SurfaceContainer)
         ) {
             activity.forEachIndexed { index, comment ->
@@ -1063,7 +1065,7 @@ private fun EmptyPublicContent() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 56.dp),
+            .padding(horizontal = Spacing.huge, vertical = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(

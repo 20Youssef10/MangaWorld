@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +37,9 @@ import coil.compose.AsyncImage
 import com.exapps.mangaworld.domain.model.MangaItem
 import com.exapps.mangaworld.domain.model.MangaStatus
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import com.exapps.mangaworld.presentation.webview.WebViewSolverActivity
 
 /**
@@ -96,7 +100,7 @@ fun SourceBrowseScreen(
                                 uiState.sourceEntry?.logoUrl ?: uiState.sourceEntry?.logoRes ?: 0
                             },
                             contentDescription = uiState.sourceEntry?.name ?: uiState.source.value,
-                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)),
+                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(MangaCorner.sm)),
                             contentScale = ContentScale.Crop,
                             onState = { state ->
                                 if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
@@ -108,7 +112,7 @@ fun SourceBrowseScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = MangaColors.OnSurface)
                     }
                 },
                 actions = {
@@ -137,7 +141,7 @@ fun SourceBrowseScreen(
             OutlinedTextField(
                 value = uiState.query,
                 onValueChange = viewModel::setQuery,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.md),
                 placeholder = {
                     Text(stringResource(R.string.fmt_047, uiState.sourceEntry?.name ?: uiState.source.value), color = MangaColors.Muted,
                         style = MaterialTheme.typography.bodyMedium)
@@ -146,11 +150,11 @@ fun SourceBrowseScreen(
                 trailingIcon = {
                     if (uiState.query.isNotEmpty()) {
                         IconButton(onClick = { viewModel.setQuery("") }) {
-                            Icon(Icons.Filled.Clear, null, tint = MangaColors.Muted)
+                            Icon(Icons.Filled.Clear, stringResource(R.string.cd_clear_query), tint = MangaColors.Muted)
                         }
                     }
                 },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedBorderColor = MangaColors.SurfaceHigh,
                     focusedBorderColor = MangaColors.Primary,
@@ -161,7 +165,7 @@ fun SourceBrowseScreen(
 
             // Status chips row
             LazyRow(
-                modifier = Modifier.padding(horizontal = 12.dp),
+                modifier = Modifier.padding(horizontal = Spacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 item {
@@ -190,12 +194,12 @@ fun SourceBrowseScreen(
             // Cloudflare banner
             if (uiState.needsCloudflare) {
                 Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm),
                     colors = CardDefaults.cardColors(containerColor = MangaColors.Yellow.copy(alpha = 0.15f)),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(MangaCorner.xl)
                 ) {
                     Row(
-                        Modifier.padding(12.dp).clickable {
+                        Modifier.padding(Spacing.lg).clickable {
                             val intent = Intent(context, WebViewSolverActivity::class.java).apply {
                                 putExtra(WebViewSolverActivity.EXTRA_URL, uiState.solverBaseUrl)
                                 putExtra(WebViewSolverActivity.EXTRA_DOMAIN, uiState.solverHost)
@@ -220,14 +224,14 @@ fun SourceBrowseScreen(
             // Error banner
             uiState.errorText?.let { error ->
                 Card(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm),
                     colors = CardDefaults.cardColors(containerColor = MangaColors.Error.copy(alpha = 0.15f)),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(MangaCorner.xl)
                 ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.ErrorOutline, null, tint = MangaColors.Error)
                         Spacer(Modifier.width(8.dp))
-                        Text(error, color = MangaColors.Error, style = MaterialTheme.typography.bodySmall)
+                        Text(error, color = semanticColors().statusError, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -251,7 +255,7 @@ fun SourceBrowseScreen(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Adaptive(minSize = 104.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -266,15 +270,15 @@ fun SourceBrowseScreen(
 
                     // Load more button
                     if (uiState.hasMore && uiState.mangaList.isNotEmpty()) {
-                        item(span = { GridItemSpan(3) }) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
                             if (uiState.isLoading) {
-                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                Box(Modifier.fillMaxWidth().padding(Spacing.xl), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(modifier = Modifier.size(32.dp), color = MangaColors.Cyan)
                                 }
                             } else {
                                 TextButton(
                                     onClick = { viewModel.loadMore() },
-                                    modifier = Modifier.fillMaxWidth().padding(8.dp)
+                                    modifier = Modifier.fillMaxWidth().padding(Spacing.md)
                                 ) {
                                     Text(stringResource(R.string.load_more), color = MangaColors.Cyan)
                                 }
@@ -291,7 +295,7 @@ fun SourceBrowseScreen(
         com.exapps.mangaworld.presentation.components.GlassBottomSheet(
             onDismissRequest = { showSortSheet = false }
         ) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(Spacing.xl)) {
                 Text(stringResource(R.string.browse_sort), color = MangaColors.OnSurface, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(12.dp))
                 com.exapps.mangaworld.domain.model.SortBy.entries.forEach { sort ->
@@ -299,7 +303,7 @@ fun SourceBrowseScreen(
                         Modifier.fillMaxWidth().clickable {
                             viewModel.setSortBy(sort)
                             showSortSheet = false
-                        }.padding(vertical = 12.dp),
+                        }.padding(vertical = Spacing.lg),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -339,10 +343,11 @@ private fun SourceMangaCard(manga: MangaItem, onClick: () -> Unit) {
             .aspectRatio(0.65f)
             .glassSurface(
                 cornerRadius = 12.dp,
-                shape = RoundedCornerShape(12.dp),
-                glowColors = MangaColors.GradientPurpleCyan
+                shape = RoundedCornerShape(MangaCorner.xl),
+                glowColors = MangaColors.GradientPurpleCyan,
+                glowIntensity = 0.5f
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .clickable(onClickLabel = manga.title, onClick = onClick)
     ) {
         AsyncImage(

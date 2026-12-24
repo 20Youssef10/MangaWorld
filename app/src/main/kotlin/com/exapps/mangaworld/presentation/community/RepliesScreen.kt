@@ -62,6 +62,9 @@ import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.presentation.components.GlassCard
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -690,12 +693,12 @@ fun CommunityRepliesScreen(
                         color = MangaColors.PrimaryLight,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 8.dp)
+                        modifier = Modifier.padding(top = Spacing.md)
                     )
                 }
                 if (state.replies.isEmpty()) {
                     item("empty_replies") {
-                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.huge), contentAlignment = Alignment.Center) {
                             Text(stringResource(R.string.community_no_replies), color = MangaColors.Muted)
                         }
                     }
@@ -725,12 +728,12 @@ fun CommunityRepliesScreen(
             if (isSignedIn) {
                 state.replyTo?.let { recipient ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl),
+                        shape = RoundedCornerShape(MangaCorner.xl),
                         colors = CardDefaults.cardColors(containerColor = MangaColors.Cyan.copy(alpha = 0.10f))
                     ) {
                         androidx.compose.foundation.layout.Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Filled.Reply, null, tint = MangaColors.Cyan)
@@ -762,14 +765,15 @@ fun CommunityRepliesScreen(
                     stringResource(R.string.reader_sign_in_to_participate),
                     color = MangaColors.Muted,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.lg)
                 )
             }
             state.error?.let { message ->
                 // Prominent action banner (v8 #6) — replaces the invisible bottom caption.
                 GlassCard(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    glowColors = listOf(MangaColors.Error, MangaColors.Error)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
+                    glowColors = listOf(MangaColors.Error, MangaColors.Error),
+                    glowIntensity = 0.5f
                 ) {
                     Row(
                         modifier = Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
@@ -779,7 +783,7 @@ fun CommunityRepliesScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             message,
-                            color = MangaColors.Error,
+                            color = semanticColors().statusError,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )

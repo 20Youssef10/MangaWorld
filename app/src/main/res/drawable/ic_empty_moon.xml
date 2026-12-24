@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Crescent: outer arc bulges left to x=30; inner arc returns
+         right of it (x=52 at mid-height), tapering to tips at (74,26)/(74,94). -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#7C4DFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M74,26 C52,26 30,40 30,60 C30,80 52,94 74,94 C60,82 52,72 52,60 C52,48 60,38 74,26 Z" />
+    <!-- Four-point sparkle, centre (94,34), concave sides pulled to centre. -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M94,20 C96,29 99,32 108,34 C99,36 96,39 94,48 C92,39 89,36 80,34 C89,32 92,29 94,20 Z" />
+    <!-- Small dot (centre 100,70, radius 4) balancing the lower right. -->
+    <path
+        android:fillColor="#00E5FF"
+        android:alpha="0.8"
+        android:pathData="M100,66 C102.2,66 104,67.8 104,70 C104,72.2 102.2,74 100,74 C97.8,74 96,72.2 96,70 C96,67.8 97.8,66 100,66 Z" />
+</vector>

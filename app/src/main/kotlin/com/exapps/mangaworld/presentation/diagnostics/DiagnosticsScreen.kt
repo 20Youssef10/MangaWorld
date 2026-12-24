@@ -73,6 +73,9 @@ import com.exapps.mangaworld.core.source.plugins.SourceUiMapper
 import com.exapps.mangaworld.domain.model.AppSettings
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
@@ -175,7 +178,7 @@ fun DiagnosticsScreen(
             .fillMaxSize()
             .background(MangaColors.Background)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = Spacing.xl, vertical = Spacing.lg)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -195,7 +198,7 @@ fun DiagnosticsScreen(
                 onClick = viewModel::refresh,
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(MangaCorner.xl))
                     .background(MangaColors.SurfaceContainer)
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.update), tint = MangaColors.Cyan)
@@ -205,7 +208,7 @@ fun DiagnosticsScreen(
         Spacer(Modifier.height(16.dp))
 
         if (state.isLoading) {
-            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(Spacing.xxxl), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = MangaColors.Cyan)
             }
         }
@@ -250,7 +253,7 @@ private fun GeneralStatusCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(MangaCorner.jumbo))
             .background(MangaColors.SurfaceContainer)
             .padding(18.dp)
     ) {
@@ -274,7 +277,7 @@ private fun GeneralStatusCard(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(MangaCorner.lg))
                         .background(MangaColors.GlowCyan),
                     contentAlignment = Alignment.Center
                 ) {
@@ -424,9 +427,9 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(MangaCorner.huge))
             .background(MangaColors.SurfaceContainer)
-            .padding(16.dp)
+            .padding(Spacing.xl)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             // Value column
@@ -443,7 +446,7 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (status.homeOk) stringResource(R.string.ok_alt) else stringResource(R.string.str_331),
-                    color = if (status.homeOk) MangaColors.Green else MangaColors.Error,
+                    color = if (status.homeOk) MangaColors.Green else semanticColors().statusError,
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -498,7 +501,7 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
                         contentDescription = status.source.name,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                            .clip(RoundedCornerShape(MangaCorner.md)),
                         contentScale = ContentScale.Fit,
                         onState = { state ->
                             if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
@@ -510,7 +513,7 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
                         contentDescription = status.source.name,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                            .clip(RoundedCornerShape(MangaCorner.md)),
                         contentScale = ContentScale.Fit
                     )
                 } else {
@@ -529,7 +532,7 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(MangaCorner.xl))
                     .background(MangaColors.Error.copy(alpha = 0.12f))
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -538,7 +541,7 @@ private fun SourceHealthCard(status: SourceDiagnosticStatus) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     status.error,
-                    color = MangaColors.Error,
+                    color = semanticColors().statusError,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f)
                 )
@@ -565,7 +568,7 @@ private fun InfoFooterBanner() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxl))
             .background(MangaColors.SurfaceContainer)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically

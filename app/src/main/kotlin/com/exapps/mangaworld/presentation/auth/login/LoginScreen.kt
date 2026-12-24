@@ -34,6 +34,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -48,6 +51,9 @@ import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 import com.exapps.mangaworld.presentation.theme.IbmPlexArabicFontFamily
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.semanticColors
 
 @Composable
 fun LoginScreen(
@@ -83,7 +89,7 @@ fun LoginScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(scrollState)
-                .padding(horizontal = 40.dp, vertical = 24.dp),
+                .padding(horizontal = Spacing.jumbo, vertical = Spacing.xxxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.height(40.dp))
@@ -94,7 +100,7 @@ fun LoginScreen(
 
             Row {
                 Text(stringResource(R.string.login_title_part1), color = MangaColors.OnSurface, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-                Text(stringResource(R.string.login_title_part2), color = MangaColors.Primary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
+                Text(stringResource(R.string.login_title_part2), color = MaterialTheme.colorScheme.primary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(stringResource(R.string.auth_tagline), color = MangaColors.OnSurfaceVariant, fontSize = 15.sp)
@@ -105,6 +111,7 @@ fun LoginScreen(
                 value = email,
                 onValueChange = onEmailChanged,
                 placeholder = stringResource(R.string.auth_email_hint),
+                label = stringResource(R.string.auth_email_hint),
                 leadingIcon = Icons.Filled.Email,
                 keyboardType = KeyboardType.Email,
                 imeAction = ImeAction.Next,
@@ -117,6 +124,7 @@ fun LoginScreen(
                 value = password,
                 onValueChange = onPasswordChanged,
                 placeholder = stringResource(R.string.auth_password_hint),
+                label = stringResource(R.string.auth_password_hint),
                 leadingIcon = Icons.Filled.Lock,
                 isPassword = true,
                 passwordVisible = passwordVisible,
@@ -131,14 +139,14 @@ fun LoginScreen(
 
             if (errorMessage != null) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(errorMessage, color = MangaColors.Error, fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text(errorMessage, color = semanticColors().statusError, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
             }
 
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Text(
                     stringResource(R.string.auth_forgot_password),
-                    color = MangaColors.Primary,
+                    color = MaterialTheme.colorScheme.primary,
                     fontSize = 13.sp,
                     modifier = Modifier.clickable { onForgotPasswordClick() }
                 )
@@ -154,7 +162,7 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(MangaCorner.xxl),
                 colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Primary),
                 enabled = !isLoading
             ) {
@@ -181,7 +189,7 @@ fun LoginScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MangaCorner.xxl),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = MangaColors.Surface)
                 ) {
                     Icon(
@@ -202,7 +210,7 @@ fun LoginScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(MangaCorner.xxl),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1877F2))
                 ) {
                     Text("f", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
@@ -215,7 +223,7 @@ fun LoginScreen(
                     Text(stringResource(R.string.auth_no_account), color = MangaColors.OnSurfaceVariant, fontSize = 13.sp)
                     Text(
                         stringResource(R.string.auth_register_now),
-                        color = MangaColors.Primary,
+                        color = MaterialTheme.colorScheme.primary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { onSignUpClick() }
@@ -274,6 +282,7 @@ fun MangaTextField(
     placeholder: String,
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
     modifier: Modifier = Modifier,
+    label: String? = null,
     isPassword: Boolean = false,
     passwordVisible: Boolean = false,
     onTogglePasswordVisibility: (() -> Unit)? = null,
@@ -281,16 +290,27 @@ fun MangaTextField(
     imeAction: ImeAction = ImeAction.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default
 ) {
-    Row(
-        modifier = modifier
+    Column(modifier = modifier) {
+        // Persistent label: placeholder-only fields lose their name the moment
+        // the user types (audit UX-07). Other call sites opt in explicitly.
+        if (label != null) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MangaColors.OnSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+        }
+        Row(
+            modifier = Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxl))
             .background(MangaColors.Surface)
-            .border(1.dp, MangaColors.SurfaceContainer, RoundedCornerShape(14.dp))
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+            .border(1.dp, MangaColors.SurfaceContainer, RoundedCornerShape(MangaCorner.xxl))
+            .padding(horizontal = Spacing.xl),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Icon(leadingIcon, contentDescription = null, tint = MangaColors.Primary, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(12.dp))
         Box(modifier = Modifier.weight(1f)) {
@@ -326,14 +346,18 @@ fun MangaTextField(
         }
         if (isPassword && onTogglePasswordVisibility != null) {
             Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = if (passwordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                contentDescription = if (passwordVisible) stringResource(R.string.hide) else stringResource(R.string.show),
-                tint = MangaColors.OnSurfaceVariant,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clickable { onTogglePasswordVisibility() }
-            )
+            IconButton(
+                onClick = onTogglePasswordVisibility,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (passwordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                    contentDescription = if (passwordVisible) stringResource(R.string.hide) else stringResource(R.string.show),
+                    tint = MangaColors.OnSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
         }
     }
 }

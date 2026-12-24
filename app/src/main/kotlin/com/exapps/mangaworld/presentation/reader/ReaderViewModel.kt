@@ -83,6 +83,11 @@ data class ReaderUiState(
     val isAppendingNextChapter: Boolean = false,
     val showControls: Boolean = true,
     val readerMode: ReaderMode = ReaderMode.VERTICAL_SCROLL,
+    /** Audit 10.6: pending one-time reading-direction suggestion (null = none). */
+    val modeSuggestion: ReaderMode? = null,
+    /** Audit 10.6: sources whose one-time suggestion is already spent. */
+    val modeSuggestedSources: Set<String> = emptySet(),
+    val fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     val brightness: Float = 1.0f,
     val error: ReaderLoadError? = null,
     val chapterUrl: String = "",
@@ -112,6 +117,12 @@ data class ReaderUiState(
     val pageSpacing: Int = 0,
     val volumeButtonPageTurn: Boolean = false,
     val doubleTapZoom: Boolean = true,
+    // Horizontal-mode tap-zone actions (persisted via ReaderSettings.tap*).
+    // Defaults preserve the historical routing: side taps turn pages
+    // (reading-direction aware), centre tap toggles the chrome.
+    val tapLeftAction: TapAction = TapAction.PREV_PAGE,
+    val tapRightAction: TapAction = TapAction.NEXT_PAGE,
+    val tapMiddleAction: TapAction = TapAction.TOGGLE_CONTROLS,
     val prevChapterUrl: String? = null,
     val nextChapterUrl: String? = null,
     val bookmarkedPages: Set<Int> = emptySet(),
@@ -119,8 +130,8 @@ data class ReaderUiState(
     val liveReaders: Int = 0,
     val currentPageReactions: List<ReaderReaction> = emptyList(),
     val autoOpenNextChapter: Boolean = false,
-    val showLiveReadersOverlay: Boolean = true,
-    val showReactionOverlay: Boolean = true,
+    val showLiveReadersOverlay: Boolean = false,
+    val showReactionOverlay: Boolean = false,
     val dualPageLandscape: Boolean = false,
     val webtoonAutoStitch: Boolean = true,
     val spoilerCollapseDefault: Boolean = true,
@@ -206,6 +217,7 @@ class ReaderViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         readerMode = settings.mode,
+                        fitMode = settings.fitMode,
                         brightness = settings.brightness,
                         incognitoMode = settings.incognitoMode,
                         imageFilter = settings.imageFilter,
@@ -219,6 +231,9 @@ class ReaderViewModel @Inject constructor(
                         pageSpacing = settings.pageSpacing,
                         volumeButtonPageTurn = settings.volumeButtonPageTurn,
                         doubleTapZoom = settings.doubleTapZoom,
+                        tapLeftAction = settings.tapLeftAction,
+                        tapRightAction = settings.tapRightAction,
+                        tapMiddleAction = settings.tapMiddleAction,
                         showPageNumber = settings.showPageNumber,
                         keepScreenOn = settings.keepScreenOn
                     )
@@ -232,6 +247,20 @@ class ReaderViewModel @Inject constructor(
                         downloadOnWifiOnly = settings.downloadOnWifiOnly,
                         secureReaderEnabled = settings.secureReaderEnabled,
                         spoilerCollapseDefault = settings.spoilerCollapseDefault
+                    )
+                }
+            }
+        }
+        // Audit 10.6: seen-set in UiState (not a bare VM field) so the banner
+        // guard recomposes correctly when the persisted set lands/changes.
+        viewModelScope.launch {
+            settingsRepo.getModeSuggestedSources().collect { sources ->
+                _state.update { st ->
+                    st.copy(
+                        modeSuggestedSources = sources,
+                        // A source spent elsewhere (silent mark, another
+                        // chapter) must never keep a live banner.
+                        modeSuggestion = if (currentSource.value in sources) null else st.modeSuggestion
                     )
                 }
             }
@@ -251,6 +280,13 @@ class ReaderViewModel @Inject constructor(
         if (_state.value.chapterUrl != chapterUrl) {
             finishSessionAsync()
             stopCommunityPresenceAsync(_state.value.mangaId, _state.value.chapterUrl)
+            // Audit 10.6: navigating away without acting on a live banner is
+            // an implicit dismiss — spend the one-shot for the outgoing
+            // source so it can never fire twice or leak into another
+            // source's chapter. currentSource still holds the old source here.
+            if (_state.value.modeSuggestion != null) {
+                persistModeSuggested(currentSource.value)
+            }
         }
         currentSource = source
         prefetchedNextChapterUrl = null
@@ -275,7 +311,10 @@ class ReaderViewModel @Inject constructor(
                 chapterPageCount = 0,
                 isAppendingNextChapter = false,
                 nextChapterUrl = null,
-                prevChapterUrl = null
+                prevChapterUrl = null,
+                // Audit 10.6: a new load never inherits the previous chapter's
+                // pending suggestion (its seen-mark was spent above if live).
+                modeSuggestion = null
             )
         }
 
@@ -403,6 +442,8 @@ class ReaderViewModel @Inject constructor(
                         downloadMessage = context.getString(R.string.read_offline)
                     )
                 }
+                // Audit 10.6: pages are in state — one-shot direction detection.
+                indexed.firstOrNull()?.let { maybeSuggestReadingMode(it, chapterUrl, mangaId) }
                 observeAnnotations(mangaId, chapterUrl)
                 observeCommunity(mangaId, chapterUrl)
                 // Neighbor urls by index; full list enables unlimited chaining.
@@ -440,6 +481,8 @@ class ReaderViewModel @Inject constructor(
                             chapterPageCount = indexed.size
                         )
                     }
+                    // Audit 10.6: pages are in state — one-shot direction detection.
+                    indexed.firstOrNull()?.let { maybeSuggestReadingMode(it, chapterUrl, mangaId) }
                     // Update reading history so Library shows last-visited manga
                     if (!_state.value.incognitoMode) {
                         suspendRunCatching {
@@ -860,6 +903,131 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch { settingsRepo.updateReaderMode(mode) }
     }
 
+    // ─── Audit 10.6: one-time reading-direction suggestion ───────────────────
+    // First page aspect decides the ideal mode (tall strip -> vertical,
+    // standard page -> horizontal RTL). The suggestion is spent exactly once
+    // per source: apply, dismiss, navigate-away, or any silent outcome below
+    // all persist the source into the seen-set; the banner never re-fires.
+
+    @Volatile
+    private var modeSuggestionDetectionInFlight = false
+
+    /** Persist a seen-mark, then mirror it into state on success only. */
+    private fun persistModeSuggested(sourceId: String) {
+        viewModelScope.launch {
+            suspendRunCatching { settingsRepo.markModeSuggested(sourceId) }
+                .onSuccess {
+                    _state.update { it.copy(modeSuggestedSources = it.modeSuggestedSources + sourceId) }
+                }
+        }
+    }
+
+    /**
+     * One-shot detection for [currentSource], fired after a successful page
+     * load. Guards run BEFORE any fetch: an already-seen source, a live
+     * banner, or an in-flight detection all return immediately; a user who
+     * already sits in a non-default mode (WEBTOON / HORIZONTAL_LTR) spends
+     * the one-shot silently — no fetch, no banner, never an override.
+     */
+    private fun maybeSuggestReadingMode(firstPage: ChapterPage, chapterUrl: String, mangaId: String) {
+        val sourceId = currentSource.value
+        val st = _state.value
+        if (sourceId in st.modeSuggestedSources || st.modeSuggestion != null) return
+        if (modeSuggestionDetectionInFlight) return
+        if (st.readerMode != ReaderMode.VERTICAL_SCROLL && st.readerMode != ReaderMode.HORIZONTAL_RTL) {
+            persistModeSuggested(sourceId)
+            return
+        }
+        modeSuggestionDetectionInFlight = true
+        val appContext = context.applicationContext
+        viewModelScope.launch(ioDispatcher) {
+            try {
+                // Small bounded probe (mirrors saveCurrentPage's builder):
+                // 256px box, software bitmap, page headers applied. Coil
+                // preserves aspect within the box, so intrinsic w/h ratio
+                // is the page's true aspect (rounded, good enough at 2.0/0.8).
+                val drawable = imageLoader.execute(
+                    coil.request.ImageRequest.Builder(appContext)
+                        .data(firstPage.url)
+                        .size(256, 256)
+                        .allowHardware(false)
+                        .apply { firstPage.headers.forEach { (k, v) -> addHeader(k, v) } }
+                        .build()
+                ).drawable
+                val w = drawable?.intrinsicWidth ?: 0
+                val h = drawable?.intrinsicHeight ?: 0
+                if (w <= 0 || h <= 0) return@launch
+                // Ownership: chapter changed while fetching — the new load's
+                // own detection owns the decision; spend nothing here.
+                val cur = _state.value
+                if (cur.chapterUrl != chapterUrl || cur.mangaId != mangaId) return@launch
+                val ratio = h.toFloat() / w.toFloat()
+                val suggested: ReaderMode? = when {
+                    ratio > 2.0f -> ReaderMode.VERTICAL_SCROLL
+                    ratio >= 0.8f -> ReaderMode.HORIZONTAL_RTL
+                    else -> null // landscape pages: odd content — silent spend below
+                }
+                val currentMode = cur.readerMode
+                if (suggested == null || suggested == currentMode ||
+                    (currentMode != ReaderMode.VERTICAL_SCROLL && currentMode != ReaderMode.HORIZONTAL_RTL)
+                ) {
+                    // Silent outcomes: already-ideal mode, landscape pages,
+                    // or a mid-fetch manual choice. Spend the one-shot
+                    // (persist first, mirror into state only on success).
+                    suspendRunCatching { settingsRepo.markModeSuggested(sourceId) }
+                        .onSuccess {
+                            _state.update { it.copy(modeSuggestedSources = it.modeSuggestedSources + sourceId) }
+                        }
+                } else {
+                    _state.update {
+                        if (it.modeSuggestion == null && sourceId !in it.modeSuggestedSources) {
+                            it.copy(modeSuggestion = suggested)
+                        } else it
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Fetch/decode failure: leave the source unseen so the next
+                // open retries — a transient error must not burn the one-shot.
+            } finally {
+                modeSuggestionDetectionInFlight = false
+            }
+        }
+    }
+
+    /** Apply the pending suggestion via the existing persisting setter, then spend the one-shot. */
+    fun applyModeSuggestion() {
+        val suggested = _state.value.modeSuggestion ?: return
+        val sourceId = currentSource.value
+        setReaderMode(suggested)
+        // Mark seen BEFORE clearing the banner: if the process dies between
+        // the two, the persisted seen-set still suppresses the re-prompt.
+        viewModelScope.launch {
+            suspendRunCatching { settingsRepo.markModeSuggested(sourceId) }
+            _state.update {
+                it.copy(modeSuggestion = null, modeSuggestedSources = it.modeSuggestedSources + sourceId)
+            }
+        }
+    }
+
+    /** Dismiss the pending suggestion and spend the one-shot for this source. */
+    fun dismissModeSuggestion() {
+        if (_state.value.modeSuggestion == null) return
+        val sourceId = currentSource.value
+        viewModelScope.launch {
+            suspendRunCatching { settingsRepo.markModeSuggested(sourceId) }
+            _state.update {
+                it.copy(modeSuggestion = null, modeSuggestedSources = it.modeSuggestedSources + sourceId)
+            }
+        }
+    }
+
+    fun setFitMode(mode: ReaderFitMode) {
+        _state.update { it.copy(fitMode = mode) }
+        viewModelScope.launch { settingsRepo.updateReaderFitMode(mode) }
+    }
+
     fun downloadCurrentChapter() {
         val st = _state.value
         // Imported chapters are already local files — nothing to download.
@@ -1062,6 +1230,13 @@ class ReaderViewModel @Inject constructor(
         _state.update { it.copy(doubleTapZoom = enabled) }
     }
 
+    fun setTapActions(left: TapAction, right: TapAction, middle: TapAction) = viewModelScope.launch {
+        settingsRepo.updateTapActions(left, right, middle)
+        _state.update {
+            it.copy(tapLeftAction = left, tapRightAction = right, tapMiddleAction = middle)
+        }
+    }
+
     fun setShowPageNumber(enabled: Boolean) = viewModelScope.launch {
         settingsRepo.updateShowPageNumber(enabled)
         _state.update { it.copy(showPageNumber = enabled) }
@@ -1078,34 +1253,40 @@ class ReaderViewModel @Inject constructor(
         // recomposing every page on any state change. It reads a state snapshot
         // here instead; the UI passes a stable reference (viewModel::onReaderTap).
         val st = _state.value
-        // Horizontal modes: side taps turn pages (respect RTL),
-        // centre toggles UI. Vertical/webtoon: tap toggles UI so
-        // scrolling never triggers accidental page jumps.
+        // Horizontal modes honour the persisted tap-zone actions
+        // (ReaderSettings.tapLeft/Right/Middle). RTL mirrors the physical
+        // side zones so the defaults keep their historical meaning: in an
+        // RTL book the physical left tap turns to the NEXT page. Vertical /
+        // webtoon always toggles the chrome, so scrolling a continuous
+        // chapter can never trigger an accidental page jump.
+        fun applyTapAction(action: TapAction) {
+            when (action) {
+                TapAction.PREV_PAGE -> {
+                    val prev = (st.currentPage - 1).coerceAtLeast(0)
+                    if (prev != st.currentPage) onPageChanged(prev) else toggleControls()
+                }
+                TapAction.NEXT_PAGE -> {
+                    val next = (st.currentPage + 1).coerceAtMost(maxOf(0, st.totalPages - 1))
+                    if (next != st.currentPage) onPageChanged(next) else toggleControls()
+                }
+                TapAction.TOGGLE_CONTROLS -> toggleControls()
+                TapAction.BOOKMARK -> toggleBookmarkCurrentPage()
+                TapAction.NONE -> Unit
+            }
+        }
         when (st.readerMode) {
             com.exapps.mangaworld.domain.model.ReaderMode.HORIZONTAL_RTL -> {
                 when {
-                    normalizedX < 0.33f -> {
-                        val next = (st.currentPage + 1).coerceAtMost(maxOf(0, st.totalPages - 1))
-                        if (next != st.currentPage) onPageChanged(next) else toggleControls()
-                    }
-                    normalizedX > 0.67f -> {
-                        val prev = (st.currentPage - 1).coerceAtLeast(0)
-                        if (prev != st.currentPage) onPageChanged(prev) else toggleControls()
-                    }
-                    else -> toggleControls()
+                    normalizedX < 0.33f -> applyTapAction(st.tapRightAction)
+                    normalizedX > 0.67f -> applyTapAction(st.tapLeftAction)
+                    else -> applyTapAction(st.tapMiddleAction)
                 }
             }
             com.exapps.mangaworld.domain.model.ReaderMode.HORIZONTAL_LTR -> {
                 when {
-                    normalizedX < 0.33f -> {
-                        val prev = (st.currentPage - 1).coerceAtLeast(0)
-                        if (prev != st.currentPage) onPageChanged(prev) else toggleControls()
-                    }
-                    normalizedX > 0.67f -> {
-                        val next = (st.currentPage + 1).coerceAtMost(maxOf(0, st.totalPages - 1))
-                        if (next != st.currentPage) onPageChanged(next) else toggleControls()
-                    }
-                    else -> toggleControls()
+                    normalizedX < 0.33f -> applyTapAction(st.tapLeftAction)
+                    normalizedX > 0.67f -> applyTapAction(st.tapRightAction)
+                    else -> applyTapAction(st.tapMiddleAction)
                 }
             }
             else -> toggleControls()

@@ -15,6 +15,8 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -178,6 +180,9 @@ private fun MangaApp(
         AppTheme.LIGHT -> false
         AppTheme.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
     }
+
+    // System-bar icon polarity is set in MangaWorldContent, where route
+    // awareness lets the black reader canvas force light icons (see there).
 
     // After onboarding completes, show login screen
     var showPostOnboardingLogin by rememberSaveable { mutableStateOf(false) }
@@ -365,6 +370,7 @@ private fun MangaApp(
                         deepLinkIntents = deepLinkIntents,
                         googleSignInClient = googleSignInClient,
                         setFacebookCallbackManager = setFacebookCallbackManager,
+                        isDark = isDark,
                         isSignedIn = userIsLoggedIn
                     )
                 }
@@ -422,6 +428,7 @@ private fun MangaWorldContent(
     deepLinkIntents: kotlinx.coroutines.flow.Flow<Intent>,
     googleSignInClient: GoogleSignInClient,
     setFacebookCallbackManager: (com.facebook.CallbackManager) -> Unit,
+    isDark: Boolean,
     isSignedIn: Boolean = false
 ) {
     val navController = rememberNavController()
@@ -441,48 +448,135 @@ private fun MangaWorldContent(
     // Only show bottom bar on top-level routes
     val topLevelRoutes = setOf(
         Screen.Home.route, Screen.Browse.route, Screen.Search.route,
+        // Search destination pattern carries an optional ?query={query} arg;
+        // Screen.Search.route ("search") is the navigation route, while the
+        // literal pattern is what currentDest.route reports on that screen.
+        "search?query={query}",
         Screen.Library.route, Screen.More.route, Screen.Downloads.route,
         Screen.LocalStorage.route, Screen.Profile.route, Screen.Settings.route
     )
     val showBottomBar = currentDest?.route in topLevelRoutes
+    // Full-screen destinations draw behind the status bar (the reader hides the
+    // system bars itself while reading) instead of inheriting a global inset.
+    val immersiveRoutes = setOf(Screen.Reader.route, Screen.ReaderDeepLink.route)
+    val isImmersive = currentDest?.route in immersiveRoutes
 
-    Scaffold(
-        containerColor = MangaColors.Background,
-        contentWindowInsets = WindowInsets(0),
-        bottomBar = {
-            AnimatedVisibility(
-                visible = showBottomBar,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
-            ) {
-                MangaBottomBar(
-                    currentRoute = currentDest?.route,
-                    onNavigate = { screen ->
-                        navController.navigate(screen.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                )
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    // System-bar icon polarity: the reader canvas is black, so immersive
+    // routes always use LIGHT icons regardless of app theme (in Light theme
+    // the old app-polarity set drew dark-on-black icons there); elsewhere
+    // polarity follows the APP theme, not the system dark mode that
+    // enableEdgeToEdge() auto-detects, so choosing Dark on a light system
+    // (or Light on a dark one) never draws invisible icons. Pre-navgraph
+    // onboarding/login screens lose this explicit set — acceptable: the
+    // XML theme defaults (windowLightStatusBar=false) already force light
+    // icons there and those screens are dark.
+    SideEffect {
+        val window = (rootView.context as? android.app.Activity)?.window ?: return@SideEffect
+        androidx.core.view.WindowCompat.getInsetsController(window, rootView).apply {
+            isAppearanceLightStatusBars = if (isImmersive) false else !isDark
+            isAppearanceLightNavigationBars = if (isImmersive) false else !isDark
+        }
+    }
+
+    // Adaptive shell (AND-02): at >= 600dp wide the top-level destinations
+    // switch from the bottom bar to a navigation rail on the start side.
+    // BoxWithConstraints wraps the whole Scaffold so the bottomBar slot and
+    // the content branch read the SAME width decision — otherwise the
+    // bottom bar (outside the content lambda) cannot know to hide in rail
+    // mode. Below 600dp `useRail` is always false and the layout is exactly
+    // the pre-existing compact one (bottom bar + bottom padding).
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp && showBottomBar
+        // One shared navigate lambda for both shells: identical tab-switch
+        // semantics (popUpTo start destination with save/restore state).
+        val onNavigateTab: (Screen) -> Unit = { screen ->
+            navController.navigate(screen.route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
             }
         }
-    ) { paddingValues ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(bottom = if (showBottomBar) paddingValues.calculateBottomPadding() else 0.dp)
-                .windowInsetsPadding(WindowInsets.statusBars)
-        ) {
-            MangaNavGraph(
-                navController = navController,
-                googleSignInClient = googleSignInClient,
-                setFacebookCallbackManager = setFacebookCallbackManager,
-                isSignedIn = isSignedIn
-            )
+        Scaffold(
+            containerColor = MangaColors.Background,
+            contentWindowInsets = WindowInsets(0),
+            bottomBar = {
+                AnimatedVisibility(
+                    visible = showBottomBar && !useRail,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut()
+                ) {
+                    MangaBottomBar(
+                        currentRoute = currentDest?.route,
+                        onNavigate = onNavigateTab
+                    )
+                }
+            }
+        ) { paddingValues ->
+            if (useRail) {
+                Row(Modifier.fillMaxSize()) {
+                    MangaNavigationRail(
+                        currentRoute = currentDest?.route,
+                        onNavigate = onNavigateTab,
+                        modifier = Modifier.fillMaxHeight()
+                    )
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(
+                                if (isImmersive) Modifier
+                                else Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                            )
+                    ) {
+                        MangaNavGraph(
+                            navController = navController,
+                            googleSignInClient = googleSignInClient,
+                            setFacebookCallbackManager = setFacebookCallbackManager,
+                            isSignedIn = isSignedIn
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = if (showBottomBar) paddingValues.calculateBottomPadding() else 0.dp)
+                        .then(
+                            if (isImmersive) Modifier
+                            else Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                        )
+                ) {
+                    MangaNavGraph(
+                        navController = navController,
+                        googleSignInClient = googleSignInClient,
+                        setFacebookCallbackManager = setFacebookCallbackManager,
+                        isSignedIn = isSignedIn
+                    )
+                }
+            }
         }
+    }
+}
+
+/**
+ * Which tab route the shells (bottom bar / navigation rail) highlight for
+ * [currentRoute]. Sub-pages reached from More (Downloads, Local storage,
+ * Settings, Profile) keep the shell visible and highlight More instead of
+ * showing no selection. Shared by both shells so they can never drift.
+ */
+private fun bottomBarSelectedRoute(currentRoute: String?): String {
+    // Search destination pattern is "search?query={query}"; Screen.Search.route
+    // ("search") is only the navigation route used to reach it — normalise so
+    // the Search tab highlights instead of falling through to More.
+    val normalized = if (currentRoute == "search?query={query}") Screen.Search.route else currentRoute
+    val tabRoutes = bottomNavItems.map { it.first.route }
+    return when {
+        normalized == null -> Screen.Home.route
+        normalized in tabRoutes -> normalized
+        else -> Screen.More.route
     }
 }
 
@@ -491,6 +585,7 @@ private fun MangaBottomBar(
     currentRoute: String?,
     onNavigate: (Screen) -> Unit
 ) {
+    val selectedRoute = bottomBarSelectedRoute(currentRoute)
     NavigationBar(
         containerColor = MangaColors.Surface,
         tonalElevation = 0.dp,
@@ -498,7 +593,7 @@ private fun MangaBottomBar(
     ) {
         bottomNavItems.forEach { item ->
             val (screen, label, icon) = item
-            val selected = currentRoute == screen.route
+            val selected = selectedRoute == screen.route
             NavigationBarItem(
                 selected = selected,
                 onClick = { onNavigate(screen) },
@@ -520,6 +615,70 @@ private fun MangaBottomBar(
                     Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
                 },
                 colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MangaColors.PrimaryLight,
+                    selectedTextColor = MangaColors.PrimaryLight,
+                    unselectedIconColor = MangaColors.Muted,
+                    unselectedTextColor = MangaColors.Muted,
+                    indicatorColor = Color.Transparent
+                )
+            )
+        }
+    }
+}
+
+/**
+ * Wide-screen (>= 600dp) counterpart of [MangaBottomBar]: same destinations,
+ * same selection logic ([bottomBarSelectedRoute]), same pill indicator and
+ * colours, same [onNavigate] tab-switch behaviour. Composed only on
+ * top-level routes (see `useRail` in [MangaWorldContent]), so the immersive
+ * reader never shows it. NavigationRail follows the layout direction, so in
+ * RTL the rail sits on the right (start) with no manual mirroring.
+ */
+@Composable
+private fun MangaNavigationRail(
+    currentRoute: String?,
+    onNavigate: (Screen) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val selectedRoute = bottomBarSelectedRoute(currentRoute)
+    NavigationRail(
+        containerColor = MangaColors.Surface,
+        modifier = modifier,
+        header = {
+            Icon(
+                Icons.Filled.MenuBook,
+                contentDescription = stringResource(R.string.app_name),
+                tint = MangaColors.PrimaryLight,
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .size(28.dp)
+            )
+        }
+    ) {
+        bottomNavItems.forEach { item ->
+            val (screen, label, icon) = item
+            val selected = selectedRoute == screen.route
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onNavigate(screen) },
+                icon = {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (selected) {
+                            Box(
+                                Modifier
+                                    .size(36.dp, 28.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MangaColors.GlowPurple)
+                            )
+                        }
+                        Icon(icon, contentDescription = stringResource(label),
+                            modifier = Modifier.size(22.dp))
+                    }
+                },
+                label = {
+                    Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
+                },
+                colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = MangaColors.PrimaryLight,
                     selectedTextColor = MangaColors.PrimaryLight,
                     unselectedIconColor = MangaColors.Muted,

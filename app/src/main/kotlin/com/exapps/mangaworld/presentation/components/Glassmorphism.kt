@@ -40,6 +40,25 @@ import com.exapps.mangaworld.presentation.theme.mangaColors
  * A deliberately lightweight glass language: translucent composited layers plus a
  * soft radial glow — never a per-card backdrop blur, which would turn scrolling
  * media screens into GPU-bound workloads.
+ *
+ * ## Elevation levels
+ *
+ * Glow restraint is tiered by surface elevation so that dense scrolling screens
+ * stay quiet and only primary surfaces compete for attention. Every call site
+ * must declare its level implicitly through its `glowIntensity` (the 1.0 default
+ * is Level 2 — dense rows that omit the argument therefore get full hero glow
+ * and must be audited):
+ *
+ * - **Level 0 — lists, rows, cards in dense grids.** Plain or tinted surface,
+ *   `glowIntensity <= 0.55`, hairline border only. Examples: manga grid cards,
+ *   chapter rows, search/history result rows, badges/chips in lists.
+ * - **Level 1 — panels, sheet content, secondary cards.** `glowIntensity`
+ *   0.4–0.6. Examples: description/info panels, secondary summaries,
+ *   unread-notification accents.
+ * - **Level 2 — hero / primary only.** Full glow (the 1.0 default). Reserved
+ *   for the featured carousel, the detail header, the primary CTA halo, and
+ *   the active source chip. A Level 2 site should say so in a comment
+ *   (e.g. `// Hero surface (elevation level 2)`).
  */
 
 /** Default glow pair for a given surface; callers may override with brand accents. */
@@ -155,10 +174,11 @@ fun NeonGlassPanel(
     shape: Shape = RoundedCornerShape(20.dp),
     cornerRadius: Dp = 20.dp,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
+    glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier = modifier.glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.80f)
+        modifier = modifier.glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.80f, glowIntensity = glowIntensity)
     ) {
         Box(
             modifier = Modifier
@@ -184,6 +204,7 @@ fun GlassCard(
     cornerRadius: Dp = 14.dp,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
     onClick: (() -> Unit)? = null,
+    glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
     val clickableModifier = if (onClick != null) {
@@ -193,7 +214,7 @@ fun GlassCard(
     }
     Box(
         modifier = modifier
-            .glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.78f)
+            .glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.78f, glowIntensity = glowIntensity)
             .then(clickableModifier)
     ) {
         Box(

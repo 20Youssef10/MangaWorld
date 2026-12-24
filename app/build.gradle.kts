@@ -257,6 +257,7 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.splashscreen)
     implementation(libs.androidx.datastore)
+    implementation(libs.androidx.window)
     implementation(libs.coroutines.android)
 
     // Compose
@@ -359,6 +360,8 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.room.testing)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
     // U-33 / p3-next §3: the reader load-path device test fakes the
     // repository and relaxes the rest of the ViewModel's collaborators.
     // mockk-ANDROID (not the JVM artifact): the JVM one ships the JDK-attach

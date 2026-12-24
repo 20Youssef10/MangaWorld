@@ -23,6 +23,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +99,60 @@ fun ReaderScreen(
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val activity = ctx as? Activity
+    val readerView = androidx.compose.ui.platform.LocalView.current
+
+    // Foldable posture (AND-04): track HALF_OPENED hinges so tabletop posture
+    // can keep pages off the hinge (see the ReaderContent wrap below).
+    // suspendRunCatching rethrows CancellationException; any other failure
+    // leaves foldingFeature null (unconstrained) — never block reading.
+    var foldingFeature by remember { mutableStateOf<androidx.window.layout.FoldingFeature?>(null) }
+    LaunchedEffect(ctx) {
+        suspendRunCatching {
+            androidx.window.layout.WindowInfoTracker.getOrCreate(ctx)
+                .windowLayoutInfo(ctx)
+                .collect { info ->
+                    foldingFeature = info.displayFeatures
+                        .filterIsInstance<androidx.window.layout.FoldingFeature>()
+                        .firstOrNull { it.state == androidx.window.layout.FoldingFeature.State.HALF_OPENED }
+                }
+        }
+    }
+    // Tabletop only: a HALF_OPENED horizontal hinge caps page content at the
+    // hinge top (upright top panel). Book posture (vertical hinge) is
+    // intentionally a no-op — the dual-page gutter aligns with the vertical
+    // hinge — and non-foldables never emit a feature, so behaviour there is
+    // byte-identical to before. Overlays stay unconstrained (see wrap below).
+    val tabletopHingeTopDp = foldingFeature
+        ?.takeIf { it.orientation == androidx.window.layout.FoldingFeature.Orientation.HORIZONTAL }
+        ?.bounds?.top?.takeIf { it > 0 }
+        ?.let { with(LocalDensity.current) { it.toDp() } }
+
+    // Immersive reading (design audit): hide the system bars while the reader
+    // controls are hidden — WindowInsets.systemBars collapses to zero, so the
+    // screen's systemBarsPadding() follows automatically and pages go
+    // edge-to-edge. Bars return with the controls, and always on dispose.
+    DisposableEffect(activity, readerView) {
+        val window = activity?.window
+        window?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, readerView).systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        onDispose {
+            if (window != null) {
+                androidx.core.view.WindowCompat.getInsetsController(window, readerView)
+                    .show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    LaunchedEffect(activity, readerView, state.showControls) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, readerView)
+        if (state.showControls) {
+            controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     // Announce page changes to TalkBack users (per-chapter position).
     LaunchedEffect(state.pageInChapter, state.chapterPageCount, state.chapterUrl) {
@@ -248,23 +305,57 @@ fun ReaderScreen(
             state.pages.isEmpty() -> ReaderError(stringResource(R.string.no_pages), onBack)
                 else -> {
                     val hapticsNow = rememberUpdatedState(state.hapticsEnabled)
-                    ReaderContent(
-                    state = state,
-                    // Updated-state read: stable across recompositions.
-                    onPageChanged = viewModel::onPageChanged,
-                    onVisibleRangeChanged = viewModel::onVisibleRangeChanged,                    // Stable reference: routing lives in the VM (snapshot read),
-                    // so brightness/page-spacing churn no longer recomposes pages.
-                    onTap = remember(viewModel) {
-                        { x, y ->
-                            viewModel.onReaderTap(x, y)
-                            if (hapticsNow.value) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    // Tabletop posture only: constrain page content to the
+                    // upright top panel (above the horizontal hinge) so pages
+                    // never cross it; ReaderContent sizes to this Box, and the
+                    // webtoon list scrolls within the panel. The top/bottom
+                    // control overlays below stay outside this Box and remain
+                    // full-screen — the bottom bar then sits over the flat
+                    // bottom panel, the standard tabletop layout. Book posture
+                    // (vertical hinge) is intentionally unconstrained.
+                    if (tabletopHingeTopDp != null) {
+                        Box(
+                            Modifier.fillMaxWidth().height(tabletopHingeTopDp)
+                        ) {
+                            ReaderContent(
+                                state = state,
+                                // Updated-state read: stable across recompositions.
+                                onPageChanged = viewModel::onPageChanged,
+                                onVisibleRangeChanged = viewModel::onVisibleRangeChanged, // Stable reference: routing lives in the VM (snapshot read),
+                                // so brightness/page-spacing churn no longer recomposes pages.
+                                onTap = remember(viewModel) {
+                                    { x, y ->
+                                        viewModel.onReaderTap(x, y)
+                                        if (hapticsNow.value) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                                onLongPress = { showSavePageDialog = true },
+                                onModeChange = viewModel::setReaderMode,
+                                fitMode = state.fitMode,
+                                // Stable VM flow reference — collecting it causes no recompositions.
+                                viewportNudges = viewModel.viewportNudges
+                            )
                         }
-                    },
-                    onLongPress = { showSavePageDialog = true },
-                    onModeChange = viewModel::setReaderMode,
-                    // Stable VM flow reference — collecting it causes no recompositions.
-                    viewportNudges = viewModel.viewportNudges
-                )
+                    } else {
+                        ReaderContent(
+                            state = state,
+                            // Updated-state read: stable across recompositions.
+                            onPageChanged = viewModel::onPageChanged,
+                            onVisibleRangeChanged = viewModel::onVisibleRangeChanged, // Stable reference: routing lives in the VM (snapshot read),
+                            // so brightness/page-spacing churn no longer recomposes pages.
+                            onTap = remember(viewModel) {
+                                { x, y ->
+                                    viewModel.onReaderTap(x, y)
+                                    if (hapticsNow.value) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onLongPress = { showSavePageDialog = true },
+                            onModeChange = viewModel::setReaderMode,
+                            fitMode = state.fitMode,
+                            // Stable VM flow reference — collecting it causes no recompositions.
+                            viewportNudges = viewModel.viewportNudges
+                        )
+                    }
                 }
         }
 
@@ -291,11 +382,61 @@ fun ReaderScreen(
                 canRetry = state.lastDownloadFailed,
                 onOpenSettings = { settingsSheetOpen = true },
                 liveReaders = state.liveReaders,
+                showLiveReaders = state.showLiveReadersOverlay,
                 hasPreviousChapter = state.prevChapterUrl != null,
                 hasNextChapter = state.nextChapterUrl != null,
                 onPreviousChapter = viewModel::openPreviousChapter,
                 onNextChapter = viewModel::openNextChapter
             )
+        }
+
+        // Audit 10.6: one-time reading-direction suggestion. Tied to the
+        // chrome (showControls) like the top/bottom bars; occupies only the
+        // card's bounds below the top bar, so page taps outside still land.
+        AnimatedVisibility(
+            visible = state.showControls && state.modeSuggestion != null,
+            enter = fadeIn() + slideInVertically(),
+            exit = fadeOut() + slideOutVertically(),
+            modifier = Modifier.align(Alignment.TopCenter)
+                .padding(top = 72.dp, start = 16.dp, end = 16.dp)
+        ) {
+            state.modeSuggestion?.let { suggestion ->
+                NeonGlassPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    cornerRadius = 16.dp
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text(
+                            text = stringResource(R.string.reader_mode_suggest_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MangaColors.OnSurface
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (suggestion == ReaderMode.VERTICAL_SCROLL) R.string.reader_mode_suggest_webtoon
+                                else R.string.reader_mode_suggest_manga
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MangaColors.OnSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { viewModel.dismissModeSuggestion() }) {
+                                Text(stringResource(R.string.dismiss))
+                            }
+                            Button(onClick = { viewModel.applyModeSuggestion() }) {
+                                Text(stringResource(R.string.apply))
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Bottom bar
@@ -310,7 +451,9 @@ fun ReaderScreen(
                 currentPage = state.pageInChapter,
                 totalPages = maxOf(1, state.chapterPageCount),
                 showPageNumber = state.showPageNumber,
-                onPageSelected = viewModel::seekToPageInChapter
+                onPageSelected = viewModel::seekToPageInChapter,
+                commentCount = if (communityEnabled) state.chapterComments.size else null,
+                onOpenComments = { commentsSheetOpen = true }
             )
         }
 
@@ -486,6 +629,7 @@ fun ReaderScreen(
                 ReaderSettingsSheet(
                     state = state,
                     onModeChange = viewModel::setReaderMode,
+                    onFitModeChange = viewModel::setFitMode,
                     onFilterChange = viewModel::setImageFilter,
                     onBrightnessChange = viewModel::setBrightness,
                     onIncognitoChange = viewModel::setIncognito,
@@ -500,6 +644,7 @@ fun ReaderScreen(
                     onPageSpacingChange = viewModel::setPageSpacing,
                     onVolumeButtonChange = viewModel::setVolumeButton,
                     onDoubleTapZoomChange = viewModel::setDoubleTapZoom,
+                    onTapActionsChange = viewModel::setTapActions,
                     onShowPageNumberChange = viewModel::setShowPageNumber,
                     onDownload = { viewModel.downloadCurrentChapter() },
                     onCancelDownload = { viewModel.cancelDownload() },
@@ -535,6 +680,7 @@ private fun ReaderContent(
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
     onModeChange: (ReaderMode) -> Unit,
+    fitMode: ReaderFitMode,
     viewportNudges: Flow<Int>
 ) {
     val configuration = LocalConfiguration.current
@@ -550,6 +696,10 @@ private fun ReaderContent(
                     pages = state.pages,
                     initialPage = state.currentPage,
                     imageFilter = state.imageFilter,
+                    // Continuous scroll requires width-fit: the pager's fitMode
+                    // does not apply here (override at this call site, not
+                    // inside MangaPageImage).
+                    fitMode = ReaderFitMode.FIT_WIDTH,
                     autoStitch = state.webtoonAutoStitch,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -569,6 +719,7 @@ private fun ReaderContent(
                     initialPage = state.currentPage,
                     currentPage = state.currentPage,
                     imageFilter = state.imageFilter,
+                    fitMode = fitMode,
                     onPageChanged = onPageChanged,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -579,7 +730,7 @@ private fun ReaderContent(
             } else {
                 HorizontalReader(pages = state.pages, rtl = true,
                     initialPage = state.currentPage, currentPage = state.currentPage,
-                    imageFilter = state.imageFilter, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
+                    imageFilter = state.imageFilter, fitMode = fitMode, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
                     chapterRanges = state.chapterRanges,
                     doubleTapZoomEnabled = state.doubleTapZoom)
             }
@@ -591,6 +742,7 @@ private fun ReaderContent(
                     initialPage = state.currentPage,
                     currentPage = state.currentPage,
                     imageFilter = state.imageFilter,
+                    fitMode = fitMode,
                     onPageChanged = onPageChanged,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -601,7 +753,7 @@ private fun ReaderContent(
             } else {
                 HorizontalReader(pages = state.pages, rtl = false,
                     initialPage = state.currentPage, currentPage = state.currentPage,
-                    imageFilter = state.imageFilter, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
+                    imageFilter = state.imageFilter, fitMode = fitMode, onPageChanged = onPageChanged, onTap = onTap, onLongPress = onLongPress,
                     chapterRanges = state.chapterRanges,
                     doubleTapZoomEnabled = state.doubleTapZoom)
             }
@@ -619,6 +771,7 @@ private fun ReaderContent(
 private fun ZoomableMangaPage(
     page: ChapterPage,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     doubleTapZoomEnabled: Boolean,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit,
@@ -671,6 +824,7 @@ private fun ZoomableMangaPage(
         MangaPageImage(
             page = page,
             imageFilter = imageFilter,
+            fitMode = fitMode,
             displayNumber = displayNumber,
             modifier = Modifier
                 .fillMaxWidth()
@@ -691,6 +845,7 @@ private fun WebtoonReader(
     pages: List<ChapterPage>,
     initialPage: Int = 0,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     autoStitch: Boolean,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
@@ -795,6 +950,7 @@ private fun WebtoonReader(
                 ZoomableMangaPage(
                     page = page,
                     imageFilter = imageFilter,
+                    fitMode = fitMode,
                     doubleTapZoomEnabled = doubleTapZoomEnabled,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -837,6 +993,7 @@ private fun DualPageReader(
     initialPage: Int,
     currentPage: Int,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     onPageChanged: (Int) -> Unit,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
@@ -904,6 +1061,7 @@ private fun DualPageReader(
                 ZoomableMangaPage(
                     page = page,
                     imageFilter = imageFilter,
+                    fitMode = fitMode,
                     doubleTapZoomEnabled = doubleTapZoomEnabled,
                     onTap = onTap,
                     onLongPress = onLongPress,
@@ -928,6 +1086,7 @@ private fun HorizontalReader(
     initialPage: Int,
     currentPage: Int = initialPage,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     onPageChanged: (Int) -> Unit,
     onTap: (Float, Float) -> Unit,
     onLongPress: () -> Unit = {},
@@ -984,6 +1143,7 @@ private fun HorizontalReader(
         ZoomableMangaPage(
             page = page,
             imageFilter = imageFilter,
+            fitMode = fitMode,
             doubleTapZoomEnabled = doubleTapZoomEnabled,
             onTap = onTap,
             onLongPress = onLongPress,
@@ -1024,6 +1184,7 @@ private object PageAspectCache {
 private fun MangaPageImage(
     page: ChapterPage,
     imageFilter: ReaderImageFilter,
+    fitMode: ReaderFitMode = ReaderFitMode.FIT_WIDTH,
     modifier: Modifier = Modifier,
     displayNumber: Int = page.index + 1
 ) {
@@ -1034,39 +1195,49 @@ private fun MangaPageImage(
     var aspect by remember(pageUrl) { mutableStateOf(PageAspectCache.get(pageUrl)) }
     var isLoading by remember(pageUrl) { mutableStateOf(aspect == null) }
     var isError by remember(pageUrl) { mutableStateOf(false) }
+    var retryCount by remember(pageUrl) { mutableIntStateOf(0) }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        AsyncImage(
-            // U-26/U-27: shared builder with prefetch (decode-capped size,
-            // hardware bitmaps except on the SMART_CROP path) — identical
-            // cache-key inputs, so prefetch warms this exact request.
-            model = ReaderImageRequest.pageRequest(
-                context = ctx,
-                page = page,
-                imageFilter = imageFilter,
-                trace = "reader_page",
-                crossfadeMs = 200,
-            ),
-            imageLoader = ctx.imageLoader,
-            contentDescription = stringResource(R.string.accessibility_page, displayNumber),
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth()
-                .then(if (aspect != null) Modifier.aspectRatio(aspect!!) else Modifier),
-            colorFilter = imageFilter.toColorFilter(),
-            onLoading = { isLoading = true; isError = false },
-            onSuccess = { result ->
-                isLoading = false; isError = false
-                val drawable = result.result.drawable
-                val w = drawable.intrinsicWidth
-                val h = drawable.intrinsicHeight
-                if (w > 0 && h > 0) {
-                    val ratio = w.toFloat() / h.toFloat()
-                    PageAspectCache.put(pageUrl, ratio)
-                    aspect = ratio
-                }
-            },
-            onError = { isLoading = false; isError = true }
-        )
+        key(retryCount) {
+            AsyncImage(
+                // U-26/U-27: shared builder with prefetch (decode-capped size,
+                // hardware bitmaps except on the SMART_CROP path) — identical
+                // cache-key inputs, so prefetch warms this exact request.
+                model = ReaderImageRequest.pageRequest(
+                    context = ctx,
+                    page = page,
+                    imageFilter = imageFilter,
+                    trace = "reader_page",
+                    crossfadeMs = 200,
+                ),
+                imageLoader = ctx.imageLoader,
+                contentDescription = stringResource(R.string.accessibility_page, displayNumber),
+                contentScale = when (fitMode) {
+                    ReaderFitMode.FIT_WIDTH -> ContentScale.FillWidth
+                    ReaderFitMode.FIT_HEIGHT -> ContentScale.FillHeight
+                    ReaderFitMode.ORIGINAL -> ContentScale.None
+                },
+                // The aspect-ratio reservation only makes sense for width-fit:
+                // FillHeight/None must not force a width-ratio box (pager pages
+                // are already bounded by their fillMaxSize parent).
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (fitMode == ReaderFitMode.FIT_WIDTH && aspect != null) Modifier.aspectRatio(aspect!!) else Modifier),
+                colorFilter = imageFilter.toColorFilter(),
+                onLoading = { isLoading = true; isError = false },
+                onSuccess = { result ->
+                    isLoading = false; isError = false
+                    val drawable = result.result.drawable
+                    val w = drawable.intrinsicWidth
+                    val h = drawable.intrinsicHeight
+                    if (w > 0 && h > 0) {
+                        val ratio = w.toFloat() / h.toFloat()
+                        PageAspectCache.put(pageUrl, ratio)
+                        aspect = ratio
+                    }
+                },
+                onError = { isLoading = false; isError = true }
+            )
+        }
         if (isLoading) {
             CircularProgressIndicator(
                 color = MangaColors.Primary,
@@ -1078,12 +1249,16 @@ private fun MangaPageImage(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth().height(200.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp)
             ) {
                 Icon(Icons.Filled.BrokenImage, null, tint = MangaColors.Muted, modifier = Modifier.size(40.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.fmt_076, displayNumber),
                     style = MaterialTheme.typography.bodySmall, color = MangaColors.Muted)
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = { isError = false; isLoading = true; retryCount++ }) {
+                    Text(stringResource(R.string.retry), color = MangaColors.Cyan)
+                }
             }
         }
     }
@@ -1101,6 +1276,7 @@ private fun ReaderTopBar(
     canRetry: Boolean,
     onOpenSettings: () -> Unit,
     liveReaders: Int,
+    showLiveReaders: Boolean,
     hasPreviousChapter: Boolean,
     hasNextChapter: Boolean,
     onPreviousChapter: () -> Unit,
@@ -1119,7 +1295,7 @@ private fun ReaderTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
             }
             androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1128,15 +1304,17 @@ private fun ReaderTopBar(
                     chapterLabel?.let {
                         Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
                     }
-                    Text(stringResource(R.string.reader_live_count, liveReaders), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                    if (showLiveReaders) {
+                        Text(stringResource(R.string.reader_live_count, liveReaders), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onPreviousChapter, enabled = hasPreviousChapter) {
-                    Icon(Icons.Filled.NavigateBefore, stringResource(R.string.reader_previous), tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.reader_previous), tint = Color.White)
                 }
                 IconButton(onClick = onNextChapter, enabled = hasNextChapter) {
-                    Icon(Icons.Filled.NavigateNext, stringResource(R.string.reader_next), tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.reader_next), tint = Color.White)
                 }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.MoreVert, stringResource(R.string.settings), tint = Color.White)
@@ -1156,6 +1334,7 @@ private fun ReaderTopBar(
 private fun ReaderSettingsSheet(
     state: ReaderUiState,
     onModeChange: (ReaderMode) -> Unit,
+    onFitModeChange: (ReaderFitMode) -> Unit,
     onFilterChange: (ReaderImageFilter) -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onIncognitoChange: (Boolean) -> Unit,
@@ -1170,6 +1349,7 @@ private fun ReaderSettingsSheet(
     onPageSpacingChange: (Int) -> Unit,
     onVolumeButtonChange: (Boolean) -> Unit,
     onDoubleTapZoomChange: (Boolean) -> Unit,
+    onTapActionsChange: (TapAction, TapAction, TapAction) -> Unit,
     onShowPageNumberChange: (Boolean) -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -1179,7 +1359,8 @@ private fun ReaderSettingsSheet(
     communityEnabled: Boolean,
     onOpenComments: () -> Unit
 ) {
-    var expandedSection by remember { mutableStateOf<String?>("actions") }
+    var expandedSection by rememberSaveable { mutableStateOf<String?>("actions") }
+    val rtlHorizontal = state.readerMode == ReaderMode.HORIZONTAL_RTL
 
     Column(
         Modifier.fillMaxWidth()
@@ -1249,6 +1430,8 @@ private fun ReaderSettingsSheet(
         // v8 (#2): SegmentedButtons crushed Arabic labels into vertical
         // one-character-per-line boxes. Scrollable glass chips keep every
         // label on one line and match the design system.
+        // RD-03: mode, image filter, brightness and page spacing share one
+        // accordion section (the former filter/brightness/spacing sections).
         SectionHeader(stringResource(R.string.reading_mode), "mode", expandedSection, { expandedSection = it }) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1263,10 +1446,7 @@ private fun ReaderSettingsSheet(
                     )
                 }
             }
-        }
-
-        // Image Filter Section
-        SectionHeader(stringResource(R.string.str_343), "filter", expandedSection, { expandedSection = it }) {
+            Spacer(Modifier.height(12.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1280,16 +1460,27 @@ private fun ReaderSettingsSheet(
                     )
                 }
             }
-        }
-
-        // Brightness Section
-        SectionHeader(stringResource(R.string.brightness), "brightness", expandedSection, { expandedSection = it }) {
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.reader_fit_mode), color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReaderFitMode.entries.forEach { fit ->
+                        FilterChip(
+                            selected = state.fitMode == fit,
+                            onClick = { onFitModeChange(fit) },
+                            label = { Text(stringResource(fit.labelRes), maxLines = 1) },
+                            shape = RoundedCornerShape(100.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Slider(value = state.brightness, onValueChange = onBrightnessChange, valueRange = 0.05f..1f)
             Text("${(state.brightness * 100).toInt()}%", color = MangaColors.Muted)
-        }
-
-        // Page Spacing
-        SectionHeader(stringResource(R.string.page_spacing), "spacing", expandedSection, { expandedSection = it }) {
+            Spacer(Modifier.height(12.dp))
             Slider(
                 value = state.pageSpacing.toFloat(),
                 onValueChange = { onPageSpacingChange(it.toInt()) },
@@ -1300,22 +1491,16 @@ private fun ReaderSettingsSheet(
         }
 
         // Reading Options
+        // RD-03: reading, overlays and display switches share one accordion
+        // section (the former overlays/display sections).
         SectionHeader(stringResource(R.string.reading_options), "reading", expandedSection, { expandedSection = it }) {
             SwitchRow(stringResource(R.string.incognito), state.incognitoMode, onIncognitoChange)
             SwitchRow(stringResource(R.string.auto_next_chapter_alt), state.autoOpenNextChapter, onAutoNextChange)
             SwitchRow(stringResource(R.string.keep_screen_on), state.keepScreenOn, onKeepScreenOnChange)
             SwitchRow(stringResource(R.string.show_page_number), state.showPageNumber, onShowPageNumberChange)
             SwitchRow(stringResource(R.string.smart_preload), state.smartPrefetchEnabled, onSmartPrefetchChange)
-        }
-
-        // Overlays
-        SectionHeader(stringResource(R.string.top_layers), "overlays", expandedSection, { expandedSection = it }) {
             SwitchRow(stringResource(R.string.show_reader_count), state.showLiveReadersOverlay, onLiveReadersChange)
             SwitchRow(stringResource(R.string.show_interactions), state.showReactionOverlay, onReactionsChange)
-        }
-
-        // Display
-        SectionHeader(stringResource(R.string.width), "display", expandedSection, { expandedSection = it }) {
             SwitchRow(stringResource(R.string.str_445), state.dualPageLandscape, onDualPageChange)
             SwitchRow(stringResource(R.string.str_280), state.webtoonAutoStitch, onWebtoonStitchChange)
         }
@@ -1325,6 +1510,59 @@ private fun ReaderSettingsSheet(
             SwitchRow(stringResource(R.string.str_287), state.volumeButtonPageTurn, onVolumeButtonChange)
             SwitchRow(stringResource(R.string.double_tap_zoom), state.doubleTapZoom, onDoubleTapZoomChange)
             SwitchRow(stringResource(R.string.haptic_feedback), state.hapticsEnabled, onHapticsChange)
+            // Horizontal-mode tap zones (persisted ReaderSettings.tap*). Labels
+            // always describe the physical tap side, in fixed Left/Centre/Right
+            // order in every mode; only the bound slots mirror in
+            // HORIZONTAL_RTL, because ReaderViewModel.onReaderTap mirrors
+            // dispatch there (physical left -> tapRightAction, physical right
+            // -> tapLeftAction). So the row labelled Left edits the slot that
+            // fires on a physical left tap in every mode. Centre unaffected.
+            TapActionRow(
+                label = stringResource(R.string.tap_zone_left),
+                selected = if (rtlHorizontal) state.tapRightAction else state.tapLeftAction,
+                onSelect = { action ->
+                    if (rtlHorizontal) onTapActionsChange(state.tapLeftAction, action, state.tapMiddleAction)
+                    else onTapActionsChange(action, state.tapRightAction, state.tapMiddleAction)
+                }
+            )
+            TapActionRow(
+                label = stringResource(R.string.tap_zone_center),
+                selected = state.tapMiddleAction,
+                onSelect = { onTapActionsChange(state.tapLeftAction, state.tapRightAction, it) }
+            )
+            TapActionRow(
+                label = stringResource(R.string.tap_zone_right),
+                selected = if (rtlHorizontal) state.tapLeftAction else state.tapRightAction,
+                onSelect = { action ->
+                    if (rtlHorizontal) onTapActionsChange(action, state.tapRightAction, state.tapMiddleAction)
+                    else onTapActionsChange(state.tapLeftAction, action, state.tapMiddleAction)
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TapActionRow(
+    label: String,
+    selected: TapAction,
+    onSelect: (TapAction) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = MangaColors.OnSurface, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TapAction.entries.forEach { action ->
+                FilterChip(
+                    selected = selected == action,
+                    onClick = { onSelect(action) },
+                    label = { Text(stringResource(action.labelRes), maxLines = 1) },
+                    shape = RoundedCornerShape(100.dp)
+                )
+            }
         }
     }
 }
@@ -1421,7 +1659,12 @@ private fun ReaderCommentsSheet(
     onOpenCommunity: () -> Unit
 ) {
     val expandedSpoilers = remember { mutableStateListOf<String>() }
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Sheet content must scroll: 20 comments overflowed the sheet with no way
+    // to reach the composer below them.
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.str_230), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             TextButton(onClick = onOpenCommunity) { Text(stringResource(R.string.str_327)) }
@@ -1506,12 +1749,15 @@ private fun ReaderImageFilter.toColorFilter(): ColorFilter? {
 
 // ─── Bottom Bar ───────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReaderBottomBar(
     currentPage: Int,
     totalPages: Int,
     showPageNumber: Boolean,
-    onPageSelected: (Int) -> Unit
+    onPageSelected: (Int) -> Unit,
+    commentCount: Int? = null,
+    onOpenComments: (() -> Unit)? = null
 ) {
     if (totalPages == 0) return
     Column(
@@ -1530,11 +1776,41 @@ private fun ReaderBottomBar(
                 inactiveTrackColor = Color(0x55FFFFFF)
             )
         )
-        if (showPageNumber) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text("${currentPage + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White)
-                    Text("$totalPages", style = MaterialTheme.typography.labelSmall, color = Color(0x88FFFFFF))
+        val commentsCount = commentCount
+        val openComments = onOpenComments
+        if (showPageNumber || (commentsCount != null && openComments != null)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showPageNumber) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text("${currentPage + 1}", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("$totalPages", style = MaterialTheme.typography.labelSmall, color = Color(0x88FFFFFF))
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (commentsCount != null && openComments != null) {
+                    IconButton(onClick = openComments) {
+                        BadgedBox(
+                            badge = {
+                                if (commentsCount > 0) {
+                                    Badge(containerColor = MangaColors.Error) {
+                                        Text(if (commentsCount > 99) "99+" else "$commentsCount")
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.Forum,
+                                contentDescription = stringResource(R.string.discussion),
+                                tint = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1569,7 +1845,7 @@ private fun ReaderError(message: String, onBack: () -> Unit) {
             OutlinedButton(onClick = onBack,
                 border = androidx.compose.foundation.BorderStroke(1.dp, MangaColors.OutlineVariant),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) {
-                Icon(Icons.Filled.ArrowBack, null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.back))
             }

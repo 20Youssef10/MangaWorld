@@ -22,7 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -53,8 +54,11 @@ import com.exapps.mangaworld.domain.repository.LibraryRepository
 import com.exapps.mangaworld.domain.repository.MangaRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import com.exapps.mangaworld.presentation.components.EmptyState
+import com.exapps.mangaworld.presentation.components.GradientButton
 import com.exapps.mangaworld.presentation.components.MangaCover
 import com.exapps.mangaworld.presentation.theme.MangaColors
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.utils.filterLatestUpdates
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
@@ -187,12 +191,12 @@ fun LatestUpdatesScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 16.dp),
+                .padding(horizontal = Spacing.lg, vertical = Spacing.xl),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = MangaColors.OnSurface)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = MangaColors.OnSurface)
             }
             Text(
                 text = stringResource(R.string.shortcut_latest_short),
@@ -209,7 +213,7 @@ fun LatestUpdatesScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = Spacing.xl),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -239,10 +243,22 @@ fun LatestUpdatesScreen(
             ) {
                 androidx.compose.material3.CircularProgressIndicator(color = MangaColors.Primary)
             }
+            state.items.isEmpty() && state.error != null -> EmptyState(
+                icon = Icons.Filled.ErrorOutline,
+                title = stringResource(R.string.error_retry_hint),
+                subtitle = state.error ?: stringResource(R.string.try_later),
+                action = {
+                    GradientButton(text = stringResource(R.string.retry), onClick = viewModel::refresh)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
             state.items.isEmpty() -> EmptyState(
                 icon = Icons.Filled.Refresh,
                 title = stringResource(R.string.no_updates_yet),
-                subtitle = state.error ?: stringResource(R.string.try_later),
+                subtitle = stringResource(R.string.try_later),
+                action = {
+                    GradientButton(text = stringResource(R.string.update), onClick = viewModel::refresh)
+                },
                 modifier = Modifier.fillMaxSize()
             )
             else -> LazyColumn(
@@ -257,7 +273,8 @@ fun LatestUpdatesScreen(
                             .fillMaxWidth()
                             .clickable { onOpenChapter(item.source.value, item.mangaId, item.chapterUrl) },
                         cornerRadius = 14.dp,
-                        glowColors = listOf(MangaColors.Cyan, MangaColors.Primary)
+                        glowColors = listOf(MangaColors.Cyan, MangaColors.Primary),
+                        glowIntensity = 0.5f
                     ) {
                         Row(
                             modifier = Modifier.padding(10.dp),
@@ -268,11 +285,11 @@ fun LatestUpdatesScreen(
                                 url = item.coverUrl,
                                 contentDescription = item.mangaTitle,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(MangaCorner.md))
                                     .width(60.dp)
                                     .height(84.dp)
                             )
-                            Column(modifier = Modifier.padding(end = 4.dp)) {
+                            Column(modifier = Modifier.padding(end = Spacing.sm)) {
                                 Text(
                                     text = item.mangaTitle,
                                     style = MaterialTheme.typography.bodyMedium,

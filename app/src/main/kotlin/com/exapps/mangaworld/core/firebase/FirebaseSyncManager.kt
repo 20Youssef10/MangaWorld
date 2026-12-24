@@ -223,6 +223,7 @@ class FirebaseSyncManager @Inject constructor(
                 // U-10 finish: per-group updatedAt so the reader watermark gates it.
                 "updatedAt" to System.currentTimeMillis(),
                 "mode" to reader.mode.name,
+                "fitMode" to reader.fitMode.name,
                 "brightness" to reader.brightness.toDouble(),
                 "pageSpacing" to reader.pageSpacing,
                 "keepScreenOn" to reader.keepScreenOn,
@@ -852,6 +853,11 @@ class FirebaseSyncManager @Inject constructor(
                 settingsRepository.updateReaderMode(mode)
             }
         }
+        readerPrefs.getString("fitMode")?.let { name ->
+            com.exapps.mangaworld.domain.model.ReaderFitMode.entries.firstOrNull { it.name == name }?.let { fitMode ->
+                settingsRepository.updateReaderFitMode(fitMode)
+            }
+        }
         readerPrefs.getDouble("brightness")?.toFloat()?.let { settingsRepository.updateBrightness(it) }
         readerPrefs.getLong("pageSpacing")?.toInt()?.let { settingsRepository.updatePageSpacing(it) }
         readerPrefs.getBoolean("keepScreenOn")?.let { settingsRepository.updateKeepScreenOn(it) }
@@ -1291,7 +1297,7 @@ internal fun computeLocalPushFingerprint(
     settings.spoilerCollapseDefault.mix()
     settings.mutedUserIds.take(100).forEach { it.mix() }
     totalReadingTimeMs.mix(); totalMangaRead.mix()
-    reader.mode.name.mix(); reader.brightness.mix(); reader.pageSpacing.mix()
+    reader.mode.name.mix(); reader.fitMode.name.mix(); reader.brightness.mix(); reader.pageSpacing.mix()
     reader.keepScreenOn.mix(); reader.showPageNumber.mix(); reader.autoWebtoonDetection.mix()
     reader.incognitoMode.mix(); reader.smartPrefetchEnabled.mix(); reader.hapticsEnabled.mix()
     reader.imageFilter.name.mix(); reader.autoOpenNextChapter.mix(); reader.showLiveReadersOverlay.mix()

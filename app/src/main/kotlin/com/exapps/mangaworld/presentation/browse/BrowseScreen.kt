@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.paging.LoadState
@@ -24,10 +25,13 @@ import com.exapps.mangaworld.domain.model.SortBy
 import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 
 @Composable
 fun BrowseScreen(
     onMangaClick: (sourceId: String, slug: String) -> Unit,
+    onOpenSearch: (String) -> Unit = {},
     viewModel: BrowseViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -35,36 +39,33 @@ fun BrowseScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(MangaColors.Background)) {
-        // Search bar
-        OutlinedTextField(
-            value = uiState.query,
-            onValueChange = viewModel::setQuery,
+        // UI-12: one search experience — this is a tappable search-bar-shaped
+        // handoff to the Search tab, not a second text field filtering the
+        // catalog locally. The VM query (kept for the handoff; normally
+        // blank now that nothing edits it here) rides along as the seed.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            placeholder = {
-                Text(stringResource(R.string.search_manga_hint), color = MangaColors.Muted,
-                    style = MaterialTheme.typography.bodyMedium)
-            },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = MangaColors.Primary) },
-            trailingIcon = {
-                if (uiState.query.isNotEmpty())
-                    IconButton(onClick = { viewModel.setQuery("") }) {
-                        Icon(Icons.Filled.Clear, null, tint = MangaColors.Muted)
-                    }
-            },
-            shape = RoundedCornerShape(24.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MangaColors.Primary,
-                unfocusedBorderColor = MangaColors.OutlineVariant,
-                unfocusedContainerColor = MangaColors.SurfaceContainer,
-                focusedContainerColor = MangaColors.SurfaceContainer,
-                cursorColor = MangaColors.Primary,
-                focusedTextColor = MangaColors.OnSurface,
-                unfocusedTextColor = MangaColors.OnSurface
-            ),
-            singleLine = true
-        )
+                .padding(horizontal = Spacing.xl, vertical = 10.dp)
+                .height(52.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(MangaColors.SurfaceContainer)
+                .clickable(role = Role.Button) { onOpenSearch(uiState.query) },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = Spacing.xl),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Search, null, tint = MangaColors.Primary)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    stringResource(R.string.search_manga_hint),
+                    color = MangaColors.Muted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
 
         // Genre chips
         androidx.compose.foundation.lazy.LazyRow(
@@ -129,7 +130,7 @@ fun BrowseScreen(
 
         // Filter/Sort row
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -150,60 +151,96 @@ fun BrowseScreen(
                 IconButton(onClick = viewModel::toggleView) {
                     Icon(
                         if (uiState.isGridView) Icons.Filled.ViewList else Icons.Filled.GridView,
-                        null, tint = MangaColors.PrimaryLight
+                        stringResource(R.string.cd_toggle_view), tint = MangaColors.PrimaryLight
                     )
                 }
             }
         }
 
         // Grid
-        LazyVerticalGrid(
-            columns = if (uiState.isGridView) GridCells.Fixed(2) else GridCells.Fixed(1),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Composite key with the positional index: the same manga (same
-            // source + slug) can legitimately appear twice in one page window
-            // while filters refresh, and duplicate keys crash Lazy grids.
-            items(pagingItems.itemCount, key = { i -> pagingItems.peek(i)?.let { "${it.source.value}_${it.slug}_$i" } ?: "item_$i" }) { index ->
-                val manga = pagingItems[index] ?: return@items
-                if (uiState.isGridView) {
-                    MangaCard(
-                        manga = manga,
-                        onClick = { onMangaClick(manga.source.value, manga.slug) }
+        when {
+            pagingItems.loadState.refresh is LoadState.Error -> EmptyState(
+                icon = Icons.Filled.ErrorOutline,
+                title = stringResource(R.string.error_retry_hint),
+                subtitle = stringResource(R.string.try_later),
+                action = {
+                    GradientButton(
+                        text = stringResource(R.string.retry),
+                        onClick = { pagingItems.retry() }
                     )
-                } else {
-                    BrowseListItem(
-                        manga = manga,
-                        onClick = { onMangaClick(manga.source.value, manga.slug) }
-                    )
-                }
-            }
-
-            // Loading footer
-            pagingItems.apply {
-                when {
-                    loadState.append is LoadState.Loading -> {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            MangaLoadingIndicator(Modifier.padding(16.dp))
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            pagingItems.itemCount == 0 &&
+                pagingItems.loadState.refresh is LoadState.NotLoading &&
+                pagingItems.loadState.append is LoadState.NotLoading -> EmptyState(
+                icon = Icons.Filled.SearchOff,
+                title = stringResource(R.string.search_empty),
+                subtitle = stringResource(R.string.try_different_keywords),
+                action = {
+                    GradientButton(
+                        text = stringResource(R.string.browse_filter_reset),
+                        onClick = {
+                            viewModel.setQuery("")
+                            viewModel.setGenre(null)
+                            viewModel.setSource(null)
+                            viewModel.setStatus(null)
+                            viewModel.setType(null)
+                            viewModel.setSortBy(SortBy.entries.first())
                         }
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+                illustrationRes = R.drawable.ic_empty_moon
+            )
+            else -> LazyVerticalGrid(
+                columns = if (uiState.isGridView) GridCells.Adaptive(minSize = 140.dp) else GridCells.Fixed(1),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Composite key with the positional index: the same manga (same
+                // source + slug) can legitimately appear twice in one page window
+                // while filters refresh, and duplicate keys crash Lazy grids.
+                items(pagingItems.itemCount, key = { i -> pagingItems.peek(i)?.let { "${it.source.value}_${it.slug}_$i" } ?: "item_$i" }) { index ->
+                    val manga = pagingItems[index] ?: return@items
+                    if (uiState.isGridView) {
+                        MangaCard(
+                            manga = manga,
+                            onClick = { onMangaClick(manga.source.value, manga.slug) }
+                        )
+                    } else {
+                        BrowseListItem(
+                            manga = manga,
+                            onClick = { onMangaClick(manga.source.value, manga.slug) }
+                        )
                     }
-                    loadState.append is LoadState.Error -> {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            TextButton(onClick = { retry() },
-                                modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.reload), color = MangaColors.Primary)
+                }
+
+                // Loading footer
+                pagingItems.apply {
+                    when {
+                        loadState.append is LoadState.Loading -> {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                MangaLoadingIndicator(Modifier.padding(Spacing.xl))
                             }
                         }
-                    }
-                    loadState.refresh is LoadState.Loading && itemCount == 0 -> {
-                        items(6, span = { GridItemSpan(1) }) {
-                            ShimmerBox(
-                                Modifier.fillMaxWidth().height(220.dp),
-                                RoundedCornerShape(12.dp)
-                            )
+                        loadState.append is LoadState.Error -> {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                TextButton(onClick = { retry() },
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.reload), color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                        loadState.refresh is LoadState.Loading && itemCount == 0 -> {
+                            items(6, span = { GridItemSpan(1) }) {
+                                ShimmerBox(
+                                    Modifier.fillMaxWidth().height(220.dp),
+                                    RoundedCornerShape(MangaCorner.xl)
+                                )
+                            }
                         }
                     }
                 }
@@ -234,14 +271,14 @@ private fun BrowseListItem(
     Row(
         modifier = Modifier.fillMaxWidth()
             .clickable(onClick = onClick)
-            .background(MangaColors.CardBg, RoundedCornerShape(12.dp))
+            .background(MangaColors.CardBg, RoundedCornerShape(MangaCorner.xl))
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         MangaCover(
             url = manga.coverUrl,
             contentDescription = manga.title,
-            modifier = Modifier.size(70.dp, 98.dp).clip(RoundedCornerShape(8.dp))
+            modifier = Modifier.size(70.dp, 98.dp).clip(RoundedCornerShape(MangaCorner.md))
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -288,7 +325,7 @@ private fun FilterBottomSheet(
     com.exapps.mangaworld.presentation.components.GlassBottomSheet(
         onDismissRequest = onDismiss
     ) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
+        Column(Modifier.padding(horizontal = Spacing.xxl).padding(bottom = Spacing.huge)) {
             Text(stringResource(R.string.filter_results), style = MaterialTheme.typography.titleMedium,
                 color = MangaColors.OnSurface, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             Spacer(Modifier.height(16.dp))

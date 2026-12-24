@@ -64,6 +64,8 @@ import com.exapps.mangaworld.domain.model.CustomUserListItem
 import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.theme.Spacing
+import com.exapps.mangaworld.presentation.theme.MangaCorner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -155,7 +157,7 @@ fun UserListsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MangaColors.Background)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = Spacing.md, vertical = Spacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -179,7 +181,7 @@ fun UserListsScreen(
                                 coverUrl = ""; rating = 0f; genresText = ""
                                 showEditor = true
                             })
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                            .padding(horizontal = Spacing.xl, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, tint = MangaColors.Background, modifier = Modifier.size(18.dp))
@@ -201,7 +203,7 @@ fun UserListsScreen(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(Spacing.huge)) {
                     Box(
                         modifier = Modifier
                             .size(72.dp)
@@ -315,7 +317,7 @@ private fun ListCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(MangaCorner.huge))
             .background(if (isExpanded) MangaColors.GlowPurple else MangaColors.SurfaceContainer)
             .padding(14.dp)
     ) {
@@ -332,7 +334,7 @@ private fun ListCard(
                 Box(
                     modifier = Modifier
                         .size(60.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(MangaCorner.xxl))
                 ) {
                     if (list.coverUrl.isNotBlank()) {
                         AsyncImage(
@@ -363,7 +365,7 @@ private fun ListCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier.padding(top = Spacing.xs)
                         )
                     }
                     Spacer(Modifier.height(4.dp))
@@ -402,9 +404,9 @@ private fun ListCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(MangaCorner.lg))
                 .clickable(onClick = onExpand)
-                .padding(vertical = 8.dp),
+                .padding(vertical = Spacing.md),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -426,8 +428,8 @@ private fun ListCard(
             Column {
                 if (listItems.isNotEmpty()) {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier.heightIn(max = 400.dp).padding(top = 8.dp),
+                        columns = GridCells.Adaptive(minSize = 104.dp),
+                        modifier = Modifier.heightIn(max = 400.dp).padding(top = Spacing.md),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -440,7 +442,7 @@ private fun ListCard(
                         stringResource(R.string.str_173),
                         color = MangaColors.Muted,
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 8.dp)
+                        modifier = Modifier.padding(top = Spacing.md)
                     )
                 }
             }
@@ -454,7 +456,7 @@ private fun ListItemCard(item: CustomUserListItem, onItemClick: () -> Unit, onRe
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .background(MangaColors.SurfaceHigh)
             .clickable(onClick = onItemClick)
     ) {
@@ -472,14 +474,14 @@ private fun ListItemCard(item: CustomUserListItem, onItemClick: () -> Unit, onRe
                     modifier = Modifier.fillMaxSize().background(MangaColors.SurfaceContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(item.title.take(2), color = MangaColors.Primary)
+                    Text(item.title.take(2), color = MaterialTheme.colorScheme.primary)
                 }
             }
             IconButton(
                 onClick = onRemove,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(4.dp)
+                    .padding(Spacing.sm)
                     .size(24.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.5f))
@@ -487,7 +489,7 @@ private fun ListItemCard(item: CustomUserListItem, onItemClick: () -> Unit, onRe
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.remove), modifier = Modifier.size(14.dp), tint = Color.White)
             }
         }
-        Column(Modifier.padding(8.dp)) {
+        Column(Modifier.padding(Spacing.md)) {
             LocalizedText(
                 item.title, color = MangaColors.OnSurface, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
@@ -517,15 +519,15 @@ private fun DeleteConfirmDialog(list: CustomUserList, onConfirm: () -> Unit, onD
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(MangaCorner.jumbo))
                 .background(MangaColors.Background)
-                .padding(24.dp),
+                .padding(Spacing.xxxl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(MangaCorner.xxxl))
                     .background(MangaColors.Error.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -619,7 +621,7 @@ private fun ListEditorSheet(
                 )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(Spacing.xl),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -634,7 +636,7 @@ private fun ListEditorSheet(
                     }
                 }
 
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Box(modifier = Modifier.padding(horizontal = Spacing.xl)) {
                     EditorTabRow(selectedTab = selectedTab, onTabSelected = { selectedTab = it })
                 }
 
@@ -642,7 +644,7 @@ private fun ListEditorSheet(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
-                        .padding(16.dp)
+                        .padding(Spacing.xl)
                 ) {
                     when (selectedTab) {
                         0 -> InfoTab(
@@ -668,7 +670,7 @@ private fun ListEditorSheet(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(Spacing.xl),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
@@ -699,9 +701,9 @@ private fun EditorTabRow(selectedTab: Int, onTabSelected: (Int) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(MangaCorner.xl))
             .background(MangaColors.SurfaceHigh)
-            .padding(4.dp)
+            .padding(Spacing.sm)
     ) {
         tabs.forEachIndexed { index, label ->
             val selected = selectedTab == index
@@ -764,7 +766,7 @@ private fun CoverTab(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(160.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(MangaCorner.xxxl))
                 .background(MangaColors.SurfaceHigh)
                 .clickable(onClick = onPickImage),
             contentAlignment = Alignment.Center
@@ -896,7 +898,7 @@ private fun VisibilityOption(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(MangaCorner.xxl))
             .background(if (selected) MangaColors.GlowCyan else MangaColors.SurfaceHigh)
             .clickable(onClick = onClick)
             .padding(14.dp),
