@@ -107,6 +107,10 @@ fun UserProfileScreen(
     onOpenProfileSettings: () -> Unit = {},
     onMangaClick: (sourceId: String, slug: String) -> Unit = { _, _ -> },
     onBack: () -> Unit = {},
+    // L3 (guest-cloud-access audit): custom lists are a named-user cloud
+    // feature; the section is hidden for guests (the ops-layer guard in
+    // CommunityWriteOps is the enforcement backstop).
+    isSignedIn: Boolean = true,
     viewModel: UserProfileViewModel = hiltViewModel()
 ) {
     // Re-read Firestore on every visit: a profile provisioned after sign-in
@@ -193,10 +197,12 @@ fun UserProfileScreen(
             onOpenProfileSettings = onOpenProfileSettings
         )
 
-        CustomListsSection(
-            lists = lists,
-            onOpenLists = onOpenLists
-        )
+        if (isSignedIn) {
+            CustomListsSection(
+                lists = lists,
+                onOpenLists = onOpenLists
+            )
+        }
 
         LibraryReadingListsSection(
             readingLists = readingLists,

@@ -405,6 +405,63 @@ async function main() {
     }));
     check("chapter-level report keeps legacy validation (FB-05 documented fallback)", true);
 
+    // 15. L1 (guest-cloud-access audit): anonymous sessions keep OWNER
+    // READS on the sync subtree (unchanged — pinned below) but must not
+    // WRITE it — the stock client only writes these collections behind
+    // namedUid()-style gates (FirebaseSyncManager FS-13,
+    // ReadingPositionSyncManager, FirebaseSecurityRepository.uid()).
+    // devices is the documented exception (L2): FirebaseMessagingRegistrar
+    // intentionally registers guest tokens for admin broadcasts.
+    const anonFavRef = doc(anonOwnerDb, "users", "owner-uid", "favorites", "m1");
+    await assertSucceeds(getDoc(anonFavRef));
+    check("anonymous owner still reads own favorites (read behaviour pinned)", true);
+    await assertFails(setDoc(anonFavRef, { mangaId: "m1", title: "Forged" }));
+    check("anonymous owner favorites write is denied (L1)", true);
+    await assertFails(deleteDoc(anonFavRef));
+    check("anonymous owner favorites delete is denied (L1)", true);
+    await assertSucceeds(getDoc(doc(anonOwnerDb, "users", "owner-uid", "preferences", "reader")));
+    check("anonymous owner still reads own reader preference (read pinned)", true);
+    await assertFails(
+      setDoc(doc(anonOwnerDb, "users", "owner-uid", "preferences", "reader"), { mode: "GRID" })
+    );
+    check("anonymous owner reader-preference write is denied (L1)", true);
+    await assertFails(setDoc(doc(anonOwnerDb, "users", "owner-uid"), { updatedAt: 999 }));
+    check("anonymous owner root sync-doc write is denied (L1)", true);
+    await assertSucceeds(
+      setDoc(doc(visitorDb, "users", "visitor-uid", "favorites", "v1"), {
+        mangaId: "v1", readingStatus: "reading", addedAt: 1,
+      })
+    );
+    check("named owner favorites write still succeeds (control)", true);
+    await assertSucceeds(
+      setDoc(doc(anonDb, "users", "anon-uid", "devices", "dev1"), { token: "tok", platform: "android" })
+    );
+    check("anonymous device registration still succeeds (L2 intentional)", true);
+    // Lists symmetry (L1 follow-up): list/item writes are named-only —
+    // the sole stock writers (CommunityWriteOps list ops) are anon-guarded
+    // since L3. Reads are unchanged: an anonymous owner still reads their
+    // own list doc (pinned).
+    await assertFails(
+      setDoc(doc(anonOwnerDb, "users", "owner-uid", "lists", "anonlist"), {
+        id: "anonlist", name: "Guest list", description: "", coverUrl: "", rating: 0,
+        genres: [], isPublic: false, itemCount: 0, createdAt: 1, updatedAt: 2,
+      })
+    );
+    check("anonymous owner list create is denied (L1 symmetry)", true);
+    await assertFails(
+      setDoc(doc(anonOwnerDb, "users", "owner-uid", "lists", "l1", "items", "m1"), { mangaId: "m1" })
+    );
+    check("anonymous owner list-item write is denied (L1 symmetry)", true);
+    await assertSucceeds(
+      setDoc(doc(visitorDb, "users", "visitor-uid", "lists", "vlist"), {
+        id: "vlist", name: "Visitor list", description: "", coverUrl: "", rating: 0,
+        genres: [], isPublic: false, itemCount: 0, createdAt: 1, updatedAt: 2,
+      })
+    );
+    check("named owner list create still succeeds (control)", true);
+    await assertSucceeds(getDoc(doc(anonOwnerDb, "users", "owner-uid", "lists", "l1")));
+    check("anonymous owner still reads own list (read behaviour pinned)", true);
+
     await testEnv.clearFirestore();
   } finally {
     await testEnv.cleanup();

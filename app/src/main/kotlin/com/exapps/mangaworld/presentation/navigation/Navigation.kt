@@ -248,7 +248,8 @@ fun MangaNavGraph(
                 onOpenReadingStats = { navController.navigate(Screen.ReadingStats.route) },
                 onOpenProfileSettings = { navController.navigate(Screen.ProfileSettings.route) },
                 onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) },
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                isSignedIn = isSignedIn
             )
         }
         composable(Screen.UserLists.route) {

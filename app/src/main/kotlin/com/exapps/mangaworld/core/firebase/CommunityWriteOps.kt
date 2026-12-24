@@ -123,6 +123,13 @@ internal class CommunityWriteOps(
 
     suspend fun createOrUpdateList(listId: String?, name: String, description: String, coverUrl: String, rating: Float, genres: List<String>, isPublic: Boolean): String {
         return nonCancellableTimed {
+        // L3 (guest-cloud-access audit): custom lists are a named-user cloud
+        // feature. Check BEFORE ensureFirebaseSession(), which would mint an
+        // anonymous session (sendChatMessage parity, L392).
+        val currentUser = sessionManager.currentUser()
+        if (currentUser == null || currentUser.isAnonymous) {
+            error(context.getString(R.string.community_error_sign_in))
+        }
         val uid = sessionManager.ensureFirebaseSession() ?: error(context.getString(R.string.community_error_sign_in))
         val id = listId ?: UUID.randomUUID().toString()
         val doc = firestore.collection("users").document(uid).collection("lists").document(id)
@@ -148,6 +155,11 @@ internal class CommunityWriteOps(
 
     suspend fun deleteList(listId: String) {
         nonCancellableTimed {
+        // L3 named-user guard (see createOrUpdateList).
+        val currentUser = sessionManager.currentUser()
+        if (currentUser == null || currentUser.isAnonymous) {
+            error(context.getString(R.string.community_error_sign_in))
+        }
         val uid = sessionManager.ensureFirebaseSession() ?: return@nonCancellableTimed
         val doc = firestore.collection("users").document(uid).collection("lists").document(listId)
         val items = doc.collection("items").get().await().documents
@@ -163,6 +175,11 @@ internal class CommunityWriteOps(
 
     suspend fun addMangaToList(listId: String, item: CustomUserListItem) {
         nonCancellableTimed {
+        // L3 named-user guard (see createOrUpdateList).
+        val currentUser = sessionManager.currentUser()
+        if (currentUser == null || currentUser.isAnonymous) {
+            error(context.getString(R.string.community_error_sign_in))
+        }
         val uid = sessionManager.ensureFirebaseSession() ?: return@nonCancellableTimed
         val listDoc = firestore.collection("users").document(uid).collection("lists").document(listId)
         val itemDoc = listDoc.collection("items").document(item.mangaId)
@@ -179,6 +196,11 @@ internal class CommunityWriteOps(
 
     suspend fun removeMangaFromList(listId: String, mangaId: String) {
         nonCancellableTimed {
+        // L3 named-user guard (see createOrUpdateList).
+        val currentUser = sessionManager.currentUser()
+        if (currentUser == null || currentUser.isAnonymous) {
+            error(context.getString(R.string.community_error_sign_in))
+        }
         val uid = sessionManager.ensureFirebaseSession() ?: return@nonCancellableTimed
         val listDoc = firestore.collection("users").document(uid).collection("lists").document(listId)
         val itemDoc = listDoc.collection("items").document(mangaId)

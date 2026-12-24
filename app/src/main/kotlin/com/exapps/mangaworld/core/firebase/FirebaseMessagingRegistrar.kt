@@ -56,6 +56,14 @@ class FirebaseMessagingRegistrar @Inject constructor(
     }
 
     private suspend fun persistToken(token: String) {
+        // L2 (guest-cloud-access audit, accepted): anonymous devices also
+        // register here on purpose — tokens are targeting identifiers, not
+        // credentials, and admin broadcasts (update-gate notices) are the
+        // only push channel that can reach pre-gate builds (AGENTS v9.8.0).
+        // The devices rules clause is therefore deliberately not
+        // named-gated (FB-10); targeted pushes only ever address named
+        // author/followee uids. Do not add an anonymous check here without
+        // revisiting that broadcast decision.
         val uid = sessionManager.ensureFirebaseSession() ?: return
         // A-7: a revoked session's device doc was deliberately deleted — token
         // rotation must not resurrect it. Fail-open: only a positive revoked
