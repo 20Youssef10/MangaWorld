@@ -359,6 +359,9 @@ private fun PublicProfileHero(
     onBack: () -> Unit,
     onToggleFollow: () -> Unit
 ) {
+    // Captured for the drawBehind{} below: draw lambdas are not composable.
+    val heroCyan = MangaColors.Cyan
+    val heroPink = MangaColors.Pink
     Box(modifier = Modifier.fillMaxWidth()) {
         // Cover: banner image or gradient fallback
         Box(
@@ -395,14 +398,14 @@ private fun PublicProfileHero(
                         .drawBehind {
                             drawRect(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(MangaColors.Cyan.copy(alpha = 0.22f), Color.Transparent),
+                                    colors = listOf(heroCyan.copy(alpha = 0.22f), Color.Transparent),
                                     center = Offset(size.width * 0.82f, size.height * 0.28f),
                                     radius = size.width * 0.7f
                                 )
                             )
                             drawRect(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(MangaColors.Pink.copy(alpha = 0.14f), Color.Transparent),
+                                    colors = listOf(heroPink.copy(alpha = 0.14f), Color.Transparent),
                                     center = Offset(size.width * 0.18f, size.height * 1.05f),
                                     radius = size.width * 0.65f
                                 )
@@ -633,8 +636,14 @@ private fun PublicListCard(
     onToggleExpand: () -> Unit = {},
     onItemClick: (sourceId: String, slug: String) -> Unit = { _, _ -> }
 ) {
-    val fallbackColor = remember(list.id) {
-        val colors = listOf(MangaColors.PrimaryDim, MangaColors.CyanDim, MangaColors.Pink.copy(alpha = 0.5f), MangaColors.Orange.copy(alpha = 0.5f), MangaColors.Green.copy(alpha = 0.4f))
+    // Captured before remember{} (not a composable context).
+    val fbPrimaryDim = MangaColors.PrimaryDim
+    val fbCyanDim = MangaColors.CyanDim
+    val fbPink = MangaColors.Pink
+    val fbOrange = MangaColors.Orange
+    val fbGreen = MangaColors.Green
+    val fallbackColor = remember(list.id, fbPrimaryDim, fbCyanDim, fbPink, fbOrange, fbGreen) {
+        val colors = listOf(fbPrimaryDim, fbCyanDim, fbPink.copy(alpha = 0.5f), fbOrange.copy(alpha = 0.5f), fbGreen.copy(alpha = 0.4f))
         colors[list.hashCode().and(0x7FFFFFFF) % colors.size]
     }
     Column(

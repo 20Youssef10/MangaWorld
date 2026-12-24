@@ -13,8 +13,8 @@ import kotlin.math.pow
  * Luminance is computed from the sRGB channels here instead of calling
  * Color.luminance(), so the test stays a plain JVM unit test. The token
  * sets are internal specifically so this suite can read them; the
- * MangaColors surface roles are @Composable getters and must not be read
- * from a test.
+ * MangaColors surface roles and accent roles are @Composable getters and
+ * must not be read from a test — read BrandPalette / AccentColors instead.
  */
 class ContrastTokenTest {
 
@@ -93,7 +93,7 @@ class ContrastTokenTest {
     fun whiteOnPrimaryMeetsAa() {
         assertContrast(
             "white on Primary",
-            Color.White, MangaColors.Primary, 4.5
+            Color.White, BrandPalette.Primary, 4.5
         )
     }
 

@@ -328,11 +328,24 @@ service cloud.firestore {
     // below mirrors FirebaseSyncManager.pushLocalSnapshot exactly; writes
     // use SetOptions.merge() so request.resource.data is the POST-merge doc.
     function validUserSyncDoc() {
-      return request.resource.data.keys().hasOnly(['updatedAt', 'enabledSources', 'theme', 'useDynamicColors', 'secureReaderEnabled', 'notificationDeliveryMode', 'autoCleanupReadDownloads', 'cleanupAfterHours', 'imageCacheLimitMb', 'contentBlacklist', 'spoilerCollapseDefault', 'mutedUserIds', 'totalReadingTimeMs', 'totalMangaRead'])
+      return request.resource.data.keys().hasOnly(['updatedAt', 'enabledSources', 'theme', 'useDynamicColors', 'themePresetId', 'customAccentArgb', 'themeShape', 'themeDensity', 'showFeaturedShelf', 'showSuggestedShelf', 'showTrendingShelf', 'secureReaderEnabled', 'notificationDeliveryMode', 'autoCleanupReadDownloads', 'cleanupAfterHours', 'imageCacheLimitMb', 'contentBlacklist', 'spoilerCollapseDefault', 'mutedUserIds', 'totalReadingTimeMs', 'totalMangaRead'])
         && (!request.resource.data.keys().hasAny(['updatedAt']) || request.resource.data.updatedAt is number)
         && (!request.resource.data.keys().hasAny(['enabledSources']) || (request.resource.data.enabledSources is list && request.resource.data.enabledSources.size() <= 50))
         && (!request.resource.data.keys().hasAny(['theme']) || (request.resource.data.theme is string && request.resource.data.theme.size() <= 32))
         && (!request.resource.data.keys().hasAny(['useDynamicColors']) || request.resource.data.useDynamicColors is bool)
+        // Roaming theme customisation + shelf toggles (fitMode precedent):
+        // strings bounded like theme/notificationDeliveryMode (no enum
+        // membership — neighbours never validate it), customAccentArgb is
+        // a packed ARGB long and null is a real "cleared" value the app
+        // pushes explicitly under merge semantics, so null is tolerated
+        // exactly like avatarUrl/birthday above; shelf flags are plain bools.
+        && (!request.resource.data.keys().hasAny(['themePresetId']) || (request.resource.data.themePresetId is string && request.resource.data.themePresetId.size() <= 64))
+        && (!request.resource.data.keys().hasAny(['customAccentArgb']) || (request.resource.data.customAccentArgb == null || request.resource.data.customAccentArgb is number))
+        && (!request.resource.data.keys().hasAny(['themeShape']) || (request.resource.data.themeShape is string && request.resource.data.themeShape.size() <= 32))
+        && (!request.resource.data.keys().hasAny(['themeDensity']) || (request.resource.data.themeDensity is string && request.resource.data.themeDensity.size() <= 32))
+        && (!request.resource.data.keys().hasAny(['showFeaturedShelf']) || request.resource.data.showFeaturedShelf is bool)
+        && (!request.resource.data.keys().hasAny(['showSuggestedShelf']) || request.resource.data.showSuggestedShelf is bool)
+        && (!request.resource.data.keys().hasAny(['showTrendingShelf']) || request.resource.data.showTrendingShelf is bool)
         && (!request.resource.data.keys().hasAny(['secureReaderEnabled']) || request.resource.data.secureReaderEnabled is bool)
         && (!request.resource.data.keys().hasAny(['notificationDeliveryMode']) || (request.resource.data.notificationDeliveryMode is string && request.resource.data.notificationDeliveryMode.size() <= 32))
         && (!request.resource.data.keys().hasAny(['autoCleanupReadDownloads']) || request.resource.data.autoCleanupReadDownloads is bool)

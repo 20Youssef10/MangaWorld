@@ -246,7 +246,7 @@ private fun RecentSearchChip(label: String, onClick: () -> Unit, onRemove: () ->
     Box(
         Modifier
             .glassSurface(
-                cornerRadius = 100.dp,
+                cornerRadius = MangaCorner.pill,
                 shape = RoundedCornerShape(MangaCorner.pill),
                 glowColors = listOf(MangaColors.OutlineVariant, MangaColors.OutlineVariant),
                 baseAlpha = 0.55f,
@@ -351,7 +351,7 @@ private fun SearchResultItem(
     Row(
         Modifier.fillMaxWidth()
             .glassSurface(
-                cornerRadius = 12.dp,
+                cornerRadius = MangaCorner.xl,
                 shape = RoundedCornerShape(MangaCorner.xl),
                 glowColors = MangaColors.GradientPurpleCyan,
                 baseAlpha = 0.6f,

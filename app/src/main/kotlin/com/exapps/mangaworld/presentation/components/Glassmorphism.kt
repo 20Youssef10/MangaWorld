@@ -11,14 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -31,6 +23,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.exapps.mangaworld.presentation.theme.LocalComponentTokens
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.mangaColors
 
@@ -129,56 +122,23 @@ fun Modifier.glowHalo(
 }
 
 /**
- * Breathing glow for hero surfaces (featured card, read-now button). The pulse is
- * slow and subtle so it reads as ambient light rather than animation noise.
- */
-fun Modifier.pulsingGlow(
-    cornerRadius: Dp,
-    glowColors: List<Color>
-): Modifier = composed {
-    require(glowColors.isNotEmpty()) { "pulsingGlow requires at least one glow color" }
-    val transition = rememberInfiniteTransition(label = "glass_pulse")
-    val phase by transition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glass_pulse_phase"
-    )
-    this.drawBehind {
-        val radius = cornerRadius.toPx()
-        drawRoundRect(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    glowColors.first().copy(alpha = 0.20f * phase),
-                    glowColors.last().copy(alpha = 0.08f * phase),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.75f, size.height * 0.15f),
-                radius = maxOf(size.width, size.height) * 1.2f
-            ),
-            cornerRadius = CornerRadius(radius, radius)
-        )
-    }
-}
-
-/**
  * A lightweight glass surface for dense media screens.
  * Retained for existing call sites; new code should prefer [Modifier.glassSurface].
  */
 @Composable
 fun NeonGlassPanel(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
-    cornerRadius: Dp = 20.dp,
+    shape: Shape? = null,
+    cornerRadius: Dp? = null,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
     glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val tokens = LocalComponentTokens.current
+    val effectiveShape = shape ?: tokens.panelShape
+    val effectiveCorner = cornerRadius ?: tokens.panelCornerRadius
     Box(
-        modifier = modifier.glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.80f, glowIntensity = glowIntensity)
+        modifier = modifier.glassSurface(effectiveCorner, effectiveShape, glowColors, baseAlpha = 0.80f, glowIntensity = glowIntensity)
     ) {
         Box(
             modifier = Modifier
@@ -200,21 +160,24 @@ fun NeonGlassPanel(
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(14.dp),
-    cornerRadius: Dp = 14.dp,
+    shape: Shape? = null,
+    cornerRadius: Dp? = null,
     glowColors: List<Color> = MangaColors.GradientPurpleCyan,
     onClick: (() -> Unit)? = null,
     glowIntensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val tokens = LocalComponentTokens.current
+    val effectiveShape = shape ?: tokens.cardShape
+    val effectiveCorner = cornerRadius ?: tokens.cardCornerRadius
     val clickableModifier = if (onClick != null) {
-        Modifier.clip(shape).clickable(onClick = onClick)
+        Modifier.clip(effectiveShape).clickable(onClick = onClick)
     } else {
         Modifier
     }
     Box(
         modifier = modifier
-            .glassSurface(cornerRadius, shape, glowColors, baseAlpha = 0.78f, glowIntensity = glowIntensity)
+            .glassSurface(effectiveCorner, effectiveShape, glowColors, baseAlpha = 0.78f, glowIntensity = glowIntensity)
             .then(clickableModifier)
     ) {
         Box(
@@ -245,13 +208,14 @@ fun GlassBottomSheet(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     val colors = mangaColors()
+    val sheetTopShape = LocalComponentTokens.current.sheetTopShape
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
         sheetState = sheetState,
         containerColor = colors.Surface.copy(alpha = 0.96f),
         contentColor = colors.OnSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = sheetTopShape,
         dragHandle = {
             Box(
                 modifier = Modifier

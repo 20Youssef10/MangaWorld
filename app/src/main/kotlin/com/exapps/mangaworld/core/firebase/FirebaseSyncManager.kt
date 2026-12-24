@@ -205,6 +205,22 @@ class FirebaseSyncManager @Inject constructor(
                 "enabledSources" to storedEnabledSources.toList(),
                 "theme" to settings.theme.name,
                 "useDynamicColors" to settings.useDynamicColors,
+                // Theme customisation + Home shelf visibility roam with the
+                // user doc (mirrored in firestore.rules validUserSyncDoc —
+                // the hasOnly allowlist must land with this map or the
+                // WHOLE doc write is denied). customAccentArgb is pushed
+                // even when null: this doc writes via SetOptions.merge()
+                // (commitChunked), so omitting the key would strand a
+                // previously-roamed accent on every other device after a
+                // clear — the explicit null is the clear. Same Map<String,
+                // Any?> null precedent as favoriteToMap's readingStatus.
+                "themePresetId" to settings.themePresetId,
+                "customAccentArgb" to settings.customAccentArgb,
+                "themeShape" to settings.themeShape.name,
+                "themeDensity" to settings.themeDensity.name,
+                "showFeaturedShelf" to settings.showFeaturedShelf,
+                "showSuggestedShelf" to settings.showSuggestedShelf,
+                "showTrendingShelf" to settings.showTrendingShelf,
                 // biometricLockEnabled is device-local (never pushed/pulled, L-review)
                 "secureReaderEnabled" to settings.secureReaderEnabled,
                 "notificationDeliveryMode" to settings.notificationDeliveryMode.name,
@@ -783,8 +799,9 @@ class FirebaseSyncManager @Inject constructor(
     }
 
     /**
-     * FS-6: user-doc settings applier shared by pull + merge (previously the
-     * merge path applied only the theme).
+     * FS-6: user-doc settings applier shared by pull + merge + overwrite
+     * restore (previously the merge path applied only the theme). Remote
+     * values are last-writer-wins under the updatedAt guard below.
      */
     private suspend fun applyUserDocSettings(profile: DocumentSnapshot) {
         // U-10 timestamp guard: a stale device push must not revert newer
@@ -815,6 +832,41 @@ class FirebaseSyncManager @Inject constructor(
             settingsRepository.setEnabledSources(FirebaseSyncMerge.enabledSourcesToStore(sourceIds, known))
         }
         profile.getBoolean("useDynamicColors")?.let { settingsRepository.setDynamicColors(it) }
+        // Theme customisation + Home shelf visibility roam with the user
+        // doc: remote values overwrite local ones (last-writer-wins under
+        // the updatedAt guard above, same as the theme mode). Absent keys
+        // (a pre-roaming cloud doc) preserve the local value — the `?.let`
+        // idiom every neighbour uses, so a first pull from an old doc
+        // never clobbers local customisation with defaults; present-but-
+        // blank/invalid values resolve to their defaults instead.
+        // customAccentArgb is presence-tested with contains(): getLong()
+        // conflates "absent" with an explicit null, and a pushed null is
+        // a real "accent cleared" that must reach this device.
+        profile.getString("themePresetId")?.let { presetId ->
+            settingsRepository.setThemePreset(
+                presetId.take(64).takeIf { it.isNotBlank() } ?: "dark_core"
+            )
+        }
+        if (profile.contains("customAccentArgb")) {
+            settingsRepository.setCustomAccent(profile.getLong("customAccentArgb"))
+        }
+        profile.getString("themeShape")?.let { name ->
+            settingsRepository.setThemeShape(
+                com.exapps.mangaworld.domain.model.ThemeShapePreference.entries
+                    .firstOrNull { it.name == name }
+                    ?: com.exapps.mangaworld.domain.model.ThemeShapePreference.DEFAULT
+            )
+        }
+        profile.getString("themeDensity")?.let { name ->
+            settingsRepository.setThemeDensity(
+                com.exapps.mangaworld.domain.model.ThemeDensityPreference.entries
+                    .firstOrNull { it.name == name }
+                    ?: com.exapps.mangaworld.domain.model.ThemeDensityPreference.STANDARD
+            )
+        }
+        profile.getBoolean("showFeaturedShelf")?.let { settingsRepository.setShowFeaturedShelf(it) }
+        profile.getBoolean("showSuggestedShelf")?.let { settingsRepository.setShowSuggestedShelf(it) }
+        profile.getBoolean("showTrendingShelf")?.let { settingsRepository.setShowTrendingShelf(it) }
         // Security-sensitive: biometric lock is DEVICE-LOCAL and never pulled
         // from cloud — a hijacked session must not be able to disable it (L-review).
         // profile.getBoolean("biometricLockEnabled") intentionally not applied.
@@ -1288,6 +1340,20 @@ internal fun computeLocalPushFingerprint(
     }
     settings.theme.name.mix()
     settings.useDynamicColors.mix()
+    // Roaming theme customisation + shelf toggles: every pushed scalar must
+    // dirty the fingerprint or a preset-only change would be skipped as an
+    // "identical snapshot" and never roam. customAccentArgb mixes a
+    // presence flag plus the value (or a -1 sentinel no packed ARGB long
+    // can take — accents are positive 0xFFxxxxxx), so null ↔ value and
+    // value ↔ value changes all differ.
+    settings.themePresetId.mix()
+    (settings.customAccentArgb != null).mix()
+    (settings.customAccentArgb ?: -1L).mix()
+    settings.themeShape.name.mix()
+    settings.themeDensity.name.mix()
+    settings.showFeaturedShelf.mix()
+    settings.showSuggestedShelf.mix()
+    settings.showTrendingShelf.mix()
     settings.secureReaderEnabled.mix()
     settings.notificationDeliveryMode.name.mix()
     settings.autoCleanupReadDownloads.mix()

@@ -397,6 +397,9 @@ fun UserProfileScreen(
 
 @Composable
 private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri: Uri?, onAvatarClick: () -> Unit, onBannerClick: () -> Unit) {
+    // Captured for the drawBehind{} below: draw lambdas are not composable.
+    val heroCyan = MangaColors.Cyan
+    val heroPrimaryLight = MangaColors.PrimaryLight
     Box(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
@@ -435,14 +438,14 @@ private fun ProfileHeader(profile: CommunityProfile?, avatarUri: Uri?, bannerUri
                         .drawBehind {
                             drawRect(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(MangaColors.Cyan.copy(alpha = 0.2f), Color.Transparent),
+                                    colors = listOf(heroCyan.copy(alpha = 0.2f), Color.Transparent),
                                     center = Offset(size.width * 0.2f, size.height * 0.25f),
                                     radius = size.width * 0.7f
                                 )
                             )
                             drawRect(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(MangaColors.PrimaryLight.copy(alpha = 0.16f), Color.Transparent),
+                                    colors = listOf(heroPrimaryLight.copy(alpha = 0.16f), Color.Transparent),
                                     center = Offset(size.width * 0.85f, size.height * 1.0f),
                                     radius = size.width * 0.65f
                                 )
@@ -829,8 +832,14 @@ private fun CustomListsSection(lists: List<CustomUserList>, onOpenLists: () -> U
 
 @Composable
 private fun ListCardItem(list: CustomUserList, onClick: () -> Unit) {
-    val cardColor = remember(list.id) {
-        val colors = listOf(MangaColors.PrimaryDim, MangaColors.CyanDim, MangaColors.Pink.copy(alpha = 0.5f), MangaColors.Orange.copy(alpha = 0.5f), MangaColors.Green.copy(alpha = 0.4f))
+    // Captured before remember{} (not a composable context).
+    val lcPrimaryDim = MangaColors.PrimaryDim
+    val lcCyanDim = MangaColors.CyanDim
+    val lcPink = MangaColors.Pink
+    val lcOrange = MangaColors.Orange
+    val lcGreen = MangaColors.Green
+    val cardColor = remember(list.id, lcPrimaryDim, lcCyanDim, lcPink, lcOrange, lcGreen) {
+        val colors = listOf(lcPrimaryDim, lcCyanDim, lcPink.copy(alpha = 0.5f), lcOrange.copy(alpha = 0.5f), lcGreen.copy(alpha = 0.4f))
         colors[list.hashCode().and(0x7FFFFFFF) % colors.size]
     }
     Box(

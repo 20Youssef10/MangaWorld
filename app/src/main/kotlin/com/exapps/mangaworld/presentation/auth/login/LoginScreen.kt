@@ -236,11 +236,13 @@ fun LoginScreen(
 
 @Composable
 private fun BackgroundDecor(modifier: Modifier = Modifier) {
+    // Captured before Canvas{}: the draw lambda is not a composable context.
+    val decorPrimary = MangaColors.Primary
     Canvas(modifier = modifier) {
         repeat(6) { i ->
             val radius = size.minDimension * (0.10f + i * 0.022f)
             drawCircle(
-                color = MangaColors.Primary.copy(alpha = 0.10f - i * 0.012f),
+                color = decorPrimary.copy(alpha = 0.10f - i * 0.012f),
                 radius = radius,
                 center = Offset(
                     x = radius * 0.5f + i * 24f,

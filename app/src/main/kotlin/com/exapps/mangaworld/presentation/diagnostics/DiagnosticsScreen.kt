@@ -417,10 +417,17 @@ private fun SourcesSectionHeader() {
 
 @Composable
 private fun SourceHealthCard(status: SourceDiagnosticStatus) {
-    val brandColors = remember {
-        listOf(MangaColors.PrimaryLight, MangaColors.Cyan, MangaColors.Pink, MangaColors.Orange, MangaColors.Green)
+    // Captured before remember{}: accents are composable getters now, and
+    // the remember calculation is not a composable context.
+    val diagPrimaryLight = MangaColors.PrimaryLight
+    val diagCyan = MangaColors.Cyan
+    val diagPink = MangaColors.Pink
+    val diagOrange = MangaColors.Orange
+    val diagGreen = MangaColors.Green
+    val brandColors = remember(diagPrimaryLight, diagCyan, diagPink, diagOrange, diagGreen) {
+        listOf(diagPrimaryLight, diagCyan, diagPink, diagOrange, diagGreen)
     }
-    val brandColor = remember(status.source.id) {
+    val brandColor = remember(status.source.id, brandColors) {
         brandColors[status.source.id.hashCode().and(0x7FFFFFFF) % brandColors.size]
     }
 
