@@ -92,8 +92,19 @@ class MangaWorldApp : Application(), Configuration.Provider, SingletonImageLoade
         // NOT the U-23 host gate — it never rejects traffic, so display
         // images that already load through this client keep loading.
         val imageClient = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            // IMG-01: whole-call deadline + write timeout mirror the shared
+            // scraper client (Modules.kt), so a hung image stream cannot pin
+            // a Coil worker thread forever.
+            .callTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            // IMG-01: NETWORK guard mirroring the scraper gate's https /
+            // userinfo / port / cross-host Cookie-strip discipline — but
+            // WITHOUT the registry allow-list (U-23: Coil display traffic
+            // must never be host-gated; that gating is what blanked every
+            // image in v9.6.0). Network placement re-runs it per redirect hop.
+            .addNetworkInterceptor(com.exapps.mangaworld.core.source.plugins.ImageFetchGateInterceptor())
             .apply {
                 if (::stellarDecryptInterceptor.isInitialized) {
                     addInterceptor(stellarDecryptInterceptor)

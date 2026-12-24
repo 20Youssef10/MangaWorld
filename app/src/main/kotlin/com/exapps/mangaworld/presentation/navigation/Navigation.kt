@@ -39,6 +39,7 @@ import com.exapps.mangaworld.presentation.profile.PublicProfileScreen
 import com.exapps.mangaworld.presentation.profile.UserProfileScreen
 import com.exapps.mangaworld.presentation.profile.UserListsScreen
 import com.exapps.mangaworld.presentation.reader.ReaderScreen
+import com.exapps.mangaworld.presentation.reader.slugOf
 import com.exapps.mangaworld.presentation.theme.Anim
 import com.exapps.mangaworld.presentation.search.SearchScreen
 import com.exapps.mangaworld.presentation.settings.SettingsScreen
@@ -151,6 +152,19 @@ val bottomNavItems: List<Triple<Screen, Int, ImageVector>> = listOf(
     Triple(Screen.Library,      R.string.library_section_title,      Icons.Filled.BookmarkBorder),
     Triple(Screen.More,         R.string.more_title,       Icons.Filled.MoreHoriz),
 )
+
+/**
+ * UI-15/VM-04: a malformed percent escape in the exported reader deep link
+ * (`%ZZ`, trailing `%`) throws IllegalArgumentException from URLDecoder
+ * during composition — before any host trust check can run. Return null
+ * instead so callers can bail out safely. Non-suspend: plain try/catch.
+ */
+private fun decodeChapterUrlOrNull(raw: String?): String? =
+    try {
+        java.net.URLDecoder.decode(raw ?: "", "UTF-8")
+    } catch (_: IllegalArgumentException) {
+        null
+    }
 
 @Composable
 fun MangaNavGraph(
@@ -565,33 +579,47 @@ fun MangaNavGraph(
         ) { back ->
             val sourceId   = back.arguments?.getString("sourceId") ?: return@composable
             val mangaId    = back.arguments?.getString("mangaId") ?: return@composable
-            val chapterUrl = java.net.URLDecoder.decode(
-                back.arguments?.getString("chapterUrl") ?: "", "UTF-8"
-            )
             val registry = rememberSourceRegistry()
             val isImported = mangaId.startsWith("imported_") || BuiltinSourceIds.isLocal(sourceId)
             if (!isImported && !registry.isKnown(sourceId)) return@composable
             val source = SourceId(sourceId)
-            val slug = if (isImported) mangaId else mangaId.substringAfter("${sourceId}_").ifBlank { mangaId }
+            // UI-20: known-prefix slug strip via the tested helper (the
+            // imported branch keeps the full id — slugOf would strip an
+            // "imported_"/"local_" prefix the local detail screen needs).
+            val slug = if (isImported) mangaId else slugOf(mangaId, sourceId)
+            // Single exit path shared by onBack and the decode-failure bail
+            // below: pop back to the existing Detail entry so its
+            // scroll/state survives; only readers with no Detail in the stack
+            // fall back to navigating there (imported manga has no online
+            // Detail — UI-03 residual).
+            val exitReader: () -> Unit = {
+                if (!navController.popBackStack()) {
+                    navController.navigate(
+                        if (isImported) Screen.LocalMangaDetail.createRoute(mangaId)
+                        else Screen.Detail.createRoute(sourceId, slug)
+                    ) {
+                        popUpTo(Screen.Home.route)
+                    }
+                }
+            }
+            // UI-15/VM-04 + L-5: malformed percent-encoding must not crash
+            // composition, and must not strand the user on a blank dead-end —
+            // exit via the shared path instead of returning empty.
+            val chapterUrl = decodeChapterUrlOrNull(back.arguments?.getString("chapterUrl"))
+            if (chapterUrl == null) {
+                LaunchedEffect(sourceId, mangaId) { exitReader() }
+                return@composable
+            }
             ReaderScreen(
                 source = source, mangaId = mangaId,
                 chapterUrl = chapterUrl,
                 communityEnabled = !isImported,
                 isSignedIn = isSignedIn,
-                onBack = {
-                    // Pop back to the existing Detail entry so its scroll/state
-                    // survives; only deep-linked readers (no Detail in the
-                    // stack) fall back to navigating there.
-                    if (!navController.popBackStack()) {
-                        navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
-                            popUpTo(Screen.Home.route)
-                        }
-                    }
-                },
+                onBack = exitReader,
                 onOpenCommunity = if (isImported) {
                     { /* imported manga has no community */ }
                 } else {
-                    { navController.navigate(Screen.Community.createRoute(sourceId, mangaId, mangaId.substringAfter("${sourceId}_"), chapterUrl)) }
+                    { navController.navigate(Screen.Community.createRoute(sourceId, mangaId, slugOf(mangaId, sourceId), chapterUrl)) }
                 }
             )
         }
@@ -610,14 +638,29 @@ fun MangaNavGraph(
         ) { back ->
             val sourceId = back.arguments?.getString("sourceId") ?: return@composable
             val mangaId = back.arguments?.getString("mangaId") ?: return@composable
-            val chapterUrl = java.net.URLDecoder.decode(
-                back.arguments?.getString("chapterUrl") ?: "", "UTF-8"
-            )
             val registry = rememberSourceRegistry()
             val isImported = mangaId.startsWith("imported_") || BuiltinSourceIds.isLocal(sourceId)
             if (!isImported && !registry.isKnown(sourceId)) return@composable
             val source = SourceId(sourceId)
-            val slug = if (isImported) mangaId else mangaId.substringAfter("${sourceId}_").ifBlank { mangaId }
+            // UI-20: known-prefix slug strip via the tested helper (imported
+            // branch keeps the full id — see the Reader route above).
+            val slug = if (isImported) mangaId else slugOf(mangaId, sourceId)
+
+            // UI-15/VM-04: malformed percent-encoding must not crash
+            // composition — bail out to the detail screen instead.
+            val chapterUrl = decodeChapterUrlOrNull(back.arguments?.getString("chapterUrl"))
+            if (chapterUrl == null) {
+                LaunchedEffect(sourceId, slug, mangaId) {
+                    navController.navigate(
+                        if (isImported) Screen.LocalMangaDetail.createRoute(mangaId)
+                        else Screen.Detail.createRoute(sourceId, slug)
+                    ) {
+                        popUpTo(Screen.Home.route)
+                        launchSingleTop = true
+                    }
+                }
+                return@composable
+            }
 
             // Deep links are exported — an attacker-supplied chapterUrl must not
             // make the app fetch arbitrary hosts through the scraper pipeline.
@@ -628,12 +671,19 @@ fun MangaNavGraph(
             // (declared hosts + base host), not the base host alone — a
             // declared API/CDN subdomain chapter URL is legitimate.
             val trustedHosts = descriptor?.effectiveHosts
-            if (!isImported && (trustedHosts == null || !isTrustedChapterHost(chapterUrl, trustedHosts))) {
-                navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
-                    popUpTo(Screen.Home.route)
+            val isUntrusted = !isImported &&
+                (trustedHosts == null || !isTrustedChapterHost(chapterUrl, trustedHosts))
+            // UI-04: redirect from an effect (never during composition) and
+            // render nothing while untrusted.
+            LaunchedEffect(sourceId, slug, chapterUrl, trustedHosts) {
+                if (isUntrusted) {
+                    navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
+                        popUpTo(Screen.Home.route)
+                        launchSingleTop = true
+                    }
                 }
-                return@composable
             }
+            if (isUntrusted) return@composable
 
             ReaderScreen(
                 source = source,
@@ -643,7 +693,11 @@ fun MangaNavGraph(
                 isSignedIn = isSignedIn,
                 onBack = {
                     if (!navController.popBackStack()) {
-                        navController.navigate(Screen.Detail.createRoute(sourceId, slug)) {
+                        // UI-03 residual: imported manga has no online Detail.
+                        navController.navigate(
+                            if (isImported) Screen.LocalMangaDetail.createRoute(mangaId)
+                            else Screen.Detail.createRoute(sourceId, slug)
+                        ) {
                             popUpTo(Screen.Home.route)
                         }
                     }
@@ -651,7 +705,7 @@ fun MangaNavGraph(
                 onOpenCommunity = if (isImported) {
                     { /* imported manga has no community */ }
                 } else {
-                    { navController.navigate(Screen.Community.createRoute(sourceId, mangaId, mangaId.substringAfter("${sourceId}_"), chapterUrl)) }
+                    { navController.navigate(Screen.Community.createRoute(sourceId, mangaId, slugOf(mangaId, sourceId), chapterUrl)) }
                 }
             )
         }

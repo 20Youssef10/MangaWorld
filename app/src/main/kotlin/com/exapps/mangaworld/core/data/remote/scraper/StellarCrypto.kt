@@ -26,11 +26,14 @@ object StellarCrypto {
         require(key.size == KEY_BYTES) { "Stellar key must be $KEY_BYTES bytes (AES-128)" }
         require(bin.size > IV_BYTES + GCM_TAG_BITS / 8) { "truncated Stellar payload" }
         val iv = bin.copyOfRange(0, IV_BYTES)
-        val ct = bin.copyOfRange(IV_BYTES, bin.size)
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
-            cipher.doFinal(ct)
+            // IMG-05: offset overload decrypts in place over bin — no separate
+            // ciphertext copy (the old copyOfRange peaked at ~3x payload:
+            // bin + ct + plaintext). bin stays intact for the interceptor's
+            // fail-open branch.
+            cipher.doFinal(bin, IV_BYTES, bin.size - IV_BYTES)
         } catch (e: GeneralSecurityException) {
             throw IOException("stellar decrypt failed", e)
         }

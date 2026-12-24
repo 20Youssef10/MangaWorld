@@ -405,17 +405,21 @@ internal object DownloadStorage {
         val metadataFile = File(mangaDir, METADATA_FILE_NAME)
         val json = readMetadataJson(mangaDir) ?: return false
         json.put(OWNER_UID_KEY, ownerUid)
+        val tmp = File(metadataFile.parentFile, "$METADATA_FILE_NAME.tmp")
         return runCatching {
-            val tmp = File(metadataFile.parentFile, "$METADATA_FILE_NAME.tmp")
             tmp.writeText(json.toString(2))
             if (tmp.renameTo(metadataFile)) {
                 true
             } else {
-                metadataFile.writeText(json.toString(2))
+                // IMG-09: fail closed. The old direct writeText fallback could
+                // truncate the only copy of the sidecar on a crash mid-write;
+                // an unstamped sidecar reads as unknown, which the documented
+                // contract already handles ("writing nothing").
                 tmp.delete()
-                true
+                false
             }
         }.getOrElse {
+            runCatching { tmp.delete() }
             runCatching {
                 android.util.Log.w("DownloadStorage", "ownerUid stamp failed (name hash ${mangaDir.name.hashCode()})")
             }
@@ -585,13 +589,12 @@ internal object DownloadStorage {
             storeFile.parentFile?.mkdirs()
             val tmp = File(storeFile.parentFile, storeFile.name + ".tmp")
             tmp.writeText(text)
-            written = if (tmp.renameTo(storeFile)) {
-                true
-            } else {
-                storeFile.writeText(text)
-                tmp.delete()
-                true
-            }
+            // IMG-09: fail closed — no direct writeText fallback. A crash
+            // mid-fallback would truncate the only copy of the pending-delete
+            // store; a failed write keeps the previous store intact and is
+            // logged count-only below (metadata-inference lane remains cover).
+            written = tmp.renameTo(storeFile)
+            if (!written) runCatching { tmp.delete() }
         }
         if (!written) logPendingStoreFailure("write", entries.size, null)
     }
@@ -616,11 +619,20 @@ internal object DownloadStorage {
 }
 
 /**
+ * IMG-09: ISO-BMFF major brands that are actually images (HEIF/AVIF).
+ * A generic `ftyp` check also accepted MP4/MOV video containers.
+ */
+private val HEIF_AVIF_MAJOR_BRANDS = setOf(
+    "heic", "heix", "mif1", "msf1", "heim", "heis", "avif", "avis"
+)
+
+/**
  * Sniffs JPEG/PNG/GIF/BMP/WEBP/HEIF magic bytes. An HTML error page saved
  * as .jpg must never count as a downloaded page or a permanent cover.
  */
 internal fun File.hasImageMagic(): Boolean = runCatching {
-    if (!isFile || length() < 16L) return false
+    // IMG-09: floor aligned with the 12-byte header read below (was 16).
+    if (!isFile || length() < 12L) return false
     inputStream().use { inp ->
         val header = ByteArray(12)
         var read = 0
@@ -637,7 +649,9 @@ internal fun File.hasImageMagic(): Boolean = runCatching {
         (b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte()) ||
             (b[0] == 0x89.toByte() && asciiAt(1, "PNG")) ||
             asciiAt(0, "GIF8") || asciiAt(0, "BM") ||
-            // WEBP RIFF....WEBP | HEIF ftyp
-            (asciiAt(0, "RIFF") && asciiAt(8, "WEBP")) || asciiAt(4, "ftyp")
+            // WEBP RIFF....WEBP | HEIF/AVIF ftyp with an image major brand
+            // at offset 8 (IMG-09: bare ftyp also matches MP4/MOV).
+            (asciiAt(0, "RIFF") && asciiAt(8, "WEBP")) ||
+                (asciiAt(4, "ftyp") && HEIF_AVIF_MAJOR_BRANDS.any { asciiAt(8, it) })
     }
 }.getOrDefault(false)

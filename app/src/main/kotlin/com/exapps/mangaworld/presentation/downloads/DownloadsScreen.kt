@@ -384,14 +384,15 @@ private fun ChapterDownloadCard(
                     "running" -> "${(progress * 100).toInt()}%"
                     "paused" -> stringResource(R.string.stopped)
                     "completed" -> "✓"
-                    // NET-11: storage-full token renders distinctly; retry
-                    // stays available (manual downloads warn, never block).
-                    "failed" -> if (task.errorMessage ==
-                        com.exapps.mangaworld.core.data.download.ChapterDownloadWorker.ERROR_INSUFFICIENT_STORAGE
-                    ) {
-                        stringResource(R.string.download_insufficient_storage)
-                    } else {
-                        stringResource(R.string.str_331)
+                    // NET-11 + IMG-06: storage-full and host-not-allowed tokens
+                    // render distinctly; retry stays available (manual
+                    // downloads warn, never block).
+                    "failed" -> when (task.errorMessage) {
+                        com.exapps.mangaworld.core.data.download.ChapterDownloadWorker.ERROR_INSUFFICIENT_STORAGE ->
+                            stringResource(R.string.download_insufficient_storage)
+                        com.exapps.mangaworld.core.data.download.ChapterDownloadWorker.ERROR_HOST_NOT_ALLOWED ->
+                            stringResource(R.string.download_host_not_allowed)
+                        else -> stringResource(R.string.str_331)
                     }
                     "cancelled" -> stringResource(R.string.cancelled)
                     // Never leak internal status enums to the UI.

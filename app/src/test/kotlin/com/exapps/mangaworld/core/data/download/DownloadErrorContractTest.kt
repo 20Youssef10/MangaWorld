@@ -9,7 +9,8 @@ import org.junit.Test
  * Download error-code + notification-ID contract (#1).
  *
  * Room persists stable, language-neutral tokens (`cancelled`,
- * `download_error`, `retry_unavailable`); localized text is rendered only.
+ * `download_error`, `retry_unavailable`, `insufficient_storage`,
+ * `host_not_allowed`); localized text is rendered only.
  * A refactor that persists a localized string or lets notification bands
  * overlap must fail here — these are the highest-LOC untested paths
  * (queue manager, chapter worker, reader render).
@@ -21,9 +22,11 @@ class DownloadErrorContractTest {
         val tokens = setOf(
             ChapterDownloadWorker.ERROR_CANCELLED,
             ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED,
-            ChapterDownloadWorker.ERROR_RETRY_UNAVAILABLE
+            ChapterDownloadWorker.ERROR_RETRY_UNAVAILABLE,
+            ChapterDownloadWorker.ERROR_INSUFFICIENT_STORAGE,
+            ChapterDownloadWorker.ERROR_HOST_NOT_ALLOWED
         )
-        assertEquals(3, tokens.size)
+        assertEquals(5, tokens.size)
         for (token in tokens) {
             // Persisted to Room: ASCII, no spaces, never localized Arabic.
             assertTrue(token, token.all { it.isAsciiLetterOrDigit() || it == '_' })
@@ -37,6 +40,22 @@ class DownloadErrorContractTest {
         assertTrue(lifecycle.none { it == ChapterDownloadWorker.ERROR_CANCELLED })
         assertTrue(lifecycle.none { it == ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED })
         assertTrue(lifecycle.none { it == ChapterDownloadWorker.ERROR_RETRY_UNAVAILABLE })
+        assertTrue(lifecycle.none { it == ChapterDownloadWorker.ERROR_INSUFFICIENT_STORAGE })
+        assertTrue(lifecycle.none { it == ChapterDownloadWorker.ERROR_HOST_NOT_ALLOWED })
+    }
+
+    @Test
+    fun `host not allowed token is the stable host_not_allowed value`() {
+        // IMG-06: the typed HostNotAllowedException maps to this exact
+        // stable token in Room; ReaderDownloadMessages and DownloadsScreen
+        // render it from R.string.download_host_not_allowed. A rename here
+        // must fail loudly, not silently fall back to download_error.
+        assertEquals("host_not_allowed", ChapterDownloadWorker.ERROR_HOST_NOT_ALLOWED)
+        assertTrue(
+            ChapterDownloadWorker.ERROR_HOST_NOT_ALLOWED.all {
+                it in 'a'..'z' || it == '_'
+            }
+        )
     }
 
     @Test

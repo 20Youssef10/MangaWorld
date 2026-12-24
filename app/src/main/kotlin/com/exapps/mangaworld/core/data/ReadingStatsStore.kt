@@ -83,8 +83,14 @@ class ReadingStatsStore @Inject constructor(
         parseDailyStats(pagesJson, timeJson)
     }
 
-    suspend fun addReadingTime(durationMs: Long) {
-        if (durationMs <= 0L) return
+    /**
+     * VM-10: returns true when the write landed, false when nothing was
+     * written (non-positive input, or the over-cap guard aborted). The
+     * fail-safe no-overwrite guard itself is unchanged — the Boolean only
+     * makes an aborted write observable to the caller.
+     */
+    suspend fun addReadingTime(durationMs: Long): Boolean {
+        if (durationMs <= 0L) return false
         val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         // Read previousDate AND update atomically inside dataStore.edit.
         // The daily-time blob is length-checked BEFORE any mutation: an
@@ -92,6 +98,7 @@ class ReadingStatsStore @Inject constructor(
         // included) with every stored value untouched, while short
         // malformed JSON keeps its existing heal-to-empty behaviour inside
         // updatedTimeJson.
+        var written = false
         dataStore.edit { prefs ->
             val previousDate = prefs[lastReadDateKey]
             val storedTimeJson = prefs[dailyTimeKey] ?: "{}"
@@ -109,12 +116,16 @@ class ReadingStatsStore @Inject constructor(
                 prefs[lastReadDateKey] = today
                 prefs[dailyTimeKey] = newTimeJson
                 updateStreakInPlace(prefs, today, previousDate)
+                written = true
             }
         }
+        return written
     }
 
-    suspend fun recordPageRead(pagesRead: Int) {
-        if (pagesRead <= 0) return
+    /** VM-10: see [addReadingTime] — true iff the page count was written. */
+    suspend fun recordPageRead(pagesRead: Int): Boolean {
+        if (pagesRead <= 0) return false
+        var written = false
         dataStore.edit { prefs ->
             val today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
             val storedPagesJson = prefs[dailyPagesKey] ?: "{}"
@@ -132,8 +143,10 @@ class ReadingStatsStore @Inject constructor(
                 }
             } else {
                 prefs[dailyPagesKey] = newPagesJson
+                written = true
             }
         }
+        return written
     }
 
     suspend fun incrementMangaRead() {
@@ -188,8 +201,13 @@ class ReadingStatsStore @Inject constructor(
         }
     }
 
-    /** Prune old daily stats to keep DataStore strings bounded. Called periodically. */
-    suspend fun pruneOldStats(keepDays: Int = 60) {
+    /**
+     * Prune old daily stats to keep DataStore strings bounded. Called
+     * periodically. VM-10: returns true iff the prune landed, false when
+     * the over-cap guard aborted it (see [addReadingTime]).
+     */
+    suspend fun pruneOldStats(keepDays: Int = 60): Boolean {
+        var written = false
         dataStore.edit { prefs ->
             val cutoff = java.time.LocalDate.now().minusDays(keepDays.toLong()).toString()
             val storedPagesJson = prefs[dailyPagesKey] ?: "{}"
@@ -211,8 +229,10 @@ class ReadingStatsStore @Inject constructor(
             } else {
                 prefs[dailyPagesKey] = pruned.first
                 prefs[dailyTimeKey] = pruned.second
+                written = true
             }
         }
+        return written
     }
 
     /**

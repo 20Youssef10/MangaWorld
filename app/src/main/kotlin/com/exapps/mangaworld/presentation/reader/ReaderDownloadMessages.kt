@@ -31,6 +31,7 @@ internal object ReaderDownloadMessages {
         // NET-11: storage-full renders distinctly; the retry affordance stays
         // available (manual downloads are warned, never blocked, by the UI).
         ChapterDownloadWorker.ERROR_INSUFFICIENT_STORAGE -> context.getString(R.string.download_insufficient_storage)
+        ChapterDownloadWorker.ERROR_HOST_NOT_ALLOWED -> context.getString(R.string.download_host_not_allowed)
         ChapterDownloadWorker.ERROR_DOWNLOAD_FAILED -> context.getString(R.string.download_error)
         else -> null
     }

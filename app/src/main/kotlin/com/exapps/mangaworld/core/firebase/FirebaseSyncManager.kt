@@ -361,6 +361,10 @@ class FirebaseSyncManager @Inject constructor(
 
     suspend fun pullRemoteSnapshot() = syncMutex.withLock {
         val uid = namedUid() ?: return@withLock
+        // ACC-01: same pending-gate freeze as push/merge — this lane marks
+        // tombstones (:389) and applies them, so it must not run against the
+        // frozen previous account's Room while gated.
+        if (FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), uid)) return@withLock
         firebaseTelemetry.traceDatabaseSync(operation = "pull") {
             val userRef = firestore.collection("users").document(uid)
             val profile = userRef.get().await()
@@ -468,6 +472,18 @@ class FirebaseSyncManager @Inject constructor(
     }
 
     suspend fun applyRemoteRestore(strategy: CloudRestoreStrategy) {
+        // ACC-01 (VM-02 security follow-up): a pending account-switch gate
+        // for another uid freezes EVERY restore lane at entry — before any
+        // tombstone marking, chunked deletes or strategy work. pushKeepLocal
+        // previously ran its sweep + explicit deletes even though its forced
+        // push was silently gated. Refusal mirrors REMOTE_OVERWRITE's
+        // error() path; the caller maps it via suspendRunCatching.
+        val restoreUid = namedUid()
+        if (restoreUid != null &&
+            FirebaseSyncMerge.gateBlocks(prefs.pendingGateUid.first(), restoreUid)
+        ) {
+            error("applyRemoteRestore refused: account-switch gate pending for another account")
+        }
         when (strategy) {
             CloudRestoreStrategy.KEEP_LOCAL -> pushKeepLocal()
             CloudRestoreStrategy.REMOTE_OVERWRITE -> pullRemoteOverwrite()

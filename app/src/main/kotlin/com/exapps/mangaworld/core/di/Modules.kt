@@ -161,7 +161,11 @@ object NetworkModule {
                 // hard outage for unregistered hosts.
                 if (allowed.isNotEmpty() &&
                     !com.exapps.mangaworld.core.source.plugins.HostPolicy.isHostAllowed(host, allowed)) {
-                    throw java.io.IOException("scraper fetch host not allowed: $host")
+                    // IMG-06: typed so the download engine/worker can map a
+                    // gate rejection to the stable host_not_allowed token
+                    // instead of the generic download_error. Still an
+                    // IOException, so all existing catch sites are unchanged.
+                    throw com.exapps.mangaworld.core.source.plugins.HostNotAllowedException("scraper fetch host not allowed: $host")
                 }
                 val first = request.tag(com.exapps.mangaworld.core.source.plugins.HostGateInterceptor.InitialHost::class.java)?.host ?: host
                 var gated = request.newBuilder()

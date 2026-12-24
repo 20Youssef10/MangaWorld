@@ -367,6 +367,52 @@ class DownloadStorageTest {
         }
     }
 
+    // IMG-09: ftyp is narrowed to HEIF/AVIF major brands at offset 8 — a
+    // bare ftyp check also accepted MP4/MOV video containers as images.
+    @Test
+    fun imageMagicAcceptsHeifAvifBrandsAndRejectsVideoFtyp() {
+        val root = temporaryDirectory()
+        try {
+            fun ftypFile(brand: String): File =
+                File(root, "sample-$brand.bin").apply {
+                    writeBytes(
+                        byteArrayOf(0, 0, 0, 24) +
+                            "ftyp".toByteArray(Charsets.US_ASCII) +
+                            brand.toByteArray(Charsets.US_ASCII) +
+                            byteArrayOf(0, 0, 0, 0)
+                    )
+                }
+
+            assertTrue(ftypFile("heic").hasImageMagic())
+            assertTrue(ftypFile("mif1").hasImageMagic())
+            assertTrue(ftypFile("avif").hasImageMagic())
+            assertTrue(!ftypFile("isom").hasImageMagic())
+            assertTrue(!ftypFile("avc1").hasImageMagic())
+            assertTrue(!ftypFile("mp41").hasImageMagic())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // IMG-09: the length floor aligns with the 12-byte header read, so a
+    // minimal 12-byte JPEG-magic file sniffs true while a 4-byte stub fails.
+    @Test
+    fun imageMagicLengthFloorMatchesTheHeaderRead() {
+        val root = temporaryDirectory()
+        try {
+            val twelve = File(root, "twelve.jpg").apply {
+                writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + ByteArray(10))
+            }
+            val four = File(root, "four.jpg").apply {
+                writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0, 0))
+            }
+            assertTrue(twelve.hasImageMagic())
+            assertTrue(!four.hasImageMagic())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun temporaryDirectory(): File = File(
         System.getProperty("java.io.tmpdir"),
         "mangaworld-download-test-${System.nanoTime()}"

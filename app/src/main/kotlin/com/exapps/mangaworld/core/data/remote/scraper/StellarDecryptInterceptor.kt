@@ -106,8 +106,11 @@ class StellarDecryptInterceptor @Inject constructor(
         /**
          * MW-NET-03 cap, aligned with the download engine's per-page cap
          * (`MAX_PAGE_BYTES`, 50 MB) so legitimate hi-res pages are never
-         * rejected; peak memory is then ~2x the cap transiently
-         * (ciphertext + plaintext).
+         * rejected. IMG-05: peak memory at the cap is ~2x transiently —
+         * the ciphertext (`bin`, retained for the fail-open branch) plus
+         * the plaintext. The decrypt uses the `Cipher.doFinal` offset
+         * overload, so no second ciphertext copy is allocated (the old
+         * copy peaked at ~3x).
          */
         const val MAX_BIN_BYTES = 50L * 1024L * 1024L
     }

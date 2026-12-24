@@ -107,6 +107,10 @@ data class ReaderUiState(
     /** Typed download-failure signal for the retry affordance — never derive UI from display text. */
     val lastDownloadFailed: Boolean = false,
     val chapterCommentError: String? = null,
+    /** UI-14: true while a chapter-comment post is in flight. The UI clears
+     *  its draft only on the posting true→false transition landing with
+     *  [chapterCommentError] still null. */
+    val chapterCommentPosting: Boolean = false,
     val lastTapNormalizedX: Float = 0.5f,
     val lastTapNormalizedY: Float = 0.5f
 )

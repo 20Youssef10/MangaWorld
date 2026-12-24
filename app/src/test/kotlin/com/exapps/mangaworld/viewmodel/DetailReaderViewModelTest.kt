@@ -24,6 +24,7 @@ import com.exapps.mangaworld.domain.repository.CommunityRepository
 import com.exapps.mangaworld.domain.repository.LibraryRepository
 import com.exapps.mangaworld.domain.repository.MangaRepository
 import com.exapps.mangaworld.domain.repository.SettingsRepository
+import androidx.lifecycle.SavedStateHandle
 import com.exapps.mangaworld.presentation.detail.MangaDetailViewModel
 import com.exapps.mangaworld.presentation.reader.ReaderViewModel
 import io.mockk.coEvery
@@ -59,36 +60,29 @@ import org.junit.Test
  *
  * Coverage gaps (deliberate — private or platform-bound surface):
  * - Reader privates: neighborChapter/ensureNextChapter chaining,
- *   toDownloadMessage/toDownloadCodeMessage (asserted only indirectly through
- *   [ReaderViewModel.state]), parseFallbackChapterNumber (indirect),
- *   prefetchNextChapterIfNeeded, scheduleAutoCleanupIfNeeded (WorkManager
- *   static — avoided by keeping autoCleanupReadDownloads=false),
- *   trackReadingTime/beginSession timing, saveCurrentPage (coil + MediaStore).
+ *   scheduleAutoCleanupIfNeeded (WorkManager static — avoided by keeping
+ *   autoCleanupReadDownloads=false), trackReadingTime/beginSession timing
+ *   (VM-03 onPauseSession/onResumeSession need a loadChapter-populated
+ *   checkpoint — device-covered only; DO NOT call loadChapter to reach
+ *   them), saveCurrentPage (coil + MediaStore).
  * - Detail privates: hasLocalData/loadFromLocalDisk local-disk path (real
  *   filesystem), loadOtherSourceMatches ranking beyond the empty-stub,
  *   source-comparison network fan-out, Cloudflare WebView round-trip.
  * - ReaderViewModel has no unmockable constructor deps (concrete collaborators
  *   are all mockk-relaxed, including final coil3.ImageLoader); tests avoid the
  *   static WorkManager entry point only.
- * - Reader pure-seam TODOs (U-33 test-net, 2026-11-09 — all reachable only
- *   behind loadChapter-populated state, so they stay device-covered until
- *   the VM extracts a pure helper; DO NOT call loadChapter to reach them):
- *   1. Prefetch dedup (prefetchedNextChapterUrl + inFlightPrefetches,
- *      prefetchNextChapterIfNeeded): extract a pure guard object
- *      (begin(url): Boolean / finish(url)) the VM delegates to, then unit
- *      test the transitions: first call claims, concurrent same-URL is
- *      deduped, finish releases, new chapter re-claims.
- *   2. parseFallbackChapterNumber: the U-25 canonical first leg IS covered
- *      (CanonicalChapterNumberTest via ScraperText.canonicalChapterNumber);
- *      the local regex-strip fallback leg is private and untested. Extract
- *      a top-level pure function and table-test it.
- *   3. Error protocol: toDownloadCodeMessage/toDownloadMessage map worker
- *      tokens (ChapterDownloadWorker.ERROR_*, proven token-only in
- *      DownloadErrorContractTest) to localized strings, reachable only via
- *      observeDownloadTask after a load. Extract a pure mapper
- *      (token → stringRes) and table-test it + the CLOUDFLARE_REQUIRED|
- *      domain|url emit/parse contract against ONE shared constant/parser
- *      (VM emits it, ReaderScreen parses it — today two literals).
+ * - Reader pure seams now extracted and JVM-covered (ReaderHelpersTest —
+ *   never reached via loadChapter): the prefetch dedup guard
+ *   (PrefetchGuard begin/finish/reset transitions) and
+ *   parseFallbackChapterNumber (companion-internal; canonical first leg is
+ *   also covered by CanonicalChapterNumberTest via
+ *   ScraperText.canonicalChapterNumber, the regex-strip fallback leg by
+ *   ReaderHelpersTest). The download-message mapping is the internal pure
+ *   object ReaderDownloadMessages (worker tokens stay token-only per
+ *   DownloadErrorContractTest); it is only reachable end-to-end via
+ *   observeDownloadTask after a load, so it stays device-covered here.
+ *   Cloudflare failures are the typed ReaderLoadError.Cloudflare — there
+ *   is no string error protocol to parse.
  *
  * Both VMs hop to Dispatchers.IO internally (withContext(IO) around mocked
  * DAO/queue calls), which the test scheduler cannot advance — [TestScope.awaitUntil]
@@ -148,7 +142,11 @@ class DetailReaderViewModelTest {
         every { communityRepo.observePageReactions(any(), any(), any()) } returns flowOf(emptyList())
         every { communityRepo.observeChapterComments(any(), any()) } returns flowOf(emptyList())
         coEvery { cacheDao.get(any()) } returns null
-        every { downloadQueueManager.getLocalChapterPages(any(), any()) } returns emptyList()
+        every { downloadQueueManager.getLocalChapterPages(any(), any(), any()) } returns emptyList()
+        // VM-10: writers now return Boolean — a relaxed mock would answer
+        // false (over-cap) by default; stub the landed-write outcome.
+        coEvery { readingStatsStore.addReadingTime(any()) } returns true
+        coEvery { readingStatsStore.recordPageRead(any()) } returns true
     }
 
     private fun createDetailViewModel() = MangaDetailViewModel(
@@ -188,6 +186,7 @@ class DetailReaderViewModelTest {
         analyticsManager = analyticsManager,
         positionSyncManager = positionSyncManager,
         imageLoader = imageLoader,
+        savedStateHandle = SavedStateHandle(),
         ioDispatcher = dispatcher,
         defaultDispatcher = dispatcher
     )
