@@ -2,25 +2,40 @@
 /**
  * FB-01 backfill (owner decision D1: BACKFILL FIRST, then fail-closed).
  *
- * Legacy accounts predate `publicProfiles`; under the old rules a missing
- * profile doc/flag read as PUBLIC. The rules now fail closed (missing doc
- * or missing flag = private), so every Auth account that lacks a
- * `publicProfiles/{uid}` doc first gets an explicit all-private flags doc:
+ * Legacy NAMED accounts predate `publicProfiles`; under the old rules a
+ * missing profile doc/flag read as PUBLIC. The rules now fail closed
+ * (missing doc or missing flag = private), so every named Auth account
+ * that lacks a `publicProfiles/{uid}` doc first gets an explicit
+ * all-private flags doc:
  *
  *   { isPublic: false, showLibraryPublic: false, showListsPublic: false }
+ *
+ * Anonymous guest sessions are deliberately NOT backfilled (owner
+ * decision 2026-12-24): most Auth users are anonymous, guests are not
+ * supposed to have profile docs at all (the app only creates them in
+ * signed-in flows), and the fail-closed rules already make a missing
+ * guest doc private. Anonymous accounts (empty `providerData` on the
+ * Auth UserRecord) are counted (`skippedAnonymous`) and never created
+ * for. NOTE: the Dec-2026 runs of the pre-correction script blind-created
+ * all-private docs for some guest uids too — harmless (every flag false,
+ * and fail-closed rules make them private regardless); they are left in
+ * place, since deleting them would burn daily read/write quota for no
+ * privacy gain.
  *
  * Safety properties:
  *   - Default is DRY-RUN. Writes happen only with --apply.
  *   - Blind-create strategy (2026-12-16 revision): the Firestore free-tier
  *     DAILY READ quota was exhausted, so existence reads (getAll) fail with
  *     RESOURCE_EXHAUSTED while writes still work. Instead of reading, each
- *     Auth uid gets a per-doc `create()` of the private flags: a doc that
- *     already exists fails ALREADY_EXISTS and is counted as covered —
- *     never overwritten, never clobbered. Coverage proof after --apply:
- *     written + alreadyExisting == authUsers (missingProfiles=0).
- *   - Only Auth accounts are enumerated (auth.listUsers, paginated); only
- *     false flags are ever written. Existing profiles — public or private
- *     — are untouched (create cannot overwrite).
+ *     named Auth uid gets a per-doc `create()` of the private flags: a doc
+ *     that already exists fails ALREADY_EXISTS and is counted as covered —
+ *     never overwritten, never clobbered. Coverage proof after --apply,
+ *     over NAMED users only: written + alreadyExisting == namedUsers
+ *     (missingProfiles=0).
+ *   - Only named Auth accounts are enumerated (auth.listUsers, paginated,
+ *     anonymous skipped); only false flags are ever written. Existing
+ *     profiles — public or private — are untouched (create cannot
+ *     overwrite).
  *   - Idempotent: a re-run counts every doc ALREADY_EXISTS and writes 0.
  *   - RESOURCE_EXHAUSTED on a create retries with backoff, then aborts
  *     with counts (safe to re-run; written docs stay written).
@@ -208,21 +223,35 @@ async function main() {
   const auth = getAuth();
   const db = getFirestore();
 
-  const authUids = [];
+  // Enumerate NAMED users only. Anonymous guest sessions have an empty
+  // providerData array on the Auth UserRecord (no linked providers —
+  // the dashboard's D-7 guest definition); they intentionally have no
+  // publicProfiles doc (see header) and are counted, never created for.
+  // A missing/non-array providerData (not a real listUsers shape) is
+  // treated as NAMED: a wasted create is harmless, skipping a real
+  // named user would silently corrupt the completeness metric.
+  const namedUids = [];
+  let skippedAnonymous = 0;
   let pageToken;
   do {
     const page = await auth.listUsers(PAGE_SIZE, pageToken);
     pageToken = page.pageToken;
-    page.users.forEach((u) => authUids.push(u.uid));
+    page.users.forEach((u) => {
+      if (Array.isArray(u.providerData) && u.providerData.length === 0) {
+        skippedAnonymous++;
+      } else {
+        namedUids.push(u.uid);
+      }
+    });
   } while (pageToken);
-  const authUsers = authUids.length;
+  const namedUsers = namedUids.length;
 
   if (!apply) {
     // Blind-create cannot prove missingness without reads (and the daily
     // read quota may be exhausted) — dry-run reports the attempt size only.
     console.log(JSON.stringify({
-      mode: "dry-run", authUsers, wouldAttemptCreates: authUsers,
-      note: "blind-create: existing docs count ALREADY_EXISTS, never overwritten",
+      mode: "dry-run", namedUsers, skippedAnonymous, wouldAttemptCreates: namedUsers,
+      note: "named users only (anonymous guests intentionally have no profile docs); blind-create: existing docs count ALREADY_EXISTS, never overwritten",
     }));
     return;
   }
@@ -262,23 +291,29 @@ async function main() {
       }
     }
   }
-  // --skip=N: resume offset for quota-throttled runs (uid enumeration order
-  // is stable; a prior run's counts prove the skipped prefix covered).
+  // --skip=N: resume offset for quota-throttled runs, indexing the NAMED
+  // enumeration (named-user order is stable; a prior run's counts prove
+  // the skipped prefix covered). WARNING: --skip values from the
+  // pre-correction Dec-2026 runs indexed the ALL-Auth enumeration and do
+  // NOT map onto this array — re-runs are idempotent (ALREADY_EXISTS), so
+  // resume from --skip=0 rather than reusing an old offset.
   // Pacing between chunks keeps under the per-minute write burst quota.
   const CHUNK = 10;
-  for (let i = skip; i < authUids.length; i += CHUNK) {
-    const refs = authUids.slice(i, i + CHUNK).map((uid) => db.doc(`publicProfiles/${uid}`));
+  for (let i = skip; i < namedUids.length; i += CHUNK) {
+    const refs = namedUids.slice(i, i + CHUNK).map((uid) => db.doc(`publicProfiles/${uid}`));
     await applyChunk(refs, 0);
-    console.log(JSON.stringify({ progress: Math.min(i + CHUNK, authUids.length), written, alreadyExisting, failed }));
+    console.log(JSON.stringify({ progress: Math.min(i + CHUNK, namedUids.length), written, alreadyExisting, failed }));
     await sleep(300);
   }
 
   console.log(JSON.stringify({
     mode: "apply",
-    authUsers,
+    namedUsers,
+    skippedAnonymous,
     skippedPrefix: skip,
-    // Coverage = written + alreadyExisting; missingProfiles is the
-    // uncovered remainder (deploy gate: must be 0 before rules deploy).
+    // Coverage over named users = written + alreadyExisting; missingProfiles
+    // is the uncovered remainder (namedUsers - skip - written -
+    // alreadyExisting == failed; deploy gate: must be 0 before rules deploy).
     missingProfiles: failed,
     written,
     alreadyExisting,
