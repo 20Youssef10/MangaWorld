@@ -2,9 +2,9 @@ package com.exapps.mangaworld.core.source.wasm
 
 import android.util.Log
 import com.exapps.mangaworld.core.di.IoDispatcher
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCookieJar
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.SettingsScriptCookieJar
+import com.exapps.mangaworld.core.source.guesthost.GuestCookieJar
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
+import com.exapps.mangaworld.core.source.guesthost.SettingsGuestCookieJar
 import com.exapps.mangaworld.core.source.sync.PluginSyncClient
 import dagger.Module
 import dagger.Provides
@@ -26,7 +26,7 @@ annotation class WasmDispatcher
  * Train A slice-1 Wasm bindings — the twin of `ScriptModule`, deliberately
  * separate: the two engines share contracts (quotas, fetcher discipline,
  * cookie store) but no execution state or dispatcher. Logging deliberately
- * shares `ScriptModule`'s single `ScriptLogger` binding: the logger is a
+ * shares `ScriptModule`'s single `GuestLogger` binding: the logger is a
  * stateless (level, tag, msg) router, and the `wasm:<id>` vs `script:<id>`
  * distinction is the tag supplied at call sites, not provider state — a
  * second binding for the same type would be a Dagger duplicate.
@@ -42,7 +42,7 @@ annotation class WasmDispatcher
  *   bad guest occupies at most its own pool thread.
  * - Production guest execution is [WamrGuestEngineFactory] (JNI/WAMR);
  *   Chicory is test-only since slice 7 (API 26 cannot initialise it).
- * - Logging routes via the shared `ScriptLogger` binding to logcat under
+ * - Logging routes via the shared `GuestLogger` binding to logcat under
  *   the session's `wasm:<id>` tag; tests inject a recorder instead.
  * - The production fetcher reuses the distribution OkHttp client
  *   (`@PluginSyncClient`, redirect-disabled) and the existing solver
@@ -65,18 +65,18 @@ object WasmModule {
 
     @Provides
     @Singleton
-    fun provideWasmCookieJar(jar: ScriptCookieJar): WasmCookieJar =
+    fun provideWasmCookieJar(jar: GuestCookieJar): WasmCookieJar =
         WasmCookieJar { url -> jar.cookiesFor(url) }
 
     // Bindings relocated from the deleted ScriptModule at the 10.0.0 Rhino
     // deletion: the wasm engine is now the only consumer of both ports.
     @Provides
     @Singleton
-    fun provideScriptCookieJar(impl: SettingsScriptCookieJar): ScriptCookieJar = impl
+    fun provideGuestCookieJar(impl: SettingsGuestCookieJar): GuestCookieJar = impl
 
     @Provides
     @Singleton
-    fun provideScriptLogger(): ScriptLogger = ScriptLogger { level, tag, msg ->
+    fun provideGuestLogger(): GuestLogger = GuestLogger { level, tag, msg ->
         when (level) {
             "warn" -> Log.w(tag, msg)
             "error" -> Log.e(tag, msg)

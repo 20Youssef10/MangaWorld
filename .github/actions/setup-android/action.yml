@@ -1,0 +1,68 @@
+name: Set up Android toolchain
+description: >-
+  JDK (setup-java), Android SDK path discovery, Gradle (setup-gradle) and
+  the gradlew chmod used by every Android job in build.yml. Checkout stays
+  explicit at the call site (ref/path inputs belong to the caller).
+  NOTE: this is a local (in-repo) composite action and therefore cannot be
+  SHA-pinned like the third-party actions it wraps; it is repo-controlled.
+  The wrapped actions below keep their exact SHA pins from build.yml.
+
+inputs:
+  java-version:
+    description: 'JDK version (callers pass the workflow JAVA_VERSION env value)'
+    required: true
+  distribution:
+    description: 'JDK distribution'
+    required: false
+    default: 'temurin'
+  gradle-version:
+    description: 'Gradle version understood by gradle/actions/setup-gradle'
+    required: false
+    default: 'wrapper'
+  cache-read-only:
+    description: >-
+      Passed through to setup-gradle. Defaults to false, which is
+      setup-gradle's own default and matches the sites that omit the key.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up JDK ${{ inputs.java-version }}
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+      with:
+        java-version: ${{ inputs.java-version }}
+        distribution: ${{ inputs.distribution }}
+
+    - name: Configure Android SDK path
+      shell: bash
+      run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_DIR" ]]; then
+            for CANDIDATE in /usr/local/lib/android/sdk /opt/android-sdk /opt/hostedtoolcache/Android/Sdk; do
+              if [[ -d "$CANDIDATE" ]]; then
+                SDK_DIR="$CANDIDATE"
+                break
+              fi
+            done
+          fi
+          if [[ -z "$SDK_DIR" ]]; then
+            echo "Android SDK directory could not be determined." >&2
+            exit 1
+          fi
+          echo "Using Android SDK at: $SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_DIR" > local.properties
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      with:
+        gradle-version: ${{ inputs.gradle-version }}
+        cache-read-only: ${{ inputs.cache-read-only }}
+
+    - name: Make gradlew executable
+      shell: bash
+      run: chmod +x ./gradlew

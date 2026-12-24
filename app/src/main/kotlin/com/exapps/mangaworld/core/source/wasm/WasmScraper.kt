@@ -7,9 +7,9 @@ import com.exapps.mangaworld.core.source.plugins.PluginConfigKeys
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.RunnerCloser
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultMapping
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestResultException
+import com.exapps.mangaworld.core.source.guesthost.GuestResultMapping
 import com.exapps.mangaworld.domain.model.ChapterPage
 import com.exapps.mangaworld.domain.model.HomeData
 import com.exapps.mangaworld.domain.model.MangaDetail
@@ -41,9 +41,9 @@ import okhttp3.OkHttpClient
  * - The result JSON is decoded strict (duplicate keys rejected, freeze
  *   §1.6), converted to the plain-data tree under the same pre-validation
  *   caps `toKotlin` enforces on the Rhino path (depth/nodes/string/array/
- *   key budgets from [ScriptResultMapping], same exception messages), then
+ *   key budgets from [GuestResultMapping], same exception messages), then
  *   mapped by the ONE shared validator implementation
- *   ([ScriptResultMapping]) — no Wasm-specific DTO logic exists here.
+ *   ([GuestResultMapping]) — no Wasm-specific DTO logic exists here.
  * - Cancellation propagates as cancellation, never a `Result.failure`
  *   (mirrors `ScriptScraper.invoke` catch order); every other failure is a
  *   typed `Result.failure`. One telemetry sample per entry call, mirroring
@@ -53,7 +53,7 @@ import okhttp3.OkHttpClient
  * an empty list when absent. The Wasm probe mechanism is freeze U-09
  * (UNCONFIRMED); slice 2 instead relies on the frozen mapping — a trapping
  * genres entry with no recorded import error returns `"[]"` from the
- * runner, and a [ScriptResultException] reaching this adapter is the
+ * runner, and a [GuestResultException] reaching this adapter is the
  * absent-entry shape, so it degrades identically. Caller cancellation
  * still escapes (catch order below).
  *
@@ -101,9 +101,9 @@ class WasmScraper(
      * Wasm log sink for the hook's swallowed-failure log line (the
      * `wasm:<id>` tag twin of the bridge session's). Nullable-with-default
      * so manual constructions keep compiling; the loader supplies the
-     * shared `ScriptLogger` singleton in production.
+     * shared `GuestLogger` singleton in production.
      */
-    private val logger: ScriptLogger? = null
+    private val logger: GuestLogger? = null
 ) : MangaScraper, RunnerCloser {
 
     /** Registry displacement hook (OVER-08): releases the guest module. */
@@ -117,14 +117,14 @@ class WasmScraper(
 
     override suspend fun getHomeData(): Result<HomeData> =
         invoke(WasmContract.ENTRY_HOME, mapOf(WasmContract.CTX_BASE_URL to manifest.baseUrl)) { raw ->
-            ScriptResultMapping.mapHome(raw, manifest)
+            GuestResultMapping.mapHome(raw, manifest)
         }
 
     override suspend fun getMangaDetail(slug: String): Result<MangaDetail> =
         invoke(
             WasmContract.ENTRY_DETAIL,
             mapOf(WasmContract.CTX_BASE_URL to manifest.baseUrl, WasmContract.CTX_SLUG to slug)
-        ) { raw -> ScriptResultMapping.mapDetail(raw, manifest) }
+        ) { raw -> GuestResultMapping.mapDetail(raw, manifest) }
 
     override suspend fun getChapterPages(chapterUrl: String): Result<List<ChapterPage>> {
         // Stellar flavour hook: store the per-chapter key BEFORE the
@@ -135,7 +135,7 @@ class WasmScraper(
         return invoke(
             WasmContract.ENTRY_PAGES,
             mapOf(WasmContract.CTX_BASE_URL to manifest.baseUrl, WasmContract.CTX_CHAPTER_URL to chapterUrl)
-        ) { raw -> ScriptResultMapping.mapPages(raw, manifest) }
+        ) { raw -> GuestResultMapping.mapPages(raw, manifest) }
     }
 
     /**
@@ -194,7 +194,7 @@ class WasmScraper(
                 WasmContract.CTX_QUERY to query,
                 WasmContract.CTX_PAGE to page
             )
-        ) { raw -> ScriptResultMapping.mapMangaList(raw, manifest) }
+        ) { raw -> GuestResultMapping.mapMangaList(raw, manifest) }
 
     override suspend fun browseManga(
         page: Int,
@@ -212,28 +212,28 @@ class WasmScraper(
             type?.let { put(WasmContract.CTX_TYPE, it.name) }
             put(WasmContract.CTX_SORT, sortBy.name)
         }
-    ) { raw -> ScriptResultMapping.mapMangaList(raw, manifest) }
+    ) { raw -> GuestResultMapping.mapMangaList(raw, manifest) }
 
     override suspend fun getMangaByGenre(genre: String, page: Int): Result<List<MangaItem>> =
         browseManga(page = page, genre = genre, status = null, type = null, sortBy = SortBy.LATEST)
 
     override suspend fun getPopularManga(): Result<List<MangaItem>> =
         invoke(WasmContract.ENTRY_HOME, mapOf(WasmContract.CTX_BASE_URL to manifest.baseUrl)) { raw ->
-            ScriptResultMapping.mapHome(raw, manifest).featured
+            GuestResultMapping.mapHome(raw, manifest).featured
         }
 
     override suspend fun getGenres(): Result<List<String>> {
         // Freeze §1.4: absent/trapping optional entry -> empty list, success.
         // (The runner already converts a no-recorded-error genres trap to
-        // "[]"; a ScriptResultException RESULT here is the same absent shape
+        // "[]"; a GuestResultException RESULT here is the same absent shape
         // arriving via the seam, so it degrades identically. Cancellation is
         // thrown by invoke() before any Result exists and still escapes,
         // exactly as in ScriptScraper.)
         val result = invoke(
             WasmContract.ENTRY_GENRES,
             mapOf(WasmContract.CTX_BASE_URL to manifest.baseUrl)
-        ) { raw -> ScriptResultMapping.mapGenres(raw) }
-        return if (result.exceptionOrNull() is ScriptResultException) {
+        ) { raw -> GuestResultMapping.mapGenres(raw) }
+        return if (result.exceptionOrNull() is GuestResultException) {
             Result.success(emptyList())
         } else {
             result
@@ -300,7 +300,7 @@ class WasmScraper(
      * Strict JSON decode + plain-data conversion under the freeze §1.6
      * pre-validation caps — the Wasm twin of `ScriptScraper.toKotlin`'s
      * budget enforcement (same constants, same messages): depth ≤
-     * [ScriptResultMapping.MAX_DEPTH], nodes ≤ MAX_RESULT_NODES, single
+     * [GuestResultMapping.MAX_DEPTH], nodes ≤ MAX_RESULT_NODES, single
      * string ≤ MAX_RESULT_STRING_CHARS (checked before materialisation),
      * array ≤ MAX_ARRAY, object key ≤ MAX_KEY_CHARS.
      */
@@ -308,29 +308,29 @@ class WasmScraper(
         val root = try {
             strictMapper().readTree(resultJson)
         } catch (e: Exception) {
-            throw ScriptResultException("wasm result is not valid JSON")
+            throw GuestResultException("wasm result is not valid JSON")
         }
-        return convertNode(root, depth = 0, budget = intArrayOf(ScriptResultMapping.MAX_RESULT_NODES))
+        return convertNode(root, depth = 0, budget = intArrayOf(GuestResultMapping.MAX_RESULT_NODES))
     }
 
     private fun convertNode(node: JsonNode?, depth: Int, budget: IntArray): Any? {
-        if (depth > ScriptResultMapping.MAX_DEPTH) throw ScriptResultException("result too deep")
+        if (depth > GuestResultMapping.MAX_DEPTH) throw GuestResultException("result too deep")
         budget[0]--
-        if (budget[0] < 0) throw ScriptResultException("result too large")
+        if (budget[0] < 0) throw GuestResultException("result too large")
         if (node == null || node.isNull) return null
         return when {
             node.isTextual -> {
                 val text = node.asText()
-                if (text.length > com.exapps.mangaworld.core.source.scriptshared.ScriptContract.MAX_RESULT_STRING_CHARS) {
-                    throw ScriptResultException("result string too large")
+                if (text.length > com.exapps.mangaworld.core.source.guesthost.GuestContract.MAX_RESULT_STRING_CHARS) {
+                    throw GuestResultException("result string too large")
                 }
                 text
             }
             node.isBoolean -> node.booleanValue()
             node.isNumber -> node.numberValue()
             node.isArray -> {
-                if (node.size() > ScriptResultMapping.MAX_ARRAY) {
-                    throw ScriptResultException("result array too large")
+                if (node.size() > GuestResultMapping.MAX_ARRAY) {
+                    throw GuestResultException("result array too large")
                 }
                 node.map { convertNode(it, depth + 1, budget) }
             }
@@ -339,14 +339,14 @@ class WasmScraper(
                 val fields = node.fields()
                 while (fields.hasNext()) {
                     val entry = fields.next()
-                    if (entry.key.length > ScriptResultMapping.MAX_KEY_CHARS) {
-                        throw ScriptResultException("result key too long")
+                    if (entry.key.length > GuestResultMapping.MAX_KEY_CHARS) {
+                        throw GuestResultException("result key too long")
                     }
                     out[entry.key] = convertNode(entry.value, depth + 1, budget)
                 }
                 out
             }
-            else -> throw ScriptResultException("unsupported wasm result value (${node.nodeType})")
+            else -> throw GuestResultException("unsupported wasm result value (${node.nodeType})")
         }
     }
 

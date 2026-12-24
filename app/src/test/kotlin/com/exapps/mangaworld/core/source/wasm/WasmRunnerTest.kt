@@ -1,8 +1,8 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestCompileException
+import com.exapps.mangaworld.core.source.guesthost.GuestException
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
@@ -46,7 +46,7 @@ class WasmRunnerTest {
 
         val mismatch = f.create(WasmTestSupport.manifest(), bytes, "0".repeat(64))
         assertTrue(mismatch.isFailure)
-        assertTrue(mismatch.exceptionOrNull() is ScriptException)
+        assertTrue(mismatch.exceptionOrNull() is GuestException)
 
         val oversize = ByteArray(WasmContract.WASM_MAX_BYTES + 1)
         val tooBig = f.create(
@@ -64,8 +64,8 @@ class WasmRunnerTest {
         )
         assertTrue(bad.isFailure)
         assertTrue(
-            "expected ScriptCompileException, got ${bad.exceptionOrNull()}",
-            bad.exceptionOrNull() is ScriptCompileException
+            "expected GuestCompileException, got ${bad.exceptionOrNull()}",
+            bad.exceptionOrNull() is GuestCompileException
         )
     }
 
@@ -231,8 +231,8 @@ class WasmRunnerTest {
         val ctx = "{\"data\":\"" + "x".repeat(6_000_000) + "\"}"
         try {
             runner.invoke(WasmContract.ENTRY_BROWSE, ctx, 30_000)
-            fail("expected ScriptQuotaExceededException")
-        } catch (e: ScriptQuotaExceededException) {
+            fail("expected GuestQuotaExceededException")
+        } catch (e: GuestQuotaExceededException) {
             assertTrue((e.message ?: "").contains("memory cap"))
         }
     }
@@ -245,8 +245,8 @@ class WasmRunnerTest {
         )
         try {
             runner.invoke(99, "{}", 5_000)
-            fail("expected ScriptBridgeException")
-        } catch (e: com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException) {
+            fail("expected GuestBridgeException")
+        } catch (e: com.exapps.mangaworld.core.source.guesthost.GuestBridgeException) {
             assertTrue((e.message ?: "").contains("unknown wasm entry"))
         }
     }

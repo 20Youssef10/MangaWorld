@@ -48,7 +48,8 @@ export default function NotificationsPage() {
   useEffect(() => {
     if (tab !== "history") return;
     const controller = new AbortController();
-    setHistLoading(true);
+    // histLoading is raised by the tab handler below (the only way into the
+    // history tab); this effect only fetches and clears it in `finally`.
     api<{ history?: HistoryItem[] }>("/api/notifications/history", { signal: controller.signal })
       .then(d => setHistory(d.history ?? []))
       .catch((e) => { if (!isAbortError(e)) setHistory([]); })
@@ -115,7 +116,13 @@ export default function NotificationsPage() {
 
       <div className="flex gap-1 p-1 rounded-[var(--radius-lg)]" style={{ background:"var(--muted)" }}>
         {[{id:"send" as const,label:"إرسال"},{id:"history" as const,label:"السجل"}].map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)}
+          <button key={t.id} onClick={() => {
+            // Entering the history tab starts its fetch (effect below), so
+            // raise its spinner here. Re-clicking the active tab starts no
+            // fetch — guard keeps it from spinning forever.
+            if (t.id === "history" && tab !== "history") setHistLoading(true);
+            setTab(t.id);
+          }}
             className="flex-1 py-2 rounded-[var(--radius-md)] text-sm font-medium transition-all"
             style={{ background:tab===t.id?"var(--card)":"transparent", color:tab===t.id?"var(--foreground)":"var(--muted-foreground)", boxShadow:tab===t.id?"0 1px 3px rgba(0,0,0,0.15)":undefined }}>
             {t.label}

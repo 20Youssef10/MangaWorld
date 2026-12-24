@@ -3,9 +3,9 @@ package com.exapps.mangaworld.core.firebase
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import android.content.Context
 import com.exapps.mangaworld.R
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
 import com.facebook.login.LoginManager
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FacebookAuthProvider
 import com.google.firebase.auth.FirebaseAuth
@@ -69,8 +69,6 @@ class FirebaseSessionManager @Inject constructor(
         ?.filterNot { it == FirebaseAuthProvider.PROVIDER_ID }
         ?.toSet()
         .orEmpty()
-
-    fun googleSignInClient() = GoogleSignIn.getClient(context, googleSignInOptions())
 
     fun hasGoogleClientId(): Boolean = googleWebClientId().isNotBlank()
 
@@ -163,7 +161,12 @@ class FirebaseSessionManager @Inject constructor(
 
     suspend fun signOut() {
         try {
-            googleSignInClient().signOut().await()
+            // Credential Manager equivalent of the legacy GoogleSignInClient
+            // signOut(): clears the provider-side authorized-account state so
+            // the next get-credential offers all accounts again. Runs inside
+            // the try so a clear failure still reaches the Firebase sign-out
+            // in finally (same propagation shape as the legacy call).
+            CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
         } finally {
             try {
                 LoginManager.getInstance().logOut()
@@ -181,13 +184,6 @@ class FirebaseSessionManager @Inject constructor(
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
-
-    private fun googleSignInOptions(): GoogleSignInOptions {
-        val builder = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestEmail()
-        googleWebClientId().takeIf { it.isNotBlank() }?.let { builder.requestIdToken(it) }
-        return builder.build()
-    }
 
     private fun googleWebClientId(): String {
         val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)

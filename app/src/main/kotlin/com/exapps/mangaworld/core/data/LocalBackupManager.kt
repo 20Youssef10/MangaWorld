@@ -28,6 +28,7 @@ import com.exapps.mangaworld.domain.model.ReaderImageFilter
 import com.exapps.mangaworld.domain.model.ReaderFitMode
 import com.exapps.mangaworld.domain.model.ReaderMode
 import com.exapps.mangaworld.domain.model.ReaderSettings
+import com.exapps.mangaworld.domain.model.MangaCollection
 import com.exapps.mangaworld.domain.model.ThemeDensityPreference
 import com.exapps.mangaworld.domain.model.ThemeShapePreference
 import com.exapps.mangaworld.domain.repository.SettingsRepository

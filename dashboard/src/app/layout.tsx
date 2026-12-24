@@ -39,7 +39,7 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // U-31: nonce minted by middleware.ts (x-nonce). Next.js framework scripts
+  // U-31: nonce minted by proxy.ts (x-nonce). Next.js framework scripts
   // pick the same value up automatically; the two inline boot scripts below
   // must carry it explicitly or the nonced script-src blocks them.
   const nonce = (await headers()).get("x-nonce") ?? "";

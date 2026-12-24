@@ -1,0 +1,78 @@
+name: Record Paparazzi Goldens
+
+permissions:
+  contents: read
+
+# Record-in-CI protocol (spike/jdk21-paparazzi, 2026-12-22; goldens cannot
+# be generated on the dev machine — CI is the only compiler):
+#   dispatch this workflow on the spike branch -> it runs
+#   :app:recordPaparazziDebug -> download the `paparazzi-goldens` artifact
+#   -> commit app/src/test/snapshots/** verbatim -> every later
+#   :app:testDebugUnitTest run verifies against them.
+# Dispatch-only by design: recording must never rewrite goldens implicitly
+# on push/PR (that would make the gate tautological).
+on:
+  workflow_dispatch:
+
+jobs:
+  record:
+    name: Record Paparazzi snapshots
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Create google-services.json from secret
+        if: github.event_name != 'pull_request'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [[ -n "${GOOGLE_SERVICES_JSON:-}" ]]; then
+            echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON secret unset — writing the PR stub (sufficient to compile/test)."
+          fi
+
+      - name: Create stub google-services.json (secret unset fallback)
+        if: github.event_name != 'pull_request'
+        run: |
+          if [[ ! -f app/google-services.json ]]; then
+            cat > app/google-services.json << 'STUB'
+            {
+              "project_info": {
+                "project_number": "000000000000",
+                "project_id": "mangaworld-pr-stub",
+                "storage_bucket": "mangaworld-pr-stub.appspot.com"
+              },
+              "client": [
+                {
+                  "client_info": {
+                    "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                    "android_client_info": {"package_name": "com.exapps.mangaworld"}
+                  },
+                  "oauth_client": [],
+                  "api_key": [{"current_key": "stub"}],
+                  "services": {"appinvite_service": {"other_platform_oauth_client": []}}
+                }
+              ],
+              "configuration_version": "1"
+            }
+            STUB
+          fi
+
+      - name: Set up Android toolchain (JDK 21 — Paparazzi alpha06 is Java-21 bytecode)
+        uses: ./.github/actions/setup-android
+        with:
+          java-version: '21'
+
+      - name: Record Paparazzi goldens
+        run: ./gradlew :app:recordPaparazziDebug --stacktrace
+
+      - name: Upload goldens (commit app/src/test/snapshots verbatim from this artifact)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: paparazzi-goldens
+          path: app/src/test/snapshots/
+          if-no-files-found: error
+          retention-days: 30

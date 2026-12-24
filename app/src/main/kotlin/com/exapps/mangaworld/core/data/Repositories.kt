@@ -7,7 +7,7 @@ import com.exapps.mangaworld.core.firebase.FirebaseTelemetry
 import com.exapps.mangaworld.core.data.local.AppPreferences
 import com.exapps.mangaworld.core.data.local.dao.*
 import com.exapps.mangaworld.core.data.local.entity.*
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.exapps.mangaworld.core.data.remote.scraper.MangaScraper
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.domain.repository.*

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 
 type Theme = "dark" | "light";
 
@@ -19,12 +19,21 @@ export function useTheme() {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("dark");
-
-  useEffect(() => {
-    const saved = localStorage.getItem("mw-theme") as Theme | null;
-    if (saved) setTheme(saved);
-  }, []);
+  // Lazy initializer instead of a mount effect calling setTheme (the
+  // react-hooks/set-state-in-effect pattern flagged by hooks v7 in
+  // eslint-config-next 16): the saved theme is read once, on first render.
+  // Guarded for SSR (server render returns "dark"); the inline
+  // themeInitScript in layout.tsx already applied the saved class to
+  // <html> before hydration, so first paint is unchanged.
+  const [theme, setTheme] = useState<Theme>(() => {
+    if (typeof window === "undefined") return "dark";
+    try {
+      const saved = localStorage.getItem("mw-theme") as Theme | null;
+      return saved || "dark";
+    } catch {
+      return "dark";
+    }
+  });
 
   const toggleTheme = useCallback(() => {
     setTheme((current) => {

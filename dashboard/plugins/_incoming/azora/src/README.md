@@ -51,8 +51,23 @@ injects the real pin at the CI signing step. Nothing here is signed yet.
   `<astro-island>` props extractor (opts-matched, as the builtin).
 - `items.rs` (87) — `MangaItem` result writer for the frozen validators.
 - `chapters.rs` (107) — parallel chapter lists + stable descending sort.
-- `entries.rs` (684) — home (3 islands), pages, search (REST API),
-  browse/series listing, genres.
+- `entries.rs` (684) — home (REST API first, 3-island fallback), pages,
+  search (REST API), browse/series listing, genres.
+
+## Home via the catalogue API (v4 guest, 2026-12-19)
+
+Live-probed against `api.azorafly.com/api/query` (browser UA, same shapes
+as the search fixture): `orderBy=totalViews&orderDirection=desc` is the
+bundle-proven popular ordering (trending; featured mirrors it — no
+curated-slider API exists) and `orderBy=latest&orderDirection=desc`
+yields newest-chapter-first ordering for the latest shelf (the server's
+fallback for unrecognised `orderBy` values, verified across several
+garbage values; recognised values are `totalViews`/`updatedAt`/
+`createdAt`/`postTitle`). `featuredImage` values are always
+`storage.azorafly.com` — `i0.wp.com` appears only in SSR `<link>` preloads,
+never in API covers, so no host was added. When an API shelf returns no
+usable post the guest falls back to the island parse for that shelf;
+when both sources are empty it emits the empty home DTO.
 - `detail.rs` (710) — detail: island path, then static-HTML path (DOM
   fields + RSC flight chapter pairs + `totalChapterCount`), including the
   builtin's `dlVal` dd-sibling quirk ported faithfully.
@@ -97,5 +112,5 @@ live, and so does this guest; the static detail path is live-verified).
   removed in the 10.0.0 cutover and has no WASM ctx field).
 - **decodeStr on composite values** returns `""` (Kotlin renders a Map);
   no builtin call site reads a composite this way.
-- **Live RSC home payload** is intentionally not parsed: the builtin
-  ignores it too, and parity with the builtin is the contract here.
+- **Live RSC home payload** is intentionally not parsed (home reads the
+  catalogue API instead; see above).

@@ -3,6 +3,7 @@ package com.exapps.mangaworld.core.firebase
 import android.content.Context
 import android.content.SharedPreferences
 import com.exapps.mangaworld.core.data.CacheManager
+import com.exapps.mangaworld.core.data.FakeMangaDatabase
 import com.exapps.mangaworld.core.data.ReadingGoalsStore
 import com.exapps.mangaworld.core.data.BookmarkManager
 import com.exapps.mangaworld.core.data.CollectionManager
@@ -32,6 +33,7 @@ import io.mockk.verify
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -129,11 +131,13 @@ class FirebaseStartupCoordinatorTest {
 
         val prefs = appPreferences
         val downloadTaskDao = mockk<DownloadTaskDao>(relaxed = true)
-        // M-1a: Room 2.6.1 withTransaction dispatches on transactionExecutor
-        // (LocalBackupManagerImportTest/DownloadEngineTest pattern) — a
-        // direct executor runs the wipe block inline.
-        val database = mockk<MangaDatabase>(relaxed = true)
-        every { database.transactionExecutor } returns java.util.concurrent.Executor { it.run() }
+        // Real-object database, not a MockK mock — see FakeMangaDatabase
+        // (MockK pinning of Room 2.8.5's transaction members still hung CI
+        // runs 50433899417/50439804592 at the first withTransaction test).
+        // The fake's executor still resumes the wipe coroutine from a worker
+        // thread, so tests pump via pumpUntilIdle() below instead of relying
+        // on advanceUntilIdle() alone.
+        val database: MangaDatabase = FakeMangaDatabase()
 
         val suggestionsManager = mockk<SuggestionsManager>(relaxed = true)
         val communityWriteOutbox = mockk<CommunityWriteOutbox>(relaxed = true)
@@ -175,11 +179,26 @@ class FirebaseStartupCoordinatorTest {
         )
     }
 
+    /**
+     * advanceUntilIdle plus a short real-time grace loop: Room 2.8.5's
+     * transaction executor resumes the wipe coroutine from a worker thread,
+     * which advanceUntilIdle alone can miss (empty scheduler queue while
+     * the worker is still running). Each round re-pumps the scheduler
+     * after a brief sleep so the worker's dispatch lands and drains.
+     */
+    private fun TestScope.pumpUntilIdle() {
+        repeat(25) {
+            advanceUntilIdle()
+            Thread.sleep(2)
+        }
+        advanceUntilIdle()
+    }
+
     @Test
     fun namedToNamedSwitch_wipesLibraryAndMergesFirst() = runTest(StandardTestDispatcher()) {
         val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uB", currentAnonymous = false)
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         // Previous account's library must not survive into the new account.
         coVerify { h.favoriteDao.clearAll() }
         coVerify { h.historyDao.clearAll() }
@@ -202,7 +221,7 @@ class FirebaseStartupCoordinatorTest {
     fun sameUid_noWipe() = runTest(StandardTestDispatcher()) {
         val h = newHarness(lastUid = "uB", lastNamed = true, currentUid = "uB", currentAnonymous = false)
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         coVerify(exactly = 0) { h.favoriteDao.clearAll() }
         coVerify(exactly = 0) { h.historyDao.clearAll() }
         verify { h.editor.putString("last_sync_uid", "uB") }
@@ -212,7 +231,7 @@ class FirebaseStartupCoordinatorTest {
     fun guestToNamedLogin_keepsLibraryButMergesFirst() = runTest(StandardTestDispatcher()) {
         val h = newHarness(lastUid = "anonX", lastNamed = false, currentUid = "uB", currentAnonymous = false)
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         // Guest library migrates — no wipe on the way into a named account.
         coVerify(exactly = 0) { h.favoriteDao.clearAll() }
         coVerifyOrder {
@@ -225,7 +244,7 @@ class FirebaseStartupCoordinatorTest {
     fun signOutToGuest_keepsLibrary() = runTest(StandardTestDispatcher()) {
         val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "anonY", currentAnonymous = true)
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         coVerify(exactly = 0) { h.favoriteDao.clearAll() }
         // ACC-01: the named identity is RETAINED (never advanced to the
         // guest uid — that overwrite permanently disabled the gate), and
@@ -247,7 +266,7 @@ class FirebaseStartupCoordinatorTest {
         var gateInvoked = false
         h.coordinator.onAccountSwitchRequiresConfirmation = { gateInvoked = true; true }
         h.coordinator.handleAuthTransition(uid = "uB", anonymous = false)
-        advanceUntilIdle()
+        pumpUntilIdle()
         assertTrue(gateInvoked)
         coVerifyOrder {
             h.backupManager.exportAccountSwitchSnapshot(any())
@@ -265,11 +284,11 @@ class FirebaseStartupCoordinatorTest {
         val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uA", currentAnonymous = false)
         // Boot identity gates + merges once.
         h.coordinator.handleAuthTransition(uid = "uA", anonymous = false)
-        advanceUntilIdle()
+        pumpUntilIdle()
         coVerify(exactly = 1) { h.syncManager.mergeRemoteSnapshot() }
 
         h.coordinator.handleAuthTransition(uid = null, anonymous = true)
-        advanceUntilIdle()
+        pumpUntilIdle()
 
         coVerify { h.prefs.resetAccountScopedSettings() }
         coVerify { h.readingStatsStore.resetAccountStats() }
@@ -295,11 +314,11 @@ class FirebaseStartupCoordinatorTest {
         h.coordinator.onAccountSwitchRequiresConfirmation = { gateInvoked = true; true }
 
         h.coordinator.handleAuthTransition(uid = "uA", anonymous = false)
-        advanceUntilIdle()
+        pumpUntilIdle()
         h.coordinator.handleAuthTransition(uid = null, anonymous = true)
-        advanceUntilIdle()
+        pumpUntilIdle()
         h.coordinator.handleAuthTransition(uid = "uA", anonymous = false)
-        advanceUntilIdle()
+        pumpUntilIdle()
 
         assertFalse(gateInvoked)
         coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
@@ -320,7 +339,7 @@ class FirebaseStartupCoordinatorTest {
         val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uB", currentAnonymous = false)
         coEvery { h.favoriteDao.clearAll() } throws RuntimeException("simulated DAO failure")
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         // Wipe attempted, flag NOT written, sync aborted before merge/push.
         coVerify { h.favoriteDao.clearAll() }
         verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
@@ -331,7 +350,7 @@ class FirebaseStartupCoordinatorTest {
         // advances flags, and only then merges.
         coEvery { h.favoriteDao.clearAll() } returns Unit
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         coVerify(exactly = 2) { h.favoriteDao.clearAll() }
         verify { h.editor.putString("last_sync_uid", "uB") }
         coVerifyOrder {
@@ -352,7 +371,7 @@ class FirebaseStartupCoordinatorTest {
             // the wipe tests arm the gate (confirm) explicitly.
             h.coordinator.onAccountSwitchRequiresConfirmation = { true }
             h.coordinator.initialize()
-            advanceUntilIdle()
+            pumpUntilIdle()
             coVerifyOrder {
                 h.backupManager.exportAccountSwitchSnapshot(any())
                 h.favoriteDao.clearAll()
@@ -370,7 +389,7 @@ class FirebaseStartupCoordinatorTest {
         )
         h.coordinator.onAccountSwitchRequiresConfirmation = { false }
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         coVerify(exactly = 0) { h.favoriteDao.clearAll() }
         coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
         verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
@@ -385,7 +404,7 @@ class FirebaseStartupCoordinatorTest {
         )
         h.coordinator.onAccountSwitchRequiresConfirmation = { true }
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         coVerify(exactly = 0) { h.favoriteDao.clearAll() }
         verify(exactly = 0) { h.editor.putString("last_sync_uid", "uB") }
         coVerify(exactly = 0) { h.syncManager.mergeRemoteSnapshot() }
@@ -410,7 +429,7 @@ class FirebaseStartupCoordinatorTest {
 
             h.coordinator.onAccountSwitchRequiresConfirmation = { true }
             h.coordinator.initialize()
-            advanceUntilIdle()
+            pumpUntilIdle()
 
             // Order contract (M-1): snapshot → Room wipe incl. downloads →
             // settings reset → in-memory sync reset → only then merge.
@@ -440,7 +459,7 @@ class FirebaseStartupCoordinatorTest {
         val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uB", currentAnonymous = false)
         coEvery { h.favoriteDao.clearAll() } throws RuntimeException("simulated DAO failure")
         h.coordinator.initialize()
-        advanceUntilIdle()
+        pumpUntilIdle()
         coVerify(exactly = 0) { h.historyDao.clearAll() }
         coVerify(exactly = 0) { h.downloadTaskDao.deleteAllTasks() }
         coVerify(exactly = 0) { h.downloadTaskDao.deleteAllBatches() }
@@ -456,10 +475,10 @@ class FirebaseStartupCoordinatorTest {
     fun accountSwitchConfirmationBridge_publishesAndResolves() = runTest(StandardTestDispatcher()) {
         val h = newHarness(lastUid = "uA", lastNamed = true, currentUid = "uB")
         val answer = async { h.coordinator.awaitAccountSwitchConfirmation() }
-        advanceUntilIdle()
+        pumpUntilIdle()
         assertNotNull(h.coordinator.pendingAccountSwitchConfirmation.value)
         h.coordinator.resolveAccountSwitchConfirmation(false)
-        advanceUntilIdle()
+        pumpUntilIdle()
         assertTrue(answer.isCompleted)
         assertEquals(false, answer.await())
     }
@@ -496,7 +515,7 @@ class FirebaseStartupCoordinatorTest {
                 h.coordinator.awaitAccountSwitchConfirmation()
             }
             val init = async { h.coordinator.initialize() }
-            advanceUntilIdle()
+            pumpUntilIdle()
 
             val marker = fake.stored
             assertNotNull(marker)
@@ -507,7 +526,7 @@ class FirebaseStartupCoordinatorTest {
             coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
 
             h.coordinator.resolveAccountSwitchConfirmation(false)
-            advanceUntilIdle()
+            pumpUntilIdle()
 
             assertTrue(init.isCompleted)
             assertEquals(null, fake.stored)
@@ -538,14 +557,14 @@ class FirebaseStartupCoordinatorTest {
                 h.coordinator.awaitAccountSwitchConfirmation()
             }
             val init = async { h.coordinator.initialize() }
-            advanceUntilIdle()
+            pumpUntilIdle()
 
             assertEquals(true, publishedAtGate)
             assertNotNull(h.coordinator.pendingAccountSwitchConfirmation.value)
             assertEquals(123_000L, fake.stored?.requestedAtMs)
 
             h.coordinator.resolveAccountSwitchConfirmation(true)
-            advanceUntilIdle()
+            pumpUntilIdle()
 
             assertTrue(init.isCompleted)
             coVerify { h.backupManager.exportAccountSwitchSnapshot(any()) }
@@ -575,7 +594,7 @@ class FirebaseStartupCoordinatorTest {
             )
             // No gate installed: headless process start.
             val init = async { h.coordinator.initialize() }
-            advanceUntilIdle()
+            pumpUntilIdle()
 
             assertTrue(init.isCompleted)
             coVerify(exactly = 0) { h.backupManager.exportAccountSwitchSnapshot(any()) }
@@ -604,7 +623,7 @@ class FirebaseStartupCoordinatorTest {
             )
             // Headless first: defers with the marker persisted.
             h.coordinator.initialize()
-            advanceUntilIdle()
+            pumpUntilIdle()
             assertEquals("uA", fake.stored?.fromUid)
             assertEquals("uB", fake.stored?.toUid)
             coVerify(exactly = 0) { h.favoriteDao.clearAll() }
@@ -614,11 +633,11 @@ class FirebaseStartupCoordinatorTest {
                 h.coordinator.awaitAccountSwitchConfirmation()
             }
             val replay = async { h.coordinator.replayPendingAccountSwitchIfAny() }
-            advanceUntilIdle()
+            pumpUntilIdle()
             assertNotNull(h.coordinator.pendingAccountSwitchConfirmation.value)
 
             h.coordinator.resolveAccountSwitchConfirmation(true)
-            advanceUntilIdle()
+            pumpUntilIdle()
             assertTrue(replay.isCompleted)
             coVerify { h.backupManager.exportAccountSwitchSnapshot(any()) }
             coVerify { h.favoriteDao.clearAll() }
@@ -647,7 +666,7 @@ class FirebaseStartupCoordinatorTest {
                 h.coordinator.awaitAccountSwitchConfirmation()
             }
             val init = async { h.coordinator.initialize() }
-            advanceUntilIdle()
+            pumpUntilIdle()
 
             // No replay for a foreign pair: gate fires with nothing
             // published (the await creates its own deferred, as before).
@@ -657,7 +676,7 @@ class FirebaseStartupCoordinatorTest {
             assertTrue((fake.stored?.requestedAtMs ?: 0L) != 111L)
 
             h.coordinator.resolveAccountSwitchConfirmation(false)
-            advanceUntilIdle()
+            pumpUntilIdle()
             assertTrue(init.isCompleted)
             assertEquals(null, fake.stored)
         }
@@ -678,7 +697,7 @@ class FirebaseStartupCoordinatorTest {
             try {
                 every { DownloadStorage.mangaDirectories(any()) } returns null
                 h.coordinator.initialize()
-                advanceUntilIdle()
+                pumpUntilIdle()
             } finally {
                 unmockkObject(DownloadStorage)
             }
@@ -725,7 +744,7 @@ class FirebaseStartupCoordinatorTest {
                     // Failure simulation: directory remains on disk.
                 }
                 h.coordinator.initialize()
-                advanceUntilIdle()
+                pumpUntilIdle()
             } finally {
                 unmockkObject(DownloadStorage)
             }
@@ -765,7 +784,7 @@ class FirebaseStartupCoordinatorTest {
                     secondArg<List<File>>().forEach { it.deleteRecursively() }
                 }
                 h.coordinator.initialize()
-                advanceUntilIdle()
+                pumpUntilIdle()
             } finally {
                 unmockkObject(DownloadStorage)
             }

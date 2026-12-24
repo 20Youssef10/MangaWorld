@@ -498,7 +498,7 @@ class MangaReaderGuestParityTest {
      * Coin-locked lavascans chapter (derived fixture, see
      * lavascans_locked_sample.html provenance): the guest emits the
      * {"locked":true} sentinel instead of empty pages. Until the host
-     * locked-mapping lands (orchestrator follow-up), ScriptResultMapping
+     * locked-mapping lands (orchestrator follow-up), GuestResultMapping
      * rejects the object shape, so the DTO result is a typed failure —
      * asserted here as the interim contract (update to
      * ChapterLockedException when the mapping lands).

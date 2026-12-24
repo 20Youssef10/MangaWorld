@@ -18,3 +18,9 @@ lto = true
 codegen-units = 1
 strip = true
 incremental = false
+
+# Phase 0b spike: shared guest infrastructure (arena + mw_* externs +
+# json/host supersets) via path dependency — plain rlib, no workspace.
+# See ../guest-common/README.md.
+[dependencies]
+guest-common = { path = "../../guest-common" }

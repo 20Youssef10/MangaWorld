@@ -1,7 +1,10 @@
 package com.exapps.mangaworld.widgets
 import com.exapps.mangaworld.R
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -45,13 +48,55 @@ class ContinueReadingWidget : GlanceAppWidget() {
         val entryPoint = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
         val settings = entryPoint.widgetSettingsManager()
         val data = try { entryPoint.widgetDataRepository().getContinueReading() } catch (_: Exception) { null }
+        // Decode ONCE, before provideContent: SizeMode.Responsive invokes
+        // provideContent per size bucket, and at target 37 system_server
+        // counts total RemoteViews bitmap bytes per update against
+        // 6 x W x H and throws past it. One shared, bounded bitmap instance
+        // (capped dimensions, RGB_565 for opaque covers) is deduplicated
+        // across every bucket instead of multiplying counted memory.
         val cover = try { entryPoint.widgetDataRepository().loadCoverBitmap(data?.coverUrl, width = 320, height = 440) } catch (_: Exception) { null }
+        val coverProvider = cover?.let { ImageProvider(boundWidgetBitmap(it)) }
         provideContent {
             MangaWidgetTheme(context, settings.getWidgetTheme()) {
-                ContinueReadingContent(data = data, cover = cover, settings = settings, context = context)
+                ContinueReadingContent(data = data, coverProvider = coverProvider, settings = settings, context = context)
             }
         }
     }
+
+    override fun onCompositionError(context: Context, glanceId: GlanceId, appWidgetId: Int, throwable: Throwable) {
+        // Zero-bitmap fallback: a text-only RemoteViews can never trip the
+        // target-37 bitmap-memory cap that a failed composition may have hit.
+        val fallback = RemoteViews(context.packageName, android.R.layout.simple_list_item_1).apply {
+            setTextViewText(android.R.id.text1, context.getString(R.string.widget_loading))
+        }
+        AppWidgetManager.getInstance(context).updateAppWidget(appWidgetId, fallback)
+    }
+}
+
+private const val MAX_COVER_WIDTH_PX = 320
+private const val MAX_COVER_HEIGHT_PX = 440
+
+/**
+ * Bounds a decoded cover for RemoteViews shipping: aspect-preserving cap at
+ * the widget loader's request size (320x440), then RGB_565 for opaque bitmaps
+ * (halves counted bytes; alpha-bearing covers keep ARGB so transparency is
+ * not flattened to black). Any failure keeps the original bitmap — still
+ * size-capped by the Coil request — rather than losing the cover.
+ */
+private fun boundWidgetBitmap(source: Bitmap): Bitmap {
+    val capped = if (source.width > MAX_COVER_WIDTH_PX || source.height > MAX_COVER_HEIGHT_PX) {
+        val scale = minOf(
+            MAX_COVER_WIDTH_PX.toFloat() / source.width,
+            MAX_COVER_HEIGHT_PX.toFloat() / source.height
+        )
+        val width = (source.width * scale).toInt().coerceAtLeast(1)
+        val height = (source.height * scale).toInt().coerceAtLeast(1)
+        runCatching { Bitmap.createScaledBitmap(source, width, height, true) }.getOrDefault(source)
+    } else {
+        source
+    }
+    if (capped.config == Bitmap.Config.RGB_565 || capped.hasAlpha()) return capped
+    return runCatching { capped.copy(Bitmap.Config.RGB_565, false) }.getOrNull() ?: capped
 }
 
 class ContinueReadingWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -61,7 +106,7 @@ class ContinueReadingWidgetReceiver : GlanceAppWidgetReceiver() {
 @Composable
 private fun ContinueReadingContent(
     data: ContinueReadingWidgetData?,
-    cover: android.graphics.Bitmap?,
+    coverProvider: ImageProvider?,
     settings: WidgetSettingsManager,
     context: Context
 ) {
@@ -85,9 +130,8 @@ private fun ContinueReadingContent(
             return@WidgetCard
         }
 
-        val imageProvider = cover?.let { ImageProvider(it) }
-        if (imageProvider != null) {
-            WidgetCover(provider = imageProvider, description = data.title, showCover = showCover)
+        if (coverProvider != null) {
+            WidgetCover(provider = coverProvider, description = data.title, showCover = showCover)
             Spacer(GlanceModifier.height(10.dp))
         }
         if (showTitles) {

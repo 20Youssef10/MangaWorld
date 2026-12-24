@@ -10,8 +10,9 @@ package com.exapps.mangaworld.viewmodel
 //   mocked Uri proves nothing about the real upload/delete-old-image path.
 // - UserListsViewModel.uploadCover: same Uri + Cloudinary reason as above.
 // - ProfileSettingsViewModel firestore aggregate counts (comments/reviews) and
-//   googleSignInIntent/linkGoogle/linkFacebook/unlinkProvider: they await real
-//   Firebase Task objects / GoogleSignIn clients, which are unmockable here.
+//   linkGoogle/linkFacebook/unlinkProvider: they await real Firebase Task
+//   objects, which are unmockable here (the Credential Manager token fetch
+//   itself is device-only and lives in the screen, not the VM).
 //   signOut/deleteAccount happy paths are covered via sessionManager/auth mocks.
 // - PublicProfileViewModel own-profile readingLists: same loading loop as
 //   UserProfileViewModel (covered there); here the foreign-profile path is used.
@@ -26,7 +27,7 @@ import com.exapps.mangaworld.core.source.plugins.SourceId
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
-import com.exapps.mangaworld.core.data.DailyStat
+import com.exapps.mangaworld.domain.model.DailyStat
 import com.exapps.mangaworld.core.data.ReadingGoalsStore
 import com.exapps.mangaworld.core.firebase.AchievementDefinition
 import com.exapps.mangaworld.core.firebase.AchievementMetrics
@@ -35,7 +36,7 @@ import com.exapps.mangaworld.core.firebase.UserAchievementProgress
 import com.exapps.mangaworld.core.data.CollectionManager
 import com.exapps.mangaworld.core.data.GoalPeriod
 import com.exapps.mangaworld.core.data.GoalType
-import com.exapps.mangaworld.core.data.MangaCollection
+import com.exapps.mangaworld.domain.model.MangaCollection
 import com.exapps.mangaworld.core.data.ReadingGoal
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao

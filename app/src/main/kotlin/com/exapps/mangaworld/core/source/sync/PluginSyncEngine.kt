@@ -1,6 +1,5 @@
 package com.exapps.mangaworld.core.source.sync
 
-import android.content.Context
 import android.util.Log
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
 import com.exapps.mangaworld.core.source.plugins.HostCapabilities
@@ -21,123 +20,18 @@ import com.exapps.mangaworld.core.source.plugins.PluginStore
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourcePlugin
 import com.exapps.mangaworld.core.source.plugins.SourceRegistry
-import com.exapps.mangaworld.core.source.scriptshared.ScriptContract
+import com.exapps.mangaworld.core.source.guesthost.GuestContract
 import com.exapps.mangaworld.core.source.wasm.WasmContract
 import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
 import com.exapps.mangaworld.core.util.guarded
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.repository.SettingsRepository
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
-
-/**
- * Conditional-poll ETag storage. SharedPreferences in prod, fake in tests.
- * A stored ETag is only a cache validator — never trust, only bandwidth.
- */
-interface EtagStore {
-    fun get(): String?
-    fun set(etag: String?)
-
-    /**
-     * v9.1.5 anti-304-lock: ids whose last full sweep ended non-terminal
-     * (Failed / RolledBack). While non-empty the sweep skips `If-None-Match`
-     * so a 304 can never suppress their retry; recomputed after every full
-     * sweep, untouched by 304 short-circuits and aborts. Default no-ops keep
-     * existing fakes compiling with unchanged behavior.
-     */
-    fun getUnresolved(): Set<String> = emptySet()
-    fun setUnresolved(ids: Set<String>) = Unit
-
-    /**
-     * Wave-1F (FE-05/FE-06) monotonic high-water marks for control-signed
-     * payloads: highest accepted serial + canonical hash for the signed
-     * kill-switch envelope and for key revocations (separate namespaces).
-     * Defaults keep existing test fakes compiling with no persistence
-     * (serial 0 = nothing accepted yet; a valid payload re-accepts
-     * idempotently each sweep).
-     */
-    fun getKillSwitchSerial(): Long = 0L
-    fun getKillSwitchHash(): String? = null
-    fun setKillSwitchHighWater(serial: Long, hash: String) = Unit
-    fun getKeyRevocationSerial(): Long = 0L
-    fun getKeyRevocationHash(): String? = null
-    fun setKeyRevocationHighWater(serial: Long, hash: String) = Unit
-}
-
-@Singleton
-class PrefsEtagStore @Inject constructor(
-    @ApplicationContext context: Context
-) : EtagStore {
-    private val prefs = context.getSharedPreferences("plugin_sync", Context.MODE_PRIVATE)
-
-    override fun get(): String? = prefs.getString(KEY, null)
-
-    override fun set(etag: String?) {
-        prefs.edit().putString(KEY, etag).apply()
-    }
-
-    override fun getUnresolved(): Set<String> =
-        prefs.getStringSet(UNRESOLVED_KEY, null).orEmpty()
-
-    override fun setUnresolved(ids: Set<String>) {
-        prefs.edit().putStringSet(UNRESOLVED_KEY, ids.toSet()).apply()
-    }
-
-    override fun getKillSwitchSerial(): Long = prefs.getLong(KILL_SERIAL_KEY, 0L)
-
-    override fun getKillSwitchHash(): String? = prefs.getString(KILL_HASH_KEY, null)
-
-    override fun setKillSwitchHighWater(serial: Long, hash: String) {
-        prefs.edit().putLong(KILL_SERIAL_KEY, serial).putString(KILL_HASH_KEY, hash).apply()
-    }
-
-    override fun getKeyRevocationSerial(): Long = prefs.getLong(REVOC_SERIAL_KEY, 0L)
-
-    override fun getKeyRevocationHash(): String? = prefs.getString(REVOC_HASH_KEY, null)
-
-    override fun setKeyRevocationHighWater(serial: Long, hash: String) {
-        prefs.edit().putLong(REVOC_SERIAL_KEY, serial).putString(REVOC_HASH_KEY, hash).apply()
-    }
-
-    companion object {
-        private const val KEY = "index_etag"
-        private const val UNRESOLVED_KEY = "unresolved_ids"
-        private const val KILL_SERIAL_KEY = "kill_switch_signed_serial"
-        private const val KILL_HASH_KEY = "kill_switch_signed_hash"
-        private const val REVOC_SERIAL_KEY = "key_revocation_serial"
-        private const val REVOC_HASH_KEY = "key_revocation_hash"
-    }
-}
-
-/**
- * Post-activation read smoke: the previous verified version is retained until
- * the new one proves it can serve. Failures roll back automatically.
- */
-sealed interface PostSmoke {
-    /** Live read probe (default in prod): `getHomeData` must succeed in budget. */
-    data class Network(val timeoutMs: Long = 60_000L) : PostSmoke
-
-    /** Tests / Lab: caller-decided. */
-    data class Custom(val fn: suspend (SourcePlugin) -> Boolean) : PostSmoke
-
-    /** Skip the probe (tests proving pointer mechanics, never prod). */
-    data object Disabled : PostSmoke
-}
-
-/**
- * Document-level distribution failure (D9): the whole index was rejected
- * (structural parse failure — per-entry malformations are skipped, not
- * fatal). Extends [IllegalStateException] so existing handling still
- * applies; the worker matches this type to skip `recordSyncCompleted`,
- * keeping the 12 h boot-stale lane as the retry instead of going dark
- * until the next 24 h periodic run.
- */
-class IndexRejectedException(message: String) : IllegalStateException(message)
 
 /**
  * Phase 2B sync engine: untrusted-index poll → verified activation.
@@ -208,9 +102,12 @@ class PluginSyncEngine @Inject constructor(
      * the store boundary by PluginStore.payloadLock — every writer now
      * routes through it — and its registry resume keeps the pre/post
      * posture re-reads. Private lanes ([syncInner]/[syncEntry]/
-     * [applyKillSwitch]) must never call the public entry points.
+     * `applyKillSwitch`) must never call the public entry points.
      */
     private val syncMutex = kotlinx.coroutines.sync.Mutex()
+
+    /** Kill-switch application lane (extracted; `log` passed per call). */
+    private val killSwitchApplier = PluginKillSwitchApplier(indexStore, registry, pluginStore)
 
     /**
      * Runs [block] under the same serialisation as [sync] / [approveHeld]
@@ -317,7 +214,7 @@ class PluginSyncEngine @Inject constructor(
             // D8: a screen-leaving cancellation must not eat the bookkeeping —
             // partial-sweep lines + telemetry still land, then cancellation
             // propagates to the caller below.
-            emitSweepReport(result, System.currentTimeMillis() - start)
+            PluginSyncSweepReporter.emitSweepReport(result, System.currentTimeMillis() - start, log, telemetry)
             result
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -341,130 +238,6 @@ class PluginSyncEngine @Inject constructor(
         }
     }
 
-    /**
-     * D8 sweep report: the per-id outcome lines + the Gate-0 aggregate
-     * telemetry, emitted from a [kotlinx.coroutines.NonCancellable] block so a
-     * screen-leaving cancellation can never eat the bookkeeping (the caller
-     * may already be cancelled — every suspend call inside would otherwise
-     * throw immediately).
-     */
-    private suspend fun emitSweepReport(result: SyncResult, durationMs: Long) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-            kotlinx.coroutines.withTimeout(30_000L) {
-                logOutcomeLines(result)
-                telemetry.logSync(reportOf(result, durationMs))
-            }
-        }
-    }
-
-    /**
-     * Logcat-debuggable sweep summary through the test-replaceable [log] sink
-     * (raw `android.util.Log` throws on plain JVM, so this never calls it
-     * directly). Steady-state entries (`UpToDate`) collapse to a count; every
-     * other outcome gets its own line so a single `adb logcat -s PluginSync`
-     * names the exact gate a source stopped at — no Firebase access needed.
-     */
-    private fun logOutcomeLines(result: SyncResult) {
-        val counts = result.outcomes.values
-            .groupingBy { it.code }
-            .eachCount()
-        result.outcomes.forEach { (id, outcome) ->
-            if (outcome !is EntryOutcome.UpToDate) {
-                // v9.1.7: terminal outcomes carry the gate reason in the
-                // outcome itself — log it. (The 9.1.6 manonga Rejected was
-                // undiagnosable from the code alone; the reason names the fix.)
-                val detail = when (outcome) {
-                    is EntryOutcome.Rejected -> " ${outcome.reason.take(160)}"
-                    is EntryOutcome.Skipped -> " ${outcome.reason.take(160)}"
-                    is EntryOutcome.Failed -> " ${outcome.reason.take(160)}"
-                    else -> ""
-                }
-                log("sync $id -> ${outcome.code}$detail")
-            }
-        }
-        log(
-            "sync done: ${result.outcomes.size} entries $counts, " +
-                "revoked=${result.revocationsApplied}, " +
-                "notModified=${result.indexNotModified}, " +
-                "evicted=${result.evictedVersions}"
-        )
-    }
-
-    private fun reportOf(result: SyncResult, durationMs: Long) =
-        com.exapps.mangaworld.core.source.plugins.PluginSyncReport(
-            indexNotModified = result.indexNotModified,
-            outcomeCounts = result.outcomes.values
-                .groupingBy { it.code }
-                .eachCount(),
-            // D0: per-id outcomes so plugin_sync_outcome carries plugin_id
-            // (consent/serving uptake attributable per source in GA4).
-            perIdOutcomes = result.outcomes.entries
-                .groupBy({ it.key }, { it.value.code })
-                .mapValues { (_, codes) -> codes.groupingBy { it }.eachCount() },
-            failedIds = result.outcomes
-                .filterValues { it is EntryOutcome.Failed }
-                .keys.take(10).toList(),
-            rejectedIds = result.outcomes
-                .filterValues { it is EntryOutcome.Rejected }
-                .keys.take(10).toList(),
-            revocations = result.revocationsApplied,
-            evictedVersions = result.evictedVersions,
-            durationMs = durationMs
-        )
-
-    /**
-     * Wave-1F dual-read kill-switch resolution with high-water
-     * persistence: a Valid signed envelope with a NEWER serial persists
-     * (serial, hash) before its policy is applied; idempotent replays
-     * (same serial+hash) and Ignored envelopes never move the mark.
-     */
-    private fun resolveKillPolicy(
-        legacyJson: String?,
-        signedJson: String?,
-        appVersion: String
-    ): PluginKillSwitch.ResolveResult {
-        val result = PluginKillSwitch.resolveResult(
-            legacyJson = legacyJson,
-            signedJson = signedJson,
-            highWaterSerial = etags.getKillSwitchSerial(),
-            highWaterHashHex = etags.getKillSwitchHash(),
-            appVersion = appVersion
-        )
-        if (result is PluginKillSwitch.ResolveResult.Valid) {
-            val envelope = result.signed
-            if (envelope != null && envelope.serial > etags.getKillSwitchSerial()) {
-                etags.setKillSwitchHighWater(envelope.serial, envelope.canonicalHashHex)
-            }
-        }
-        return result
-    }
-
-    /** Wave-1F key-revocation resolution with high-water persistence (same discipline as [resolveKillPolicy]). */
-    private fun resolveKeyRevocation(
-        revocationJson: String?,
-        appVersion: String
-    ): com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult {
-        val result = com.exapps.mangaworld.core.source.plugins.PluginTrust.parseKeyRevocationResult(
-            rcJson = revocationJson,
-            highWaterSerial = etags.getKeyRevocationSerial(),
-            highWaterHashHex = etags.getKeyRevocationHash(),
-            appVersion = appVersion
-        )
-        if (result is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Valid &&
-            result.revocation.serial > etags.getKeyRevocationSerial()
-        ) {
-            etags.setKeyRevocationHighWater(
-                result.revocation.serial, result.revocation.canonicalHashHex
-            )
-            log(
-                "key revocation accepted: serial=${result.revocation.serial} " +
-                    "revoked=${result.revocation.revokedKeyIds.joinToString(",")} " +
-                    "successor=${result.revocation.successorKeyId}"
-            )
-        }
-        return result
-    }
-
     @Suppress("LongParameterList")
     private suspend fun syncInner(
         trustedKeys: Map<String, ByteArray>,
@@ -484,7 +257,7 @@ class PluginSyncEngine @Inject constructor(
         // (fail closed, same philosophy as an unreadable kill-switch); a
         // valid one filters the manifest trust set for THIS sweep.
         val effectiveTrustedKeys = when (
-            val revocation = resolveKeyRevocation(keyRevocationJson, host.appVersion)
+            val revocation = PluginSyncPolicyResolver.resolveKeyRevocation(etags, log, keyRevocationJson, host.appVersion)
         ) {
             is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Valid ->
                 com.exapps.mangaworld.core.source.plugins.PluginTrust.applyKeyRevocation(
@@ -499,7 +272,7 @@ class PluginSyncEngine @Inject constructor(
             is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Malformed ->
                 throw IllegalStateException("key revocation malformed: ${revocation.reason}")
         }
-        val policy = when (val resolved = resolveKillPolicy(killSwitchJson, signedKillSwitchJson, host.appVersion)) {
+        val policy = when (val resolved = PluginSyncPolicyResolver.resolveKillPolicy(etags, killSwitchJson, signedKillSwitchJson, host.appVersion)) {
             is PluginKillSwitch.ResolveResult.Valid -> resolved.policy
             PluginKillSwitch.ResolveResult.Absent -> PluginKillSwitch.Policy.EMPTY
             is PluginKillSwitch.ResolveResult.Ignored -> {
@@ -517,7 +290,7 @@ class PluginSyncEngine @Inject constructor(
         // Revocations first (cheap, local, fail-closed), then engine kills on
         // actives: an UpToDate short-circuit must never let a killed engine
         // keep serving until the next version bump (F-review).
-        val revocations = applyKillSwitch(policy) + enforceEngineKills(policy)
+        val revocations = killSwitchApplier.applyKillSwitch(policy, log) + killSwitchApplier.enforceEngineKills(policy, log)
 
         // A REVOKED record this policy no longer forbids must be revisited NOW:
         // `Revoked` is not in the persisted unresolved set, so with an unchanged
@@ -655,139 +428,14 @@ class PluginSyncEngine @Inject constructor(
         // the bookkeeping (the outcome lines + the Gate-0 aggregate).
         val cancelledNow = cancelled
         if (cancelledNow != null) {
-            emitSweepReport(
+            PluginSyncSweepReporter.emitSweepReport(
                 SyncResult(outcomes = outcomes.toMap(), revocationsApplied = revocations),
-                System.currentTimeMillis() - sweepStart
+                System.currentTimeMillis() - sweepStart, log, telemetry
             )
             throw cancelledNow
         }
         SyncResult(outcomes = outcomes, revocationsApplied = revocations, evictedVersions = evicted)
     }
-
-    // ─── Kill-switch application ────────────────────────────────────────────
-
-    private suspend fun applyKillSwitch(policy: PluginKillSwitch.Policy): List<String> {
-        val applied = mutableListOf<String>()
-        for (rev in policy.revoked) {
-            val record = indexStore.get(rev.id) ?: continue
-            val active = record.activeVersion ?: continue
-            if (rev.version != null && rev.version != active) continue
-            // Remote/custom installs are removed from every serving map and
-            // marked REVOKED; there is no per-source RC kill-switch to fall
-            // back on (removed in the 10.0.0 cutover). H-1: the version check
-            // is re-evaluated on the freshest row inside the payload lock, so
-            // a concurrent persist cannot be resurrected by this flip (or
-            // vice versa).
-            registry.removeAll(rev.id)
-            // Round-3 B-F5: count only a transform that actually applied —
-            // mutateRecord returns the current row on decline, so an
-            // already-REVOKED record must not recount as newly applied.
-            var revokedApplied = false
-            pluginStore.mutateRecord(rev.id) { current ->
-                val freshActive = current?.activeVersion
-                if (current != null && freshActive != null &&
-                    (rev.version == null || rev.version == freshActive)
-                ) {
-                    revokedApplied = current.status != PluginStatus.REVOKED
-                    current.copy(status = PluginStatus.REVOKED)
-                } else {
-                    null
-                }
-            }
-            if (revokedApplied) {
-                applied += rev.id
-                log("kill-switch revoked ${rev.id} (was v$active)")
-            }
-        }
-        if (policy.disableAllCustoms) {
-            for (record in indexStore.getAll()) {
-                if (record.origin == PluginOrigin.OFFICIAL) continue
-                if (registry.unregisterRemote(record.id)) {
-                    // Round-3 B-F2/F5: guarded flip — never overwrite a
-                    // safety state (REVOKED/QUARANTINED) a concurrent lane
-                    // landed after the snapshot above — and count only
-                    // when the transform actually applied.
-                    if (flipStatusGuarded(record.id, PluginStatus.DISABLED)) {
-                        applied += "${record.id} (customs off)"
-                    }
-                }
-            }
-        }
-        return applied
-    }
-
-    /**
-     * Round-3 B-F2: guarded status flip for this engine's lanes.
-     * Declines on safety states (QUARANTINED/REVOKED) evaluated on the
-     * freshest row inside the payload lock — a disable/enable flip must
-     * never relabel a kill-switch revocation or a health quarantine
-     * landed after the caller's snapshot. Fresh pointers are preserved
-     * by copy(). Returns true only when the transform applied (B-F5:
-     * mutateRecord returns the current row on decline, so the return
-     * value alone cannot distinguish applied from declined).
-     * Health quarantine is the one exception with its own rule
-     * (decline REVOKED only) and lives in SourceHealthMonitor.
-     */
-    private suspend fun flipStatusGuarded(id: String, status: PluginStatus): Boolean {
-        var applied = false
-        pluginStore.mutateRecord(id) { current ->
-            if (current != null && current.status !in SAFETY_STATUSES) {
-                applied = true
-                current.copy(status = status, updatedAt = System.currentTimeMillis())
-            } else {
-                null
-            }
-        }
-        return applied
-    }
-
-    /**
-     * Engine-level kill-switch on ACTIVES (F-review: the candidate gate in
-     * `syncEntry` never sees UpToDate records). Any served remote payload whose
-     * manifest engine is disabled is unregistered and marked REVOKED — the same
-     * removal primitives as revocation. Payloads with no index record are
-     * untouched: there is no per-source Remote Config kill-switch any more
-     * (removed in the 10.0.0 cutover), so that path stays an app release.
-     */
-    private suspend fun enforceEngineKills(policy: PluginKillSwitch.Policy): List<String> {
-        if (policy.disabledEngines.isEmpty()) return emptyList()
-        val applied = mutableListOf<String>()
-        for (record in indexStore.getAll()) {
-            if (record.activeVersion == null) continue
-            if (record.status != PluginStatus.ENABLED && record.status != PluginStatus.INSTALLED) continue
-            val engine = record.manifestJson?.let(::parseManifestEngine) ?: continue
-            if (engine !in policy.disabledEngines) continue
-            registry.removeAll(record.id)
-            // H-1: status + engine re-validated on the freshest row, locked.
-            // B-F5: count via the transform flag, not the returned row.
-            var engineKillApplied = false
-            pluginStore.mutateRecord(record.id) { current ->
-                val freshEngine = current?.manifestJson?.let(::parseManifestEngine)
-                if (current != null &&
-                    (current.status == PluginStatus.ENABLED ||
-                        current.status == PluginStatus.INSTALLED) &&
-                    freshEngine != null && freshEngine in policy.disabledEngines
-                ) {
-                    engineKillApplied = true
-                    current.copy(status = PluginStatus.REVOKED)
-                } else {
-                    null
-                }
-            }
-            if (engineKillApplied) {
-                applied += "${record.id} (engine ${engine.serialName})"
-                log("kill-switch disabled engine ${engine.serialName}: revoked ${record.id} (was v${record.activeVersion})")
-            }
-        }
-        return applied
-    }
-
-    /** Lenient engine read for enforcement (bytes were verified at install). */
-    private fun parseManifestEngine(manifestJson: String): SourceEngine? = runCatching {
-        jsonMapper.readTree(manifestJson).get("engine")
-            ?.takeIf { it.isTextual }?.asText()
-            ?.let { SourceEngine.fromSerialName(it) }
-    }.getOrNull()
 
     private val jsonMapper = com.fasterxml.jackson.databind.ObjectMapper()
 
@@ -869,9 +517,9 @@ class PluginSyncEngine @Inject constructor(
         forceReverify: Boolean = false
     ): EntryOutcome {
         if (PluginKillSwitch.isRevoked(policy, entry.id, entry.version)) {
-            applyKillSwitch(PluginKillSwitch.Policy(revoked = listOf(
+            killSwitchApplier.applyKillSwitch(PluginKillSwitch.Policy(revoked = listOf(
                 PluginKillSwitch.Revocation(entry.id, entry.version)
-            )))
+            )), log)
             return EntryOutcome.Revoked
         }
         if (com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds.isLocal(entry.id)) {
@@ -1096,7 +744,7 @@ class PluginSyncEngine @Inject constructor(
             // unregistered record must not stay phantom-enabled behind it.
             if (enable) guarded("sync ${entry.id}: disable", log) { settingsRepo.toggleSource(entry.id, false) }
             guarded("sync ${entry.id}: retain disabled record", log) {
-                flipStatusGuarded(entry.id, PluginStatus.DISABLED)
+                killSwitchApplier.flipStatusGuarded(entry.id, PluginStatus.DISABLED)
             }
             log("sync ${entry.id}: post-activation smoke failed — rolled back (record retained DISABLED)")
             return EntryOutcome.RolledBack
@@ -1109,7 +757,7 @@ class PluginSyncEngine @Inject constructor(
         if (enable && record?.status != PluginStatus.ENABLED) {
             guarded("sync ${entry.id}: enable", log) { settingsRepo.toggleSource(entry.id, true) }
         }
-        flipStatusGuarded(
+        killSwitchApplier.flipStatusGuarded(
             entry.id, if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED
         )
         return EntryOutcome.Updated(hostsExpanded = expanded)
@@ -1235,7 +883,7 @@ class PluginSyncEngine @Inject constructor(
             // syncOverride lane, whose host-expansion log this preserves).
             log("sync ${entry.id}: official update expands host set — notice")
         }
-        flipStatusGuarded(
+        killSwitchApplier.flipStatusGuarded(
             entry.id, if (enable) PluginStatus.ENABLED else PluginStatus.DISABLED
         )
         return EntryOutcome.Updated(hostsExpanded = expanded)
@@ -1311,7 +959,7 @@ class PluginSyncEngine @Inject constructor(
         )
         when (persisted) {
             is PluginStore.InstallResult.Installed -> {
-                flipStatusGuarded(
+                killSwitchApplier.flipStatusGuarded(
                     entry.id,
                     if (enabled) PluginStatus.ENABLED else PluginStatus.DISABLED
                 )
@@ -1481,7 +1129,7 @@ class PluginSyncEngine @Inject constructor(
         // outright, not only when the rest of the state happens to line up.
         // Wave-1F: dual-read resolution (signed supersedes legacy when
         // present-valid; present-invalid holds, same as legacy Malformed).
-        val policy = when (val resolved = resolveKillPolicy(killSwitchJson, signedKillSwitchJson, host.appVersion)) {
+        val policy = when (val resolved = PluginSyncPolicyResolver.resolveKillPolicy(etags, killSwitchJson, signedKillSwitchJson, host.appVersion)) {
             is PluginKillSwitch.ResolveResult.Valid -> resolved.policy
             PluginKillSwitch.ResolveResult.Absent -> PluginKillSwitch.Policy.EMPTY
             is PluginKillSwitch.ResolveResult.Ignored -> {
@@ -1494,7 +1142,7 @@ class PluginSyncEngine @Inject constructor(
         // Wave-1F: a valid key revocation filters the keys this approval
         // verifies under; a malformed one holds (fail closed).
         val effectiveTrustedKeys = when (
-            val revocation = resolveKeyRevocation(keyRevocationJson, host.appVersion)
+            val revocation = PluginSyncPolicyResolver.resolveKeyRevocation(etags, log, keyRevocationJson, host.appVersion)
         ) {
             is com.exapps.mangaworld.core.source.plugins.PluginTrust.KeyRevocationResult.Valid ->
                 com.exapps.mangaworld.core.source.plugins.PluginTrust.applyKeyRevocation(
@@ -1521,10 +1169,10 @@ class PluginSyncEngine @Inject constructor(
             manifestFile, ManifestParserMaxBytes.toLong()
         ) ?: return@withContext ApproveOutcome.Failed("payload missing")
         if (PluginKillSwitch.isRevoked(policy, id, version)) {
-            applyKillSwitch(
+            killSwitchApplier.applyKillSwitch(
                 PluginKillSwitch.Policy(
                     revoked = listOf(PluginKillSwitch.Revocation(id, version))
-                )
+                ), log
             )
             return@withContext ApproveOutcome.Held("revoked")
         }
@@ -1632,7 +1280,7 @@ class PluginSyncEngine @Inject constructor(
             }
             else -> Unit
         }
-        flipStatusGuarded(id, PluginStatus.ENABLED)
+        killSwitchApplier.flipStatusGuarded(id, PluginStatus.ENABLED)
         ApproveOutcome.Approved
         } }
 
@@ -1641,7 +1289,5 @@ class PluginSyncEngine @Inject constructor(
         const val ManifestParserMaxBytes: Int =
             com.exapps.mangaworld.core.source.plugins.ManifestParser.MAX_MANIFEST_BYTES
 
-        /** Round-3 B-F2: statuses flipStatusGuarded never overwrites. */
-        private val SAFETY_STATUSES = setOf(PluginStatus.QUARANTINED, PluginStatus.REVOKED)
     }
 }

@@ -1,0 +1,27 @@
+{
+  "allowedHosts": [
+    "ar.kenmanga.com",
+    "i0.wp.com"
+  ],
+  "baseUrl": "https://ar.kenmanga.com",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "areascans",
+  "issuedAt": "2026-12-21T18:38:39Z",
+  "logo": "areascans/v4/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "آريا مانجا",
+    "en": "AreaScans"
+  },
+  "requiresPermission": false,
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 4,
+  "wasmApi": 1,
+  "wasmSha256": "bc17aeba579caeb4a6778d162321a92aa267f2a21a16a64d6b65c5eeda30b36a",
+  "signature": "ed25519:official-1:qySSOMJy0OcCD15rK7vxPXFqMBlmPPcmZT+H1eInOrsTVlM+1CJoho8nHXsSvHJlDndMD1EoGZ7LDWXK+dY/Aw=="
+}

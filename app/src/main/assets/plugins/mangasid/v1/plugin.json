@@ -10,8 +10,8 @@
   "engine": "wasm",
   "engineApi": 1,
   "id": "mangasid",
-  "issuedAt": "2026-12-11T00:00:00Z",
-  "logo": "mangasid/v1/logo.png",
+  "issuedAt": "2026-12-21T18:38:39Z",
+  "logo": "mangasid/v5/logo.png",
   "maxResponseMb": 10,
   "minAppVersion": "9.9.0",
   "names": {
@@ -21,8 +21,8 @@
   "requiresPermission": false,
   "requiresVerification": false,
   "timeoutMs": 30000,
-  "version": 1,
+  "version": 5,
   "wasmApi": 1,
-  "wasmSha256": "47131a6ec18df1d9c8ca46928a9ffb1db8a2af06ac0c02c2e9bcd5a5ec9a563f",
-  "signature": "ed25519:official-1:W381cWsd9OSTEipPcF2Wd6fE4IPU8LotdbiP3+G3PvdcSSIrNwE+hsfzIsVOFQQp4ZZ+Q0urx5cJLJ3dy5VnCQ=="
+  "wasmSha256": "9f9efab65d6d2a047b7d94a9ae2c2fba9f48d59e110da3b23aa0f1caf09aa035",
+  "signature": "ed25519:official-1:HDL0WcmzcaFlYRfZqb6hEg8U2AgsvqVY6IHVWZb6KxhbS/ogY15p3KVv8nHNxM7V+kvWUIr24YjxxvSKbARGDw=="
 }

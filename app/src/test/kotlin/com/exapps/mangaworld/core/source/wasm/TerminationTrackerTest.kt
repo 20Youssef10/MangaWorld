@@ -12,7 +12,7 @@ import org.junit.Test
 
 /**
  * Fleet termination-race regression (9.9.x Crashlytics non-fatal):
- * `ScriptResultException: wasm guest trapped (terminated by user)` escaped
+ * `GuestResultException: wasm guest trapped (terminated by user)` escaped
  * instead of `CancellationException` when concurrent calls on one engine
  * shared a single currentToken/terminateRequested pair — call B's
  * registration reset A's flag before A's catch read it. The per-token

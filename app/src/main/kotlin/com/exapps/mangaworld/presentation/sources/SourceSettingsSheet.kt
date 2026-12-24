@@ -21,7 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import coil.compose.AsyncImage
+import coil3.asDrawable
+import coil3.compose.AsyncImage
+import coil3.imageLoader
+import coil3.request.SuccessResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,11 +76,12 @@ fun SourceSettingsSheet(
                 if (source.logoUrl != null && !logoFailed) {
                     AsyncImage(
                         model = source.logoUrl,
+                        imageLoader = LocalContext.current.imageLoader,
                         contentDescription = source.name,
                         modifier = Modifier.size(36.dp).padding(end = Spacing.lg),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                         onState = { state ->
-                            if (state is coil.compose.AsyncImagePainter.State.Error) logoFailed = true
+                            if (state is coil3.compose.AsyncImagePainter.State.Error) logoFailed = true
                         }
                     )
                 } else if (source.logoRes != 0) {
@@ -122,8 +126,8 @@ fun SourceSettingsSheet(
             // Enable/disable source
             SourceSettingToggle(
                 icon = Icons.Filled.PowerSettingsNew,
-                label = LocalContext.current.getString(R.string.enable_source),
-                subtitle = if (isEnabled) LocalContext.current.getString(R.string.enabled_alt) else LocalContext.current.getString(R.string.disabled_alt),
+                label = stringResource(R.string.enable_source),
+                subtitle = if (isEnabled) stringResource(R.string.enabled_alt) else stringResource(R.string.disabled_alt),
                 checked = isEnabled,
                 onCheckedChange = onToggleEnabled
             )
@@ -131,8 +135,8 @@ fun SourceSettingsSheet(
             // Enable/disable notifications
             SourceSettingToggle(
                 icon = Icons.Filled.Notifications,
-                label = LocalContext.current.getString(R.string.notifications_source),
-                subtitle = if (isNotificationEnabled) LocalContext.current.getString(R.string.auto_new_chapters) else LocalContext.current.getString(R.string.silent),
+                label = stringResource(R.string.notifications_source),
+                subtitle = if (isNotificationEnabled) stringResource(R.string.auto_new_chapters) else stringResource(R.string.silent),
                 checked = isNotificationEnabled,
                 onCheckedChange = onToggleNotification
             )
@@ -142,7 +146,7 @@ fun SourceSettingsSheet(
             // Open in browser
             SourceSettingAction(
                 icon = Icons.Filled.Language,
-                label = LocalContext.current.getString(R.string.open_in_browser),
+                label = stringResource(R.string.open_in_browser),
                 subtitle = baseUrl,
                 onClick = {
                     onDismiss()
@@ -156,16 +160,16 @@ fun SourceSettingsSheet(
             // Clear cookies
             SourceSettingAction(
                 icon = Icons.Filled.DeleteSweep,
-                label = LocalContext.current.getString(R.string.clear_cookies),
-                subtitle = LocalContext.current.getString(R.string.str_051),
+                label = stringResource(R.string.clear_cookies),
+                subtitle = stringResource(R.string.str_051),
                 onClick = { showClearConfirm = true }
             )
 
             // Create home screen shortcut
             SourceSettingAction(
                 icon = Icons.Filled.Star,
-                label = LocalContext.current.getString(R.string.add_home_shortcut),
-                subtitle = LocalContext.current.getString(R.string.str_441),
+                label = stringResource(R.string.add_home_shortcut),
+                subtitle = stringResource(R.string.str_441),
                 onClick = {
                     onDismiss()
                     createSourceShortcut(context, source)
@@ -179,17 +183,17 @@ fun SourceSettingsSheet(
     if (showClearConfirm) {
         AppDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = context.getString(R.string.clear_cookies),
-            confirmText = context.getString(R.string.clear),
+            title = stringResource(R.string.clear_cookies),
+            confirmText = stringResource(R.string.clear),
             onConfirm = {
                 showClearConfirm = false
                 onClearCookies()
             },
             confirmColor = MaterialTheme.colorScheme.error,
-            dismissText = context.getString(R.string.cancel)
+            dismissText = stringResource(R.string.cancel)
         ) {
             Text(
-                stringResource(R.string.str_296, source.name) + LocalContext.current.getString(R.string.str_006),
+                stringResource(R.string.str_296, source.name) + stringResource(R.string.str_006),
                 color = MangaColors.OnSurfaceVariant
             )
         }
@@ -206,7 +210,6 @@ private fun PluginConsentSection(
     onResync: () -> Unit,
     onKeepDisabled: () -> Unit
 ) {
-    val context = LocalContext.current
     val rowState = source.rowState
     val held = rowState == com.exapps.mangaworld.core.source.plugins.PluginRowState.HELD
     // v9.2.4: unresolved = verified bytes that no runner backs. Approval can't
@@ -271,7 +274,7 @@ private fun PluginConsentSection(
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Primary)
-                ) { Text(context.getString(R.string.plugin_approve)) }
+                ) { Text(stringResource(R.string.plugin_approve)) }
             } else {
                 Button(
                     onClick = if (unresolved || resyncOnly) onResync else onRecheck,
@@ -280,7 +283,7 @@ private fun PluginConsentSection(
                     colors = ButtonDefaults.buttonColors(containerColor = MangaColors.Primary)
                 ) {
                     Text(
-                        context.getString(
+                        stringResource(
                             if (unresolved || resyncOnly) R.string.plugin_resync
                             else R.string.plugin_recheck
                         )
@@ -291,7 +294,7 @@ private fun PluginConsentSection(
                 onClick = onKeepDisabled,
                 enabled = !busy,
                 modifier = Modifier.weight(1f)
-            ) { Text(context.getString(R.string.plugin_keep_disabled), color = MangaColors.Muted) }
+            ) { Text(stringResource(R.string.plugin_keep_disabled), color = MangaColors.Muted) }
         }
         if (busy) {
             LinearProgressIndicator(
@@ -411,11 +414,12 @@ private fun createSourceShortcut(context: Context, source: SourceUiEntry) {
     // falls back to the resource/generic icon. Silent by design (best-effort).
     CoroutineScope(Dispatchers.IO).launch {
         val bitmap = try {
-            val request = coil.request.ImageRequest.Builder(context)
+            val request = coil3.request.ImageRequest.Builder(context)
                 .data(logoUrl)
                 .size(192)
                 .build()
-            val drawable = app.sharedImageLoader.execute(request).drawable
+            val drawable = (app.sharedImageLoader.execute(request) as? SuccessResult)?.image
+                ?.asDrawable(context.resources)
             drawable?.toBitmap()
         } catch (_: Exception) {
             null

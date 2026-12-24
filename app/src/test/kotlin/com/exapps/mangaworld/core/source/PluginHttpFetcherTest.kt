@@ -6,12 +6,14 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Timeout
+import kotlin.reflect.KClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -68,6 +70,14 @@ class PluginHttpFetcherTest {
         // Distribution never clones calls; fail loudly if that ever changes.
         override fun clone(): Call = throw UnsupportedOperationException("clone-unused")
         override fun timeout(): Timeout = Timeout.NONE
+        // OkHttp 5.5.1 Call interface additions (abstract, CI run 50888905542):
+        // the fetcher under test never registers listeners or tags on this
+        // double, so listeners are dropped and tags are computed fresh.
+        override fun addEventListener(eventListener: EventListener) = Unit
+        override fun <T : Any> tag(type: KClass<T>): T? = null
+        override fun <T> tag(type: Class<out T>): T? = null
+        override fun <T : Any> tag(type: KClass<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
+        override fun <T : Any> tag(type: Class<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
     }
 
     private class ScriptCallFactory : Call.Factory {

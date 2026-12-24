@@ -5,8 +5,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.core.source.plugins.SourceId
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
 import com.exapps.mangaworld.core.source.plugins.HealthState
 import com.exapps.mangaworld.core.source.plugins.PluginSyncReport
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
@@ -108,7 +108,7 @@ class WasmDeviceTest {
         val factory = WasmRunnerFactory(
             executor.asCoroutineDispatcher(),
             fetcher,
-            ScriptLogger { _, _, _ -> },
+            GuestLogger { _, _, _ -> },
             WamrGuestEngineFactory()
         )
         val bytes = guestBytes()
@@ -176,8 +176,8 @@ class WasmDeviceTest {
             withTimeout(60_000L) {
                 runner.invoke(WasmContract.ENTRY_BROWSE, ctx, 30_000)
             }
-            fail("expected ScriptQuotaExceededException")
-        } catch (e: ScriptQuotaExceededException) {
+            fail("expected GuestQuotaExceededException")
+        } catch (e: GuestQuotaExceededException) {
             assertTrue((e.message ?: "").contains("memory cap"))
         } finally {
             executor.shutdownNow()
@@ -229,7 +229,7 @@ class WasmDeviceTest {
             val factory = WasmRunnerFactory(
                 executor.asCoroutineDispatcher(),
                 fetcher,
-                ScriptLogger { _, _, _ -> },
+                GuestLogger { _, _, _ -> },
                 WamrGuestEngineFactory()
             )
             val runner = factory.create(manongaManifest, guest, sha)

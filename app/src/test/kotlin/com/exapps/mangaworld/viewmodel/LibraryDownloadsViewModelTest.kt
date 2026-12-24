@@ -19,7 +19,7 @@ package com.exapps.mangaworld.viewmodel
 
 import com.exapps.mangaworld.core.source.plugins.SourceId
 import android.content.Context
-import com.exapps.mangaworld.core.data.DailyStat
+import com.exapps.mangaworld.domain.model.DailyStat
 import com.exapps.mangaworld.core.data.ReadingStatsStore
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.local.entity.DownloadTaskEntity

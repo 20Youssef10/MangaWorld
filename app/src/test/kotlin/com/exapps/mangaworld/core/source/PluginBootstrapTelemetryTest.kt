@@ -16,6 +16,8 @@ import com.exapps.mangaworld.core.source.plugins.PluginTrust
 import com.exapps.mangaworld.core.source.plugins.PluginTrustKeys
 import com.exapps.mangaworld.core.source.plugins.PluginUpgradeReconciler
 import com.exapps.mangaworld.core.source.plugins.PluginRunnerFactory
+import com.exapps.mangaworld.core.source.wasm.WasmPluginLoader
+import okhttp3.OkHttpClient
 import com.exapps.mangaworld.core.source.plugins.PrefsAppVersionStore
 import io.mockk.every
 import io.mockk.mockk
@@ -100,16 +102,23 @@ class PluginBootstrapTelemetryTest {
         val trustKeys: PluginTrustKeys = mockk {
             every { current() } returns (keys ?: PluginTrust.pinnedKeys())
         }
-        // Wasm floor ids smoke through createWasm, whose Result return the
-        // relaxed mock does not answer deterministically — stub it the way
-        // PluginSyncEngineTest.scrapingRunners() pairs descriptor runners, so the
-        // aggregate expectations below hinge on loader logic, not mockk
-        // relaxed-Result internals. Descriptor smoke keeps the relaxed
-        // child-mock answer the pilots already rely on.
-        val runnerFactory: PluginRunnerFactory = mockk(relaxed = true) {
-            every { createWasm(any(), any()) } returns
+        // Wasm floor ids smoke through createWasm — a REAL factory over a
+        // stubbed loader, not a MockK stub of createWasm itself: MockK
+        // 1.14.x unboxes nullable `Result<T>?` stub answers before the
+        // caller casts back to kotlin.Result (mockk/mockk#1696; upstream
+        // fix PR #1697 merged 2026-12-18 but is unreleased — 1.14.13 is
+        // still the latest). The loader's non-null Result stubs
+        // correctly and the real factory boxes it, so every id's outcome
+        // hinges on loader logic, not MockK Result internals.
+        val wasmLoader = mockk<WasmPluginLoader> {
+            every { load(any(), any(), any(), any(), any()) } returns
                 Result.success(mockk<MangaScraper>(relaxed = true))
         }
+        val runnerFactory = PluginRunnerFactory(
+            client = OkHttpClient(),
+            settingsRepo = mockk(relaxed = true),
+            wasmLoader = wasmLoader
+        )
         return BundledPluginLoader(
             context = context,
             registry = registry,
@@ -329,7 +338,7 @@ class PluginBootstrapTelemetryTest {
         val index = FakeIndex()
         index.put(
             PluginIndexRecord(
-                "hijala", 7, 6,
+                "hijala", 8, 6,
                 com.exapps.mangaworld.core.source.plugins.PluginOrigin.OFFICIAL,
                 com.exapps.mangaworld.core.source.plugins.PluginStatus.ENABLED, null
             )
@@ -337,7 +346,7 @@ class PluginBootstrapTelemetryTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index).bootstrap()
         assertTrue(
-            "bundled v6 must not overwrite a synced v7: $outcomes",
+            "bundled v7 must not overwrite a synced v8: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Skipped &&
                     it.id == "hijala" && it.reason.contains("newer than bundled")
@@ -347,22 +356,22 @@ class PluginBootstrapTelemetryTest {
         // and Kotlin will not implicitly widen Int to the (long, long, String) form.
         assertEquals(
             "pointer must stay at the synced version",
-            7L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
+            8L, (index.get("hijala")!!.activeVersion ?: -1).toLong()
         )
     }
 
     /**
      * Mangaleknet floor bump (addendum): a v1-serving record (the fleet
      * strand shape — a newer candidate smoke-failed/rolled back, pointer
-     * at v1, candidate facts retained) must activate the bundled v5 asset
-     * on cold start: the loader reads the manifest version field (5) from
+     * at v1, candidate facts retained) must activate the bundled v6 asset
+     * on cold start: the loader reads the manifest version field (6) from
      * the fixed `v1/` asset path, the never-backwards guard compares
-     * 1 < 5 (upgrade, not downgrade), and persist lands the v5 wasm
+     * 1 < 6 (upgrade, not downgrade), and persist lands the v6 wasm
      * manifest + guest payload. This is the deterministic un-strand for
      * devices whose newer smoke keeps failing.
      */
     @Test
-    fun bootstrapActivatesBumpedMangalekoV5FloorOverV1Record() = runTest {
+    fun bootstrapActivatesBumpedMangalekoV6FloorOverV1Record() = runTest {
         val telemetry = RecordingPluginTelemetry()
         val index = FakeIndex()
         index.put(
@@ -377,16 +386,16 @@ class PluginBootstrapTelemetryTest {
         val registry = SourceUiTestFixtures.registry("hijala", "lavascans")
         val outcomes = loader(telemetry, index, registry = registry).bootstrap()
         assertTrue(
-            "bundled mangaleko v5 must activate over the v1 record: $outcomes",
+            "bundled mangaleko v6 must activate over the v1 record: $outcomes",
             outcomes.any {
                 it is BundledPluginLoader.Outcome.Activated && it.id == "mangaleko"
             }
         )
         val record = index.get("mangaleko")!!
-        assertEquals(5, record.activeVersion)
+        assertEquals(6, record.activeVersion)
         assertEquals(1, record.previousVersion)
         assertTrue(
-            java.io.File(tmp.root, "plugins/mangaleko/versions/5/source.wasm").isFile
+            java.io.File(tmp.root, "plugins/mangaleko/versions/6/source.wasm").isFile
         )
         assertEquals(
             "https://mangaleknet.com",

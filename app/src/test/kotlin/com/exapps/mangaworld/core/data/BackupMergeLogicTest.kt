@@ -1,5 +1,6 @@
 package com.exapps.mangaworld.core.data
 
+import com.exapps.mangaworld.domain.model.MangaCollection
 import io.mockk.mockk
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -20,7 +21,7 @@ class BackupMergeLogicTest {
     private val stats = ReadingStatsStore(mockk(relaxed = true))
     private val backup = LocalBackupManager(
         context = mockk(relaxed = true),
-        database = mockk(relaxed = true),
+        database = FakeMangaDatabase(),
         favoriteDao = mockk(relaxed = true),
         historyDao = mockk(relaxed = true),
         readChapterDao = mockk(relaxed = true),

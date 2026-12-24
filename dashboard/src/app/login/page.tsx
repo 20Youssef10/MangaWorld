@@ -105,7 +105,10 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [gisReady, setGisReady] = useState(false);
-  const [gisFailed, setGisFailed] = useState(false);
+  // GIS_CLIENT_ID is a build-time module constant, so a missing client ID
+  // (the redirect fallback case) is known at first render — no effect
+  // setState needed to discover it.
+  const [gisFailed, setGisFailed] = useState(() => !GIS_CLIENT_ID);
   // The release floor (Track A of dashboard/scripts/README-release-policy.md).
   // Null = "no floor published" (or Remote Config unreachable) -> no banner.
   const [notice, setNotice] = useState<{ minSupportedVersion: string; releaseUrl: string } | null>(null);
@@ -225,10 +228,7 @@ export default function LoginPage() {
   // Loads the GIS button. If the script cannot load (or no client ID is
   // configured), the legacy redirect button below takes over.
   useEffect(() => {
-    if (!GIS_CLIENT_ID) {
-      setGisFailed(true);
-      return;
-    }
+    if (!GIS_CLIENT_ID) return; // gisFailed already initialised true above
     let cancelled = false;
     const init = () => {
       if (cancelled) return;

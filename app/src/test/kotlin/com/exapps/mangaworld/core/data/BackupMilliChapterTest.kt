@@ -17,6 +17,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -40,8 +42,12 @@ class BackupMilliChapterTest {
         val settings: SettingsRepository = mockk(relaxed = true)
         every { settings.getAppSettings() } returns flowOf(AppSettings())
         coEvery { settings.getStoredEnabledSources() } returns emptySet()
-        val database: MangaDatabase = mockk(relaxed = true)
-        every { database.transactionExecutor } returns java.util.concurrent.Executor { it.run() }
+        // Real-object database, not a MockK mock: Room 2.8.5 withTransaction
+        // reads the FINAL suspendingTransactionContext getter (RoomDatabase
+        // constructor-initialised ThreadLocal) plus transactionExecutor and
+        // begin/setSuccessful/endTransaction — MockK pinning of those members
+        // still hung CI (50433899417, 50439804592). See FakeMangaDatabase.
+        val database: MangaDatabase = FakeMangaDatabase()
         return LocalBackupManager(
             context = mockk(relaxed = true),
             database = database,
@@ -74,8 +80,8 @@ class BackupMilliChapterTest {
         every { resolver.openInputStream(any()) } answers { ByteArrayInputStream(bytes) }
         val context: Context = mockk(relaxed = true)
         every { context.contentResolver } returns resolver
-        val database: MangaDatabase = mockk(relaxed = true)
-        every { database.transactionExecutor } returns java.util.concurrent.Executor { it.run() }
+        // Real-object database — see newManager()/FakeMangaDatabase.
+        val database: MangaDatabase = FakeMangaDatabase()
         val manager = LocalBackupManager(
             context = context,
             database = database,
@@ -93,7 +99,17 @@ class BackupMilliChapterTest {
             downloadTaskDao = mockk<DownloadTaskDao>(relaxed = true),
             pluginStore = mockk(relaxed = true)
         )
-        Triple(manager.importFrom(mockk<Uri>(relaxed = true)), readChapterDao, progressDao)
+        // Entry-point hardening alongside FakeMangaDatabase: Room 2.8.5
+        // resumes the withTransaction caller from its executor thread via
+        // the caller's dispatcher. Running importFrom on Dispatchers.Default
+        // (awaited from runBlocking) keeps that resume off the outer
+        // runBlocking event loop entirely, so the hand-off cannot deadlock
+        // against it (CI 50433899417 / 50439804592 hung here even with the
+        // executor/ThreadLocal members pinned through MockK).
+        val result = async(Dispatchers.Default) {
+            manager.importFrom(mockk<Uri>(relaxed = true))
+        }.await()
+        Triple(result, readChapterDao, progressDao)
     }
 
     // ---- Parser precedence: milli wins, float-only converts ----

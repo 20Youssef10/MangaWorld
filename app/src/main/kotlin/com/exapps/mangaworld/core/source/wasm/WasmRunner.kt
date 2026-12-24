@@ -2,11 +2,11 @@ package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
-import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestCompileException
+import com.exapps.mangaworld.core.source.guesthost.GuestException
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestResultException
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.databind.JsonNode
@@ -76,7 +76,7 @@ class WasmRunner internal constructor(
     private val engine: GuestEngine,
     private val dispatcher: CoroutineDispatcher,
     private val fetcher: WasmFetcher,
-    private val logger: ScriptLogger,
+    private val logger: GuestLogger,
     private val telemetry: PluginTelemetry? = null,
     private val cleanupTimeoutMs: Long = WasmContract.WASM_CLEANUP_TIMEOUT_MS
 ) : WasmEntryInvoker {
@@ -116,10 +116,10 @@ class WasmRunner internal constructor(
      */
     override suspend fun invoke(entryId: Int, ctxJson: String, timeoutMs: Int): String {
         if (!WasmContract.isKnownEntry(entryId)) {
-            throw ScriptBridgeException("unknown wasm entry id $entryId")
+            throw GuestBridgeException("unknown wasm entry id $entryId")
         }
         if (timeoutMs <= 0) {
-            throw ScriptBridgeException("wasm timeoutMs must be positive")
+            throw GuestBridgeException("wasm timeoutMs must be positive")
         }
         val ctxBytes = ctxJson.toByteArray(Charsets.UTF_8)
         // FE-04: the runner owns token allocation; the engine registers
@@ -239,7 +239,7 @@ class WasmRunner internal constructor(
             throw e
         }
         val text = decodeGuestUtf8(bytes)
-            ?: throw ScriptResultException("wasm result is not valid UTF-8")
+            ?: throw GuestResultException("wasm result is not valid UTF-8")
         val node = validateJson(text)
         // Probing guests recover from a refused fetch by returning an empty
         // primary result (areascans/starz try_fetch sites). On
@@ -290,13 +290,13 @@ class WasmRunner internal constructor(
             // Jackson returns MissingNode (not an exception) for empty input;
             // an empty/whitespace result is not valid JSON either (freeze §1.6).
             if (node == null || node.isMissingNode) {
-                throw ScriptResultException("wasm result is not valid JSON")
+                throw GuestResultException("wasm result is not valid JSON")
             }
             return node
-        } catch (e: ScriptResultException) {
+        } catch (e: GuestResultException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptResultException("wasm result is not valid JSON")
+            throw GuestResultException("wasm result is not valid JSON")
         }
     }
 }
@@ -313,7 +313,7 @@ class WasmRunner internal constructor(
 class WasmRunnerFactory @Inject constructor(
     @WasmDispatcher private val dispatcher: CoroutineDispatcher,
     private val fetcher: WasmFetcher,
-    private val logger: ScriptLogger,
+    private val logger: GuestLogger,
     private val guestEngineFactory: GuestEngineFactory,
     // Nullable-with-default so existing manual (test) constructions keep
     // compiling; Hilt supplies the real PluginTelemetry binding.
@@ -326,20 +326,20 @@ class WasmRunnerFactory @Inject constructor(
         expectedSha256: String
     ): Result<WasmRunner> {
         if (wasmBytes.isEmpty()) {
-            return Result.failure(ScriptException("source.wasm is empty"))
+            return Result.failure(GuestException("source.wasm is empty"))
         }
         if (wasmBytes.size > WasmContract.WASM_MAX_BYTES) {
             return Result.failure(
-                ScriptException("source.wasm exceeds ${WasmContract.WASM_MAX_BYTES} bytes")
+                GuestException("source.wasm exceeds ${WasmContract.WASM_MAX_BYTES} bytes")
             )
         }
         val actual = sha256Hex(wasmBytes)
         if (!actual.equals(expectedSha256, ignoreCase = true)) {
-            return Result.failure(ScriptException("wasm hash mismatch"))
+            return Result.failure(GuestException("wasm hash mismatch"))
         }
         val engine = try {
             guestEngineFactory.load(manifest, wasmBytes)
-        } catch (e: ScriptCompileException) {
+        } catch (e: GuestCompileException) {
             return Result.failure(e)
         } catch (e: LinkageError) {
             // Native library unavailable (UnsatisfiedLinkError from
@@ -347,13 +347,13 @@ class WasmRunnerFactory @Inject constructor(
             // ExceptionInInitializerError/NoClassDefFoundError): a typed
             // load-gate failure, never an escaping Error (slice 7 follow-up).
             return Result.failure(
-                ScriptCompileException(
+                GuestCompileException(
                     "wasm native library unavailable: ${e.message?.take(160)}"
                 )
             )
         } catch (e: Exception) {
             return Result.failure(
-                ScriptCompileException(
+                GuestCompileException(
                     "wasm module failed to load (${e.javaClass.simpleName}: ${e.message?.take(160)})"
                 )
             )

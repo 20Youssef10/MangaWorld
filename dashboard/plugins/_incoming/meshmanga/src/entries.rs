@@ -101,13 +101,16 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
             }
         }
     }
-    let ordering: &str = match ctx.sort.unwrap_or("LATEST") {
-        "POPULARITY" => "&ordering=-views_count",
-        "RATING" => "&ordering=-rating",
-        "OLDEST" => "&ordering=title",
-        _ => "&ordering=-updated_at",
+    // The API sorts on `order_by` (DRF silently ignores unknown params,
+    // so the old `ordering=` was a no-op — live-proven 2026-12-19);
+    // `-updated_at` is invalid (400), latest is `-created_at`.
+    let order_by: &str = match ctx.sort.unwrap_or("LATEST") {
+        "POPULARITY" => "&order_by=-views_count",
+        "RATING" => "&order_by=-rating",
+        "OLDEST" => "&order_by=title",
+        _ => "&order_by=-created_at",
     };
-    url = arena_concat(&[url, ordering]);
+    url = arena_concat(&[url, order_by]);
     let body = api_get_object(url, base);
 
     let status_filter: Option<u8> = ctx.status.map(status_code_from_ctx);

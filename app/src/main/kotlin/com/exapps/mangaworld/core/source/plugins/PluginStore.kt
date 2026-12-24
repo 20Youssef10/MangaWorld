@@ -134,7 +134,7 @@ class PluginStore @Inject constructor(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "script payload missing"
                 )
             }
-            if (scriptBytes.size > com.exapps.mangaworld.core.source.scriptshared.ScriptContract.SCRIPT_MAX_BYTES) {
+            if (scriptBytes.size > com.exapps.mangaworld.core.source.guesthost.GuestContract.GUEST_MAX_BYTES) {
                 return@withLock InstallResult.Rejected(
                     ManifestInvalidReason.SCHEMA_VIOLATION, "source.js exceeds byte cap"
                 )
@@ -233,7 +233,7 @@ class PluginStore @Inject constructor(
                 if (existingJs.isFile &&
                     !sameBytesOnDisk(
                         existingJs, scriptBytes,
-                        com.exapps.mangaworld.core.source.scriptshared.ScriptContract.SCRIPT_MAX_BYTES.toLong()
+                        com.exapps.mangaworld.core.source.guesthost.GuestContract.GUEST_MAX_BYTES.toLong()
                     ) &&
                     !payloadRepairAllowed
                 ) {
@@ -309,7 +309,7 @@ class PluginStore @Inject constructor(
         if (manifest.engine == SourceEngine.SCRIPT) {
             if (scriptBytes == null || !sameBytesOnDisk(
                     File(versionDir, "source.js"), scriptBytes,
-                    com.exapps.mangaworld.core.source.scriptshared.ScriptContract.SCRIPT_MAX_BYTES.toLong()
+                    com.exapps.mangaworld.core.source.guesthost.GuestContract.GUEST_MAX_BYTES.toLong()
                 )
             ) {
                 return@withLock InstallResult.Rejected(

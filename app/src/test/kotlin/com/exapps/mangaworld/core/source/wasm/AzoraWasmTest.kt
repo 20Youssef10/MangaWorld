@@ -31,9 +31,11 @@ import org.junit.Test
  *
  * Fixtures (dated live captures, 2026-12-11, `scrapers/`): the live
  * site migrated from Astro to Next.js and its home/detail pages now
- * contain zero `<astro-island>` tags, so the island home returns
- * empty there (`homeLiveParity` pins that migration behaviour). The
- * island paths are pinned against synthetic wire-format fixtures
+ * contain zero `<astro-island>` tags. Home is API-first since the v4
+ * guest (`homeApiParity` drives the real guest against live
+ * `/api/query` captures, 2026-12-19); a live HTML page alone (no API
+ * bodies) still yields an empty home (`homeLiveHtmlOnlyStaysEmpty`).
+ * The island paths are pinned against synthetic wire-format fixtures
  * (`azora_home_island_synthetic`, `azora_detail_island_synthetic`,
  * old 2024 dates so `isNew` is deterministically false — the guest
  * has no clock and never emits it).
@@ -146,16 +148,56 @@ class AzoraWasmTest {
     }
 
     @Test
-    fun homeLiveParity() = runBlocking {
+    fun homeApiParity() = runBlocking {
+        // Live /api/query captures (2026-12-19, trimmed to 5 posts):
+        // featured+trending <- orderBy=totalViews desc, latest <-
+        // orderBy=latest (newest-chapter-first). The guest must fetch
+        // exactly those URLs and parse the real posts shape.
+        val viewsUrl =
+            "$apiBase/api/query?orderBy=totalViews&orderDirection=desc&perPage=30&page=1"
+        val latestUrl =
+            "$apiBase/api/query?orderBy=latest&orderDirection=desc&perPage=30&page=1"
+        val bodies = mapOf(
+            viewsUrl to fixture("azora_home_views_api_live_2026-12-19.json"),
+            latestUrl to fixture("azora_home_latest_api_live_2026-12-19.json")
+        )
+        val (wasm, fetcher) = wasmScraper(bodies)
+        val actual = wasm.getHomeData().getOrThrow()
+
+        assertTrue(
+            "guest never fetched the totalViews query: ${fetcher.seen.map { it.url }}",
+            fetcher.seen.any { it.url == viewsUrl }
+        )
+        assertTrue(
+            "guest never fetched the latest query: ${fetcher.seen.map { it.url }}",
+            fetcher.seen.any { it.url == latestUrl }
+        )
+        assertEquals(5, actual.featured.size)
+        assertEquals("nano-machine-s", actual.featured.first().slug)
+        assertEquals("Nano machine", actual.featured.first().title)
+        assertEquals(9.58f, actual.featured.first().rating)
+        assertEquals(actual.featured, actual.trending)
+        assertEquals(5, actual.latestChapters.size)
+        assertEquals("a-fortune-telling-princess", actual.latestChapters.first().mangaSlug)
+        assertEquals(184f, actual.latestChapters.first().chapterNumber)
+        assertTrue(
+            actual.latestChapters.first().coverUrl,
+            actual.latestChapters.first().coverUrl.startsWith("https://storage.azorafly.com/")
+        )
+    }
+
+    @Test
+    fun homeLiveHtmlOnlyStaysEmpty() = runBlocking {
         // Live capture (2026-12-11): zero astro-islands on the migrated
-        // site, so the island home returns empty. This pins the
-        // migration behaviour instead of leaving it implicit.
+        // site; with no API bodies stubbed the API-first home also
+        // comes back empty (per-shelf island fallback finds nothing).
         val bodies = mapOf(base to fixture("azora_home_live_2026-12-11.html"))
         val (wasm, _) = wasmScraper(bodies)
         val actual = wasm.getHomeData().getOrThrow()
 
         assertTrue(actual.featured.isEmpty())
         assertTrue(actual.latestChapters.isEmpty())
+        assertTrue(actual.trending.isEmpty())
     }
 
     @Test

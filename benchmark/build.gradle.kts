@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.test)
-    alias(libs.plugins.kotlin.android)
 }
 
 /**
@@ -19,7 +18,10 @@ plugins {
  */
 android {
     namespace = "com.exapps.mangaworld.benchmark"
-    compileSdk = 36
+    // Aligned with :app (target 37 train). A com.android.test APK declares
+    // no targetSdk of its own, so only compileSdk moves here.
+    compileSdk = 37
+    compileSdkMinor = 1
 
     // The app under test. Its `benchmark` build type is release-like,
     // non-debuggable and debug-signed (see app/build.gradle.kts).
@@ -36,6 +38,10 @@ android {
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Benchmark 1.5 promotes EMULATOR from warning to error. This gate
+        // runs on a GitHub-hosted emulator BY POLICY (non-blocking, indicative
+        // numbers only — see benchmark/README.md), so suppress EMULATOR.
+        testInstrumentationRunnerArguments["androidx.benchmark.suppressErrors"] = "EMULATOR"
     }
 
     // MacrobenchmarkRule refuses a harness that instruments the app under

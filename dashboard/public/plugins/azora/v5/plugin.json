@@ -1,0 +1,28 @@
+{
+  "allowedHosts": [
+    "azorafly.com",
+    "api.azorafly.com",
+    "storage.azorafly.com"
+  ],
+  "baseUrl": "https://azorafly.com",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "azora",
+  "issuedAt": "2026-12-21T18:38:39Z",
+  "logo": "azora/v5/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "ازورا مانجا",
+    "en": "Azora Manga"
+  },
+  "requiresPermission": false,
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 5,
+  "wasmApi": 1,
+  "wasmSha256": "9d9e2b32d6c771c5060559d4b2f020c0231872714fc051b1dcb9aadd6df1c78e",
+  "signature": "ed25519:official-1:3yrrAD7CJQ7Nf0G/dnrIc7AiKgm2GTmMthY5jBcFxYB+Y/+4vqEuXs6IrV5OvkZjnDnPG1wwKOjwyw/31jsWDA=="
+}

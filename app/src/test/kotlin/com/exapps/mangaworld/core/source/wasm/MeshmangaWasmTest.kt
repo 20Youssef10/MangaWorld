@@ -53,8 +53,10 @@ class MeshmangaWasmTest {
     private val pagesUrl = "$api/chapters/1769668/"
     private val searchUrl = "$api/series/?search=Player&page=1&page_size=30"
     private val genresUrl = "$api/genres/?page_size=200"
-    private val browseUrl = "$api/series/?page=1&page_size=30&ordering=-updated_at"
-    private val browseGenreUrl = "$api/series/?page=1&page_size=30&genre=32&ordering=-updated_at"
+    // The API sorts on `order_by` (live-proven 2026-12-19: the old
+    // `ordering=` was silently ignored, and `-updated_at` is a 400).
+    private val browseUrl = "$api/series/?page=1&page_size=30&order_by=-created_at"
+    private val browseGenreUrl = "$api/series/?page=1&page_size=30&genre=32&order_by=-created_at"
     private val byGenreUrl = "$api/series/?genre=32&page=1&page_size=30"
     private val popularUrl = "$api/series/?is_hot=true&page_size=30"
 
@@ -264,11 +266,21 @@ class MeshmangaWasmTest {
 
     @Test
     fun browseParity() = runBlocking {
-        val (wasm, _) = wasmScraper()
+        val (wasm, fetcher) = wasmScraper()
         val actual = wasm.browseManga(
             page = 1, genre = null, status = null, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
 
+        // LATEST must sort via order_by=-created_at on the wire (the
+        // old ordering=-updated_at form was ignored/invalid server-side).
+        assertTrue(
+            "guest never fetched the order_by browse URL: ${fetcher.seen.map { it.url }}",
+            fetcher.seen.any { it.url == browseUrl }
+        )
+        assertTrue(
+            "guest still sends the dead ordering= param: ${fetcher.seen.map { it.url }}",
+            fetcher.seen.none { it.url.contains("ordering=") }
+        )
         assertTrue(actual.isNotEmpty())
         assertEquals("1351114", actual.first().slug)
 
@@ -277,6 +289,36 @@ class MeshmangaWasmTest {
             page = 1, genre = null, status = MangaStatus.COMPLETED, type = null, sortBy = SortBy.LATEST
         ).getOrThrow()
         assertEquals(listOf("247366"), actualFiltered.map { it.slug })
+    }
+
+    @Test
+    fun browseSortsUseOrderByParam() = runBlocking {
+        // Every sort must ride `order_by=` on the wire (live-proven
+        // 2026-12-19); stubbed by exact URL like the azora home test's
+        // fetcher capture. LATEST is pinned in browseParity above.
+        val popularUrl = "$api/series/?page=1&page_size=30&order_by=-views_count"
+        val ratingUrl = "$api/series/?page=1&page_size=30&order_by=-rating"
+        val oldestUrl = "$api/series/?page=1&page_size=30&order_by=title"
+        val hot = resourceBytes("meshmanga-series-hot.json")
+        val (wasm, fetcher) = wasmScraper(bodies().apply {
+            this[popularUrl] = hot
+            this[ratingUrl] = hot
+            this[oldestUrl] = hot
+        })
+        for ((sort, url) in listOf(
+            SortBy.POPULARITY to popularUrl,
+            SortBy.RATING to ratingUrl,
+            SortBy.OLDEST to oldestUrl
+        )) {
+            val actual = wasm.browseManga(
+                page = 1, genre = null, status = null, type = null, sortBy = sort
+            ).getOrThrow()
+            assertTrue(
+                "sort $sort never fetched $url: ${fetcher.seen.map { it.url }}",
+                fetcher.seen.any { it.url == url }
+            )
+            assertTrue("sort $sort browse must be non-empty", actual.isNotEmpty())
+        }
     }
 
     @Test

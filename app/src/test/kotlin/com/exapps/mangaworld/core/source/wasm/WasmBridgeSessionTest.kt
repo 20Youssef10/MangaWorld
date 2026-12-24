@@ -1,8 +1,8 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestHttpException
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -11,7 +11,7 @@ import org.junit.Test
 
 /**
  * Train A slice 1: `WasmBridgeSession` rules ported from the Rhino bridge.
- * Every refusal asserts the exact `ScriptException` subtype the freeze
+ * Every refusal asserts the exact `GuestException` subtype the freeze
  * §1.4 table mandates, and that no network call happened where the rule
  * fires before I/O (fetcher `seen` stays empty).
  */
@@ -23,23 +23,23 @@ class WasmBridgeSessionTest {
     private fun expectBridge(messagePart: String, block: () -> Unit) {
         try {
             block()
-        } catch (e: ScriptBridgeException) {
+        } catch (e: GuestBridgeException) {
             assertTrue(
                 "expected '$messagePart' in '${e.message}'",
                 (e.message ?: "").contains(messagePart)
             )
             return
         }
-        fail("expected ScriptBridgeException containing '$messagePart'")
+        fail("expected GuestBridgeException containing '$messagePart'")
     }
 
     private fun expectQuota(block: () -> Unit) {
         try {
             block()
-        } catch (e: ScriptQuotaExceededException) {
+        } catch (e: GuestQuotaExceededException) {
             return
         }
-        fail("expected ScriptQuotaExceededException")
+        fail("expected GuestQuotaExceededException")
     }
 
     private val html = """
@@ -124,7 +124,7 @@ class WasmBridgeSessionTest {
     }
 
     // ─── Cloudflare challenge recording (10.0.0 CF surfacing) ───────────────
-    // The guest-visible refusal is unchanged (ScriptHttpException); the
+    // The guest-visible refusal is unchanged (GuestHttpException); the
     // session additionally records the typed challenge for WasmRunner.
 
     @Test
@@ -139,8 +139,8 @@ class WasmBridgeSessionTest {
 
         try {
             session.fetch("GET", url, null, emptyMap())
-            fail("expected ScriptHttpException")
-        } catch (e: ScriptHttpException) {
+            fail("expected GuestHttpException")
+        } catch (e: GuestHttpException) {
             assertEquals("HTTP 403", e.message)
         }
         assertEquals("wasm.example", session.cloudflareChallenge?.domain)
@@ -158,8 +158,8 @@ class WasmBridgeSessionTest {
 
         try {
             session.fetch("GET", url, null, emptyMap())
-            fail("expected ScriptHttpException")
-        } catch (e: ScriptHttpException) {
+            fail("expected GuestHttpException")
+        } catch (e: GuestHttpException) {
             assertEquals("HTTP 403", e.message)
         }
         assertEquals(null, session.cloudflareChallenge)
@@ -187,8 +187,8 @@ class WasmBridgeSessionTest {
         val session = WasmTestSupport.session(fetcher = fetcher)
         try {
             session.fetch("GET", "https://wasm.example/missing", null, emptyMap())
-            fail("expected ScriptHttpException")
-        } catch (e: ScriptHttpException) {
+            fail("expected GuestHttpException")
+        } catch (e: GuestHttpException) {
             assertEquals("HTTP 404", e.message)
         }
     }
@@ -243,17 +243,25 @@ class WasmBridgeSessionTest {
     // ─── per-call quotas (charge-after-success semantics) ────────────────────
 
     @Test
-    fun fetchQuotaFiresOn25PlusFirstFetch() {
+    fun fetchQuotaAllowsFortyFetchesAndFiresOn101st() {
         val fetcher = WasmTestSupport.FakeWasmFetcher(
             bodies = mutableMapOf("https://wasm.example/a" to "x".toByteArray())
         )
         val session = WasmTestSupport.session(fetcher = fetcher)
-        repeat(WasmContract.MAX_FETCHES_PER_CALL) {
+        // Regression (2026-12-19): the old cap of 25 truncated guests that
+        // paginate a detail chapter list (olympus martial-peak needs 97
+        // fetches: 3,858 chapters over 97 pages at 40/page). 40 fetches —
+        // past the old cap — must succeed; the cap now aligns with the
+        // 100-document quota and the 101st fetch trips it.
+        repeat(40) {
+            session.fetch("GET", "https://wasm.example/a", null, emptyMap())
+        }
+        repeat(WasmContract.MAX_FETCHES_PER_CALL - 40) {
             session.fetch("GET", "https://wasm.example/a", null, emptyMap())
         }
         expectQuota { session.fetch("GET", "https://wasm.example/a", null, emptyMap()) }
         // Charge happens after the body is in hand (freeze §1.3 order), so
-        // the fetcher DID serve the 26th body before the refusal.
+        // the fetcher DID serve the 101st body before the refusal.
         assertEquals(WasmContract.MAX_FETCHES_PER_CALL + 1, fetcher.seen.size)
     }
 

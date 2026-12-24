@@ -1,67 +1,25 @@
-// Host import wrappers (mw_*). Base shapes moved from the manonga guest
-// (see README.md); the *_try / headered / POST wrappers are the additions
-// this port needs where the Kotlin builtin probes and falls through
-// instead of failing (detail pagination, AJAX fallbacks).
-
-use crate::json::{parse_string_array, StrList};
-use crate::{
-    mw_fetch, mw_log, mw_parse, mw_resolve_url, mw_select_attr, mw_select_html, mw_select_text,
-};
-use crate::{ptr_len, slice_static, str_of, trap, unpack, EMPTY};
-
-// ─── Host import wrappers ────────────────────────────────────────────────────
+// Host import wrappers (mw_*) — MangaReader-local variant (Phase 2).
 //
-// Mandatory-fetch wrappers TRAP on an import error (the freeze §1.4 runner
-// mapping then reconstructs the exception class from the recorded import
-// code — the guest-side analogue of a Kotlin throw out of fetchDocument).
-// The *_try wrappers instead return None: freeze §1.3 explicitly allows a
-// guest to catch an import error and recover, which is what the Kotlin
-// builtins do at their probe/fallback sites (`runCatching{...}.getOrNull()`,
-// try/catch around the AJAX calls).
+// The fetch wrappers are byte-identical with the Madara sign and are
+// re-exported from `guest_common::host`; `parse_doc` + `select_*` stay
+// local for two MangaReader-pinned semantics (verified against the
+// pre-migration pin `7966b577…`):
+// - `parse_doc` keeps the empty-only guard (fuller stub doc); a
+//   whitespace-only body still reaches the bridge, which refuses blank
+//   parse input and traps — the superset Madara whitespace guard would
+//   turn that trap into an empty document at every probing call site
+//   (detail/browse/search fallbacks, home, genres, pages), so it is NOT
+//   adopted wholesale here.
+// - `select_*` keep the exact-count `parse_string_array_exact` (the
+//   fixed 1,000-item header exhausts the arena on fragment-heavy pages).
 
-fn fetch_raw(method: &str, url: &str, body: &[u8], headers_json: &str) -> Option<&'static [u8]> {
-    let (mp, ml) = ptr_len(method);
-    let (up, ul) = ptr_len(url);
-    let (hp, hl) = ptr_len(headers_json);
-    let (bp, bl) = if body.is_empty() {
-        (core::ptr::addr_of!(EMPTY) as usize as i32, 0)
-    } else {
-        (body.as_ptr() as usize as i32, body.len() as i32)
-    };
-    let v = unsafe { mw_fetch(mp, ml, up, ul, bp, bl, hp, hl) };
-    let (p, l) = unpack(v);
-    if p == 0 {
-        return None;
-    }
-    Some(slice_static(p, l))
-}
+pub(crate) use guest_common::host::{
+    fetch_get, fetch_get_h, log_line, resolve_url, try_fetch_get_h, try_fetch_post,
+};
 
-pub(crate) fn fetch_get(url: &str) -> &'static [u8] {
-    match fetch_raw("GET", url, &[], "{}") {
-        Some(b) => b,
-        None => trap(),
-    }
-}
-
-pub(crate) fn fetch_get_h(url: &str, headers_json: &str) -> &'static [u8] {
-    match fetch_raw("GET", url, &[], headers_json) {
-        Some(b) => b,
-        None => trap(),
-    }
-}
-
-/// Probing GET: None on any host refusal (HTTP error, transport, quota).
-/// Used where the builtin catches the failure and breaks/falls through.
-pub(crate) fn try_fetch_get_h(url: &str, headers_json: &str) -> Option<&'static [u8]> {
-    fetch_raw("GET", url, &[], headers_json)
-}
-
-/// Probing POST (freeze §1.7): None on any host refusal. The caller sets
-/// Content-Type itself in `headers_json` (the host owns Content-Length);
-/// a guest-supplied Cookie/Content-Length is a bridge error host-side.
-pub(crate) fn try_fetch_post(url: &str, body: &str, headers_json: &str) -> Option<&'static [u8]> {
-    fetch_raw("POST", url, body.as_bytes(), headers_json)
-}
+use guest_common::arena::{ptr_len, slice_static, trap, unpack};
+use guest_common::host::{mw_parse, mw_select_attr, mw_select_html, mw_select_text};
+use guest_common::json::{parse_string_array_exact, StrList};
 
 pub(crate) fn parse_doc(html: &'static [u8], base: Option<&str>) -> i32 {
     // The bridge refuses blank parse input (requiredString rejects blank
@@ -92,7 +50,7 @@ pub(crate) fn select_text(handle: i32, selector: &str) -> StrList {
     if p == 0 {
         trap();
     }
-    parse_string_array(slice_static(p, l))
+    parse_string_array_exact(slice_static(p, l))
 }
 
 pub(crate) fn select_attr(handle: i32, selector: &str, attr: &str) -> StrList {
@@ -103,7 +61,7 @@ pub(crate) fn select_attr(handle: i32, selector: &str, attr: &str) -> StrList {
     if p == 0 {
         trap();
     }
-    parse_string_array(slice_static(p, l))
+    parse_string_array_exact(slice_static(p, l))
 }
 
 pub(crate) fn select_html(handle: i32, selector: &str) -> StrList {
@@ -113,21 +71,5 @@ pub(crate) fn select_html(handle: i32, selector: &str) -> StrList {
     if p == 0 {
         trap();
     }
-    parse_string_array(slice_static(p, l))
-}
-
-pub(crate) fn resolve_url(handle: i32, href: &str) -> &'static str {
-    let (hp, hl) = ptr_len(href);
-    let v = unsafe { mw_resolve_url(handle, hp, hl) };
-    let (p, l) = unpack(v);
-    if p == 0 {
-        trap();
-    }
-    str_of(slice_static(p, l))
-}
-
-pub(crate) fn log_line(level: &str, msg: &str) {
-    let (lp, ll) = ptr_len(level);
-    let (mp, ml) = ptr_len(msg);
-    let _ = unsafe { mw_log(lp, ll, mp, ml) };
+    parse_string_array_exact(slice_static(p, l))
 }

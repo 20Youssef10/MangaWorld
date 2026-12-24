@@ -12,11 +12,11 @@ import com.dylibso.chicory.wasm.types.FunctionType
 import com.dylibso.chicory.wasm.types.MemoryLimits
 import com.dylibso.chicory.wasm.types.ValType
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptQuotaExceededException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptResultException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestCompileException
+import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
+import com.exapps.mangaworld.core.source.guesthost.GuestException
+import com.exapps.mangaworld.core.source.guesthost.GuestResultException
 import java.util.stream.Collectors
 import kotlinx.coroutines.CancellationException
 
@@ -86,7 +86,7 @@ internal class ChicoryGuestEngine(
         } catch (e: ChicoryInterruptedException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptCompileException(
+            throw GuestCompileException(
                 "wasm instantiate failed (${e.javaClass.simpleName}: ${e.message?.take(120)})"
             )
         }
@@ -96,11 +96,11 @@ internal class ChicoryGuestEngine(
         } catch (e: ChicoryInterruptedException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptResultException("wasm trap allocating ctx (${e.javaClass.simpleName})")
+            throw GuestResultException("wasm trap allocating ctx (${e.javaClass.simpleName})")
         }
         if (ctxPtr == 0) {
             // Freeze §1.4: mw_alloc refusal under the memory cap is a quota failure.
-            throw ScriptQuotaExceededException(
+            throw GuestQuotaExceededException(
                 "wasm guest memory cap reached allocating ctx (${ctxBytes.size} bytes)"
             )
         }
@@ -109,7 +109,7 @@ internal class ChicoryGuestEngine(
         } catch (e: ChicoryInterruptedException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptResultException("wasm ctx write failed (${e.javaClass.simpleName})")
+            throw GuestResultException("wasm ctx write failed (${e.javaClass.simpleName})")
         }
 
         val packed = try {
@@ -136,21 +136,21 @@ internal class ChicoryGuestEngine(
             if (code != 0) {
                 throw WasmContract.exceptionForCode(code, "wasm guest failed in import $code")
             }
-            throw ScriptResultException("wasm returned a null result")
+            throw GuestResultException("wasm returned a null result")
         }
         if (outLen < 0 || outLen > WasmContract.WASM_MAX_RESULT_BYTES) {
-            throw ScriptResultException("wasm result too large ($outLen bytes)")
+            throw GuestResultException("wasm result too large ($outLen bytes)")
         }
         val limit = instance.memory().pages() * 65536
         if (outPtr < 0 || outPtr.toLong() + outLen > limit) {
-            throw ScriptResultException("wasm result out of bounds")
+            throw GuestResultException("wasm result out of bounds")
         }
         return try {
             instance.memory().readBytes(outPtr, outLen)
         } catch (e: ChicoryInterruptedException) {
             throw e
         } catch (e: Exception) {
-            throw ScriptResultException("wasm result read failed (${e.javaClass.simpleName})")
+            throw GuestResultException("wasm result read failed (${e.javaClass.simpleName})")
         }
     }
 
@@ -299,7 +299,7 @@ internal class ChicoryGuestEngine(
             throw e
         } catch (e: ChicoryInterruptedException) {
             throw e
-        } catch (e: ScriptException) {
+        } catch (e: GuestException) {
             val code = WasmContract.codeForException(e)
             session.recordImportError(code)
             longArrayOf(code.toLong() shl 32)
@@ -316,7 +316,7 @@ internal class ChicoryGuestEngine(
             throw e
         } catch (e: ChicoryInterruptedException) {
             throw e
-        } catch (e: ScriptException) {
+        } catch (e: GuestException) {
             val code = WasmContract.codeForException(e)
             session.recordImportError(code)
             longArrayOf(-code.toLong())
@@ -332,7 +332,7 @@ internal class ChicoryGuestEngine(
         val ptr = instance.export("mw_alloc").apply(bytes.size.toLong())[0].toInt()
         if (ptr == 0) {
             // Allocation refusal under the guest cap is a quota error (freeze §1.4).
-            throw ScriptQuotaExceededException("wasm guest allocation failed (${bytes.size} bytes)")
+            throw GuestQuotaExceededException("wasm guest allocation failed (${bytes.size} bytes)")
         }
         instance.memory().write(ptr, bytes, 0, bytes.size)
         // Freeze packing: bits 0..31 = ptr, bits 32..63 = len.
@@ -344,18 +344,18 @@ internal class ChicoryGuestEngine(
         val len = lenRaw.toInt()
         val limit = instance.memory().pages() * 65536
         if (len < 0 || ptr < 0 || ptr.toLong() + len > limit) {
-            throw ScriptBridgeException("guest string out of bounds")
+            throw GuestBridgeException("guest string out of bounds")
         }
         return try {
             instance.memory().readBytes(ptr, len)
         } catch (e: Exception) {
-            throw ScriptBridgeException("guest string unreadable")
+            throw GuestBridgeException("guest string unreadable")
         }
     }
 
     private fun guestString(instance: Instance, ptrRaw: Long, lenRaw: Long): String =
         decodeGuestUtf8(guestBytes(instance, ptrRaw, lenRaw))
-            ?: throw ScriptBridgeException("guest string is not valid UTF-8")
+            ?: throw GuestBridgeException("guest string is not valid UTF-8")
 
     /** Len-0 guest strings arrive as the empty string (never an error). */
     private fun guestStringOrEmpty(instance: Instance, ptrRaw: Long, lenRaw: Long): String =
@@ -372,12 +372,12 @@ internal class ChicoryGuestEngineFactory : GuestEngineFactory {
         val module = try {
             Parser.parse(wasmBytes)
         } catch (e: Exception) {
-            throw ScriptCompileException(
+            throw GuestCompileException(
                 "wasm module failed to parse (${e.javaClass.simpleName}: ${e.message?.take(160)})"
             )
         }
         validateModule(module)?.let { problem ->
-            throw ScriptCompileException(problem)
+            throw GuestCompileException(problem)
         }
         val initial = module.memorySection().get().getMemory(0).limits().initialPages()
         return ChicoryGuestEngine(module, initial)

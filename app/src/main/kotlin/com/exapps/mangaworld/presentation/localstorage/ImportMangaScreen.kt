@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
@@ -28,16 +27,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import com.exapps.mangaworld.core.data.download.DownloadQueueManager
 import com.exapps.mangaworld.core.data.local.entity.DownloadedMangaEntity
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.semanticColors
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +44,6 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipInputStream
-import javax.inject.Inject
 
 data class ImportedChapter(
     val number: Float,
@@ -64,17 +59,6 @@ data class ImportProgress(
     val error: String? = null
 )
 
-@HiltViewModel
-class ImportMangaViewModel @Inject constructor(
-    private val downloadQueueManager: DownloadQueueManager
-) : ViewModel() {
-
-    /** Persist the imported manga to the Room database so LocalStorageScreen shows it. */
-    suspend fun upsertImportedManga(entity: DownloadedMangaEntity) {
-        downloadQueueManager.upsertDownloadedManga(entity)
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImportMangaScreen(
@@ -84,6 +68,9 @@ fun ImportMangaScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val enterMangaNameMessage = stringResource(R.string.enter_manga_name)
+    val chooseMangaFolderMessage = stringResource(R.string.choose_manga_folder)
+    val noChaptersFoundMessage = stringResource(R.string.no_chapters_found)
     var mangaName by remember { mutableStateOf("") }
     var mangaDescription by remember { mutableStateOf("") }
     var mangaGenres by remember { mutableStateOf("") }
@@ -316,15 +303,15 @@ fun ImportMangaScreen(
                 Button(
                     onClick = {
                         if (mangaName.isBlank()) {
-                            Toast.makeText(context, context.getString(R.string.enter_manga_name), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, enterMangaNameMessage, Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         if (folderUri == null) {
-                            Toast.makeText(context, context.getString(R.string.choose_manga_folder), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, chooseMangaFolderMessage, Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         if (chapters.isEmpty()) {
-                            Toast.makeText(context, context.getString(R.string.no_chapters_found), Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, noChaptersFoundMessage, Toast.LENGTH_SHORT).show()
                             return@Button
                         }
                         isProcessing = true
@@ -386,12 +373,12 @@ private fun getFolderDisplayName(context: Context, uri: Uri): String {
  */
 @Composable
 private fun extractDisplayNameFromTreeId(uri: Uri): String {
-    val context = LocalContext.current
+    val fallback = stringResource(R.string.folder)
     return try {
         val treeDocId = android.provider.DocumentsContract.getTreeDocumentId(uri)
-        treeDocId.substringAfterLast('/').takeIf { it.isNotBlank() } ?: context.getString(R.string.folder)
+        treeDocId.substringAfterLast('/').takeIf { it.isNotBlank() } ?: fallback
     } catch (_: Exception) {
-        context.getString(R.string.folder)
+        fallback
     }
 }
 

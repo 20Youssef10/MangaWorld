@@ -26,20 +26,31 @@ interface EngagementData {
   readingDistribution: ReadingDistribution[];
 }
 
+type Period = "7d" | "30d" | "90d";
+
 export default function EngagementPage() {
-  const [data, setData] = useState<EngagementData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState<"7d" | "30d" | "90d">("7d");
+  // Data stays tagged with the period it was fetched for; `loading` is
+  // derived from a tag mismatch, so a period switch shows the loading
+  // placeholder during render instead of via a setState in the effect.
+  const [fetched, setFetched] = useState<{ period: Period; data: EngagementData | null } | null>(null);
+  const [period, setPeriod] = useState<Period>("7d");
+  const loading = !fetched || fetched.period !== period;
+  const data = fetched?.data ?? null;
 
   useEffect(() => {
-    setLoading(true);
     const days = period === "7d" ? 7 : period === "30d" ? 30 : 90;
     const controller = new AbortController();
     // Abort stale requests so rapid period switches can't resolve out of order.
     fetch(`/api/analytics/engagement?days=${days}`, { signal: controller.signal })
       .then((r) => { if (!r.ok) throw new Error("failed"); return r.json(); })
-      .then((d) => { setData(d); setLoading(false); })
-      .catch((e: Error) => { if (e.name !== "AbortError") setLoading(false); });
+      .then((d) => { setFetched({ period, data: d }); })
+      .catch((e: Error) => {
+        if (e.name !== "AbortError") {
+          // A failed (re)fetch stops loading: keep any previous data on
+          // screen (re-tagged), exactly as the old setLoading(false) did.
+          setFetched((prev) => ({ period, data: prev?.data ?? null }));
+        }
+      });
     return () => controller.abort();
   }, [period]);
 

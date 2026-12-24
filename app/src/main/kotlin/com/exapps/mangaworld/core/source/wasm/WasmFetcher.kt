@@ -2,8 +2,8 @@ package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.CappedBytes
 import com.exapps.mangaworld.core.source.plugins.HostPolicy
-import com.exapps.mangaworld.core.source.scriptshared.ScriptBridgeException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException
+import com.exapps.mangaworld.core.source.guesthost.GuestBridgeException
+import com.exapps.mangaworld.core.source.guesthost.GuestHttpException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -66,7 +66,7 @@ interface WasmFetcher {
 }
 
 /**
- * Cookie port for Wasm traffic, mirroring `ScriptCookieJar`
+ * Cookie port for Wasm traffic, mirroring `GuestCookieJar`
  * (ScriptFetcher.kt): re-resolved per hop AFTER hop validation; a previous
  * hop's `Cookie` is never forwarded to a new host. The production adapter
  * over the solver-cookie store lives in [WasmModule]; like its Rhino twin,
@@ -105,9 +105,9 @@ class OkHttpWasmFetcher(
         allowedHosts: Set<String>
     ): WasmFetcher.Response = withContext(io) {
         val first = runCatching { java.net.URI(url.trim()) }.getOrNull()
-            ?: throw ScriptBridgeException("bad url")
+            ?: throw GuestBridgeException("bad url")
         if (!first.scheme.equals("https", ignoreCase = true)) {
-            throw ScriptBridgeException("fetch requires https")
+            throw GuestBridgeException("fetch requires https")
         }
         val scoped = client.newBuilder()
             .callTimeout(timeoutMs.coerceIn(1_000, 120_000).toLong(), TimeUnit.MILLISECONDS)
@@ -140,7 +140,7 @@ class OkHttpWasmFetcher(
             val request = builder.build()
             val call: Call = scoped.newCall(request)
             val raw = runCatching { call.execute() }.getOrElse { e ->
-                throw ScriptHttpException("fetch failed (${e.message?.take(120)})")
+                throw GuestHttpException("fetch failed (${e.message?.take(120)})")
             }
             var next: String? = null
             var response: WasmFetcher.Response? = null
@@ -156,12 +156,12 @@ class OkHttpWasmFetcher(
                 val respBody = raw.body
                 if (respBody == null) {
                     runCatching { raw.close() }
-                    throw ScriptHttpException("empty body (HTTP $code)")
+                    throw GuestHttpException("empty body (HTTP $code)")
                 }
                 val declared = respBody.contentLength()
                 if (declared > maxBytes) {
                     runCatching { raw.close() }
-                    throw ScriptHttpException("response exceeds budget")
+                    throw GuestHttpException("response exceeds budget")
                 }
                 val bytes = runCatching {
                     respBody.byteStream().use { stream ->
@@ -169,7 +169,7 @@ class OkHttpWasmFetcher(
                     }
                 }.getOrElse { e ->
                     runCatching { raw.close() }
-                    throw ScriptHttpException("read failed (${e.message?.take(120)})")
+                    throw GuestHttpException("read failed (${e.message?.take(120)})")
                 }
                 val respHeaders = raw.headers.toMultimap().mapValues { it.value.firstOrNull().orEmpty() }
                 runCatching { raw.close() }
@@ -199,9 +199,9 @@ class OkHttpWasmFetcher(
                     continue
                 }
                 is HostPolicy.RedirectDecision.NoRedirect ->
-                    throw ScriptHttpException("redirect without location (HTTP $redirectCode)")
+                    throw GuestHttpException("redirect without location (HTTP $redirectCode)")
                 is HostPolicy.RedirectDecision.Reject ->
-                    throw ScriptHttpException("redirect refused (${decision.reason.name})")
+                    throw GuestHttpException("redirect refused (${decision.reason.name})")
             }
         }
         // Unreachable: every non-Follow hop throws or returns above

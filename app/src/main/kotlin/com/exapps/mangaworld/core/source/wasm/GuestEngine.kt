@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
-import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
+import com.exapps.mangaworld.core.source.guesthost.GuestCompileException
 
 /**
  * Train A slice 7: the execution-backend seam behind [WasmRunner].
@@ -15,7 +15,7 @@ import com.exapps.mangaworld.core.source.scriptshared.ScriptCompileException
  *
  * Contract shared by both backends (freeze §1): byte cap + sha pin are
  * checked by [WasmRunnerFactory] before [load]; shape failures surface as
- * [ScriptCompileException] with the pre-swap user-facing messages;
+ * [GuestCompileException] with the pre-swap user-facing messages;
  * [invokeGuest] returns the raw result bytes (strict-UTF8/JSON checks stay
  * in `WasmRunner.executeGuest`) and maps traps through [trapResultOrThrow].
  */
@@ -24,7 +24,7 @@ interface GuestEngine {
     /**
      * Runs one entry on a FRESH guest instance. Blocking: callers run this
      * on the dedicated Wasm dispatcher. Throws the existing
-     * `ScriptException` hierarchy (see [trapResultOrThrow]); timeouts are
+     * `GuestException` hierarchy (see [trapResultOrThrow]); timeouts are
      * signalled via [onTimeout] from another thread.
      *
      * [token] is allocated by `WasmRunner` before dispatch (FE-04) and is
@@ -54,7 +54,7 @@ interface GuestEngine {
 
 /** Loads (validates + compiles) one guest module into a per-runner engine. */
 fun interface GuestEngineFactory {
-    /** @throws ScriptCompileException on any load-gate/shape failure. */
+    /** @throws GuestCompileException on any load-gate/shape failure. */
     fun load(manifest: PluginManifest, wasmBytes: ByteArray): GuestEngine
 }
 
@@ -68,7 +68,7 @@ fun trapResultOrThrow(session: WasmBridgeSession, entryId: Int, detail: String):
     // CF precedence (Crashlytics A, 10.0.0): on solver-routed entries a
     // recorded Cloudflare challenge outranks the generic fetch import
     // code — otherwise every CF-gated trap surfaces (and records) as an
-    // opaque ScriptHttpException "import error 2" and the solver routing
+    // opaque GuestHttpException "import error 2" and the solver routing
     // in the ViewModels never fires. WasmRunner applies the same
     // entry-aware conversion to engine paths that bypass this mapper
     // (WAMR null-result branch) and to empty-primary recoveries.
@@ -82,5 +82,5 @@ fun trapResultOrThrow(session: WasmBridgeSession, entryId: Int, detail: String):
     if (entryId == WasmContract.ENTRY_GENRES) {
         return "[]".toByteArray(Charsets.UTF_8)
     }
-    throw com.exapps.mangaworld.core.source.scriptshared.ScriptResultException(detail)
+    throw com.exapps.mangaworld.core.source.guesthost.GuestResultException(detail)
 }

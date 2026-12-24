@@ -270,7 +270,7 @@ private fun StreakCard(
 
 @Composable
 private fun SimpleBarChart(
-    data: List<com.exapps.mangaworld.core.data.DailyStat>,
+    data: List<com.exapps.mangaworld.domain.model.DailyStat>,
     useReadingTime: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -306,7 +306,7 @@ private fun SimpleBarChart(
 }
 
 @Composable
-private fun DailyStatRow(stat: com.exapps.mangaworld.core.data.DailyStat) {
+private fun DailyStatRow(stat: com.exapps.mangaworld.domain.model.DailyStat) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),

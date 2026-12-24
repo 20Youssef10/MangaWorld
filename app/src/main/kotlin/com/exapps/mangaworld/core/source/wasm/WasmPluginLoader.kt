@@ -5,8 +5,8 @@ import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
-import com.exapps.mangaworld.core.source.scriptshared.ScriptLogger
+import com.exapps.mangaworld.core.source.guesthost.GuestException
+import com.exapps.mangaworld.core.source.guesthost.GuestLogger
 import javax.inject.Inject
 import javax.inject.Singleton
 import okhttp3.OkHttpClient
@@ -17,7 +17,7 @@ import okhttp3.OkHttpClient
  * or registration.
  *
  * - `source.wasm` over [WasmContract.WASM_MAX_BYTES] (freeze Q1, the
- *   `SCRIPT_MAX_BYTES` twin) is refused; the streaming cap discipline
+ *   `GUEST_MAX_BYTES` twin) is refused; the streaming cap discipline
  *   lives at download (`PluginSyncEngine.downloadWasm` + `CappedBytes`
  *   inside the fetcher), this gate re-checks the in-memory size.
  * - `sha256(source.wasm)` must equal the manifest's `wasmSha256`
@@ -25,7 +25,7 @@ import okhttp3.OkHttpClient
  *   defense in depth, exactly as for script.
  * - Module shape validation/compile happens in [WasmRunnerFactory.create]
  *   (exports `memory`/`mw_alloc`/`mw_invoke`, import allow-list, memory
- *   cap); shape failures are `ScriptCompileException` install failures,
+ *   cap); shape failures are `GuestCompileException` install failures,
  *   never later read-path surprises (freeze §1.4).
  *
  * Pure apart from the injected factory — JVM-testable with a fake fetcher
@@ -48,7 +48,7 @@ class WasmPluginLoader @Inject constructor(
      * so existing manual (test) constructions keep compiling; Hilt
      * always supplies the shared singleton from `WasmModule`.
      */
-    private val logger: ScriptLogger? = null
+    private val logger: GuestLogger? = null
 ) {
 
     fun load(
@@ -63,14 +63,14 @@ class WasmPluginLoader @Inject constructor(
         }
         if (wasmBytes.size > WasmContract.WASM_MAX_BYTES) {
             return Result.failure(
-                ScriptException("source.wasm exceeds ${WasmContract.WASM_MAX_BYTES} bytes")
+                GuestException("source.wasm exceeds ${WasmContract.WASM_MAX_BYTES} bytes")
             )
         }
         val expected = manifest.wasmSha256
-            ?: return Result.failure(ScriptException("manifest pins no wasm hash"))
+            ?: return Result.failure(GuestException("manifest pins no wasm hash"))
         val actual = sha256Hex(wasmBytes)
         if (!actual.equals(expected, ignoreCase = true)) {
-            return Result.failure(ScriptException("wasm hash mismatch"))
+            return Result.failure(GuestException("wasm hash mismatch"))
         }
         return runnerFactory.create(manifest, wasmBytes, expected).fold(
             onSuccess = { runner ->

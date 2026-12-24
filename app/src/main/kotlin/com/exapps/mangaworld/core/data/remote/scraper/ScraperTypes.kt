@@ -50,12 +50,6 @@ interface MangaScraper {
     suspend fun getGenres(): Result<List<String>>
 }
 
-class CloudflareChallengeException(
-    val domain: String,
-    val targetUrl: String,
-    message: String = "Cloudflare challenge required for $domain"
-) : RuntimeException(message)
-
 /**
  * Server-gated chapter (coin lock, shortlink wall, `status:"locked"` chapter payload).
  * Stable token message, translated at render time like download error codes — readers

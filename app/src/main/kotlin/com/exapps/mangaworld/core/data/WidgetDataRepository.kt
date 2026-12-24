@@ -2,8 +2,11 @@ package com.exapps.mangaworld.core.data
 
 import android.content.Context
 import android.graphics.Bitmap
-import coil.ImageLoader
-import coil.request.ImageRequest
+import coil3.asDrawable
+import coil3.ImageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.SuccessResult
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.core.data.local.dao.FavoriteDao
 import com.exapps.mangaworld.core.data.local.dao.MangaCacheDao
@@ -13,6 +16,7 @@ import com.exapps.mangaworld.domain.model.Chapter
 import com.exapps.mangaworld.domain.model.ChapterNumberMilli
 import com.exapps.mangaworld.domain.model.HomeData
 import com.exapps.mangaworld.domain.model.LatestChapterItem
+import com.exapps.mangaworld.domain.model.isBlockedBy
 import com.exapps.mangaworld.R
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
 import com.exapps.mangaworld.core.source.plugins.SourceId
@@ -212,7 +216,8 @@ class WidgetDataRepository @Inject constructor(
                     .size(width.coerceAtMost(320), height.coerceAtMost(440))
                     .allowHardware(false)
                     .build()
-                (imageLoader.execute(request).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                ((imageLoader.execute(request) as? SuccessResult)?.image?.asDrawable(context.resources)
+                    as? android.graphics.drawable.BitmapDrawable)?.bitmap
             }.getOrNull()
         }
     }

@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.google.firebase.auth.FirebaseAuth
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.firebase.perf.FirebasePerformance
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -43,7 +43,7 @@ class FirebaseTelemetry @Inject constructor(
         // Typed Cloudflare challenges are an expected, solver-routed
         // environment state — recording them as non-fatal Crashlytics
         // issues is pure noise (Crashlytics A class: wasm CF traps
-        // surfaced as generic ScriptHttpException non-fatals). The
+        // surfaced as generic GuestHttpException non-fatals). The
         // logcat line + breadcrumb above keep CF failures diagnosable;
         // only genuine unexpected failures earn a non-fatal. Mirrors
         // the deleted BaseScraperImpl.guarded(), which excluded CF from

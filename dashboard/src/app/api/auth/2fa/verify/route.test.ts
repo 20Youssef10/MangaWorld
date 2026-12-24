@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { authenticator } from "otplib";
+import { generateSecret, generateSync } from "otplib";
 import { POST } from "./route";
 import { getAdminDb } from "@/lib/firebase-admin";
 import { createMfaGrant, setMfaGrantCookie } from "@/lib/auth";
@@ -40,7 +40,7 @@ vi.mock("@/lib/security", async (importOriginal) => {
   };
 });
 
-const SECRET = authenticator.generateSecret(20);
+const SECRET = generateSecret({ length: 20 });
 
 function fakeDb(docData: Record<string, unknown> | undefined) {
   const updates: Array<Record<string, unknown>> = [];
@@ -72,7 +72,7 @@ beforeEach(() => {
 
 describe("POST /api/auth/2fa/verify", () => {
   it("enables 2FA on a valid token and mints the grant", async () => {
-    const token = authenticator.generate(SECRET);
+    const token = generateSync({ secret: SECRET });
     const { db, updates } = fakeDb({ secret: SECRET, enabled: false });
     vi.mocked(getAdminDb).mockReturnValue(db as never);
 
@@ -89,7 +89,7 @@ describe("POST /api/auth/2fa/verify", () => {
   });
 
   it("migrates a legacy plaintext secret to encrypted-at-rest", async () => {
-    const token = authenticator.generate(SECRET);
+    const token = generateSync({ secret: SECRET });
     const { db } = fakeDb({ secret: SECRET, secretEncrypted: null, enabled: false });
     vi.mocked(getAdminDb).mockReturnValue(db as never);
 
@@ -147,7 +147,7 @@ describe("POST /api/auth/2fa/verify", () => {
   });
 
   it("refuses a replayed token with 400", async () => {
-    const token = authenticator.generate(SECRET);
+    const token = generateSync({ secret: SECRET });
     vi.mocked(consumeUsedToken).mockResolvedValue(false);
     const { db } = fakeDb({ secret: SECRET, enabled: false });
     vi.mocked(getAdminDb).mockReturnValue(db as never);

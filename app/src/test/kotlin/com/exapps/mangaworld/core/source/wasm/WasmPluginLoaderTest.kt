@@ -4,7 +4,7 @@ import com.exapps.mangaworld.core.data.remote.scraper.StellarFlavourKeyFetcher
 import com.exapps.mangaworld.core.data.remote.scraper.StellarKeyStore
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
-import com.exapps.mangaworld.core.source.scriptshared.ScriptException
+import com.exapps.mangaworld.core.source.guesthost.GuestException
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import io.mockk.every
 import io.mockk.mockk
@@ -84,7 +84,7 @@ class WasmPluginLoaderTest {
         val bytes = WasmTestSupport.guestBytes()
         val mismatch = loader().load(wasmManifest("0".repeat(64)), bytes)
         assertTrue(mismatch.isFailure)
-        assertTrue(mismatch.exceptionOrNull() is ScriptException)
+        assertTrue(mismatch.exceptionOrNull() is GuestException)
         assertEquals("wasm hash mismatch", mismatch.exceptionOrNull()?.message)
 
         val noPin = loader().load(wasmManifest("").copy(wasmSha256 = null), bytes)
@@ -97,7 +97,7 @@ class WasmPluginLoaderTest {
         val big = ByteArray(WasmContract.WASM_MAX_BYTES + 1)
         val result = loader().load(wasmManifest(WasmRunnerFactory.sha256Hex(big)), big)
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull() is ScriptException)
+        assertTrue(result.exceptionOrNull() is GuestException)
     }
 
     @Test

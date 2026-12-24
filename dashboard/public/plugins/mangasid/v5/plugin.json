@@ -1,0 +1,28 @@
+{
+  "allowedHosts": [
+    "mangasid.com",
+    "api.mangasid.com",
+    "img.mangasid.com"
+  ],
+  "baseUrl": "https://mangasid.com",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "mangasid",
+  "issuedAt": "2026-12-21T18:38:39Z",
+  "logo": "mangasid/v5/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا سيد",
+    "en": "MangaSid"
+  },
+  "requiresPermission": false,
+  "requiresVerification": false,
+  "timeoutMs": 30000,
+  "version": 5,
+  "wasmApi": 1,
+  "wasmSha256": "9f9efab65d6d2a047b7d94a9ae2c2fba9f48d59e110da3b23aa0f1caf09aa035",
+  "signature": "ed25519:official-1:HDL0WcmzcaFlYRfZqb6hEg8U2AgsvqVY6IHVWZb6KxhbS/ogY15p3KVv8nHNxM7V+kvWUIr24YjxxvSKbARGDw=="
+}

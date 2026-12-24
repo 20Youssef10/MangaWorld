@@ -1,6 +1,6 @@
 package com.exapps.mangaworld.core.source.wasm
 
-import com.exapps.mangaworld.core.data.remote.scraper.CloudflareChallengeException
+import com.exapps.mangaworld.core.source.CloudflareChallengeException
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
@@ -60,12 +60,14 @@ class AreaScansWasmTest {
         searchPageFixture: String = "areascans_search_sample.html"
     ): MutableMap<String, ByteArray> = mutableMapOf(
         "$base/browse/" to fixtureBytes("areascans_browse_sample.html"),
-        "$base/browse/?m_orderby=update&page=1" to fixtureBytes("areascans_browse_sample.html"),
-        "$base/browse/?m_orderby=views&page=1" to fixtureBytes("areascans_browse_sample.html"),
-        "$base/browse/?m_orderby=update&page=1&genre[]=%D8%A3%D9%83%D8%B4%D9%86" to
+        // Page 1 is the bare /browse/ listing (the site ignores a
+        // `&page=N` query param — live-proven 2026-12-19); page 2+
+        // live at /browse/page/<n>/.
+        "$base/browse/?m_orderby=update" to fixtureBytes("areascans_browse_sample.html"),
+        "$base/browse/?m_orderby=views" to fixtureBytes("areascans_browse_sample.html"),
+        "$base/browse/?m_orderby=update&genre[]=%D8%A3%D9%83%D8%B4%D9%86" to
             fixtureBytes("areascans_browse_sample.html"),
-        "$base/browse/?genre[]=%D8%A3%D9%83%D8%B4%D9%86&page=1" to
-            fixtureBytes("areascans_browse_sample.html"),
+        "$base/browse/page/2/?m_orderby=update" to fixtureBytes("areascans_browse_sample.html"),
         "$base/manga/$detailSlug/" to fixtureBytes("areascans_detail_sample.html"),
         chapterUrl to fixtureBytes(chapterFixture),
         ajaxUrl to fixtureBytes(postFixture),
@@ -338,6 +340,25 @@ class AreaScansWasmTest {
         ).getOrThrow()
 
         assertTrue("browse results must be non-empty", actual.isNotEmpty())
+        assertEquals("trauma-center-golden-hour", actual.first().slug)
+    }
+
+    @Test
+    fun browsePage2UsesPathPagination() = runBlocking {
+        // Live-proven 2026-12-19: `&page=2` on /browse/ returns page
+        // 1's listing unchanged; /browse/page/2/ serves page 2. The
+        // guest must fetch the path form (fetcher stubbed by URL —
+        // the query form would miss the stub and parse empty).
+        val (wasm, fetcher) = wasmScraper(bodies())
+        val actual = wasm.browseManga(
+            page = 2, genre = null, status = null, type = null, sortBy = SortBy.LATEST
+        ).getOrThrow()
+
+        assertTrue(
+            "guest never fetched the page-2 path URL: ${fetcher.seen.map { it.url }}",
+            fetcher.seen.any { it.url == "$base/browse/page/2/?m_orderby=update" }
+        )
+        assertTrue("page-2 browse results must be non-empty", actual.isNotEmpty())
         assertEquals("trauma-center-golden-hour", actual.first().slug)
     }
 

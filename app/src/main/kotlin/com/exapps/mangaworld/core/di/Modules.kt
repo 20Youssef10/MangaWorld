@@ -38,7 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import javax.inject.Qualifier
 import com.exapps.mangaworld.core.firebase.FirebaseNetworkInterceptor
 import androidx.work.WorkManager
-import coil.ImageLoader
+import coil3.ImageLoader
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
@@ -111,8 +111,8 @@ object NetworkModule {
         val cache = Cache(cacheDir, 50L * 1024 * 1024) // 50MB
 
         val logging = HttpLoggingInterceptor().apply {
-            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
-                    else HttpLoggingInterceptor.Level.NONE
+            setLevel(if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+                    else HttpLoggingInterceptor.Level.NONE)
         }
 
         return OkHttpClient.Builder()
@@ -206,8 +206,8 @@ object NetworkModule {
     @FirstPartyClient
     fun provideFirstPartyClient(stellarDecryptInterceptor: StellarDecryptInterceptor): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
-            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
-                    else HttpLoggingInterceptor.Level.NONE
+            setLevel(if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+                    else HttpLoggingInterceptor.Level.NONE)
         }
 
         return OkHttpClient.Builder()
@@ -232,9 +232,10 @@ object NetworkModule {
         // never wrote (and vice versa). Injected consumers
         // (ImagePrefetcher, ReaderViewModel, WidgetDataRepository)
         // therefore resolve the very instance Compose screens use via
-        // `ctx.imageLoader`. Coil 2.7 has no
-        // `coil.SingletonImageLoader` symbol, so delegation goes through
-        // the Application's own memoized instance. The factory's plain
+        // `ctx.imageLoader`. Coil 3's `SingletonImageLoader.Factory`
+        // (implemented by the Application) delegates to that same
+        // memoized instance, so delegation goes through the
+        // Application's own instance either way. The factory's plain
         // OkHttp client (no host gate — U-23 triage,
         // `image-regression-triage.md`) still carries the Stellar CDN
         // decryption interceptor, which was the only behavior unique to

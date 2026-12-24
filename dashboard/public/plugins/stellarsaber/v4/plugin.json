@@ -1,0 +1,28 @@
+{
+  "allowedHosts": [
+    "stellarsaber.pro",
+    "cdn-stellarsaber.com"
+  ],
+  "baseUrl": "https://stellarsaber.pro",
+  "config": {
+    "stellarFlavourReader": "true"
+  },
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "stellarsaber",
+  "issuedAt": "2026-12-21T18:12:51Z",
+  "logo": "stellarsaber/v4/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "StellarSaber",
+    "en": "StellarSaber"
+  },
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 4,
+  "wasmApi": 1,
+  "wasmSha256": "26cc9d93879e949cca8e9ecb6ac45b3bfebf2060a418eb5c1b0675cf6668187b",
+  "signature": "ed25519:official-1:dOviaXcKZkYG6n2gH0Eu8iLI4Xq43h0eRLZ+AB+nYceQo8T2F3spHrxpatvi44nIYEqSM5f4Wv7fRs2IYpPMBw=="
+}

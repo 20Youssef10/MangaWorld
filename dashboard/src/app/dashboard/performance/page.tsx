@@ -243,7 +243,7 @@ export default function PerformancePage() {
                       border:       "1px solid var(--border)",
                       borderRadius: 8,
                     }}
-                    formatter={(v: number | string) => [`${v}ms`, "وقت الرسم"]}
+                    formatter={(v) => [`${v}ms`, "وقت الرسم"]}
                   />
                   <Bar
                     dataKey="renderMs"

@@ -292,4 +292,3 @@ pub(crate) fn elem_text(frag: &str, content_start: usize, close_tag: &str) -> &'
     };
     text_of_fragment(inner)
 }
-

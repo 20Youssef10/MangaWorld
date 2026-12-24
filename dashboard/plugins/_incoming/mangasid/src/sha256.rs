@@ -7,12 +7,14 @@ use crate::{arena_alloc, arena_concat, str_of};
 
 // The viewer bundle's embedded proof prefix: a 48-char lowercase hex string
 // assembled in the minified ChapterImageViewer bundle from six string-table
-// fragments (live capture 2026-12-12; the site's own obfuscated WASM
+// fragments (first live capture 2026-12-12; the site's own obfuscated WASM
 // `rdr_proof` computes the identical digest, verified byte-for-byte, and
 // the API accepts this fallback form). It is a public client-side constant
 // of the site, not a credential of ours; if the site rotates it, unlocks
-// fail closed to the HTML page list.
-pub(crate) const PROOF_PREFIX: &str = "02cad181c18514f5163a6a86e59c793ff9cb3403d6cd8b80";
+// fail closed to the HTML page list. Rotated by the site (re-captured from
+// the live bundle 2026-12-19; new-prefix proof → 200 success on a fresh
+// token, old prefix → 403 forbidden).
+pub(crate) const PROOF_PREFIX: &str = "8619fa8765cbc834b1ddf001c8557fd27ae41d3e7742472d";
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

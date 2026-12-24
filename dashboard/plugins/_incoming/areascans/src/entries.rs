@@ -16,13 +16,6 @@ use crate::host::{
 use crate::json::{skip_ws, StrList, Writer};
 use crate::{arena_concat, arena_copy, str_of, trap};
 
-fn page_text(ctx: &Ctx) -> &'static str {
-    let (neg, int_part, frac_part) = ctx.page_value();
-    let mut w = Writer::new(16);
-    w.number_parts(neg, int_part, frac_part);
-    str_of(unsafe { core::slice::from_raw_parts(w.ptr, w.len) })
-}
-
 fn headers_json(pairs: &[(&str, &str)]) -> &'static str {
     let mut w = Writer::new(512);
     w.s("{");
@@ -87,7 +80,18 @@ pub(crate) fn entry_browse(ctx: &Ctx) -> i64 {
         "OLDEST" => "alphabet",
         _ => "update",
     };
-    let mut url = arena_concat(&[base, "/browse/?m_orderby=", order, "&page=", page_text(ctx)]);
+    // Page 1 is the bare /browse/ (the site ignores a `&page=N` query
+    // param — page 2 via query returns page 1's listing, live-proven
+    // 2026-12-19); deeper pages live at /browse/page/<n>/.
+    let page = ctx.page_i64();
+    let mut url = if page <= 1 {
+        arena_concat(&[base, "/browse/?m_orderby=", order])
+    } else {
+        let mut pw = Writer::new(16);
+        pw.num_u64(page as u64);
+        let page_s = str_of(unsafe { core::slice::from_raw_parts(pw.ptr, pw.len) });
+        arena_concat(&[base, "/browse/page/", page_s, "/?m_orderby=", order])
+    };
     if let Some(genre) = ctx.genre {
         if !genre.is_empty() {
             url = arena_concat(&[url, "&genre[]=", form_encode(genre)]);

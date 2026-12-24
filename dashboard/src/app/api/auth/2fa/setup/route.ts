@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getAdminDb } from "@/lib/firebase-admin";
-import { authenticator } from "otplib";
+import { generateSecret, generateURI } from "otplib";
 import QRCode from "qrcode";
 import {
   encryptSecret,
@@ -47,14 +47,14 @@ export async function POST() {
         secret = existing;
       } else {
         // RFC 6238 §5.1: ≥128 bits, ideally 160 — 20 bytes via otplib.
-        secret = authenticator.generateSecret(20);
+        secret = generateSecret({ length: 20 });
         await getAdminDb()
           .collection("admin2fa")
           .doc(user.uid)
           .set({ secret: null, secretEncrypted: encryptSecret(secret), enabled: false, createdAt: Date.now() });
       }
     } else {
-      secret = authenticator.generateSecret(20);
+      secret = generateSecret({ length: 20 });
       await getAdminDb()
         .collection("admin2fa")
         .doc(user.uid)
@@ -67,11 +67,12 @@ export async function POST() {
       await logSecurityEvent("2fa_pending_secret_issued", { uid: user.uid });
     }
 
-    const otpauth = authenticator.keyuri(
-      user.email,
-      "MangaWorld Admin",
-      secret
-    );
+    // Defaults match lib/security.ts verifyTotpConstantTime: SHA1, 6 digits, 30 s period.
+    const otpauth = generateURI({
+      issuer: "MangaWorld Admin",
+      label: user.email,
+      secret,
+    });
     const qrDataUrl = await QRCode.toDataURL(otpauth, {
       width: 280,
       margin: 2,

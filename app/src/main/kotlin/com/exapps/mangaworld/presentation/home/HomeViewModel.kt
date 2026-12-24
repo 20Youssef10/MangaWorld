@@ -8,7 +8,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.exapps.mangaworld.core.data.isBlockedBy
 import com.exapps.mangaworld.core.data.local.HomeCacheCodec
 import com.exapps.mangaworld.core.data.local.entity.HomeCacheEntity
 import com.exapps.mangaworld.core.firebase.FirebaseTelemetry

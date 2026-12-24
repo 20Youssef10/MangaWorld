@@ -1,7 +1,7 @@
 package com.exapps.mangaworld.core.source.wasm
 
 import com.exapps.mangaworld.core.source.RecordingPluginTelemetry
-import com.exapps.mangaworld.core.source.ScriptTestSupport
+import com.exapps.mangaworld.core.source.GuestTestSupport
 import com.exapps.mangaworld.core.source.plugins.PluginManifest
 import com.exapps.mangaworld.core.source.plugins.SourceEngine
 import com.exapps.mangaworld.domain.model.ChapterPage
@@ -325,7 +325,7 @@ class MadaraGuestParityTest {
         javaClass.getResourceAsStream("/scrapers/$name")!!.readBytes()
 
     private fun manifestFor(c: Case, engine: SourceEngine): PluginManifest =
-        ScriptTestSupport.manifest(
+        GuestTestSupport.manifest(
             id = c.id,
             engine = engine,
             baseUrl = c.baseUrl,

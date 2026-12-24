@@ -191,6 +191,24 @@ class OlympusWasmTest {
     }
 
     @Test
+    fun detailSkipsLockedHashChapter() = runBlocking {
+        // Live fareeqx.com capture 2026-12-19
+        // (olympus_detail_locked_live.html): chapter 36 is coin-locked —
+        // its .chapter-link is href="#" + buy-modal trigger, absolutised
+        // by the host to "<series-url>#". The guest must skip it rather
+        // than emit the series page as a chapter.
+        val slug = "the-return-of-the-scorned-genius"
+        val bodiesMap = mutableMapOf(
+            "$base/series/$slug" to fixtureBytes("olympus_detail_locked_live.html")
+        )
+        val (wasm, _) = wasmScraper(bodiesMap)
+        val actual = wasm.getMangaDetail(slug).getOrThrow()
+
+        assertEquals(listOf(35f, 34f), actual.chapters.map { it.number })
+        assertTrue(actual.chapters.none { it.url.endsWith("#") })
+    }
+
+    @Test
     fun pagesParity() = runBlocking {
         val (wasm, _) = wasmScraper(bodies())
         val actual = wasm.getChapterPages(chapterUrl).getOrThrow()
@@ -209,6 +227,76 @@ class OlympusWasmTest {
 
         assertTrue("search results must be non-empty", actual.isNotEmpty())
         assertTrue(actual.any { it.slug == "martial-peak" })
+    }
+
+    @Test
+    fun searchTxGridParity() = runBlocking {
+        // Live fareeqx.com capture 2026-12-19
+        // (olympus_search_tx_live.html): /search now renders .tx-grid
+        // cards (a.tx-card anchors) instead of the .listupd/.box markup
+        // the Dec-11 search fixture carries, so parse_grid needs its
+        // tx-card branch or search silently returns [].
+        val bodiesMap = mutableMapOf(
+            "$base/search?keyword=one&page=1" to fixtureBytes("olympus_search_tx_live.html")
+        )
+        val (wasm, _) = wasmScraper(bodiesMap)
+        val actual = wasm.searchManga("one", 1).getOrThrow()
+
+        assertEquals(
+            listOf(
+                "one-hundred-thousand-years-of-tribulation-by-heavenly-thunder",
+                "one-hundred-million-inspirations",
+                "one-skeleton-per-second-i-unleashed-an-undead-calamity-during-the-college-entrance-exam"
+            ),
+            actual.map { it.slug }
+        )
+        assertEquals(
+            "One Hundred Thousand Years of Tribulation by Heavenly Thunder",
+            actual.first().title
+        )
+        // Poster src loses its thumbnail_ prefix, branch-A style.
+        assertEquals(
+            "https://cdn.fareeqx.com/images/manga/12697811831143998906.jpg",
+            actual.first().coverUrl
+        )
+    }
+
+    @Test
+    fun homeTxCardFallback() = runBlocking {
+        // Home-markup hardening: the live /search tx-card capture served
+        // as the home page body. The direct BOX/popular selectors yield
+        // nothing on tx markup, so entry_home falls back to parse_grid
+        // (Branch C) for featured/trending. Unreachable on the live home
+        // fixture (homeParity above pins the primary selectors).
+        val bodiesMap = mutableMapOf(
+            base to fixtureBytes("olympus_search_tx_live.html"),
+            "$base/" to fixtureBytes("olympus_search_tx_live.html")
+        )
+        val (wasm, _) = wasmScraper(bodiesMap)
+        val actual = wasm.getHomeData().getOrThrow()
+
+        val expectedSlugs = listOf(
+            "one-hundred-thousand-years-of-tribulation-by-heavenly-thunder",
+            "one-hundred-million-inspirations",
+            "one-skeleton-per-second-i-unleashed-an-undead-calamity-during-the-college-entrance-exam"
+        )
+        assertEquals(expectedSlugs, actual.featured.map { it.slug })
+        assertEquals(expectedSlugs, actual.trending.map { it.slug })
+        assertEquals(
+            "One Hundred Thousand Years of Tribulation by Heavenly Thunder",
+            actual.featured.first().title
+        )
+        // Poster src loses its thumbnail_ prefix, branch-C style.
+        assertEquals(
+            "https://cdn.fareeqx.com/images/manga/12697811831143998906.jpg",
+            actual.featured.first().coverUrl
+        )
+        // tx-cards carry no chapter href: latest stays empty
+        // (it is box-derived only; the fallback fills featured/trending).
+        assertTrue(
+            "expected empty latest on tx home, got ${actual.latestChapters.size}",
+            actual.latestChapters.isEmpty()
+        )
     }
 
     @Test
@@ -279,7 +367,7 @@ class OlympusWasmTest {
             timeoutMs: Int,
             allowedHosts: Set<String>
         ): WasmFetcher.Response =
-            throw com.exapps.mangaworld.core.source.scriptshared.ScriptHttpException("fetch failed (simulated)")
+            throw com.exapps.mangaworld.core.source.guesthost.GuestHttpException("fetch failed (simulated)")
     }
 
     @Test

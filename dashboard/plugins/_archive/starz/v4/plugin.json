@@ -1,0 +1,31 @@
+{
+  "allowedHosts": [
+    "starzmanga.com",
+    "starz.starzmanga.com",
+    "starzmanga.org",
+    "starz.starzmanga.org",
+    "tempmanhwa.starzmanga.org",
+    "starzmanga.net"
+  ],
+  "baseUrl": "https://starzmanga.org",
+  "config": {},
+  "enabledByDefault": true,
+  "engine": "wasm",
+  "engineApi": 1,
+  "id": "starz",
+  "issuedAt": "2026-12-19T17:17:41Z",
+  "logo": "starz/v4/logo.png",
+  "maxResponseMb": 10,
+  "minAppVersion": "9.9.0",
+  "names": {
+    "ar": "مانجا ستارز",
+    "en": "Starz"
+  },
+  "requiresPermission": false,
+  "requiresVerification": true,
+  "timeoutMs": 30000,
+  "version": 4,
+  "wasmApi": 1,
+  "wasmSha256": "4a80b82bdb843b9529f3be36bdbf585006485ab5f85b98e0b9eca2389cec27b5",
+  "signature": "ed25519:official-1:o6b7lmBwDZ3aQLU0cwB6t3kdOAaY2A4u3PcJzLNz45iI2Fy2b8GjLd26OCQea7yV7hElIQYrkXeVixVQ7KWcCg=="
+}

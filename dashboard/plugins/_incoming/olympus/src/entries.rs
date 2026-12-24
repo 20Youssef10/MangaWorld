@@ -2,7 +2,7 @@
 // Ported entry-for-entry from OlympusScraper.kt (see README.md).
 
 use crate::ctx::Ctx;
-use crate::grid::{parse_grid, seen_push, write_item, BOX_SEL};
+use crate::grid::{parse_grid, seen_push, write_item, GridItems, BOX_SEL};
 use crate::helpers::{
     clean_text, encode_for_url, encode_header_url, first_num, fix_cover, form_encode,
     parse_full_num, parse_i64_full, preferred_at, slug_after_series, slug_from_href, to_static,
@@ -20,6 +20,26 @@ fn page_text(ctx: &Ctx) -> &'static str {
 }
 
 // ─── Home ────────────────────────────────────────────────────────────────────
+
+/// Writes up to `limit` grid items as MangaItem JSON objects (home
+/// featured/trending fallback shells; DTO shape is `write_item`'s).
+fn write_grid_shell(w: &mut Writer, items: &GridItems, limit: usize, base: &str) {
+    let take = core::cmp::min(limit, items.len());
+    for i in 0..take {
+        write_item(
+            w,
+            i == 0,
+            items.slugs.get_str(i),
+            items.titles.get_str(i),
+            items.covers.get_str(i),
+            base,
+            items.statuses.get_str(i),
+            items.types.get_str(i),
+            items.latest_ints.get_str(i),
+            items.urls.get_str(i),
+        );
+    }
+}
 
 pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
     let base = ctx.base();
@@ -226,22 +246,46 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
         p_urls.push(arena_copy(href.as_bytes()));
     }
 
+    // Home-markup hardening: the direct BOX/popular selectors above stay
+    // primary (portal-verified live markup: .box x40 / popular x10). Only
+    // when popular yields nothing — featured AND trending both empty —
+    // fall back to parse_grid for those two shells (its Branch C reads
+    // tx-cards if the home page ever migrates the way /search already
+    // did). Latest keeps the box-derived list above untouched (tx-cards
+    // carry no chapter href, so latest stays empty on a pure tx home).
+    // Unreachable while current home markup lives.
+    let grid_fallback = if p_slugs.len() == 0 {
+        let items = parse_grid(doc);
+        if items.len() > 0 {
+            Some(items)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let mut w = Writer::new(64 * 1024);
     w.s("{\"featured\":[");
-    let featured = core::cmp::min(p_slugs.len(), 5);
-    for i in 0..featured {
-        write_item(
-            &mut w,
-            i == 0,
-            p_slugs.get_str(i),
-            p_titles.get_str(i),
-            p_covers.get_str(i),
-            base,
-            "",
-            "",
-            "",
-            p_urls.get_str(i),
-        );
+    match &grid_fallback {
+        Some(items) => write_grid_shell(&mut w, items, 5, base),
+        None => {
+            let featured = core::cmp::min(p_slugs.len(), 5);
+            for i in 0..featured {
+                write_item(
+                    &mut w,
+                    i == 0,
+                    p_slugs.get_str(i),
+                    p_titles.get_str(i),
+                    p_covers.get_str(i),
+                    base,
+                    "",
+                    "",
+                    "",
+                    p_urls.get_str(i),
+                );
+            }
+        }
     }
     w.s("],\"latest\":[");
     for i in 0..l_slugs.len() {
@@ -277,19 +321,24 @@ pub(crate) fn entry_home(ctx: &Ctx) -> i64 {
         w.push(b'}');
     }
     w.s("],\"trending\":[");
-    for i in 0..p_slugs.len() {
-        write_item(
-            &mut w,
-            i == 0,
-            p_slugs.get_str(i),
-            p_titles.get_str(i),
-            p_covers.get_str(i),
-            base,
-            "",
-            "",
-            "",
-            p_urls.get_str(i),
-        );
+    match &grid_fallback {
+        Some(items) => write_grid_shell(&mut w, items, usize::MAX, base),
+        None => {
+            for i in 0..p_slugs.len() {
+                write_item(
+                    &mut w,
+                    i == 0,
+                    p_slugs.get_str(i),
+                    p_titles.get_str(i),
+                    p_covers.get_str(i),
+                    base,
+                    "",
+                    "",
+                    "",
+                    p_urls.get_str(i),
+                );
+            }
+        }
     }
     w.s("]}");
     w.packed()
