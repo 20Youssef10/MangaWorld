@@ -639,6 +639,137 @@ private val HEIF_AVIF_MAJOR_BRANDS = setOf(
     "heic", "heix", "mif1", "msf1", "heim", "heis", "avif", "avis"
 )
 
+/** NET-06 image formats distinguished by [File.hasCompleteImageStructure]. */
+internal enum class SniffedImageFormat { JPEG, PNG, GIF, WEBP, BMP, HEIF_AVIF, UNKNOWN }
+
+/**
+ * NET-06 (Slice A2) structural completeness check, pure Kotlin/JVM (no
+ * android.graphics): a header-valid but mid-scan-truncated body (the
+ * chunked/no-Content-Length case the bounds decode + declared-length
+ * checks cannot see) must not count as a complete page. Reads only the
+ * 12-byte head and the last 64 bytes (HEIF box headers via seeks) — the
+ * scan/mdat payload is never loaded.
+ *
+ * Format rules:
+ * - JPEG: ends with the EOI marker `FF D9` (last two bytes).
+ * - PNG: ends with the 12-byte IEND chunk (length 0 + `IEND` + CRC AE426082).
+ * - GIF: last byte is the `0x3B` trailer.
+ * - WebP: RIFF size field (uint32 LE at offset 4) equals fileSize − 8.
+ * - HEIF/AVIF: top-level ISO-BMFF box walk (8-byte headers, 64-bit
+ *   largesize honoured, size-0 = to-EOF) must consume the file EXACTLY and
+ *   include an `mdat` or `meta` box — a truncated final box or trailing
+ *   partial header fails. Boxes are skipped by seek, never read into memory.
+ * - BMP: magic-only (returns true) — BMP pages are not served by manga
+ *   sources in practice and some writers leave `bfSize` unset; the magic +
+ *   size-floor + bounds checks still apply upstream.
+ * - UNKNOWN (no recognised magic): false.
+ *
+ * Deliberately separate from [hasImageMagic] (semantics unchanged for its
+ * many read-path callers): this is the write-path gate only. A structurally
+ * complete trailer over corrupt scan data can still pass — full decode per
+ * page remains disproportionate; truncation (the realistic failure shape)
+ * is what this closes.
+ */
+internal fun File.hasCompleteImageStructure(): Boolean = runCatching {
+    if (!isFile) return false
+    val size = length()
+    if (size < 12L) return false
+    java.io.RandomAccessFile(this, "r").use { raf ->
+        val header = ByteArray(12)
+        raf.readFully(header)
+        fun asciiAt(i: Int, s: String): Boolean =
+            s.indices.all { k -> header[i + k] == s[k].code.toByte() }
+        val format = when {
+            header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() -> SniffedImageFormat.JPEG
+            header[0] == 0x89.toByte() && asciiAt(1, "PNG") -> SniffedImageFormat.PNG
+            asciiAt(0, "GIF8") -> SniffedImageFormat.GIF
+            asciiAt(0, "RIFF") && asciiAt(8, "WEBP") -> SniffedImageFormat.WEBP
+            asciiAt(0, "BM") -> SniffedImageFormat.BMP
+            asciiAt(4, "ftyp") && HEIF_AVIF_MAJOR_BRANDS.any { s ->
+                s.indices.all { k -> header[8 + k] == s[k].code.toByte() }
+            } -> SniffedImageFormat.HEIF_AVIF
+            else -> SniffedImageFormat.UNKNOWN
+        }
+        when (format) {
+            SniffedImageFormat.UNKNOWN -> false
+            SniffedImageFormat.BMP -> true // magic-only, documented above
+            SniffedImageFormat.HEIF_AVIF -> hasCompleteHeifBoxes(raf, size)
+            SniffedImageFormat.WEBP -> {
+                val riffSize = (header[4].toLong() and 0xFF) or
+                    ((header[5].toLong() and 0xFF) shl 8) or
+                    ((header[6].toLong() and 0xFF) shl 16) or
+                    ((header[7].toLong() and 0xFF) shl 24)
+                riffSize == size - 8L
+            }
+            else -> {
+                // JPEG / PNG / GIF: trailer lives in the last 64 bytes.
+                val tailLen = minOf(64L, size).toInt()
+                val tail = ByteArray(tailLen)
+                raf.seek(size - tailLen)
+                raf.readFully(tail)
+                when (format) {
+                    SniffedImageFormat.JPEG ->
+                        tailLen >= 2 &&
+                            tail[tailLen - 2] == 0xFF.toByte() && tail[tailLen - 1] == 0xD9.toByte()
+                    SniffedImageFormat.GIF -> tail[tailLen - 1] == 0x3B.toByte()
+                    SniffedImageFormat.PNG -> tailLen >= PNG_IEND_TAIL.size && PNG_IEND_TAIL.indices.all { i ->
+                        tail[tailLen - PNG_IEND_TAIL.size + i] == PNG_IEND_TAIL[i]
+                    }
+                    else -> false
+                }
+            }
+        }
+    }
+}.getOrDefault(false)
+
+/** NET-06: canonical PNG IEND chunk (length 0 + type + CRC), the file's last 12 bytes. */
+private val PNG_IEND_TAIL = byteArrayOf(
+    0, 0, 0, 0,
+    'I'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte(),
+    0xAE.toByte(), 0x42.toByte(), 0x60.toByte(), 0x82.toByte()
+)
+
+/**
+ * NET-06 HEIF/AVIF box walk: iterate top-level boxes by header+seek only.
+ * Complete iff boxes consume the file exactly (no overrun, no partial
+ * trailing header, sane sizes, bounded box count) and an `mdat` or `meta`
+ * box was seen. Size-0 boxes extend to EOF (legal only as the last box,
+ * which the exact-consumption check enforces).
+ */
+private fun hasCompleteHeifBoxes(raf: java.io.RandomAccessFile, fileSize: Long): Boolean {
+    fun u32be(b: ByteArray, off: Int): Long =
+        ((b[off].toLong() and 0xFF) shl 24) or ((b[off + 1].toLong() and 0xFF) shl 16) or
+            ((b[off + 2].toLong() and 0xFF) shl 8) or (b[off + 3].toLong() and 0xFF)
+    fun u64be(b: ByteArray, off: Int): Long =
+        (u32be(b, off) shl 32) or u32be(b, off + 4)
+
+    var offset = 0L
+    var boxes = 0
+    var sawMdatOrMeta = false
+    val header = ByteArray(16)
+    while (offset < fileSize) {
+        if (fileSize - offset < 8L || ++boxes > 64) return false
+        raf.seek(offset)
+        raf.readFully(header, 0, 8)
+        val type = String(header, 4, 4, Charsets.US_ASCII)
+        var boxSize = u32be(header, 0)
+        var headerLen = 8L
+        if (boxSize == 1L) {
+            if (fileSize - offset < 16L) return false
+            raf.readFully(header, 8, 8)
+            boxSize = u64be(header, 8)
+            headerLen = 16L
+            if (boxSize < 0L) return false
+        } else if (boxSize == 0L) {
+            boxSize = fileSize - offset
+        }
+        if (boxSize < headerLen || boxSize > fileSize - offset) return false
+        if (type == "mdat" || type == "meta") sawMdatOrMeta = true
+        offset += boxSize
+    }
+    return offset == fileSize && sawMdatOrMeta
+}
+
 /**
  * Sniffs JPEG/PNG/GIF/BMP/WEBP/HEIF magic bytes. An HTML error page saved
  * as .jpg must never count as a downloaded page or a permanent cover.

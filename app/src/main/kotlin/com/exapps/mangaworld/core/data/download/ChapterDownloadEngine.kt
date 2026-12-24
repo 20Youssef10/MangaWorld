@@ -66,12 +66,15 @@ class ChapterDownloadEngine @Inject constructor(
      * NET-06 seam: header-bounds validity (width/height > 0 via a
      * bounds-only decode — the `CloudinaryUploader`/`NotificationBitmapLoader`
      * precedent). A decoder that cannot run at all (JVM stub) passes: the
-     * magic + size floor + Content-Length checks still apply, and a real
-     * decode reporting no dimensions fails. Residual, stated honestly:
-     * bounds-valid but mid-scan-truncated bodies (chunked, no declared
-     * length) still pass — the Content-Length equality is the truncation
-     * guard where the server declares one; full decode per page is
-     * disproportionate.
+     * magic + size floor + Content-Length + structural-trailer checks still
+     * apply, and a real decode reporting no dimensions fails.
+     *
+     * Residual, stated honestly: a structurally complete trailer over
+     * corrupt scan data can still pass (full decode per page is
+     * disproportionate) — but the realistic truncation shape (chunked body
+     * cut mid-scan, no declared length) now fails the structural check in
+     * [isUsablePageFile] (`File.hasCompleteImageStructure`, Slice A2):
+     * JPEG EOI / PNG IEND / GIF trailer / WebP RIFF-size / HEIF box-walk.
      */
     internal var pageBoundsValidator: (File) -> Boolean = { file ->
         runCatching {
@@ -83,13 +86,20 @@ class ChapterDownloadEngine @Inject constructor(
 
     /**
      * NET-06 single usability predicate for BOTH the download and resume
-     * paths (and completion recounts): size floor + image magic + bounds
+     * paths (and completion recounts): size floor + image magic +
+     * structural completeness (Slice A2: trailer/box validation in
+     * `File.hasCompleteImageStructure`, head+tail reads only) + bounds
      * decode. Previously resume trusted any non-empty magic-valid file
      * (16-byte sniff) and recounts counted any non-empty expected-index
      * file, so a truncated/polyglot page could complete a chapter.
+     *
+     * Write-path gate only by design: the reader's local-page filter
+     * (`getLocalChapterPages`, hot path) stays length+magic — pages that
+     * reached disk through this engine are already structurally validated.
      */
     internal fun isUsablePageFile(file: File): Boolean =
-        file.isFile && file.length() >= MIN_PAGE_BYTES && file.hasImageMagic() && pageBoundsValidator(file)
+        file.isFile && file.length() >= MIN_PAGE_BYTES && file.hasImageMagic() &&
+            file.hasCompleteImageStructure() && pageBoundsValidator(file)
 
     /** NET-11: throws [InsufficientStorageException] below the reserve floor. */
     private fun checkStorageFloor(dir: File) {

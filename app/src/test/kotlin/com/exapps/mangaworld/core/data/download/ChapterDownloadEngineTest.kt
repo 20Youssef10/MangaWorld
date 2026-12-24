@@ -53,9 +53,14 @@ class ChapterDownloadEngineTest {
     private lateinit var responses: MutableMap<String, Pair<Int, ByteArray>>
     private lateinit var engine: ChapterDownloadEngine
 
-    /** ≥1 KiB with JPEG magic: the engine rejects smaller / non-image bodies. */
+    /**
+     * ≥1 KiB, structurally complete JPEG (SOI header + filler + EOI tail):
+     * the engine rejects smaller / non-image / truncated bodies (NET-06).
+     */
     private val pageBytes: ByteArray =
-        byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + ByteArray(2048) { 0x11 }
+        byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) +
+            ByteArray(2048) { 0x11 } +
+            byteArrayOf(0xFF.toByte(), 0xD9.toByte())
 
     private val htmlBytes: ByteArray =
         "<!doctype html><html><body>blocked</body></html>".toByteArray(Charsets.UTF_8)
@@ -184,7 +189,9 @@ class ChapterDownloadEngineTest {
     @Test
     fun `a changed page list wipes stale pages and restarts clean`() = runBlocking {
         val v2Bytes: ByteArray =
-            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + ByteArray(2048) { 0x22 }
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) +
+                ByteArray(2048) { 0x22 } +
+                byteArrayOf(0xFF.toByte(), 0xD9.toByte())
         val first = listOf("https://cdn.x.com/p1.jpg", "https://cdn.x.com/p2.jpg")
         responses[first[0]] = 200 to pageBytes
         // p2 dead on attempt 1: 1.jpg (old bytes) + sidecar[first] on disk.
@@ -404,6 +411,53 @@ class ChapterDownloadEngineTest {
             fail("a truncated body must fail the chapter")
         } catch (expected: IllegalStateException) {
             // expected: incomplete download (truncation rejected per page)
+        }
+        assertFalse(File(targetDir, "1.jpg").exists())
+        assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
+    }
+
+    // NET-06 (Slice A2): a header-valid JPEG cut mid-scan (no EOI tail) is
+    // rejected even when its declared length honestly matches the bytes —
+    // the structural trailer check is the only guard that can see it.
+    @Test
+    fun `truncated JPEG without EOI never completes`() = runBlocking {
+        val truncated = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) +
+            ByteArray(2048) { 0x11 }
+        val url = "https://cdn.x.com/p1.jpg"
+        responses[url] = 200 to truncated
+
+        try {
+            engine.downloadChapterPages(listOf(url), referer = "", targetDir = targetDir)
+            fail("a truncated JPEG must fail the chapter")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download (structure rejected per page)
+        }
+        assertFalse(File(targetDir, "1.jpg").exists())
+        assertFalse(File(targetDir, "1.jpg.part").exists())
+        assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
+    }
+
+    // NET-06 (Slice A2): the chunked case — no declared length at all, body
+    // cleanly closed but cut mid-scan. Content-Length equality cannot fire;
+    // the structural check must.
+    @Test
+    fun `chunked truncated JPEG without length never completes`() = runBlocking {
+        val truncated = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) +
+            ByteArray(2048) { 0x11 }
+        val chunkedBody = object : ResponseBody() {
+            override fun contentType() = "image/jpeg".toMediaType()
+            override fun contentLength() = -1L
+            override fun source(): Buffer = Buffer().write(truncated)
+        }
+        val strictEngine = engineServing(chunkedBody)
+
+        try {
+            strictEngine.downloadChapterPages(
+                listOf("https://cdn.x.com/p1.jpg"), referer = "", targetDir = targetDir
+            )
+            fail("a chunked truncated JPEG must fail the chapter")
+        } catch (expected: IllegalStateException) {
+            // expected: incomplete download (structure rejected per page)
         }
         assertFalse(File(targetDir, "1.jpg").exists())
         assertFalse(File(targetDir, ChapterDownloadEngine.COMPLETION_MARKER).exists())
