@@ -299,6 +299,14 @@ adb shell am instrument -w -r \
   reachable from CI or it is not; when it is not, every case that needs the
   reader/browse fixture skips, and the job reports "measured nothing".
   That is honest, but it means a green run needs a reachable site.
+  Hardened 2026-12-24 (run 51427071310: MB-1/MB-2/MB-4 skipped on hijala
+  cover timeouts): the reader fixture polls with bounded backoff and
+  falls back across `hijala → lavascans → azora → olympus` (published
+  ids, first cover wins, positively cached per process; budgets sized
+  so the all-sources-down case still reports skips inside the suite's
+  `timeout 900`). The MB-5 exact counter additionally logs
+  fixture-window OkHttp line counts so a zero-request window is
+  diagnosable as dead-logger vs served-from-cache.
 * **The privileged probes need root.** `UiAutomation.executeShellCommand`
   runs a command with the *harness's* uid, so `dumpsys …` (DUMP) and
   `logcat -d` (READ_LOGS) are refused by default. The harness probes for

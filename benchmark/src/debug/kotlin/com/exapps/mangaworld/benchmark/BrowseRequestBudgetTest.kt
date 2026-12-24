@@ -54,6 +54,16 @@ class BrowseRequestBudgetTest {
         // Let the first page settle so its requests are not counted.
         Thread.sleep(4_000)
 
+        // Diagnostic only (assertions below unchanged): run 51427071310
+        // logged ZERO requests in the measured window. Sampling the
+        // fixture window first distinguishes a dead logger (no OkHttp
+        // lines at all → wrong build/logging drift) from a live logger
+        // whose scroll genuinely issued no requests (paging served the
+        // already-fetched windows). The sampled counts land in
+        // bench-probes.log either way.
+        val fixtureHttpLines = Bench.countOkHttpLogLines(Bench.logcat())
+        Log.i(Bench.TAG, "MB-5 exact: fixture-window OkHttp lines=$fixtureHttpLines")
+
         Bench.clearLogcat()
         Bench.scrollGrid(pages)
         Thread.sleep(3_000)
@@ -66,7 +76,9 @@ class BrowseRequestBudgetTest {
         if (perHost.isEmpty()) {
             assumeTrue(
                 "MB-5 skipped: the app logged no HTTP request — this variant needs the " +
-                    "app's DEBUG build (the OkHttp request log is debug-only)",
+                    "app's DEBUG build (the OkHttp request log is debug-only); " +
+                    "fixture-window OkHttp lines=$fixtureHttpLines " +
+                    "(0 = logger never emitted; >0 = logger live but the scroll issued none)",
                 false
             )
             return

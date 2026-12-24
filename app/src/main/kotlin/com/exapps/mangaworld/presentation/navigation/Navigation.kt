@@ -689,8 +689,16 @@ fun MangaNavGraph(
             // (declared hosts + base host), not the base host alone — a
             // declared API/CDN subdomain chapter URL is legitimate.
             val trustedHosts = descriptor?.effectiveHosts
-            val isUntrusted = !isImported &&
-                (trustedHosts == null || !isTrustedChapterHost(chapterUrl, trustedHosts))
+            // Deep-link bounce fix: trustedHosts == null means the registry
+            // has not (yet) produced this source's descriptor — e.g. boot
+            // resume still registering plugins on a cold deep link, or the
+            // registration swapped between the isKnown check above and this
+            // read. That is a loading state, not an attack: render nothing
+            // and do NOT navigate. Only a KNOWN host set that rejects the
+            // chapter host bounces to Detail.
+            if (!isImported && trustedHosts == null) return@composable
+            val isUntrusted = !isImported && trustedHosts != null &&
+                !isTrustedChapterHost(chapterUrl, trustedHosts)
             // UI-04: redirect from an effect (never during composition) and
             // render nothing while untrusted.
             LaunchedEffect(sourceId, slug, chapterUrl, trustedHosts) {
