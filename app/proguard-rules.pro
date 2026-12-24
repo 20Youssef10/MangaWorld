@@ -1,11 +1,19 @@
 # ── Jsoup ──────────────────────────────────────────────────────────────────────
--keep public class org.jsoup.** { *; }
+# REMOVED (FE-19 trial): blanket `-keep public class org.jsoup.**`. Verified:
+# jsoup 1.24.1 ships META-INF/proguard/org.jsoup_jsoup.pro containing only
+# `-dontwarn com.google.re2j.**` (optional safelist dep) — no keeps. App code
+# uses only the public API (Jsoup.parse/select) directly, so reachability
+# keeps what runs; no reflection over jsoup internals in app code.
 
 # ── OkHttp ─────────────────────────────────────────────────────────────────────
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
--keep class okhttp3.** { *; }
+# REMOVED (FE-19 trial): blanket `-keep class okhttp3.** { *; }`. Verified:
+# okhttp-android 5.5.1 AAR consumer proguard.txt is dontwarn-only (library is
+# R8-safe by reachability); app code uses only the public API (no
+# okhttp3.internal imports in app/src/main — grep-verified). The targeted
+# PublicSuffixDatabase keepnames above is retained.
 
 # ── Rhino: REMOVED at 10.0.0 cutover ─────────────────────────────────────────
 # The Rhino keep/dontwarn block that lived here was deleted with the engine
@@ -25,6 +33,9 @@
 }
 
 # ── Room ───────────────────────────────────────────────────────────────────────
+# RETAINED (FE-19 trial): generated *_Impl classes are located reflectively
+# by RoomDatabase.Builder (Class.forName on the "<Database>_Impl" name), so
+# the RoomDatabase-subclass + no-arg-constructor keeps are load-bearing.
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 -keepclassmembers class * extends androidx.room.RoomDatabase {
@@ -39,19 +50,36 @@
 -keepclasseswithmembers class * {
     @dagger.hilt.android.AndroidEntryPoint <methods>;
 }
+# RETAINED (FE-19 trial, conservative): blanket dagger.hilt.** keep STAYS.
+# Verified hilt-android 2.61 AAR consumer proguard.txt keeps only the
+# reflective @EntryPoint casts (allowobfuscation/allowshrinking); the
+# generated-component/component-manager surface is reflective in ways a
+# release-build-only proof cannot exercise on-device, so narrowing it
+# without a device smoke is not defensible.
 -keep class dagger.hilt.** { *; }
 -keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$FragmentContextWrapper { *; }
 
 # ── Coil ───────────────────────────────────────────────────────────────────────
--dontwarn coil.**
--keep class coil.** { *; }
+# REMOVED (FE-19 trial): `-dontwarn coil.**` + `-keep class coil.** { *; }`.
+# DEAD rules: the app is on Coil 3 (io.coil-kt.coil3 3.7.0), whose classes
+# live under coil3.**, so these Coil-2-package rules matched nothing — yet
+# minified releases shipped and ran without any coil3 blanket keep (the
+# status-quo proof). No replacement keep added (that would EXPAND keeps
+# beyond the shipped baseline); Coil3 shrinking is reachability-driven.
 
 # ── Firebase ───────────────────────────────────────────────────────────────────
--keep class com.google.firebase.** { *; }
+# REMOVED (FE-19 trial): blanket `-keep class com.google.firebase.** { *; }`.
+# Verified consumer proguard.txt ships in firebase-common 23.0.0,
+# firebase-firestore 27.3.0, firebase-auth 25.0.0 (proto field keeps) and
+# firebase-crashlytics 21.1.1 (BOM 35.3.0 pins) — auto-applied from the
+# AARs. Reflection targets are APP classes (entity/SyncTombstone keeps
+# below); Firebase init is manifest/AndroidX-Startup driven.
 -dontwarn com.google.firebase.**
 
 # ── Glance / Widgets ──────────────────────────────────────────────────────────
--keep class androidx.glance.** { *; }
+# REMOVED (FE-19 trial): blanket `-keep class androidx.glance.** { *; }`.
+# Verified: glance 1.2.0 AAR consumer proguard.txt states "Intentionally
+# empty proguard rules to indicate this library is safe to shrink".
 -dontwarn androidx.glance.**
 
 # ── Compose ────────────────────────────────────────────────────────────────────
@@ -60,6 +88,11 @@
 }
 
 # ── App models ─────────────────────────────────────────────────────────────────
+# RETAINED (FE-19 trial): domain.model.** keep STAYS, with justification —
+# enum CONSTANT names of domain enums are persisted by name (DataStore
+# theme/mode values matched via `name`, saved-filter sort/status via
+# valueOf(name)); obfuscating the classes/constants would silently break
+# stored-value round-trips. Models also cross to Glance widgets/intents.
 -keep class com.exapps.mangaworld.domain.model.** { *; }
 # Phase 8 deletion: the theme/builtin scraper classes are gone; only the
 # stellarsaber flavour stack + shared text/telemetry helpers survive in
