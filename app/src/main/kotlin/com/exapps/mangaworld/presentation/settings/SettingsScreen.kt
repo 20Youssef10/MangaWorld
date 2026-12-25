@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.exapps.mangaworld.domain.model.*
+import com.exapps.mangaworld.presentation.components.AppDialog
 import com.exapps.mangaworld.presentation.components.GradientDivider
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.MangaCorner
@@ -36,9 +37,10 @@ import com.exapps.mangaworld.presentation.theme.customisation.CuratedThemeAccent
 import com.exapps.mangaworld.presentation.theme.customisation.ThemeViewModel
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
-import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
 import com.exapps.mangaworld.presentation.utils.normalizeBlacklistInput
+import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     onOpenDiagnostics: () -> Unit,
@@ -606,21 +608,29 @@ fun SettingsScreen(
             SettingsItem(
                 icon = Icons.Filled.Schedule,
                 title = stringResource(R.string.str_329),
-                subtitle = stringResource(R.string.fmt_021, app.cleanupAfterHours)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(24, 48, 72).forEach { hours ->
-                        FilterChip(
-                            selected = app.cleanupAfterHours == hours,
-                            onClick = { viewModel.setCleanupHours(hours) },
-                            label = { Text(stringResource(R.string.settings_cleanup_hours_value, hours)) }
-                        )
+                subtitle = stringResource(R.string.fmt_021, app.cleanupAfterHours),
+                below = {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = 66.dp, end = 16.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(24, 48, 72).forEach { hours ->
+                            FilterChip(
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                selected = app.cleanupAfterHours == hours,
+                                onClick = { viewModel.setCleanupHours(hours) },
+                                label = { Text(stringResource(R.string.settings_cleanup_hours_value, hours)) },
+                                colors = settingsChipColors()
+                            )
+                        }
                     }
                 }
-            }
+            ) {}
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(
-                icon = Icons.Filled.Cached,
+                icon = Icons.Filled.Storage,
                 title = stringResource(R.string.str_255),
                 subtitle = formatBytes(cacheSizeBytes)
             ) {
@@ -628,20 +638,28 @@ fun SettingsScreen(
             }
             GradientDivider(Modifier.padding(horizontal = 16.dp))
             SettingsItem(
-                icon = Icons.Filled.Storage,
+                icon = Icons.Filled.Tune,
                 title = stringResource(R.string.str_256),
-                subtitle = stringResource(R.string.settings_cache_mb_value, app.imageCacheLimitMb)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(128, 250, 500).forEach { size ->
-                        FilterChip(
-                            selected = app.imageCacheLimitMb == size,
-                            onClick = { viewModel.setImageCacheLimit(size) },
-                            label = { Text(stringResource(R.string.settings_cache_mb_value, size)) }
-                        )
+                subtitle = stringResource(R.string.settings_cache_mb_value, app.imageCacheLimitMb),
+                below = {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = 66.dp, end = 16.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(128, 250, 500).forEach { size ->
+                            FilterChip(
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                selected = app.imageCacheLimitMb == size,
+                                onClick = { viewModel.setImageCacheLimit(size) },
+                                label = { Text(stringResource(R.string.settings_cache_mb_value, size)) },
+                                colors = settingsChipColors()
+                            )
+                        }
                     }
                 }
-            }
+            ) {}
         }
 
         SettingsSection(stringResource(R.string.local_backup)) {
@@ -730,34 +748,32 @@ fun SettingsScreen(
     }
 
     if (blacklistDialog) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { blacklistDialog = false },
-            title = { Text(stringResource(R.string.blocked_keywords)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.blacklist_hint))
-                    OutlinedTextField(
-                        value = blacklistText,
-                        onValueChange = { blacklistText = it },
-                        modifier = Modifier.fillMaxWidth().height(180.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MangaColors.Primary,
-                            focusedTextColor = MangaColors.OnSurface,
-                            unfocusedTextColor = MangaColors.OnSurface
-                        )
+            title = stringResource(R.string.blocked_keywords),
+            confirmText = stringResource(R.string.save),
+            onConfirm = {
+                viewModel.setContentBlacklist(normalizeBlacklistInput(blacklistText))
+                blacklistDialog = false
+            },
+            dismissText = stringResource(R.string.cancel)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.blacklist_hint))
+                OutlinedTextField(
+                    value = blacklistText,
+                    onValueChange = { blacklistText = it },
+                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                    placeholder = { Text(stringResource(R.string.blacklist_placeholder), color = MangaColors.Muted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MangaColors.Primary,
+                        unfocusedBorderColor = MangaColors.OutlineVariant,
+                        focusedTextColor = MangaColors.OnSurface,
+                        unfocusedTextColor = MangaColors.OnSurface
                     )
-                }
-            },
-            confirmButton = {
-                    TextButton(onClick = {
-                    viewModel.setContentBlacklist(normalizeBlacklistInput(blacklistText))
-                    blacklistDialog = false
-                }) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { blacklistDialog = false }) { Text(stringResource(R.string.cancel)) }
+                )
             }
-        )
+        }
     }
 
     backupMessage?.let { message ->
@@ -773,7 +789,20 @@ fun SettingsScreen(
     }
 }
 
-private fun formatBytes(bytes: Long): String = formatDiagnosticBytes(bytes)
+// Localised counterpart of formatDiagnosticBytes (which stays LTR for
+// diagnostics logs/tests): an Arabic unit in the string resource keeps the
+// number/unit order correct inside RTL text instead of "MB 127.9".
+@Composable
+private fun formatBytes(bytes: Long): String {
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1 -> stringResource(R.string.settings_cache_size_gb_value, String.format(Locale.US, "%.1f", gb))
+        mb >= 1 -> stringResource(R.string.settings_cache_size_mb_value, String.format(Locale.US, "%.1f", mb))
+        else -> stringResource(R.string.settings_cache_size_kb_value, String.format(Locale.US, "%.0f", kb))
+    }
+}
 
 // ─── Section Container ────────────────────────────────────────────────────────
 
@@ -794,32 +823,52 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
 
 // ─── Settings Row ─────────────────────────────────────────────────────────────
 
+// Chip colours mirror GenreChip's tokens (Components.kt): solid Primary
+// container with white label when selected, MutedLight label unselected.
+// The unselected container is SurfaceHigh (not GenreChip's SurfaceContainer)
+// so the chip stays visible on the SurfaceContainer settings card — the
+// same pairing the Browse filter sheet uses.
+@Composable
+private fun settingsChipColors(): FilterChipColors = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MangaColors.Primary,
+    selectedLabelColor = Color.White,
+    containerColor = MangaColors.SurfaceHigh,
+    labelColor = MangaColors.MutedLight
+)
+
 @Composable
 private fun SettingsItem(
     icon: ImageVector,
     title: String,
     subtitle: String? = null,
+    // Full-width content rendered under the label row (chip groups). Wide
+    // trailing content crushes the weighted title column to ~1-char width,
+    // so chip rows belong here instead of in `trailing`.
+    below: @Composable () -> Unit = {},
     trailing: @Composable () -> Unit
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Box(
-            Modifier.size(36.dp)
-                .background(MangaColors.SurfaceHigh, RoundedCornerShape(10.dp)),
-            contentAlignment = Alignment.Center
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Icon(icon, null, tint = MangaColors.PrimaryLight, modifier = Modifier.size(20.dp))
+            Box(
+                Modifier.size(36.dp)
+                    .background(MangaColors.SurfaceHigh, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = MangaColors.PrimaryLight, modifier = Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium, color = MangaColors.OnSurface)
+                if (subtitle != null)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MangaColors.Muted)
+            }
+            trailing()
         }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium, color = MangaColors.OnSurface)
-            if (subtitle != null)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MangaColors.Muted)
-        }
-        trailing()
+        below()
     }
 }
 

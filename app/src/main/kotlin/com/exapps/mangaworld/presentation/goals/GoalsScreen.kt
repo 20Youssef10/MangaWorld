@@ -14,10 +14,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -234,7 +236,10 @@ private fun GoalCard(
             )
 
             Text(
-                "${goal.currentValue} / ${goal.targetValue} (${(goal.progressPercent * 100).toInt()}%)",
+                stringResource(
+                    R.string.goal_progress_format,
+                    goal.currentValue, goal.targetValue, (goal.progressPercent * 100).toInt()
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MangaColors.OnSurfaceVariant
             )
@@ -295,6 +300,17 @@ private fun AchievementCard(achievementUi: com.exapps.mangaworld.core.firebase.A
     }
 }
 
+// Chip colours mirror GenreChip's tokens (Components.kt): solid Primary
+// container with white label when selected, MutedLight label unselected.
+@Composable
+private fun goalChipColors(): FilterChipColors = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MangaColors.Primary,
+    selectedLabelColor = Color.White,
+    containerColor = MangaColors.SurfaceHigh,
+    labelColor = MangaColors.MutedLight
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateGoalDialog(
     onDismiss: () -> Unit,
@@ -310,12 +326,18 @@ private fun CreateGoalDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.str_430), color = MangaColors.OnSurface)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     GoalType.entries.forEach { type ->
                         FilterChip(
+                            modifier = Modifier.minimumInteractiveComponentSize(),
                             selected = selectedType == type,
                             onClick = { selectedType = type },
-                            label = { Text(stringResource(type.labelRes)) }
+                            label = { Text(stringResource(type.labelRes)) },
+                            colors = goalChipColors()
                         )
                     }
                 }
@@ -324,17 +346,24 @@ private fun CreateGoalDialog(
                     value = targetValue,
                     onValueChange = { targetValue = it.filter { c -> c.isDigit() } },
                     label = { Text(stringResource(R.string.target_value)) },
+                    suffix = { Text(stringResource(selectedType.unitRes)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(stringResource(R.string.str_168), color = MangaColors.OnSurface)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     GoalPeriod.entries.forEach { period ->
                         FilterChip(
+                            modifier = Modifier.minimumInteractiveComponentSize(),
                             selected = selectedPeriod == period,
                             onClick = { selectedPeriod = period },
-                            label = { Text(stringResource(period.labelRes)) }
+                            label = { Text(stringResource(period.labelRes)) },
+                            colors = goalChipColors()
                         )
                     }
                 }

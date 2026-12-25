@@ -34,8 +34,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,7 +65,7 @@ import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
 import com.exapps.mangaworld.presentation.theme.semanticColors
-import com.exapps.mangaworld.presentation.utils.formatDiagnosticBytes
+import java.util.Locale
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -219,9 +219,9 @@ private fun GeneralStatusCard(
         Spacer(Modifier.height(18.dp))
 
         val rows = listOf(
-            Triple(Icons.Filled.Storage, MangaColors.Cyan, stringResource(R.string.enabled_sources)) to appSettings.enabledSources.size.toString(),
+            Triple(Icons.Filled.Tune, MangaColors.Cyan, stringResource(R.string.enabled_sources)) to appSettings.enabledSources.size.toString(),
             Triple(Icons.Filled.Block, MangaColors.Pink, stringResource(R.string.blocked_keywords)) to appSettings.contentBlacklist.size.toString(),
-            Triple(Icons.Filled.Image, MangaColors.Orange, stringResource(R.string.str_255)) to formatDiagnosticBytes(imageCacheSizeBytes),
+            Triple(Icons.Filled.Image, MangaColors.Orange, stringResource(R.string.str_255)) to formatBytes(imageCacheSizeBytes),
             Triple(Icons.Filled.AccessTime, MangaColors.PrimaryLight, stringResource(R.string.str_009)) to lastUpdatedLabel(widgetSnapshotUpdatedAt),
             Triple(Icons.Filled.Fingerprint, MangaColors.Green, stringResource(R.string.settings_biometric)) to if (appSettings.biometricLockEnabled) stringResource(R.string.enabled) else stringResource(R.string.disabled)
         )
@@ -242,10 +242,27 @@ private fun GeneralStatusCard(
     }
 }
 
+// Localised counterpart of formatDiagnosticBytes (which stays LTR for
+// tests/logs): an Arabic unit in the string resource keeps the number/unit
+// order correct inside RTL text instead of "MB 127.9".
+@Composable
+private fun formatBytes(bytes: Long): String {
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1 -> stringResource(R.string.settings_cache_size_gb_value, String.format(Locale.US, "%.1f", gb))
+        mb >= 1 -> stringResource(R.string.settings_cache_size_mb_value, String.format(Locale.US, "%.1f", mb))
+        else -> stringResource(R.string.settings_cache_size_kb_value, String.format(Locale.US, "%.0f", kb))
+    }
+}
+
 @Composable
 private fun lastUpdatedLabel(updatedAt: Long): String {
     return if (updatedAt > 0) {
-        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(updatedAt))
+        java.text.DateFormat.getDateTimeInstance(
+            java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT
+        ).format(java.util.Date(updatedAt))
     } else {
         stringResource(R.string.none_alt)
     }

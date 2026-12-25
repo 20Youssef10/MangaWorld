@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -381,6 +382,7 @@ private fun ProfileCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SyncActionsCard(
     isSyncing: Boolean,
@@ -456,10 +458,15 @@ private fun SyncActionsCard(
                 // ACC-03: chips are selection-only. Destructive strategies
                 // are disabled while the preview is truncated (the engine
                 // also refuses, but the user must see why immediately).
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     CloudRestoreStrategy.entries.forEach { strategy ->
                         val destructiveBlocked = preview.truncated && strategy != CloudRestoreStrategy.MERGE
                         FilterChip(
+                            modifier = Modifier.minimumInteractiveComponentSize(),
                             selected = selectedStrategy == strategy,
                             onClick = { onSelectStrategy(strategy) },
                             enabled = !isSyncing && !destructiveBlocked,
@@ -468,6 +475,12 @@ private fun SyncActionsCard(
                                 CloudRestoreStrategy.REMOTE_OVERWRITE -> stringResource(R.string.str_002)
                                 CloudRestoreStrategy.KEEP_LOCAL -> stringResource(R.string.local_storage)
                             }, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MangaColors.Primary,
+                                selectedLabelColor = Color.White,
+                                containerColor = MangaColors.SurfaceHigh,
+                                labelColor = MangaColors.MutedLight
+                            ),
                             shape = RoundedCornerShape(MangaCorner.md)
                         )
                     }

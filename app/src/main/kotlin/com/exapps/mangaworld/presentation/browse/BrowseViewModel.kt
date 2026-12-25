@@ -37,7 +37,10 @@ data class BrowseUiState(
     val genres: List<String> = emptyList()
 ) {
     val filters get() = SearchFilters(
-        query = query,
+        // ≥2-char guard (Search parity): a 1-char query falls back to the
+        // blank-query browse branch instead of fanning a network search out
+        // to every enabled source per keystroke; clearing restores browse.
+        query = query.trim().takeIf { it.isBlank() || it.length >= 2 } ?: "",
         genre = selectedGenre,
         status = selectedStatus,
         type = selectedType,

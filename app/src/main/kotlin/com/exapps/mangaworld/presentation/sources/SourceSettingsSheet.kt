@@ -307,12 +307,15 @@ private fun PluginConsentSection(
 
 @Composable
 private fun PluginFactRow(label: String, value: String) {
+    // Weight ratio instead of a fixed 72dp label column: Arabic labels
+    // wrapped/crushed at that width (worse at large font scales), while the
+    // value keeps the larger share for host lists.
     Row(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MangaColors.Muted,
-            modifier = Modifier.width(72.dp)
+            modifier = Modifier.weight(1f)
         )
         Text(
             text = value,
@@ -320,7 +323,7 @@ private fun PluginFactRow(label: String, value: String) {
             color = MangaColors.OnSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(2f)
         )
     }
 }

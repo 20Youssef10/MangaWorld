@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -111,7 +113,9 @@ fun CommunityChatScreen(
                 )
             }
         }
-        Column(Modifier.fillMaxWidth().padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Bottom container lifts above the IME (and clears the nav bar when
+        // the keyboard is closed) — no Scaffold here to supply insets.
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (suggestions.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(suggestions) { suggestion ->

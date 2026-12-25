@@ -40,10 +40,10 @@ data class ReadingGoal(
 }
 
 // U-36: display labels are string resources (persisted storage is `name`).
-enum class GoalType(@StringRes val labelRes: Int) {
-    PAGES_READ(com.exapps.mangaworld.R.string.goal_type_pages_read),
-    READING_TIME(com.exapps.mangaworld.R.string.goal_type_reading_time),
-    CHAPTERS_READ(com.exapps.mangaworld.R.string.goal_type_chapters_read)
+enum class GoalType(@StringRes val labelRes: Int, @StringRes val unitRes: Int) {
+    PAGES_READ(com.exapps.mangaworld.R.string.goal_type_pages_read, com.exapps.mangaworld.R.string.goal_unit_pages),
+    READING_TIME(com.exapps.mangaworld.R.string.goal_type_reading_time, com.exapps.mangaworld.R.string.goal_unit_minutes),
+    CHAPTERS_READ(com.exapps.mangaworld.R.string.goal_type_chapters_read, com.exapps.mangaworld.R.string.goal_unit_chapters)
 }
 
 enum class GoalPeriod(@StringRes val labelRes: Int) {

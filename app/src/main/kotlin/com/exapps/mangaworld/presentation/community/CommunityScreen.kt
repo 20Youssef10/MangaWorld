@@ -8,8 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,6 +114,8 @@ data class CommunityUiState(
     val chapterMode: Boolean = false,
     val focusCommentId: String? = null,
     val error: String? = null,
+    /** Wave 2: true until the first combined emission settles — renders an honest loading state instead of fake-empty lists. */
+    val isLoading: Boolean = false,
     /** A comment send is in flight — composer locks + shows progress. */
     val isSending: Boolean = false,
     /** Last successful comment send (ms epoch) — composer clears on change. */
@@ -259,14 +265,24 @@ fun CommunityScreen(
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // consumeWindowInsets+imePadding: Scaffold padding carries no IME inset
+        // (edge-to-edge/target 35+), so without this the pinned composer sits
+        // under the keyboard — same pattern as ReaderCommentsSheet.
+        Column(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             CommunityTabs(
                 selected = state.tab,
                 chapterMode = state.chapterMode,
                 onTabSelected = viewModel::setTab,
                 onOpenChat = onOpenChat
             )
-            when (state.tab) {
+            if (state.isLoading) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(color = MangaColors.Cyan)
+                }
+            } else when (state.tab) {
                 CommunityTab.COMMENTS -> CommentsContent(
                     comments = state.comments,
                     listState = listState,
@@ -425,7 +441,8 @@ private fun CommunityTabs(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         // A11Y-06: real tab semantics (selectableGroup + Role.Tab) come from
         // AppTabs, mirroring the Library tabs. The chat chip below is
@@ -440,16 +457,31 @@ private fun CommunityTabs(
             modifier = Modifier.weight(1f)
         )
         // Labeled chat entry — text label prevents the old "duplicate comments
-        // button" confusion (v8 #4).
-        FilterChip(
-            selected = false,
-            onClick = onOpenChat,
-            label = { Text(stringResource(R.string.live_chat), color = MangaColors.Cyan) },
-            shape = RoundedCornerShape(MangaCorner.xl),
-            leadingIcon = {
-                Icon(Icons.Filled.Chat, stringResource(R.string.chat), tint = MangaColors.Cyan, modifier = Modifier.size(16.dp))
+        // button" confusion (v8 #4). Same pill container as the AppTabs
+        // siblings (12dp radius, SurfaceContainer, neutral unselected colours,
+        // 48dp min height) so the row reads as one system; it is navigation,
+        // not a tab, so it keeps Role.Button outside the selectable group.
+        Box(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MangaColors.SurfaceContainer)
+                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.live_chat), onClick = onOpenChat)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Chat, null, tint = MangaColors.MutedLight, modifier = Modifier.size(16.dp))
+                Text(
+                    stringResource(R.string.live_chat),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MangaColors.MutedLight
+                )
             }
-        )
+        }
     }
 }
 
@@ -876,7 +908,9 @@ internal fun CommunityComposer(
     sending: Boolean = false
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xl, vertical = Spacing.md),
+        // imePadding here covers every call site (this screen + Replies):
+        // when a parent already consumed the IME insets this adds nothing.
+        modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = Spacing.xl, vertical = Spacing.md),
         shape = RoundedCornerShape(MangaCorner.xxl),
         colors = CardDefaults.cardColors(containerColor = MangaColors.SurfaceContainer)
     ) {
