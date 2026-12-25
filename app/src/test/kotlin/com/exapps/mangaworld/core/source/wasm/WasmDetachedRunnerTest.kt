@@ -5,7 +5,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -106,9 +105,12 @@ class WasmDetachedRunnerTest {
             val startedNanos = System.nanoTime()
             try {
                 runner.invoke(WasmContract.ENTRY_BROWSE, """{"mode":"wedge"}""", 300)
-                fail("expected a timeout cancellation")
-            } catch (e: TimeoutCancellationException) {
-                // Expected: wall-clock timeout type is preserved.
+                fail("expected a guest timeout")
+            } catch (e: GuestTimeoutException) {
+                // Wave 2 contract: guest timeouts surface as
+                // GuestTimeoutException by design (non-cancellation failure
+                // so repository cache fallback engages) — see
+                // isGuestTimeoutCancellation in WasmRunner.
             }
             val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000
             assertTrue(
@@ -154,8 +156,9 @@ class WasmDetachedRunnerTest {
             try {
                 timedOut.await()
                 fail("expected the short call to time out")
-            } catch (e: TimeoutCancellationException) {
-                // Expected.
+            } catch (e: GuestTimeoutException) {
+                // Wave 2 contract: guest timeout → GuestTimeoutException
+                // (non-cancellation failure, cache-fallback-engaging).
             }
             assertEquals(
                 "exactly one token (the timed-out call) must be terminated",

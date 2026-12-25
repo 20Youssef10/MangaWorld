@@ -4,7 +4,6 @@ import com.exapps.mangaworld.core.source.guesthost.GuestCompileException
 import com.exapps.mangaworld.core.source.guesthost.GuestException
 import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -203,11 +202,13 @@ class WasmRunnerTest {
         val started = System.nanoTime()
         try {
             runner.invoke(WasmContract.ENTRY_GENRES, "{\"spin\":true}", 1_500)
-            fail("expected a timeout cancellation")
-        } catch (e: TimeoutCancellationException) {
-            // Wall-clock timeout stays a CancellationException (freeze §1.4).
+            fail("expected a guest timeout")
+        } catch (e: GuestTimeoutException) {
+            // Wave 2 contract: guest timeouts surface as GuestTimeoutException
+            // by design (non-cancellation failure so repository cache fallback
+            // engages) — see isGuestTimeoutCancellation in WasmRunner.
         } catch (e: CancellationException) {
-            throw AssertionError("expected TimeoutCancellationException, got ${e.javaClass.simpleName}")
+            throw AssertionError("expected GuestTimeoutException, got ${e.javaClass.simpleName}")
         }
         val elapsedMs = (System.nanoTime() - started) / 1_000_000
         assertTrue("spin timeout took ${elapsedMs}ms (budget 1.5s + slack)", elapsedMs < 15_000)
