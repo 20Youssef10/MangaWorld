@@ -529,7 +529,7 @@ private fun PublicListCard(
                     ) {
                         Icon(Icons.Filled.Star, contentDescription = null, tint = MangaColors.Yellow, modifier = Modifier.size(10.dp))
                         Spacer(Modifier.width(2.dp))
-                        Text(String.format("%.1f", list.rating), color = MangaColors.Yellow, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                        Text(stringResource(R.string.rating_value_format, list.rating), color = MangaColors.Yellow, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -805,7 +805,7 @@ private fun PublicListItemCard(item: CustomUserListItem, onItemClick: () -> Unit
             if (item.rating > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Star, contentDescription = null, tint = MangaColors.Yellow, modifier = Modifier.size(10.dp))
-                    Text(String.format("%.1f", item.rating), color = MangaColors.Yellow, style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.rating_value_format, item.rating), color = MangaColors.Yellow, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

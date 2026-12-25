@@ -21,11 +21,35 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * UI sweep wave 2: a guest that blows its `withTimeout` budget surfaces as a
+ * [TimeoutCancellationException] while the CALLER is still active; genuine
+ * caller cancellation surfaces with an inactive context. Only the former may
+ * be mapped to a non-cancellation failure result (see [GuestTimeoutException])
+ * — mapping caller cancellation the same way would swallow structured
+ * cancellation. Pure seam for JVM tests.
+ */
+internal fun isGuestTimeoutCancellation(e: CancellationException, callerActive: Boolean): Boolean =
+    e is TimeoutCancellationException && callerActive
+
+/**
+ * Guest wall-clock timeout (`manifest.timeoutMs` via `withTimeout`), mapped
+ * from the timeout's [TimeoutCancellationException] so callers receive an
+ * ordinary failure `Result` — repository cache-fallbacks then engage instead
+ * of the load coroutine dying in a latched loading state. Deliberately NOT a
+ * [CancellationException]: `WasmScraper` rethrows cancellations but folds
+ * every other [Exception] into `Result.failure`, which is the desired shape.
+ */
+internal class GuestTimeoutException(message: String) : GuestException(message)
 
 /**
  * `WasmRunner` — execution of one signed `source.wasm` guest under the
@@ -154,6 +178,10 @@ class WasmRunner internal constructor(
         try {
             return withTimeout(timeoutMs.toLong()) { deferred.await() }
         } catch (e: CancellationException) {
+            // Wave 2: captured BEFORE the NonCancellable cleanup below (the
+            // caller's context is restored afterwards, but sampling first
+            // keeps the predicate honest regardless of block shape).
+            val guestTimedOut = isGuestTimeoutCancellation(e, currentCoroutineContext().isActive)
             engine.onTimeout(token)
             guestThread.get()?.interrupt()
             val cleanupStart = System.nanoTime()
@@ -194,6 +222,13 @@ class WasmRunner internal constructor(
                     "warn", logTag,
                     "wedged guest abandoned token=$token entry=$entryName " +
                         "timeoutMs=$timeoutMs cleanupMs=$cleanupMs"
+                )
+            }
+            // Guest stall (caller still active): ordinary failure result for
+            // the caller. Genuine caller cancellation keeps propagating CE.
+            if (guestTimedOut) {
+                throw GuestTimeoutException(
+                    "wasm guest timed out after ${timeoutMs}ms entry=$entryName"
                 )
             }
             throw e

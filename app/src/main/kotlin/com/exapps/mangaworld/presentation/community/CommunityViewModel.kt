@@ -31,6 +31,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -113,7 +114,18 @@ class CommunityViewModel @Inject constructor(
                 emit(emptyList())
             }
     private val profileFlow: Flow<CommunityProfile?> = flow {
-        emit(suspendRunCatching { communityRepository.getCurrentProfile() }.getOrNull())
+        // Wave 2 (H3): emit null FIRST so the 4-way combine unblocks on the
+        // first frame instead of starving on this leg (cold restore: session
+        // re-establish + Firestore get had no timeout and no rescue). The
+        // resolved profile patches in when it lands; composer gating already
+        // handles a null profile. 30s matches launchNonCancellableTimed
+        // above and FirebaseCommunityRepository's deadline.
+        emit(null)
+        emit(
+            suspendRunCatching {
+                withTimeoutOrNull(30_000L) { communityRepository.getCurrentProfile() }
+            }.getOrNull()
+        )
     }
 
     val state: StateFlow<CommunityUiState> = combine(
@@ -182,6 +194,7 @@ class CommunityViewModel @Inject constructor(
             chapterMode = chapterUrl != null,
             focusCommentId = focusCommentId,
             error = bits.error,
+            isLoading = false,
             isSending = bits.pending.sendingComments > 0,
             lastCommentSentAt = bits.pending.lastCommentSentAt,
             myVotes = bits.pending.myVotes,
@@ -192,7 +205,10 @@ class CommunityViewModel @Inject constructor(
         SharingStarted.Eagerly,
         CommunityUiState(
             title = if (chapterUrl == null) context.getString(R.string.community_title) else context.getString(R.string.community_discussion),
-            chapterMode = chapterUrl != null
+            chapterMode = chapterUrl != null,
+            // Wave 2: honest loading until the first combine emission settles
+            // (was: bare title + fake-empty lists that read as "no comments").
+            isLoading = true
         )
     )
 

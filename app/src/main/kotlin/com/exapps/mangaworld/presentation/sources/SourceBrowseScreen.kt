@@ -10,6 +10,7 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import com.exapps.mangaworld.presentation.components.glassSurface
+import com.exapps.mangaworld.presentation.components.MangaCover
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyRow
@@ -352,12 +353,11 @@ private fun SourceMangaCard(manga: MangaItem, onClick: () -> Unit) {
             .clip(RoundedCornerShape(MangaCorner.xl))
             .clickable(onClickLabel = manga.title, onClick = onClick)
     ) {
-        AsyncImage(
-            model = manga.coverUrl.ifBlank { null },
+        MangaCover(
+            url = manga.coverUrl,
             contentDescription = manga.title,
             modifier = Modifier.fillMaxWidth().weight(1f)
-                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)),
-            contentScale = ContentScale.Crop
+                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
         )
         Column(Modifier.padding(6.dp)) {
             Text(

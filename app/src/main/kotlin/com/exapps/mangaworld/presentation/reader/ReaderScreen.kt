@@ -212,6 +212,9 @@ fun ReaderScreen(
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> viewModel.onPauseSession()
                 Lifecycle.Event.ON_RESUME -> {
+                    // Wave 2 resume recovery: restart a latched/absent chapter
+                    // load (no-op when pages are already loaded).
+                    viewModel.ensureChapterLoaded()
                     viewModel.onResumeSession()
                     runCatching { focusRequester.requestFocus() }
                 }
@@ -1389,7 +1392,7 @@ private fun ReaderTopBar(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 // UI-11: only the numeric counter is forced LTR; the Arabic
                 // chapter label and live-count inherit the ambient direction.
                 androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1397,7 +1400,7 @@ private fun ReaderTopBar(
                         style = MaterialTheme.typography.bodyMedium, color = Color.White)
                 }
                 chapterLabel?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1)
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
                 if (showLiveReaders) {
                     Text(stringResource(R.string.reader_live_count, liveReaders), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
@@ -1933,7 +1936,7 @@ private fun ReaderBottomBar(
 // ─── Loading / Error States ───────────────────────────────────────────────────
 
 @Composable
-private fun ReaderLoading() {
+internal fun ReaderLoading() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(color = MangaColors.Primary, strokeWidth = 3.dp)

@@ -28,7 +28,6 @@ import coil3.compose.AsyncImage
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.components.*
@@ -419,15 +418,9 @@ private fun FeaturedCard(manga: MangaItem, sourceNameOf: (String) -> String, onC
         glowIntensity = 1f
     ) {
         Box(Modifier.fillMaxSize()) {
-            AsyncImage(
-                model = ImageRequest.Builder(ctx)
-                    .data(manga.coverUrl)
-                    .crossfade(true)
-                    .withFirebaseTrace("featured_cover")
-                    .build(),
-                imageLoader = ctx.imageLoader,
+            MangaCover(
+                url = manga.coverUrl,
                 contentDescription = manga.title,
-                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
             // Gradient overlay

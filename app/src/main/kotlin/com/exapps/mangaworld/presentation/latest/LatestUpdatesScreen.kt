@@ -45,6 +45,9 @@ import com.exapps.mangaworld.presentation.components.MangaCover
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
+import com.exapps.mangaworld.presentation.theme.LocalizedText
+import com.exapps.mangaworld.presentation.detail.relativeAmount
+import com.exapps.mangaworld.presentation.detail.relativeTimeLabel
 import kotlinx.coroutines.flow.update
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -189,10 +192,23 @@ fun LatestUpdatesScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MangaColors.PrimaryLight
                                 )
-                                if (item.timeAgo.isNotBlank()) {
+                                // Wave 2: epoch-preferred Arabic relative time;
+                                // English guest strings parsed as fallback, else
+                                // verbatim via LocalizedText isolate.
+                                val latestAmount = relativeAmount(
+                                    item.publishedAt,
+                                    item.timeAgo.takeIf { it.isNotBlank() },
+                                    System.currentTimeMillis()
+                                )
+                                val latestLabel = if (latestAmount != null) {
+                                    relativeTimeLabel(latestAmount)
+                                } else {
+                                    item.timeAgo.takeIf { it.isNotBlank() }
+                                }
+                                if (latestLabel != null) {
                                     Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = item.timeAgo,
+                                    LocalizedText(
+                                        text = latestLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MangaColors.Muted
                                     )

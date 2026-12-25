@@ -605,7 +605,7 @@ private fun QuickActionItem(modifier: Modifier = Modifier, action: QuickAction) 
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(action.label, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Text(action.label, color = MangaColors.OnSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

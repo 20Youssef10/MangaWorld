@@ -28,6 +28,8 @@ import com.exapps.mangaworld.presentation.community.ModerationDashboardScreen
 import com.exapps.mangaworld.presentation.community.CommunityRepliesScreen
 import com.exapps.mangaworld.presentation.community.CommunityScreen
 import com.exapps.mangaworld.presentation.detail.MangaDetailScreen
+import com.exapps.mangaworld.presentation.detail.DetailShimmer
+import com.exapps.mangaworld.presentation.reader.ReaderLoading
 import com.exapps.mangaworld.presentation.diagnostics.DiagnosticsScreen
 import com.exapps.mangaworld.presentation.downloads.DownloadsScreen
 import com.exapps.mangaworld.presentation.home.HomeScreen
@@ -202,8 +204,7 @@ fun MangaNavGraph(
         }
         composable(Screen.Browse.route) {
             BrowseScreen(
-                onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) },
-                onOpenSearch = { q -> navController.navigate(Screen.Search.createRoute(q)) }
+                onMangaClick = { src, slug -> navController.navigate(Screen.Detail.createRoute(src, slug)) }
             )
         }
         composable(
@@ -567,8 +568,21 @@ fun MangaNavGraph(
             // Local/imported manga has no online source entry — the raw sourceId
             // drives the disk path. Unknown online ids still blank (never fallback).
             val registry = rememberSourceRegistry()
+            // Wave 2 (H1 latch): revision + bootstrap-settled are collected
+            // BEFORE the guard so async boot registration recomposes this
+            // destination instead of latching blank forever. Frozen-legacy
+            // ids compose immediately (the VM's unavailable-source
+            // error+retry covers the brief unregistered window); unknown
+            // ids show honest loading until bootstrap settles, then keep
+            // today's blank fallback.
+            val bootstrapSettled by rememberBundledPluginLoader().bootstrapSettled.collectAsStateWithLifecycle()
+            val registryRevision by registry.revision.collectAsStateWithLifecycle()
+            val liveIds = remember(registryRevision) { registry.scraperMap().keys }
             val isLocalDetail = BuiltinSourceIds.isLocal(sourceId) || slug.startsWith("imported_")
-            if (!isLocalDetail && !registry.isKnown(sourceId)) return@composable
+            if (!isLocalDetail && sourceId !in liveIds && !BuiltinSourceIds.isBuiltin(sourceId)) {
+                if (!bootstrapSettled) DetailShimmer()
+                return@composable
+            }
             val source = SourceId(sourceId)
             MangaDetailScreen(
                 source = source, slug = slug,
@@ -599,8 +613,15 @@ fun MangaNavGraph(
             val sourceId   = back.arguments?.getString("sourceId") ?: return@composable
             val mangaId    = back.arguments?.getString("mangaId") ?: return@composable
             val registry = rememberSourceRegistry()
+            // Wave 2 (H1): reactive guard — see the Detail route above.
+            val bootstrapSettled by rememberBundledPluginLoader().bootstrapSettled.collectAsStateWithLifecycle()
+            val registryRevision by registry.revision.collectAsStateWithLifecycle()
+            val liveIds = remember(registryRevision) { registry.scraperMap().keys }
             val isImported = mangaId.startsWith("imported_") || BuiltinSourceIds.isLocal(sourceId)
-            if (!isImported && !registry.isKnown(sourceId)) return@composable
+            if (!isImported && sourceId !in liveIds && !BuiltinSourceIds.isBuiltin(sourceId)) {
+                if (!bootstrapSettled) ReaderLoading()
+                return@composable
+            }
             val source = SourceId(sourceId)
             // UI-20: known-prefix slug strip via the tested helper (the
             // imported branch keeps the full id — slugOf would strip an
@@ -658,8 +679,15 @@ fun MangaNavGraph(
             val sourceId = back.arguments?.getString("sourceId") ?: return@composable
             val mangaId = back.arguments?.getString("mangaId") ?: return@composable
             val registry = rememberSourceRegistry()
+            // Wave 2 (H1): reactive guard — see the Detail route above.
+            val bootstrapSettled by rememberBundledPluginLoader().bootstrapSettled.collectAsStateWithLifecycle()
+            val registryRevision by registry.revision.collectAsStateWithLifecycle()
+            val liveIds = remember(registryRevision) { registry.scraperMap().keys }
             val isImported = mangaId.startsWith("imported_") || BuiltinSourceIds.isLocal(sourceId)
-            if (!isImported && !registry.isKnown(sourceId)) return@composable
+            if (!isImported && sourceId !in liveIds && !BuiltinSourceIds.isBuiltin(sourceId)) {
+                if (!bootstrapSettled) ReaderLoading()
+                return@composable
+            }
             val source = SourceId(sourceId)
             // UI-20: known-prefix slug strip via the tested helper (imported
             // branch keeps the full id — see the Reader route above).
@@ -697,7 +725,13 @@ fun MangaNavGraph(
             // read. That is a loading state, not an attack: render nothing
             // and do NOT navigate. Only a KNOWN host set that rejects the
             // chapter host bounces to Detail.
-            if (!isImported && trustedHosts == null) return@composable
+            if (!isImported && trustedHosts == null) {
+                // Wave 2: honest loading while boot resume is still in flight
+                // (the settled-and-still-null case keeps today's no-navigate
+                // blank above).
+                if (!bootstrapSettled) ReaderLoading()
+                return@composable
+            }
             val isUntrusted = !isImported && trustedHosts != null &&
                 !isTrustedChapterHost(chapterUrl, trustedHosts)
             // UI-04: redirect from an effect (never during composition) and
@@ -900,6 +934,7 @@ internal fun isTrustedChapterHost(chapterUrl: String, trustedHosts: Set<String>)
 @InstallIn(SingletonComponent::class)
 interface NavRegistryEntryPoint {
     fun sourceRegistry(): SourceRegistry
+    fun bundledPluginLoader(): com.exapps.mangaworld.core.source.plugins.BundledPluginLoader
 }
 
 @Composable
@@ -907,5 +942,13 @@ private fun rememberSourceRegistry(): SourceRegistry {
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     return remember {
         EntryPointAccessors.fromApplication(appContext, NavRegistryEntryPoint::class.java).sourceRegistry()
+    }
+}
+
+@Composable
+private fun rememberBundledPluginLoader(): com.exapps.mangaworld.core.source.plugins.BundledPluginLoader {
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    return remember {
+        EntryPointAccessors.fromApplication(appContext, NavRegistryEntryPoint::class.java).bundledPluginLoader()
     }
 }

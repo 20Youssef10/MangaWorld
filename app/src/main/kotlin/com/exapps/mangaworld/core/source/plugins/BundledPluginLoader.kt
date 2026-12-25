@@ -7,6 +7,9 @@ import com.exapps.mangaworld.core.source.sync.EtagStore
 import com.exapps.mangaworld.core.util.guarded
 import com.exapps.mangaworld.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -53,6 +56,18 @@ class BundledPluginLoader @Inject constructor(
         data class Skipped(val id: String, val reason: String) : Outcome
     }
 
+    private val _bootstrapSettled = MutableStateFlow(false)
+
+    /**
+     * Wave 2: true once the (single, app-start) [bootstrap] run has finished —
+     * every floor activation/resume attempt is done, so "no registration for
+     * this id" is a settled fact rather than a race with boot resume. Route
+     * guards collect this to render honest loading instead of blanking while
+     * registration is still in flight. Set in `finally`: a failed/cancelled
+     * boot still settles (the guard must never latch on a dead boot).
+     */
+    val bootstrapSettled: StateFlow<Boolean> = _bootstrapSettled.asStateFlow()
+
     /**
      * Log sink — raw `android.util.Log` throws on plain JVM (same reason as
      * `PluginSyncEngine.log` / `PluginUpgradeReconciler.log`). Boot now emits
@@ -61,7 +76,9 @@ class BundledPluginLoader @Inject constructor(
      */
     internal var log: (String) -> Unit = { line -> runCatching { Log.i(TAG, line) } }
 
-    suspend fun bootstrap(): List<Outcome> = withContext(io) {
+    suspend fun bootstrap(): List<Outcome> {
+        try {
+            return withContext(io) {
         // U-13 + U-24: the three boot envelopes below are the same shape
         // ("fail closed, log it, keep booting") and used to be hand-written
         // with a bare `runCatching`, which swallowed the cancellation of a
@@ -151,6 +168,10 @@ class BundledPluginLoader @Inject constructor(
             appVersion = BuildConfig.VERSION_NAME
         )
         outcomes
+            }
+        } finally {
+            _bootstrapSettled.value = true
+        }
     }
 
     /**

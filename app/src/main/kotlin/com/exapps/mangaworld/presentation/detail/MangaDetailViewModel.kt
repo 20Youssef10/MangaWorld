@@ -28,6 +28,9 @@ import com.exapps.mangaworld.domain.repository.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import com.exapps.mangaworld.core.source.wasm.GuestTimeoutException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -111,6 +114,15 @@ class MangaDetailViewModel @Inject constructor(
     private var observersJob: Job? = null
     private var batchPreparationJob: Job? = null
 
+    // Wave 2 source-comparison flight: retained so hide/re-show cancels the
+    // previous sweep instead of racing it; semaphore bounds concurrent guest
+    // work to the WASM pool size (GuestContract.GUEST_THREADS = 2) so queued
+    // calls don't burn their guest timeouts waiting.
+    private var comparisonJob: Job? = null
+    private var comparisonSources: List<SourceId> = emptyList()
+    private var comparisonMangaTitle: String = ""
+    private val comparisonSemaphore = Semaphore(2)
+
     fun load(slug: String, source: SourceId, rawSourceId: String = source.value) {
         // Skip if already loaded and nothing changed
         if (slug == currentSlug && source == currentSource
@@ -153,7 +165,19 @@ class MangaDetailViewModel @Inject constructor(
             val cachedAtBefore = withContext(ioDispatcher) {
                 suspendRunCatching { downloadQueueManager.mangaCacheCachedAt(currentMangaId) }.getOrNull()
             }
-            val detailResult = mangaRepo.getMangaDetail(slug, source)
+            // Wave 2 latch close: the repository can still THROW out of its
+            // Result contract (e.g. cache-row toDetail mapping). An uncaught
+            // throw here cancelled this coroutine with isLoading latched true
+            // (eternal shimmer, no retry surface). Fold every non-cancellation
+            // throw into the ordinary failure path below; genuine caller
+            // cancellation still propagates (structured concurrency).
+            val detailResult = try {
+                mangaRepo.getMangaDetail(slug, source)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
             val fallbackAgeDays = if (detailResult.isSuccess) {
                 withContext(ioDispatcher) {
                     suspendRunCatching {
@@ -258,6 +282,20 @@ class MangaDetailViewModel @Inject constructor(
                     }
                 }
         }
+    }
+
+    /**
+     * Wave 2 resume recovery (screen fires this from LifecycleResumeEffect):
+     * restart the load only when nothing is loaded and no load is in flight.
+     * Loaded content is never refreshed by a mere foreground return; a
+     * latched/failed first load (process-death restore, guest timeout) gets
+     * exactly one fresh attempt per resume.
+     */
+    fun ensureDetailLoaded() {
+        if (_state.value.manga != null) return
+        if (loadJob?.isActive == true) return
+        if (currentSlug.isBlank()) return
+        load(currentSlug, currentSource, currentRawSourceId)
     }
 
     /**
@@ -545,7 +583,12 @@ class MangaDetailViewModel @Inject constructor(
         loadSourceComparisons(manga)
     }
 
-    fun hideSourceComparison() = _state.update { it.copy(showSourceComparison = false) }
+    fun hideSourceComparison() {
+        // Wave 2: cancel the in-flight sweep so its results can't publish
+        // into a reopened sheet (previously only the flag flipped).
+        comparisonJob?.cancel()
+        _state.update { it.copy(showSourceComparison = false) }
+    }
 
     fun switchSource(sourceId: String, slug: String) {
         val source = SourceId(sourceId)
@@ -554,7 +597,9 @@ class MangaDetailViewModel @Inject constructor(
     }
 
     private fun loadSourceComparisons(manga: MangaDetail) {
-        viewModelScope.launch {
+        comparisonJob?.cancel()
+        comparisonMangaTitle = manga.title
+        comparisonJob = viewModelScope.launch {
             // Limit to top 10 sources to avoid overwhelming the network.
             // D7: only user-enabled, normally-serving sources — held,
             // quarantined or disabled plugin rows must not receive live
@@ -564,6 +609,7 @@ class MangaDetailViewModel @Inject constructor(
                 .filter { it != currentSource.value && it in enabled && isServing(it) }
                 .take(MAX_SOURCE_COMPARISONS)
                 .map { SourceId(it) }
+            comparisonSources = sourcesToCheck
 
             val comparisons = sourcesToCheck.map { source ->
                 SourceComparison(
@@ -574,37 +620,93 @@ class MangaDetailViewModel @Inject constructor(
                             engine = com.exapps.mangaworld.core.source.plugins.SourceEngine.CUSTOM,
                             requiresVerification = false, hostHint = ""
                         ),
-                    match = null, isLoading = true
+                    match = null, state = SourceComparisonState.Loading
                 )
             }
             _state.update { it.copy(sourceComparisons = comparisons) }
 
-            val results = sourcesToCheck.map { source ->
-                async {
-                    try {
-                        val result = mangaRepo.searchMangaDirect(manga.title, source)
-                        val match = result.getOrNull()?.firstOrNull { item ->
-                            normalizeTitle(item.title).contains(normalizeTitle(manga.title)) ||
-                            normalizeTitle(manga.title).contains(normalizeTitle(item.title))
-                        }
-                        SourceComparison(
-                            source = comparisonEntry(source.value),
-                            match = match,
-                            chapterCount = match?.let { detail ->
-                                mangaRepo.getMangaDetail(detail.slug, source).getOrNull()?.totalChapters ?: 0
-                            } ?: 0
-                        )
-                    } catch (e: Exception) {
-                        SourceComparison(
-                            source = comparisonEntry(source.value),
-                            match = null,
-                            error = context.getString(R.string.unknown_error)
+            // Wave 2: rows publish INCREMENTALLY as each source settles (no
+            // single awaitAll gate holding every spinner), concurrency is
+            // semaphore-bounded to the guest pool, and each source gets its
+            // own timeout budget (see SOURCE_COMPARISON_TIMEOUT_MS).
+            coroutineScope {
+                sourcesToCheck.map { source ->
+                    async {
+                        val result = loadOneComparison(manga.title, source)
+                        updateComparisonRow(result)
+                        result
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    /** One comparison row: search → title match → detail count, distinct failure states. */
+    private suspend fun loadOneComparison(title: String, source: SourceId): SourceComparison {
+        val entry = comparisonEntry(source.value)
+        return comparisonSemaphore.withPermit {
+            try {
+                val outcome = withTimeoutOrNull(SOURCE_COMPARISON_TIMEOUT_MS) {
+                    val result = mangaRepo.searchMangaDirect(title, source)
+                    val failure = result.exceptionOrNull()
+                    if (failure != null) {
+                        return@withTimeoutOrNull SourceComparison(
+                            source = entry, match = null,
+                            state = SourceComparisonState.Failed(
+                                when (failure) {
+                                    is CloudflareChallengeException -> R.string.source_compare_blocked
+                                    is GuestTimeoutException -> R.string.source_compare_timeout
+                                    else -> R.string.source_compare_search_failed
+                                }
+                            )
                         )
                     }
+                    val match = result.getOrNull()?.firstOrNull { item ->
+                        normalizeTitle(item.title).contains(normalizeTitle(title)) ||
+                        normalizeTitle(title).contains(normalizeTitle(item.title))
+                    }
+                    if (match == null) {
+                        SourceComparison(entry, null, SourceComparisonState.NoMatch)
+                    } else {
+                        // Count failure keeps the match clickable (Found with
+                        // null count) instead of the old false "0 فصل".
+                        val count = mangaRepo.getMangaDetail(match.slug, source)
+                            .getOrNull()?.totalChapters?.takeIf { it > 0 }
+                        SourceComparison(entry, match, SourceComparisonState.Found(count, match.slug))
+                    }
                 }
-            }.awaitAll()
+                outcome ?: SourceComparison(
+                    entry, null,
+                    SourceComparisonState.Failed(R.string.source_compare_timeout)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SourceComparison(
+                    entry, null,
+                    SourceComparisonState.Failed(R.string.source_compare_search_failed)
+                )
+            }
+        }
+    }
 
-            _state.update { it.copy(sourceComparisons = results) }
+    private fun updateComparisonRow(updated: SourceComparison) {
+        _state.update { st ->
+            st.copy(sourceComparisons = st.sourceComparisons.map {
+                if (it.source.id == updated.source.id) updated else it
+            })
+        }
+    }
+
+    /** Wave 2 per-row retry from the sheet's Failed rows. */
+    fun retrySourceComparison(sourceId: String) {
+        val source = comparisonSources.firstOrNull { it.value == sourceId } ?: return
+        val title = comparisonMangaTitle.takeIf { it.isNotBlank() }
+            ?: _state.value.manga?.title?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            val current = _state.value.sourceComparisons.firstOrNull { it.source.id == sourceId } ?: return@launch
+            updateComparisonRow(current.copy(match = null, state = SourceComparisonState.Loading))
+            updateComparisonRow(loadOneComparison(title, source))
         }
     }
 
@@ -888,26 +990,29 @@ class MangaDetailViewModel @Inject constructor(
         }
     }
 
-    fun markAllChaptersAsRead() {
+    // Wave 2: scoped mark-all — the screen passes the DISPLAYED chapters
+    // (filteredChapters while a chapter search is active, else the full
+    // list), so counts, enabled state and effect all describe the same set.
+    // Full-list scope reproduces the previous behaviour exactly (union with
+    // the whole list / difference of the whole list).
+    fun markAllChaptersAsRead(chapters: List<Chapter>) {
         val mangaId = currentMangaId
-        val chapters = _state.value.manga?.chapters ?: return
+        if (chapters.isEmpty()) return
         viewModelScope.launch {
             // One batched insert instead of N sequential DAO round-trips.
             libraryRepo.markAllChaptersRead(mangaId, chapters.map { it.number })
-            _state.update {
-                it.copy(
-                    readChapters = chapters.mapNotNull { ch -> ChapterNumberMilli.fromFloat(ch.number) }.toSet()
-                )
-            }
+            val scopeMilli = chapters.mapNotNull { ch -> ChapterNumberMilli.fromFloat(ch.number) }.toSet()
+            _state.update { it.copy(readChapters = it.readChapters + scopeMilli) }
         }
     }
 
-    fun markAllChaptersAsUnread() {
+    fun markAllChaptersAsUnread(chapters: List<Chapter>) {
         val mangaId = currentMangaId
-        val chapters = _state.value.manga?.chapters ?: return
+        if (chapters.isEmpty()) return
         viewModelScope.launch {
             libraryRepo.markAllChaptersUnread(mangaId, chapters.map { it.number })
-            _state.update { it.copy(readChapters = emptySet()) }
+            val scopeMilli = chapters.mapNotNull { ch -> ChapterNumberMilli.fromFloat(ch.number) }.toSet()
+            _state.update { it.copy(readChapters = it.readChapters - scopeMilli) }
         }
     }
 
@@ -934,5 +1039,15 @@ class MangaDetailViewModel @Inject constructor(
 
     companion object {
         private const val MAX_SOURCE_COMPARISONS = 10
+
+        /**
+         * Wave 2 per-source comparison budget. Each guest call is already
+         * bounded by `manifest.timeoutMs` (15–30 s across published manifests,
+         * enforced in WasmRunner via withTimeout) and a row makes up to two
+         * sequential guest calls (search + matched detail), so 60 s ≈ two
+         * maximum guest budgets: the VM timeout fires only when queueing or
+         * stalls stack beyond what either guest call alone would allow.
+         */
+        private const val SOURCE_COMPARISON_TIMEOUT_MS = 60_000L
     }
 }

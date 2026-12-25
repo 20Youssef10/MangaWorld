@@ -1,6 +1,8 @@
 package com.exapps.mangaworld.presentation.detail
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,6 +62,9 @@ fun MangaDetailScreen(
     viewModel: MangaDetailViewModel = hiltViewModel()
 ) {
     LaunchedEffect(slug, source) { viewModel.load(slug, source, rawSourceId) }
+    // Wave 2: foreground-return recovery — reload only when nothing loaded
+    // and no load is in flight (latched first load after process death).
+    LifecycleResumeEffect(Unit) { viewModel.ensureDetailLoaded() }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val communityEnabled = !BuiltinSourceIds.isLocal(rawSourceId) && !slug.startsWith("imported_")
@@ -271,8 +276,10 @@ fun MangaDetailScreen(
     if (state.showSourceComparison) {
         SourceComparisonSheet(
             currentSource = state.sourceEntry,
+            currentChapterCount = state.manga?.let { it.totalChapters.coerceAtLeast(it.chapters.size) },
             otherSources = state.sourceComparisons,
             onSourceSelected = { selectedSource, slug -> viewModel.switchSource(selectedSource, slug) },
+            onRetrySource = viewModel::retrySourceComparison,
             onDismiss = viewModel::hideSourceComparison
         )
     }
@@ -306,8 +313,8 @@ private fun DetailContent(
     sourceNames: Map<String, String>,
     onChapterSearch: (String) -> Unit,
     onToggleChapterRead: (Chapter) -> Unit,
-    onMarkAllRead: () -> Unit,
-    onMarkAllUnread: () -> Unit,
+    onMarkAllRead: (List<Chapter>) -> Unit,
+    onMarkAllUnread: (List<Chapter>) -> Unit,
     // DB-11 (Slice A2): cache-fallback surfacing (defaults keep previews/other
     // call sites compiling; only the network-load path sets them).
     isCachedFallback: Boolean = false,
@@ -661,13 +668,22 @@ private fun DetailContent(
                     .onGloballyPositioned { stickyHeaderHeightPx = it.size.height }
             ) {
             GradientDivider(Modifier.padding(horizontal = 16.dp))
+            // Wave 2: start padding reserves the floating back button's
+            // footprint (8dp margin + 48dp button + 16dp leading space,
+            // mirrored by `start` in RTL) so the docked header title never
+            // renders under the circle. Horizontal-only: header height (the
+            // measured scroll compensation) and item structure unchanged.
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().padding(PaddingValues(start = 64.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    stringResource(R.string.fmt_061, sortedChapters.size),
+                    if (chapterSearchQuery.isNotBlank()) {
+                        stringResource(R.string.chapters_count_filtered_format, filteredChapters.size, sortedChapters.size)
+                    } else {
+                        stringResource(R.string.fmt_061, sortedChapters.size)
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     color = MangaColors.OnSurface, fontWeight = FontWeight.Bold
                 )
@@ -734,24 +750,29 @@ private fun DetailContent(
                 )
             )
 
-            // Mark read/unread buttons
+            // Mark read/unread buttons. Wave 2 scope: the DISPLAYED chapters
+            // (filtered while searching, full list otherwise); counts use the
+            // same milli-membership read state as the rows. Both buttons stay
+            // laid out and disable at zero (stable layout) instead of the
+            // unread button appearing/disappearing.
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val readCount = readChapters.size
-                val totalCount = sortedChapters.size
-                TextButton(onClick = onMarkAllRead) {
+                val scopeChapters = if (chapterSearchQuery.isBlank()) sortedChapters else filteredChapters
+                val readCount = scopeChapters.count { ch ->
+                    ChapterNumberMilli.fromFloat(ch.number)?.let { readChapters.contains(it) } == true
+                }
+                val unreadCount = scopeChapters.size - readCount
+                TextButton(onClick = { onMarkAllRead(scopeChapters) }, enabled = unreadCount > 0) {
                     Icon(Icons.Filled.DoneAll, null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.fmt_066, totalCount), style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.fmt_066, unreadCount), style = MaterialTheme.typography.labelSmall)
                 }
-                if (readCount > 0) {
-                    TextButton(onClick = onMarkAllUnread) {
-                        Icon(Icons.Filled.RemoveDone, null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.fmt_046, readCount), style = MaterialTheme.typography.labelSmall)
-                    }
+                TextButton(onClick = { onMarkAllUnread(scopeChapters) }, enabled = readCount > 0) {
+                    Icon(Icons.Filled.RemoveDone, null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.fmt_046, readCount), style = MaterialTheme.typography.labelSmall)
                 }
             }
             }
@@ -863,8 +884,9 @@ private fun ChapterItem(
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (chapter.dateText != null) {
-                        Text(chapter.dateText, style = MaterialTheme.typography.labelSmall, color = MangaColors.Muted)
+                    val dateLabel = relativeChapterDateLabel(chapter.date, chapter.dateText)
+                    if (dateLabel != null) {
+                        LocalizedText(dateLabel, style = MaterialTheme.typography.labelSmall, color = MangaColors.Muted)
                     }
                     if (chapter.isPaid) {
                         Row(
@@ -1060,7 +1082,7 @@ private fun ImportedSourceBadge() {
 }
 
 @Composable
-private fun DetailShimmer() {
+internal fun DetailShimmer() {
     LazyColumn(Modifier.fillMaxSize()) {
         item { ShimmerBox(Modifier.fillMaxWidth().height(320.dp)) }
         item { Spacer(Modifier.height(16.dp)) }
@@ -1115,4 +1137,68 @@ private fun DetailError(message: String, onRetry: () -> Unit) {
         action = { GradientButton(stringResource(R.string.retry), onRetry) },
         modifier = Modifier.fillMaxSize()
     )
+}
+
+// ─── Relative time (wave 2) ──────────────────────────────────────────────────
+// Guest-supplied dateText/timeAgo strings are often English ("2 years ago").
+// Prefer the epoch every guest also supplies; fall back to parsing the
+// English shape; anything else renders verbatim via LocalizedText isolate.
+
+internal enum class RelativeTimeUnit { MINUTES, HOURS, DAYS, MONTHS, YEARS }
+
+internal data class RelativeAmount(val value: Long, val unit: RelativeTimeUnit)
+
+internal fun relativeAmountFromEpoch(epochMs: Long, nowMs: Long): RelativeAmount {
+    val diffMs = (nowMs - epochMs).coerceAtLeast(0L)
+    val minutes = diffMs / 60_000L
+    if (minutes < 60L) return RelativeAmount(minutes.coerceAtLeast(1L), RelativeTimeUnit.MINUTES)
+    val hours = minutes / 60L
+    if (hours < 24L) return RelativeAmount(hours, RelativeTimeUnit.HOURS)
+    val days = hours / 24L
+    if (days < 30L) return RelativeAmount(days, RelativeTimeUnit.DAYS)
+    if (days < 365L) return RelativeAmount(days / 30L, RelativeTimeUnit.MONTHS)
+    return RelativeAmount(days / 365L, RelativeTimeUnit.YEARS)
+}
+
+private val ENGLISH_AGO_REGEX = Regex(
+    """^\s*(\d+)\s+(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago\s*$""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun parseEnglishRelativeAgo(raw: String): RelativeAmount? {
+    val match = ENGLISH_AGO_REGEX.matchEntire(raw) ?: return null
+    val n = match.groupValues[1].toLongOrNull() ?: return null
+    return when (match.groupValues[2].lowercase()) {
+        // No seconds plural: sub-minute reads as the 1-minute one-form.
+        "second", "seconds" -> RelativeAmount(1L, RelativeTimeUnit.MINUTES)
+        "minute", "minutes" -> RelativeAmount(n.coerceAtLeast(1L), RelativeTimeUnit.MINUTES)
+        "hour", "hours" -> RelativeAmount(n.coerceAtLeast(1L), RelativeTimeUnit.HOURS)
+        "day", "days" -> RelativeAmount(n.coerceAtLeast(1L), RelativeTimeUnit.DAYS)
+        "week", "weeks" -> RelativeAmount((n * 7L).coerceAtLeast(1L), RelativeTimeUnit.DAYS)
+        "month", "months" -> RelativeAmount(n.coerceAtLeast(1L), RelativeTimeUnit.MONTHS)
+        else -> RelativeAmount(n.coerceAtLeast(1L), RelativeTimeUnit.YEARS)
+    }
+}
+
+/** Epoch first, English-parse fallback, else null (caller shows raw text). Pure. */
+internal fun relativeAmount(epochMs: Long?, rawText: String?, nowMs: Long): RelativeAmount? =
+    epochMs?.let { relativeAmountFromEpoch(it, nowMs) } ?: rawText?.let { parseEnglishRelativeAgo(it) }
+
+@Composable
+internal fun relativeTimeLabel(amount: RelativeAmount): String {
+    val count = amount.value.toInt()
+    return when (amount.unit) {
+        RelativeTimeUnit.MINUTES -> pluralStringResource(R.plurals.time_ago_minutes, count, amount.value)
+        RelativeTimeUnit.HOURS -> pluralStringResource(R.plurals.time_ago_hours, count, amount.value)
+        RelativeTimeUnit.DAYS -> pluralStringResource(R.plurals.time_ago_days, count, amount.value)
+        RelativeTimeUnit.MONTHS -> pluralStringResource(R.plurals.time_ago_months, count, amount.value)
+        RelativeTimeUnit.YEARS -> pluralStringResource(R.plurals.time_ago_years, count, amount.value)
+    }
+}
+
+@Composable
+internal fun relativeChapterDateLabel(epochMs: Long?, rawText: String?): String? {
+    val amount = relativeAmount(epochMs, rawText, System.currentTimeMillis())
+    if (amount != null) return relativeTimeLabel(amount)
+    return rawText?.takeIf { it.isNotBlank() }
 }

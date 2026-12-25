@@ -15,21 +15,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
-import coil3.imageLoader
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
-import com.exapps.mangaworld.core.firebase.withFirebaseTrace
+import com.exapps.mangaworld.presentation.components.MangaCover
 import com.exapps.mangaworld.core.source.plugins.BuiltinSourceIds
 import com.exapps.mangaworld.presentation.reader.slugOf
 import com.exapps.mangaworld.presentation.theme.MangaColors
@@ -101,7 +95,6 @@ private fun CollectionMangaCard(
 ) {
     var cached by remember { mutableStateOf<com.exapps.mangaworld.core.data.local.entity.MangaCacheEntity?>(null) }
     var showRemoveConfirm by remember { mutableStateOf(false) }
-    val ctx = LocalContext.current
 
     LaunchedEffect(mangaId) {
         cached = viewModel.getCachedManga(mangaId)
@@ -145,11 +138,9 @@ private fun CollectionMangaCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (coverUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(ctx).data(coverUrl).crossfade(true).withFirebaseTrace("collection_cover").build(),
-                        imageLoader = ctx.imageLoader,
+                    MangaCover(
+                        url = coverUrl,
                         contentDescription = title,
-                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
