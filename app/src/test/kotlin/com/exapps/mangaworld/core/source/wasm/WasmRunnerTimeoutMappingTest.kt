@@ -2,6 +2,9 @@ package com.exapps.mangaworld.core.source.wasm
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,14 +18,26 @@ import org.junit.Test
  */
 class WasmRunnerTimeoutMappingTest {
 
+    // TimeoutCancellationException's constructor is internal in coroutines
+    // 1.11 — obtain a REAL instance by triggering withTimeout (CI run
+    // 51863943571 compile error). Pure predicate test: runBlocking is safe.
+    private fun realTimeout(): TimeoutCancellationException = runBlocking {
+        try {
+            withTimeout(1L) { delay(5_000L) }
+            error("unreachable")
+        } catch (e: TimeoutCancellationException) {
+            e
+        }
+    }
+
     @Test
     fun timeoutWhileCallerActiveMapsToFailure() {
-        assertTrue(isGuestTimeoutCancellation(TimeoutCancellationException("t"), callerActive = true))
+        assertTrue(isGuestTimeoutCancellation(realTimeout(), callerActive = true))
     }
 
     @Test
     fun timeoutAfterCallerCancelledStaysCancellation() {
-        assertFalse(isGuestTimeoutCancellation(TimeoutCancellationException("t"), callerActive = false))
+        assertFalse(isGuestTimeoutCancellation(realTimeout(), callerActive = false))
     }
 
     @Test
