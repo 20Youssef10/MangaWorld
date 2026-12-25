@@ -47,6 +47,7 @@ import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.presentation.components.*
 import com.exapps.mangaworld.presentation.theme.rememberDominantColor
 import com.exapps.mangaworld.presentation.webview.WebViewSolverActivity
+import com.exapps.mangaworld.presentation.theme.LocalizedText
 import com.exapps.mangaworld.presentation.theme.MangaColors
 
 @Composable
@@ -64,7 +65,10 @@ fun MangaDetailScreen(
     LaunchedEffect(slug, source) { viewModel.load(slug, source, rawSourceId) }
     // Wave 2: foreground-return recovery — reload only when nothing loaded
     // and no load is in flight (latched first load after process death).
-    LifecycleResumeEffect(Unit) { viewModel.ensureDetailLoaded() }
+    LifecycleResumeEffect(Unit) {
+        viewModel.ensureDetailLoaded()
+        onPauseOrDispose { }
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val communityEnabled = !BuiltinSourceIds.isLocal(rawSourceId) && !slug.startsWith("imported_")

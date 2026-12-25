@@ -303,7 +303,7 @@ private fun AchievementCard(achievementUi: com.exapps.mangaworld.core.firebase.A
 // Chip colours mirror GenreChip's tokens (Components.kt): solid Primary
 // container with white label when selected, MutedLight label unselected.
 @Composable
-private fun goalChipColors(): FilterChipColors = FilterChipDefaults.filterChipColors(
+private fun goalChipColors() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = MangaColors.Primary,
     selectedLabelColor = Color.White,
     containerColor = MangaColors.SurfaceHigh,

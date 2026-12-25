@@ -829,7 +829,7 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
 // so the chip stays visible on the SurfaceContainer settings card — the
 // same pairing the Browse filter sheet uses.
 @Composable
-private fun settingsChipColors(): FilterChipColors = FilterChipDefaults.filterChipColors(
+private fun settingsChipColors() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = MangaColors.Primary,
     selectedLabelColor = Color.White,
     containerColor = MangaColors.SurfaceHigh,
