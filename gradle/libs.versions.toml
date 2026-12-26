@@ -68,7 +68,7 @@ firebase-perf-plugin = "2.0.2"
 # uses. CompilationMode.None() is retained (no baseline profile ships);
 # do NOT switch to Partial without a :baselineprofile module.
 androidx-benchmark = "1.5.0"
-androidx-test-uiautomator = "2.3.0"
+androidx-test-uiautomator = "2.4.1"
 # Foldable posture (Reader tabletop, AND-04): WindowInfoTracker/FoldingFeature.
 window = "1.5.1"
 # Paparazzi removed 2026-12-22 (alpha06 NO-GO, upstream #1922).
