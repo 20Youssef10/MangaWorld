@@ -6,6 +6,11 @@ import com.exapps.mangaworld.domain.model.CommunityProfile
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Wave 2: profile fetch deadline — matches the 30s budgets used by
+ *  CommunityViewModel.launchNonCancellableTimed and FirebaseCommunityRepository. */
+private const val PROFILE_FETCH_TIMEOUT_MS = 30_000L
 
 /**
  * U-35 shared base for the community read/write axis delegates: the state
@@ -69,9 +74,12 @@ internal abstract class CommunityOpsBase(
         )
     }
 
-    suspend fun getCurrentProfile(): CommunityProfile? {
-        val uid = sessionManager.ensureFirebaseSession() ?: return null
+    suspend fun getCurrentProfile(): CommunityProfile? = withTimeoutOrNull(PROFILE_FETCH_TIMEOUT_MS) {
+        // Wave 2: session ensure + Firestore get were unbounded (cold-restore
+        // auth/AppCheck stalls starved the community combine forever). On
+        // timeout this returns null — the same shape as the no-session case.
+        val uid = sessionManager.ensureFirebaseSession() ?: return@withTimeoutOrNull null
         val existing = firestore.collection("publicProfiles").document(uid).get().await().toProfile()
-        return existing ?: defaultProfile(uid)
+        existing ?: defaultProfile(uid)
     }
 }

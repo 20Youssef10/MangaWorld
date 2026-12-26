@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -28,7 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
 import coil3.imageLoader
 import coil3.network.httpHeaders
 import coil3.network.NetworkHeaders
@@ -62,7 +63,7 @@ fun MangaCard(
     val description = listOfNotNull(
         manga.title,
         typeLabel,
-        if (showRating) manga.rating?.let { stringResource(R.string.cd_rating_value, "%.1f".format(it)) } else null,
+        if (showRating) manga.rating?.let { stringResource(R.string.cd_rating_value, stringResource(R.string.rating_value_format, it)) } else null,
         manga.latestChapter?.let { stringResource(R.string.fmt_059, it) }
     ).joinToString(stringResource(R.string.cd_join_separator))
     // Glass card (v8): translucent surface + glow + gradient hairline instead of
@@ -113,7 +114,7 @@ fun MangaCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Icon(Icons.Filled.Star, null, tint = MangaColors.Yellow, modifier = Modifier.size(10.dp))
-                    Text("%.1f".format(manga.rating), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    Text(stringResource(R.string.rating_value_format, manga.rating), style = MaterialTheme.typography.labelSmall, color = Color.White)
                 }
             }
             // New badge
@@ -167,6 +168,31 @@ fun MangaCard(
 
 // ─── Manga Cover Image ────────────────────────────────────────────────────────
 
+/**
+ * Centred app-logo placeholder for cover slots. Loading renders it dimmed
+ * (pending signal, softens the pop-in); error renders it full. Always
+ * `Fit` + circle-clipped — never the old full-bleed `Crop` error painter,
+ * which cropped the square vector's edges into portrait boxes. Decorative:
+ * cards already merge a spoken description, so no contentDescription here.
+ */
+@Composable
+private fun CoverPlaceholder(error: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.background(MangaColors.SurfaceContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_cover_placeholder),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth(if (error) 0.68f else 0.62f)
+                .clip(CircleShape)
+                .alpha(if (error) 1f else 0.35f)
+        )
+    }
+}
+
 @Composable
 fun MangaCover(
     url: String,
@@ -175,7 +201,7 @@ fun MangaCover(
     headers: Map<String, String> = emptyMap()
 ) {
     val ctx = LocalContext.current
-    AsyncImage(
+    SubcomposeAsyncImage(
         model = ImageRequest.Builder(ctx)
             .data(url)
             .crossfade(300)
@@ -192,9 +218,10 @@ fun MangaCover(
             .build(),
         imageLoader = ctx.imageLoader,
         contentDescription = contentDescription,
-        error = painterResource(R.drawable.ic_empty_book),
         contentScale = ContentScale.Crop,
-        modifier = modifier.background(MangaColors.SurfaceContainer)
+        modifier = modifier.background(MangaColors.SurfaceContainer),
+        loading = { CoverPlaceholder(error = false, modifier = Modifier.fillMaxSize()) },
+        error = { CoverPlaceholder(error = true, modifier = Modifier.fillMaxSize()) }
     )
 }
 
@@ -462,7 +489,8 @@ fun GradientButton(
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

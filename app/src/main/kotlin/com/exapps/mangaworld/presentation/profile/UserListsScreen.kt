@@ -321,7 +321,7 @@ private fun ListCard(
                         if (list.rating > 0) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.Star, contentDescription = null, tint = MangaColors.Yellow, modifier = Modifier.size(11.dp))
-                                Text(String.format("%.1f", list.rating), color = MangaColors.Yellow, style = MaterialTheme.typography.labelSmall)
+                                Text(stringResource(R.string.rating_value_format, list.rating), color = MangaColors.Yellow, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                         if (list.genres.isNotEmpty()) {
@@ -444,7 +444,7 @@ private fun ListItemCard(item: CustomUserListItem, onItemClick: () -> Unit, onRe
             if (item.rating > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Star, contentDescription = null, tint = MangaColors.Yellow, modifier = Modifier.size(10.dp))
-                    Text(String.format("%.1f", item.rating), color = MangaColors.Yellow, style = MaterialTheme.typography.labelSmall)
+                    Text(stringResource(R.string.rating_value_format, item.rating), color = MangaColors.Yellow, style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (item.genres.isNotEmpty()) {
@@ -796,7 +796,7 @@ private fun MetaTab(
                     inactiveTrackColor = MangaColors.SurfaceHigh
                 )
             )
-            Text(String.format("%.1f / 5.0", rating), color = MangaColors.Yellow, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.rating_out_of_format, rating), color = MangaColors.Yellow, fontWeight = FontWeight.Bold)
         }
         Column {
             OutlinedTextField(

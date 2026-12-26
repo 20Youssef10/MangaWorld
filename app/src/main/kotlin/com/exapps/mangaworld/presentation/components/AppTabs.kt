@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -43,6 +44,9 @@ fun AppTabs(
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    // Wave 2: 48dp minimum touch target at every font scale
+                    // (single-line bodyMedium + 10dp×2 padding can dip below).
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) MangaColors.Primary else MangaColors.SurfaceContainer)
                     .selectable(selected = selected, onClick = { onSelect(index) }, role = Role.Tab)

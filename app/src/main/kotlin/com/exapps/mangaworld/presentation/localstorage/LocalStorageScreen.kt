@@ -17,19 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
-import coil3.imageLoader
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import com.exapps.mangaworld.core.firebase.withFirebaseTrace
 import com.exapps.mangaworld.presentation.components.GradientDivider
+import com.exapps.mangaworld.presentation.components.MangaCover
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
@@ -158,7 +152,6 @@ private fun LocalMangaCard(
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val ctx = LocalContext.current
     // v8 (#3) redesigned: glass surface, scrollable tag row (no overflow),
     // quiet overflow-menu delete instead of a permanent red button.
     var showActions by remember { mutableStateOf(false) }
@@ -170,15 +163,10 @@ private fun LocalMangaCard(
     ) {
         Row(Modifier.padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            AsyncImage(
-                model = ImageRequest.Builder(ctx).data(coverPath ?: coverUrl)
-                    .crossfade(true)
-                    .withFirebaseTrace("local_cover")
-                    .build(),
-                imageLoader = ctx.imageLoader,
-                contentDescription = title, contentScale = ContentScale.Crop,
+            MangaCover(
+                url = coverPath ?: coverUrl,
+                contentDescription = title,
                 modifier = Modifier.size(72.dp, 100.dp).clip(RoundedCornerShape(MangaCorner.lg))
-                    .background(MangaColors.SurfaceContainer)
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // Imported titles have no online source and are often English —

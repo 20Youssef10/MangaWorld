@@ -622,7 +622,10 @@ private fun MangaBottomBar(
                 selected = selected,
                 onClick = { onNavigate(screen) },
                 icon = {
-                    Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    // Fixed slot for EVERY item/state: without it the selected
+                    // pill (36x28dp) inflates the wrap-content box from the
+                    // 22dp icon height and shifts the label baseline down.
+                    Box(Modifier.size(36.dp, 28.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
                         if (selected) {
                             Box(
                                 Modifier
@@ -686,7 +689,8 @@ private fun MangaNavigationRail(
                 selected = selected,
                 onClick = { onNavigate(screen) },
                 icon = {
-                    Box(contentAlignment = Alignment.Center) {
+                    // Fixed slot for EVERY item/state (parity with MangaBottomBar).
+                    Box(Modifier.size(36.dp, 28.dp), contentAlignment = Alignment.Center) {
                         if (selected) {
                             Box(
                                 Modifier

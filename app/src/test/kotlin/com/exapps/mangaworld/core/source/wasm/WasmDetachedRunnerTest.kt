@@ -5,8 +5,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -106,9 +106,12 @@ class WasmDetachedRunnerTest {
             val startedNanos = System.nanoTime()
             try {
                 runner.invoke(WasmContract.ENTRY_BROWSE, """{"mode":"wedge"}""", 300)
-                fail("expected a timeout cancellation")
-            } catch (e: TimeoutCancellationException) {
-                // Expected: wall-clock timeout type is preserved.
+                fail("expected a guest timeout")
+            } catch (e: GuestTimeoutException) {
+                // Wave 2 contract: guest timeouts surface as
+                // GuestTimeoutException by design (non-cancellation failure
+                // so repository cache fallback engages) — see
+                // isGuestTimeoutCancellation in WasmRunner.
             }
             val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000
             assertTrue(
@@ -134,6 +137,16 @@ class WasmDetachedRunnerTest {
         val telemetry = RecordingPluginTelemetry()
         val runner = runner(engine, telemetry, cleanupTimeoutMs = 2_000L)
         try {
+            // Wave 2: supervisorScope isolates the two invoke() children.
+            // A guest timeout now surfaces as GuestTimeoutException (non-CE,
+            // by design for cache fallback); a non-CE async-child failure
+            // cancels a plain parent job, which would kill the innocent call
+            // at the COROUTINE level — before wave 2 the timeout was a
+            // CancellationException, exempt from parent cancellation, so the
+            // FE-04 invariant (only the timed-out TOKEN is terminated) passed
+            // incidentally. Supervisor scope restores the intended isolation:
+            // the engine-level assertions below are unchanged.
+          supervisorScope {
             val innocent = async {
                 runner.invoke(WasmContract.ENTRY_BROWSE, """{"mode":"slow","call":"b"}""", 15_000)
             }
@@ -154,8 +167,9 @@ class WasmDetachedRunnerTest {
             try {
                 timedOut.await()
                 fail("expected the short call to time out")
-            } catch (e: TimeoutCancellationException) {
-                // Expected.
+            } catch (e: GuestTimeoutException) {
+                // Wave 2 contract: guest timeout → GuestTimeoutException
+                // (non-cancellation failure, cache-fallback-engaging).
             }
             assertEquals(
                 "exactly one token (the timed-out call) must be terminated",
@@ -165,6 +179,7 @@ class WasmDetachedRunnerTest {
             engine.slowLatch.countDown()
             val out = innocent.await()
             assertTrue(out, out.contains("\"ok\":true"))
+          }
         } finally {
             engine.slowLatch.countDown()
             engine.wedgeLatch.countDown()

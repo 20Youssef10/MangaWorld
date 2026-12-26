@@ -10,6 +10,7 @@ import com.exapps.mangaworld.core.source.guesthost.GuestQuotaExceededException
 import com.exapps.mangaworld.core.source.plugins.HealthState
 import com.exapps.mangaworld.core.source.plugins.PluginSyncReport
 import com.exapps.mangaworld.core.source.plugins.PluginTelemetry
+import com.exapps.mangaworld.core.source.wasm.GuestTimeoutException
 import com.exapps.mangaworld.core.source.wasm.WamrGuestEngineFactory
 import com.exapps.mangaworld.core.source.wasm.WasmContract
 import com.exapps.mangaworld.core.source.wasm.WasmFetcher
@@ -151,9 +152,14 @@ class WasmDeviceTest {
                 withTimeout(60_000L) {
                     runner.invoke(WasmContract.ENTRY_GENRES, "{\"spin\":true}", 2_000)
                 }
-                fail("expected a timeout cancellation")
+                fail("expected a guest timeout")
+            } catch (e: GuestTimeoutException) {
+                // Wave 2 contract: guest timeouts surface as
+                // GuestTimeoutException by design (non-cancellation failure
+                // so repository cache fallback engages) — the runner's own
+                // 2s bound interrupted the guest.
             } catch (e: CancellationException) {
-                // Expected: the runner's own 2s timeout interrupted the guest.
+                fail("outer 60s timeout fired before runner bound")
             }
             val elapsedMs = (System.nanoTime() - started) / 1_000_000
             assertTrue("spin took ${elapsedMs}ms to die", elapsedMs < 45_000)

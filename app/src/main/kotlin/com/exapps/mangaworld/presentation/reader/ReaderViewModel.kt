@@ -428,16 +428,29 @@ class ReaderViewModel @Inject constructor(
             }
         }
         loadJob = viewModelScope.launch {
-            val chapterMeta = resolveChapterMeta(mangaId, chapterUrl, source)
+            // Wave 2 (H2): meta pre-check BEFORE the local-pages lookup via
+            // the repository (cache-immediate since wave 2: returns the
+            // cached detail at once when present, background-refreshing).
+            // A cache miss now awaits the network here instead of falling
+            // straight through — acceptable because downloaded-chapter cases
+            // virtually always have a cache row. Failure/empty result falls
+            // through to the existing paths unchanged (null title to the
+            // local lookup, full resolveChapterMeta on the online path).
+            val cachedMeta = withContext(ioDispatcher) {
+                suspendRunCatching {
+                    mangaRepo.getMangaDetail(slugOf(mangaId, source.value), source)
+                        .getOrNull()?.chapters?.firstOrNull { it.url == chapterUrl }
+                }.getOrNull()
+            }
             if (loadSeq != chapterLoadSeq) return@launch
             val localPages = withContext(ioDispatcher) {
                 // VM-07: pass the resolved chapter title so legacy
                 // title-keyed download dirs resolve too.
-                downloadQueueManager.getLocalChapterPages(mangaId, chapterUrl, chapterMeta?.title)
+                downloadQueueManager.getLocalChapterPages(mangaId, chapterUrl, cachedMeta?.title)
             }
             if (loadSeq != chapterLoadSeq) return@launch
             if (localPages.isNotEmpty()) {
-                val currentChapterNumber = chapterMeta?.number ?: parseFallbackChapterNumber(chapterUrl)
+                val currentChapterNumber = cachedMeta?.number ?: parseFallbackChapterNumber(chapterUrl)
                 val indexed = localPages.mapIndexed { i, p -> p.copy(index = i) }
                 // Fresh opens start on the first page (Finding 1, v9.5.4);
                 // VM-06 may restore the saved page for this chapter.
@@ -449,12 +462,12 @@ class ReaderViewModel @Inject constructor(
                         totalPages = indexed.size,
                         currentPage = localStartPage,
                         chapterNumber = currentChapterNumber,
-                        chapterTitle = chapterMeta?.title,
+                        chapterTitle = cachedMeta?.title,
                         chapterRanges = listOf(
                             ReaderChapterRange(
                                 chapterUrl = chapterUrl,
                                 chapterNumber = currentChapterNumber,
-                                chapterTitle = chapterMeta?.title,
+                                chapterTitle = cachedMeta?.title,
                                 startIndex = 0,
                                 endIndexExclusive = indexed.size
                             )
@@ -473,6 +486,11 @@ class ReaderViewModel @Inject constructor(
                 beginSession(mangaId, chapterUrl)
                 return@launch
             }
+            // Local miss: now resolve full meta (cache hit reuses cachedMeta;
+            // miss pays the detail fetch HERE, after downloaded pages had
+            // their chance to paint — the H2 reorder).
+            val chapterMeta = cachedMeta ?: resolveChapterMeta(mangaId, chapterUrl, source)
+            if (loadSeq != chapterLoadSeq) return@launch
             mangaRepo.getChapterPages(chapterUrl, source)
                 .onSuccess { pages ->
                     // U-16: only the latest generation may write state; a
@@ -543,6 +561,20 @@ class ReaderViewModel @Inject constructor(
                     _state.update { it.copy(isLoading = false, error = failure) }
                 }
         }
+    }
+
+    /**
+     * Wave 2 resume recovery (screen fires this from its ON_RESUME observer):
+     * reload only when no pages are loaded and no load is in flight — a
+     * latched first load after process-death restore gets one fresh attempt
+     * per resume; a chapter already on screen is never disturbed.
+     */
+    fun ensureChapterLoaded() {
+        val st = _state.value
+        if (st.pages.isNotEmpty()) return
+        if (loadJob?.isActive == true) return
+        if (st.chapterUrl.isBlank() || st.mangaId.isBlank()) return
+        loadChapter(st.chapterUrl, st.mangaId, currentSource)
     }
 
     fun onCloudflareSolved(domain: String, cookies: String) {

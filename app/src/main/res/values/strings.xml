@@ -363,7 +363,7 @@
     <string name="enter_username">أدخل اسم المستخدم</string>
     <string name="enter_email">أدخل البريد الإلكتروني</string>
     <string name="enter_email_for_reset">أدخل بريدك الإلكتروني وسنرسل لك رابطاً لإعادة تعيين كلمة المرور</string>
-    <string name="blacklist_hint">أدخل كلمة أو عبارة في كل سطر لإخفائها من الرئيسية/التصفح/التحديثات.</string>
+    <string name="blacklist_hint">أدخل كلمة أو عبارة في كل سطر لإخفائها من الرئيسية / التصفح / التحديثات.</string>
     <string name="str_018">أسفل وسط</string>
     <string name="str_019">أسفل يسار</string>
     <string name="str_020">أسفل يمين</string>
@@ -929,7 +929,7 @@
     <string name="fmt_043">%s صفحة</string>
     <string name="fmt_044">آخر تحديثات %s</string>
     <string name="fmt_045">أطول سلسلة: %s يوم</string>
-    <string name="fmt_046">إلغاء تحديد الكل (%s)</string>
+    <string name="fmt_046">تحديد الكل كغير مقروء (%s)</string>
     <string name="fmt_047">ابحث في %s...</string>
     <string name="fmt_048">البادج: %s</string>
     <string name="fmt_049">الحالة: %s</string>
@@ -1228,6 +1228,10 @@
     <string name="goal_period_daily">يومي</string>
     <string name="goal_period_weekly">أسبوعي</string>
     <string name="goal_period_monthly">شهري</string>
+    <string name="goal_unit_pages">صفحة</string>
+    <string name="goal_unit_minutes">دقيقة</string>
+    <string name="goal_unit_chapters">فصل</string>
+    <string name="goal_progress_format">%1$d / %2$d (%3$d%%)</string>
 
     <!-- Design audit (design/audit-phase1) additions -->
     <string name="cd_clear_query">مسح البحث</string>
@@ -1243,6 +1247,11 @@
     <string name="onboarding_sources_subtitle">مصادر عربية متعددة تُحدَّث تلقائياً من كتالوج موقّع</string>
     <string name="settings_cleanup_hours_value">%1$d ساعة</string>
     <string name="settings_cache_mb_value">%1$d ميغابايت</string>
+    <string name="settings_cache_size_mb_value">%1$s ميغابايت</string>
+    <string name="settings_cache_size_kb_value">%1$s كيلوبايت</string>
+    <string name="settings_cache_size_gb_value">%1$s غيغابايت</string>
+    <string name="blacklist_placeholder">أدخل كلمة في كل سطر</string>
+    <string name="rating_value_format">%1$.1f</string>
     <string name="error_retry_hint">تعذّر تحميل المحتوى</string>
     <string name="tap_zone_left">الضغط على اليسار</string>
     <string name="tap_zone_center">الضغط في المنتصف</string>
@@ -1265,4 +1274,52 @@
     <string name="reader_reaction">إرسال تفاعل %1$s</string>
     <string name="reader_brightness_percent">%1$d%%</string>
     <string name="reader_page_spacing_dp">%1$d dp</string>
+    <!-- UI sweep wave 2: filtered chapter header count, rating denominator, source-comparison row states -->
+    <string name="chapters_count_filtered_format">الفصول (%1$d / %2$d)</string>
+    <string name="rating_out_of_format">%1$.1f / 5.0</string>
+    <string name="source_compare_no_match">غير موجود على هذا المصدر</string>
+    <string name="source_compare_search_failed">تعذّر البحث في هذا المصدر</string>
+    <string name="source_compare_timeout">انتهت مهلة البحث في هذا المصدر</string>
+    <string name="source_compare_blocked">هذا المصدر يتطلب تحققاً</string>
+    <!-- UI sweep wave 2: Arabic relative time (epoch-preferred; English guest strings parsed as fallback) -->
+    <plurals name="time_ago_minutes">
+        <item quantity="zero">منذ %d دقائق</item>
+        <item quantity="one">منذ دقيقة</item>
+        <item quantity="two">منذ دقيقتين</item>
+        <item quantity="few">منذ %d دقائق</item>
+        <item quantity="many">منذ %d دقيقة</item>
+        <item quantity="other">منذ %d دقيقة</item>
+    </plurals>
+    <plurals name="time_ago_hours">
+        <item quantity="zero">منذ %d ساعات</item>
+        <item quantity="one">منذ ساعة</item>
+        <item quantity="two">منذ ساعتين</item>
+        <item quantity="few">منذ %d ساعات</item>
+        <item quantity="many">منذ %d ساعة</item>
+        <item quantity="other">منذ %d ساعة</item>
+    </plurals>
+    <plurals name="time_ago_days">
+        <item quantity="zero">منذ %d أيام</item>
+        <item quantity="one">منذ يوم</item>
+        <item quantity="two">منذ يومين</item>
+        <item quantity="few">منذ %d أيام</item>
+        <item quantity="many">منذ %d يوماً</item>
+        <item quantity="other">منذ %d يوم</item>
+    </plurals>
+    <plurals name="time_ago_months">
+        <item quantity="zero">منذ %d أشهر</item>
+        <item quantity="one">منذ شهر</item>
+        <item quantity="two">منذ شهرين</item>
+        <item quantity="few">منذ %d أشهر</item>
+        <item quantity="many">منذ %d شهراً</item>
+        <item quantity="other">منذ %d شهر</item>
+    </plurals>
+    <plurals name="time_ago_years">
+        <item quantity="zero">منذ %d سنوات</item>
+        <item quantity="one">منذ سنة</item>
+        <item quantity="two">منذ سنتين</item>
+        <item quantity="few">منذ %d سنوات</item>
+        <item quantity="many">منذ %d سنة</item>
+        <item quantity="other">منذ %d سنة</item>
+    </plurals>
 </resources>

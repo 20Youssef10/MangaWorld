@@ -13,10 +13,14 @@ import com.exapps.mangaworld.domain.model.*
 import com.exapps.mangaworld.domain.repository.*
 import com.google.firebase.firestore.FieldPath
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import com.exapps.mangaworld.core.util.suspendRunCatching
 import org.json.JSONArray
@@ -134,6 +138,11 @@ class MangaRepositoryImpl @Inject constructor(
     private class SourceUnavailable(val id: String) :
         IllegalStateException("source unavailable: $id")
 
+    // Wave 2 cache-immediate detail: background refresh scope for the
+    // serve-cache-now path in getMangaDetail. Singleton impl ⇒ app-lifetime
+    // scope; SupervisorJob so one failed refresh never poisons the next.
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private fun scraper(source: com.exapps.mangaworld.core.source.plugins.SourceId): MangaScraper =
         registry.scraperFor(source.value) ?: throw SourceUnavailable(source.value)
 
@@ -215,6 +224,33 @@ class MangaRepositoryImpl @Inject constructor(
         // caller gets the ordinary failed result.
         if (registry.scraperFor(source.value) == null) {
             return Result.failure(SourceUnavailable(source.value))
+        }
+
+        // Wave 2 cache-immediate: a cached detail WITH chapters is served now
+        // (callers paint instantly, incl. after process-death restore) and the
+        // network refresh runs in the background, re-inserting the row — the
+        // insert re-stamps cachedAt (entity default), preserving the DB-11
+        // stamp comparison in callers. A refresh that lands after the caller
+        // read its stamp simply means the next entry paints fresher data; the
+        // displayed copy stays the cache the stamp describes. Empty-chapter
+        // cache rows fall through to the awaited path below (nothing worth
+        // painting yet), whose failure still serves the cache as before.
+        if (cached != null && cached.chapters.isNotEmpty()) {
+            refreshScope.launch {
+                suspendRunCatching {
+                    val networkResult = withScraper(source, "detail") { it.getMangaDetail(slug) }
+                    suspendRunCatching { health.observeDetail(source.value, networkResult) }
+                    networkResult
+                        .map { fresh ->
+                            val chapters = if (fresh.chapters.isEmpty()) cached.chapters else fresh.chapters
+                            fresh.copy(chapters = chapters)
+                        }
+                        .onSuccess { detail ->
+                            suspendRunCatching { cacheDao.insert(detail.toCacheEntity()) }
+                        }
+                }
+            }
+            return Result.success(cached)
         }
 
         // Fetch fresh from scraper

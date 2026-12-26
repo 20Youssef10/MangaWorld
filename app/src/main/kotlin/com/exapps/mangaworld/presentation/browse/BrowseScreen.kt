@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.paging.LoadState
@@ -31,41 +31,53 @@ import com.exapps.mangaworld.presentation.theme.MangaCorner
 @Composable
 fun BrowseScreen(
     onMangaClick: (sourceId: String, slug: String) -> Unit,
-    onOpenSearch: (String) -> Unit = {},
     viewModel: BrowseViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val pagingItems = viewModel.mangaFlow.collectAsLazyPagingItems()
+    val keyboard = LocalSoftwareKeyboardController.current
     var showFilterSheet by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(MangaColors.Background)) {
-        // UI-12: one search experience — this is a tappable search-bar-shaped
-        // handoff to the Search tab, not a second text field filtering the
-        // catalog locally. The VM query (kept for the handoff; normally
-        // blank now that nothing edits it here) rides along as the seed.
-        Box(
+        // In-place browse search: a real field bound to the VM query, which
+        // already feeds the paging filters (debounced at BrowseViewModel) —
+        // typing searches the selected source (or all enabled sources when
+        // the "all sources" chip is selected) without leaving Browse. The
+        // Search tab remains the global search with history/advanced filters.
+        // No auto-focus on entry (Search precedent); IME Search just hides
+        // the keyboard — history belongs to the Search tab.
+        OutlinedTextField(
+            value = uiState.query,
+            onValueChange = viewModel::setQuery,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.xl, vertical = 10.dp)
-                .height(52.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(MangaColors.SurfaceContainer)
-                .clickable(role = Role.Button) { onOpenSearch(uiState.query) },
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = Spacing.xl),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.Search, null, tint = MangaColors.Primary)
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    stringResource(R.string.search_manga_hint),
-                    color = MangaColors.Muted,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-        }
+                .padding(horizontal = Spacing.xl, vertical = 10.dp),
+            placeholder = { Text(stringResource(R.string.search_manga_hint), color = MangaColors.Muted) },
+            leadingIcon = { Icon(Icons.Filled.Search, null, tint = MangaColors.Primary) },
+            trailingIcon = {
+                if (uiState.query.isNotEmpty())
+                    IconButton(onClick = { viewModel.setQuery(""); keyboard?.show() }) {
+                        Icon(Icons.Filled.Clear, stringResource(R.string.cd_clear_query), tint = MangaColors.Muted)
+                    }
+            },
+            shape = RoundedCornerShape(24.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MangaColors.Primary,
+                unfocusedBorderColor = MangaColors.OutlineVariant,
+                focusedContainerColor = MangaColors.SurfaceContainer,
+                unfocusedContainerColor = MangaColors.SurfaceContainer,
+                cursorColor = MangaColors.Primary,
+                focusedTextColor = MangaColors.OnSurface,
+                unfocusedTextColor = MangaColors.OnSurface
+            ),
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Search
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onSearch = { keyboard?.hide() }
+            )
+        )
 
         // Genre chips
         androidx.compose.foundation.lazy.LazyRow(
@@ -98,7 +110,13 @@ fun BrowseScreen(
                 FilterChip(
                     selected = uiState.selectedSource == null,
                     onClick = { viewModel.setSource(null) },
-                    label = { Text(stringResource(R.string.search_all_sources)) }
+                    label = { Text(stringResource(R.string.search_all_sources)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MangaColors.Primary,
+                        selectedLabelColor = Color.White,
+                        containerColor = MangaColors.SurfaceHigh,
+                        labelColor = MangaColors.MutedLight
+                    )
                 )
             }
             items(uiState.sourceEntries.size, key = { uiState.sourceEntries[it].id }) { index ->
@@ -106,7 +124,13 @@ fun BrowseScreen(
                 FilterChip(
                     selected = uiState.selectedSource?.value == src.id,
                     onClick = { viewModel.setSource(src.id) },
-                    label = { Text(src.name) }
+                    label = { Text(src.name) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MangaColors.Primary,
+                        selectedLabelColor = Color.White,
+                        containerColor = MangaColors.SurfaceHigh,
+                        labelColor = MangaColors.MutedLight
+                    )
                 )
             }
         }
@@ -122,7 +146,13 @@ fun BrowseScreen(
                 FilterChip(
                     selected = uiState.sortBy == sort,
                     onClick = { viewModel.setSortBy(sort) },
-                    label = { Text(stringResource(sort.labelRes)) }
+                    label = { Text(stringResource(sort.labelRes)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MangaColors.Primary,
+                        selectedLabelColor = Color.White,
+                        containerColor = MangaColors.SurfaceHigh,
+                        labelColor = MangaColors.MutedLight
+                    )
                 )
             }
         }
@@ -305,7 +335,7 @@ private fun BrowseListItem(
                     modifier = Modifier.size(16.dp),
                     tint = MangaColors.Yellow
                 )
-                Text("%.1f".format(manga.rating), style = MaterialTheme.typography.labelSmall,
+                Text(stringResource(R.string.rating_value_format, manga.rating), style = MaterialTheme.typography.labelSmall,
                     color = MangaColors.Muted)
             }
     }

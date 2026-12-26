@@ -29,6 +29,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
 import com.exapps.mangaworld.presentation.theme.MangaCorner
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -307,6 +310,16 @@ private fun SimpleBarChart(
 
 @Composable
 private fun DailyStatRow(stat: com.exapps.mangaworld.domain.model.DailyStat) {
+    // Locale-aware medium date (includes the year). The raw ISO `date`
+    // string is on the model, so this formats at the display site and
+    // DailyStat.displayDate (MM/dd, year-less) stays untouched; fall back
+    // to it only for a malformed stored date.
+    val displayDate = remember(stat.date) {
+        runCatching {
+            LocalDate.parse(stat.date)
+                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+        }.getOrDefault(stat.displayDate)
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MangaColors.Surface),
@@ -320,7 +333,7 @@ private fun DailyStatRow(stat: com.exapps.mangaworld.domain.model.DailyStat) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                stat.displayDate,
+                displayDate,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MangaColors.OnSurface
             )

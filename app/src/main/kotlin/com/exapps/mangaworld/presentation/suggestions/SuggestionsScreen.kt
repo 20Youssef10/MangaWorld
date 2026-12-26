@@ -3,7 +3,9 @@ import com.exapps.mangaworld.R
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,17 +19,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
-import coil3.imageLoader
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.exapps.mangaworld.domain.model.MangaItem
 import com.exapps.mangaworld.presentation.theme.MangaColors
 import com.exapps.mangaworld.presentation.theme.Spacing
@@ -163,18 +159,12 @@ private fun SuggestionCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(manga.coverUrl)
-                    .crossfade(true)
-                    .build(),
-                imageLoader = LocalContext.current.imageLoader,
+            com.exapps.mangaworld.presentation.components.MangaCover(
+                url = manga.coverUrl,
                 contentDescription = manga.title,
-                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(80.dp, 110.dp)
                     .clip(RoundedCornerShape(MangaCorner.lg))
-                    .background(MangaColors.SurfaceContainer)
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -189,7 +179,12 @@ private fun SuggestionCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (manga.genres.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Scrollable tag row (LocalStorage pattern): long genre
+                    // lists must not crush/wrap inside the weighted column.
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         manga.genres.take(3).forEach { genre ->
                             Text(
                                 genre,
@@ -204,7 +199,7 @@ private fun SuggestionCard(
                 }
                 manga.rating?.let { rating ->
                     Text(
-                        "⭐ ${String.format("%.1f", rating)}",
+                        stringResource(R.string.rating_value_format, rating),
                         style = MaterialTheme.typography.bodySmall,
                         color = MangaColors.Yellow
                     )
