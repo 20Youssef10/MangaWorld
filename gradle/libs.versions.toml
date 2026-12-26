@@ -51,7 +51,7 @@ google-services-plugin = "4.6.0"
 # classpath. 1.1.0 is the version paired with credentials 1.6.0 (javap-verified
 # against the published AARs); 1.1.1/1.2.x exist but are not the pinned pair.
 androidx-credentials = "1.6.0"
-googleid = "1.1.0"
+googleid = "1.2.1"
 # Facebook SDK (login kept deliberately per owner decision D6). 19.0.1 is the
 # latest stable on Maven Central (metadata lastUpdated 2026-11-04); its AARs
 # declare minSdk 15 and retain every symbol this app uses (LoginManager in
